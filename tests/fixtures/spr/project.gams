@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "map": "beacon.map",
+  "bsp": "",
+  "wads": ["../wad/workshop.wad", "../wad/alternate.wad"],
+  "rad": "",
+  "asset_roots": [".", "../mdl", "../wad"]
+}

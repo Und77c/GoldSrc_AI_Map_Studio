@@ -1,0 +1,176 @@
+#include "services/compiler/adapter.h"
+#include "services/qa/qa.h"
+#include <QTemporaryDir>
+#include <QtEndian>
+#include <gtest/gtest.h>
+using namespace gams;
+TEST(Adapter, WindowsArchitectureSelectsActualStageBinary) {
+    QTemporaryDir package;
+    ASSERT_TRUE(QDir(package.path()).mkpath("tools/Win64"));
+    ASSERT_TRUE(QDir(package.path()).mkpath("tools/Win32"));
+    auto makeProgram = [&](const QString& name, quint16 machine) {
+        QByteArray bytes(70, '\0');
+        bytes.replace(0, 2, "MZ");
+        qToLittleEndian<quint32>(64, bytes.data() + 60);
+        bytes.replace(64, 2, "PE");
+        qToLittleEndian(machine, bytes.data() + 68);
+        const auto path = package.filePath(name);
+        EXPECT_TRUE(writeFile(path, bytes));
+        QFile file(path);
+        EXPECT_TRUE(file.setPermissions(file.permissions() | QFileDevice::ExeOwner));
+        return QFileInfo(path).canonicalFilePath();
+    };
+    SDHLTAdapter sd;
+    const auto names = sd.candidates(Stage::CSG);
+    const auto amd64 = makeProgram("tools/Win64/" + names.last(), 0x8664);
+    const auto intel = makeProgram("tools/Win32/" + names.last(), 0x014c);
+    sd.architecture = ToolArchitecture::X64;
+    EXPECT_EQ(sd.resolveProgram(Stage::CSG, package.path()), amd64);
+    EXPECT_EQ(sd.resolveProgram(Stage::CSG, package.filePath("tools/Win32")), amd64);
+    sd.architecture = ToolArchitecture::X86;
+    EXPECT_EQ(sd.resolveProgram(Stage::CSG, package.filePath("tools/Win64")), intel);
+    const auto flat64 = makeProgram(names.first(), 0x8664);
+    const auto flat32 = makeProgram(names.last(), 0x014c);
+    EXPECT_EQ(sd.resolveProgram(Stage::CSG, package.path()), flat32);
+    sd.architecture = ToolArchitecture::X64;
+    EXPECT_EQ(sd.resolveProgram(Stage::CSG, package.path()), flat64);
+
+    UnifiedHLToolsAdapter hl;
+    hl.architecture = ToolArchitecture::X64;
+    const auto unified = hl.candidates(Stage::RAD).first();
+    makeProgram(unified, 0x014c);
+    EXPECT_TRUE(hl.resolveProgram(Stage::RAD, package.path()).isEmpty());
+    const auto actual = makeProgram("tools/Win64/" + unified, 0x8664);
+    for (int i = 0; i < stageNames.size(); ++i)
+        EXPECT_EQ(hl.resolveProgram(Stage(i), package.path()), actual);
+}
+
+TEST(Adapter, ExpertArgumentsPreserveQuotedValuesAndWindowsPaths) {
+    const auto parsed = parseStageArguments(R"(-label "room one" -path "C:\map tools\info" -empty "")");
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed.value(), (QStringList{"-label", "room one", "-path", R"(C:\map tools\info)", "-empty", ""}));
+    EXPECT_FALSE(parseStageArguments("-label \"unfinished"));
+    EXPECT_FALSE(parseStageArguments("-FAST"));
+    EXPECT_FALSE(parseStageArguments("-FAST", Stage::VIS));
+    EXPECT_TRUE(parseStageArguments("-FAST", Stage::RAD));
+    EXPECT_FALSE(parseStageArguments("-threads 0"));
+    EXPECT_FALSE(parseStageArguments("-threads 1 -threads 4"));
+    auto override = parseStageArguments("-THREADS 02");
+    ASSERT_TRUE(override);
+    Options options;
+    options.threads = 4;
+    Probe probe{Stage::VIS, "vis", "test", {}, {"-threads"}, {}};
+    auto cmd = MockAdapter().buildCommand(probe, options, false, override.value());
+    ASSERT_TRUE(cmd);
+    EXPECT_EQ(cmd.value().args, (QStringList{"-threads", "2", "level"}));
+    EXPECT_FALSE(parseStageArguments("another.map"));
+}
+TEST(Adapter, MissingAndUnrecognized) {
+    QTemporaryDir d;
+    MockAdapter a;
+    EXPECT_FALSE(a.detect(Stage::CSG, "", d.path()));
+    ASSERT_TRUE(writeFile(d.filePath("bad-probe"), "1"));
+    auto r = a.detect(Stage::CSG, MOCK_DIR, d.path());
+    ASSERT_FALSE(r);
+    EXPECT_EQ(r.error().code, "compiler.version");
+}
+TEST(Adapter, FamilyVersionAndStageCapabilities) {
+    ZHLTAdapter z;
+    VHLTAdapter v;
+    SDHLTAdapter sd;
+    HLToolsAdapter hl;
+    EXPECT_TRUE(z.getVersion(Stage::CSG, "hlcsg v3.4 Final (Feb 25 2006)"));
+    EXPECT_FALSE(z.getVersion(Stage::CSG, "hlcsg v3.4 VL34"));
+    EXPECT_TRUE(v.getVersion(Stage::CSG, "hlcsg v3.4 VL34 64-bit"));
+    EXPECT_TRUE(sd.getVersion(Stage::VIS, "sdHLVIS v1.2"));
+    EXPECT_TRUE(hl.getVersion(Stage::RAD, "qrad.exe v 1.5 (Apr 6 2000)"));
+    Probe p{Stage::VIS, "vis", "v1.3", "usage: vis [-level 0-4] bspfile", {"-threads"}};
+    Options o;
+    o.fullVis = true;
+    EXPECT_FALSE(hl.buildCommand(p, o, false));
+    o.fullVis = false;
+    o.threads = 2;
+    EXPECT_EQ(hl.getCapabilities(p), QStringList({"-threads"}));
+    EXPECT_EQ(hl.buildCommand(p, o, false).value().args, QStringList({"-threads", "2", "level"}));
+}
+TEST(Adapter, FastVisRequiresVerifiedSwitchAndExcludesFullVis) {
+    MockAdapter compiler;
+    Probe p{Stage::VIS, "vis", "test", {}, {}, {}};
+    Options options;
+    options.fastVis = true;
+    EXPECT_FALSE(compiler.buildCommand(p, options, false));
+    p.flags << "-fast" << "-full";
+    ASSERT_TRUE(compiler.buildCommand(p, options, false));
+    EXPECT_EQ(compiler.buildCommand(p, options, false).value().args, QStringList({"-fast", "level"}));
+    options.fullVis = true;
+    EXPECT_FALSE(compiler.buildCommand(p, options, false));
+}
+TEST(Adapter, ProbeEachMockStage) {
+    QTemporaryDir d;
+    MockAdapter a;
+    for (int i = 0; i < 4; ++i) {
+        auto p = a.detect(Stage(i), MOCK_DIR, d.path());
+        ASSERT_TRUE(p) << (p ? "" : p.error().message.toStdString());
+        EXPECT_TRUE(p.value().version.contains("v1.0"));
+        EXPECT_TRUE(p.value().flags.contains("-threads"));
+    }
+    const QString sdk = qEnvironmentVariable("GAMS_TEST_HLTOOLS_DIR");
+    if (!sdk.isEmpty()) {
+        HLToolsAdapter real;
+        for (int i = 0; i < 4; ++i) {
+            auto p = real.detect(Stage(i), sdk, d.path());
+            ASSERT_TRUE(p);
+            std::cout << p.value().version.toStdString() << " | " << p.value().program.toStdString() << " | "
+                      << p.value().flags.join(" ").toStdString() << "\n";
+        }
+    }
+}
+
+TEST(Adapter, RejectSwitchAdvertisedButNotAccepted) {
+    QTemporaryDir d;
+    ASSERT_TRUE(writeFile(d.filePath("reject-full"), ""));
+    MockAdapter compiler;
+    auto p = compiler.detect(Stage::VIS, MOCK_DIR, d.path());
+    ASSERT_TRUE(p);
+    EXPECT_FALSE(p.value().flags.contains("-full"));
+    Options options;
+    options.fullVis = true;
+    EXPECT_FALSE(compiler.buildCommand(p.value(), options, false));
+}
+
+TEST(Adapter, FailedBaselineReportsOriginalMissingDependency) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(writeFile(dir.filePath("missing-texlights"), ""));
+    const auto probe = MockAdapter().detect(Stage::RAD, MOCK_DIR, dir.path());
+    ASSERT_FALSE(probe);
+    EXPECT_EQ(probe.error().code, "compiler.probe");
+    EXPECT_TRUE(probe.error().message.contains("Couldn't open texlight file C:/synthetic tools/lights.rad"));
+}
+TEST(Adapter, DiagnosticSeverityComesFromPrefix) {
+    ZHLTAdapter adapter;
+    auto f = adapter.parseOutput("Error: warning limit exceeded", "build.log:4");
+    ASSERT_TRUE(f);
+    EXPECT_EQ(f->severity, "ERROR");
+    EXPECT_EQ(f->location, "build.log:4");
+    EXPECT_EQ(adapter.parseOutput("Warning: texture missing", "line")->severity, "WARNING");
+    EXPECT_FALSE(adapter.parseOutput("0 errors", "line"));
+    EXPECT_FALSE(adapter.parseOutput("Label: previous error: cleared", "line"));
+    EXPECT_FALSE(adapter.parseOutput("Invocation: path with fatal error: old", "line"));
+    EXPECT_TRUE(adapter.parseOutput("  ************ ERROR ************", "line"));
+    EXPECT_TRUE(adapter.parseOutput("hlcsg: Fatal Error: cannot open input", "line"));
+}
+
+TEST(Adapter, ProgressTicksMayShareALineWithDiagnostics) {
+    SDHLTAdapter adapter;
+    const QString warning = "10%...20%...30%...Warning: Illegal Brush (edge without opposite face)";
+    const auto finding = adapter.parseOutput(warning, "build.log:17");
+    ASSERT_TRUE(finding);
+    EXPECT_EQ(finding->severity, "WARNING");
+    EXPECT_EQ(finding->location, "build.log:17");
+    EXPECT_EQ(finding->description, warning);
+    const auto error = adapter.parseOutput("90%...Error: invalid solid", "line");
+    ASSERT_TRUE(error);
+    EXPECT_EQ(error->severity, "ERROR");
+    EXPECT_FALSE(adapter.parseOutput("10%...20%... (1.10 seconds)", "line"));
+    EXPECT_FALSE(adapter.parseOutput("10%... summary: warning: old issue", "line"));
+}

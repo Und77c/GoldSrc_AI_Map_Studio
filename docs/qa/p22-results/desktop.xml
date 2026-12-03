@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="7" failures="0" disabled="0" errors="0" time="2.56" timestamp="2026-11-25T23:41:05.794" name="AllTests">
+  <testsuite name="Desktop" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="2.4" timestamp="2026-11-25T23:41:05.794">
+    <testcase name="ProjectProbeBuildInspectHistoryAndDiagnosticNavigation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="22" status="run" result="completed" time="2.247" timestamp="2026-11-25T23:41:05.794" classname="Desktop" />
+    <testcase name="EntityWarningDoubleClickPropertiesAndSnapshotIdentity" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="82" status="run" result="completed" time="0.115" timestamp="2026-11-25T23:41:08.042" classname="Desktop" />
+    <testcase name="OpensArchivedV1ReportAndNewEntityHistory" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="141" status="run" result="completed" time="0.036" timestamp="2026-11-25T23:41:08.157" classname="Desktop" />
+  </testsuite>
+  <testsuite name="StudioDesktop" tests="4" failures="0" disabled="0" skipped="0" errors="0" time="0.16" timestamp="2026-11-25T23:41:08.194">
+    <testcase name="ProjectEntryDoubleClickReferencesAndAtomicBatch" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="19" status="run" result="completed" time="0.029" timestamp="2026-11-25T23:41:08.194" classname="StudioDesktop" />
+    <testcase name="FgdVirtualDefaultsTemplateCaptureAndReplacementCancellation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="113" status="run" result="completed" time="0.025" timestamp="2026-11-25T23:41:08.224" classname="StudioDesktop" />
+    <testcase name="TenThousandEntriesSearchLastId" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="169" status="run" result="completed" time="0.092" timestamp="2026-11-25T23:41:08.249" classname="StudioDesktop">
+      <properties>
+        <property name="load_filter_ms" value="80"/>
+      </properties>
+    </testcase>
+    <testcase name="LongRawValueSurvivesRenameAndMixedValuesCanBeCleared" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="190" status="run" result="completed" time="0.012" timestamp="2026-11-25T23:41:08.342" classname="StudioDesktop" />
+  </testsuite>
+</testsuites>

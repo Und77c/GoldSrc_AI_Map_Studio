@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="2" failures="0" disabled="0" errors="0" time="0.56" timestamp="2026-11-26T15:29:47.831" name="AllTests">
+  <testsuite name="AiDesktop" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0.56" timestamp="2026-11-26T15:29:47.831">
+    <testcase name="PreviewCancelAndStaleApprovalKeepDraftUntouched" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="160" status="run" result="completed" time="0.318" timestamp="2026-11-26T15:29:47.831" classname="AiDesktop" />
+    <testcase name="EntityStudioEntryExplicitApprovalUndoAndSourceHash" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="194" status="run" result="completed" time="0.241" timestamp="2026-11-26T15:29:48.150" classname="AiDesktop" />
+  </testsuite>
+</testsuites>

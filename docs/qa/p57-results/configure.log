@@ -1,0 +1,35 @@
+Preset CMake variables:
+
+  BUILD_TESTING="ON"
+  CMAKE_PREFIX_PATH="F:\GoldSrc_AI_Map_Studio\.deps"
+  GAMS_GODOT_EXECUTABLE=""
+  GAMS_GTEST_SOURCE="F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2"
+
+-- Selecting Windows SDK version 10.0.26100.0 to target Windows 10.0.19045.
+-- The CXX compiler identification is MSVC 19.44.35228.0
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: F:/VSBuildTools2022/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Failed
+-- Looking for pthread_create in pthreads
+-- Looking for pthread_create in pthreads - not found
+-- Looking for pthread_create in pthread
+-- Looking for pthread_create in pthread - not found
+-- Found Threads: TRUE
+-- Performing Test HAVE_STDATOMIC
+-- Performing Test HAVE_STDATOMIC - Success
+-- Found WrapAtomic: TRUE
+-- Could NOT find WrapVulkanHeaders (missing: Vulkan_INCLUDE_DIR) 
+-- Found Python3: C:/Users/Administrator/AppData/Local/Python/pythoncore-3.14-64/python.exe (found suitable version "3.14.5", minimum required is "3.9") found components: Interpreter
+-- The C compiler identification is MSVC 19.44.35228.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: F:/VSBuildTools2022/VC/Tools/MSVC/14.44.35207/bin/Hostx64/x64/cl.exe - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Configuring done (16.4s)
+-- Generating done (0.5s)
+-- Build files have been written to: F:/GoldSrc_AI_Map_Studio/build_qa/p57

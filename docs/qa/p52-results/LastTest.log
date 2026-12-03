@@ -1,0 +1,501 @@
+Start testing: Nov 26 16:29 中国标准时间
+----------------------------------------------------------
+1/4 Testing: core_and_pipeline
+1/4 Test: core_and_pipeline
+Command: "F:/GoldSrc_AI_Map_Studio/build_qa/p52/Release/gams_tests.exe"
+Directory: F:/GoldSrc_AI_Map_Studio/build_qa/p52
+"core_and_pipeline" start time: Nov 26 16:29 中国标准时间
+Output:
+----------------------------------------------------------
+Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+[==========] Running 117 tests from 24 test suites.
+[----------] Global test environment set-up.
+[----------] 1 test from DesktopDependency
+[ RUN      ] DesktopDependency.Qt6
+[       OK ] DesktopDependency.Qt6 (0 ms)
+[----------] 1 test from DesktopDependency (0 ms total)
+
+[----------] 5 tests from Adapter
+[ RUN      ] Adapter.MissingAndUnrecognized
+[       OK ] Adapter.MissingAndUnrecognized (42 ms)
+[ RUN      ] Adapter.FamilyVersionAndStageCapabilities
+[       OK ] Adapter.FamilyVersionAndStageCapabilities (0 ms)
+[ RUN      ] Adapter.ProbeEachMockStage
+[       OK ] Adapter.ProbeEachMockStage (526 ms)
+[ RUN      ] Adapter.RejectSwitchAdvertisedButNotAccepted
+[       OK ] Adapter.RejectSwitchAdvertisedButNotAccepted (142 ms)
+[ RUN      ] Adapter.DiagnosticSeverityComesFromPrefix
+[       OK ] Adapter.DiagnosticSeverityComesFromPrefix (0 ms)
+[----------] 5 tests from Adapter (713 ms total)
+
+[----------] 12 tests from Bsp
+[ RUN      ] Bsp.ValidAllLumps
+[       OK ] Bsp.ValidAllLumps (0 ms)
+[ RUN      ] Bsp.EmptyAndShortHeader
+[       OK ] Bsp.EmptyAndShortHeader (0 ms)
+[ RUN      ] Bsp.TruncatedLastRecord
+[       OK ] Bsp.TruncatedLastRecord (0 ms)
+[ RUN      ] Bsp.WrongVersion
+[       OK ] Bsp.WrongVersion (0 ms)
+[ RUN      ] Bsp.NegativeFieldsAndOverflow
+[       OK ] Bsp.NegativeFieldsAndOverflow (0 ms)
+[ RUN      ] Bsp.OverlapAndSharedEmptyRanges
+[       OK ] Bsp.OverlapAndSharedEmptyRanges (0 ms)
+[ RUN      ] Bsp.IncompleteRecord
+[       OK ] Bsp.IncompleteRecord (0 ms)
+[ RUN      ] Bsp.CorruptMipDirectoryAndPixels
+[       OK ] Bsp.CorruptMipDirectoryAndPixels (0 ms)
+[ RUN      ] Bsp.CorruptEntityAndSignedEdge
+[       OK ] Bsp.CorruptEntityAndSignedEdge (0 ms)
+[ RUN      ] Bsp.EmbeddedMipChainPaletteAndSharedTextureSlot
+[       OK ] Bsp.EmbeddedMipChainPaletteAndSharedTextureSlot (0 ms)
+[ RUN      ] Bsp.AllReferenceBearingLumps
+[       OK ] Bsp.AllReferenceBearingLumps (0 ms)
+[ RUN      ] Bsp.CompiledSyntheticSdkRoom
+[       OK ] Bsp.CompiledSyntheticSdkRoom (3 ms)
+[----------] 12 tests from Bsp (3 ms total)
+
+[----------] 2 tests from Project
+[ RUN      ] Project.RoundtripNoClobberAndIsolation
+[       OK ] Project.RoundtripNoClobberAndIsolation (20 ms)
+[ RUN      ] Project.RejectMalformedProject
+[       OK ] Project.RejectMalformedProject (3 ms)
+[----------] 2 tests from Project (23 ms total)
+
+[----------] 1 test from MapInfo
+[ RUN      ] MapInfo.ReliableWorldspawnKeys
+[       OK ] MapInfo.ReliableWorldspawnKeys (8 ms)
+[----------] 1 test from MapInfo (8 ms total)
+
+[----------] 2 tests from Qa
+[ RUN      ] Qa.JsonContractAndHtmlEscaping
+[       OK ] Qa.JsonContractAndHtmlEscaping (6 ms)
+[ RUN      ] Qa.InvalidAndEmptyWorld
+[       OK ] Qa.InvalidAndEmptyWorld (0 ms)
+[----------] 2 tests from Qa (6 ms total)
+
+[----------] 10 tests from P15
+[ RUN      ] P15.VersionAndStageIdentity
+[       OK ] P15.VersionAndStageIdentity (1 ms)
+[ RUN      ] P15.UnifiedCliStagePrefixesAndVersion
+[       OK ] P15.UnifiedCliStagePrefixesAndVersion (803 ms)
+[ RUN      ] P15.ValveVis13RejectsAdvertisedLevelAndPreservesDefaultCommand
+[       OK ] P15.ValveVis13RejectsAdvertisedLevelAndPreservesDefaultCommand (152 ms)
+[ RUN      ] P15.RejectActualThreadValueBeforeBuild
+[       OK ] P15.RejectActualThreadValueBeforeBuild (170 ms)
+[ RUN      ] P15.InlineModelAndForwardEntityReferences
+[       OK ] P15.InlineModelAndForwardEntityReferences (0 ms)
+[ RUN      ] P15.ClipnodeCycleAndLegalSharedLeaf
+[       OK ] P15.ClipnodeCycleAndLegalSharedLeaf (0 ms)
+[ RUN      ] P15.RejectLightSpanStyleGapsAndNonfiniteProjection
+[       OK ] P15.RejectLightSpanStyleGapsAndNonfiniteProjection (0 ms)
+[ RUN      ] P15.EmptyLightSpanValidatesCursorWithoutReadingSamples
+[       OK ] P15.EmptyLightSpanValidatesCursorWithoutReadingSamples (0 ms)
+[ RUN      ] P15.FaceTexinfoAndCrossLumpAddress
+[       OK ] P15.FaceTexinfoAndCrossLumpAddress (0 ms)
+[ RUN      ] P15.RealSdkBspTextureAndLightingStatistics
+[       OK ] P15.RealSdkBspTextureAndLightingStatistics (3 ms)
+[----------] 10 tests from P15 (1131 ms total)
+
+[----------] 6 tests from EntityQA
+[ RUN      ] EntityQA.OrderedFieldsUnknownClassAndByteIdentity
+[       OK ] EntityQA.OrderedFieldsUnknownClassAndByteIdentity (0 ms)
+[ RUN      ] EntityQA.ForwardBackwardFanoutDuplicateDefinitionsAndDynamicNames
+[       OK ] EntityQA.ForwardBackwardFanoutDuplicateDefinitionsAndDynamicNames (0 ms)
+[ RUN      ] EntityQA.RejectsMalformedDataAndPreservesFatalCodes
+[       OK ] EntityQA.RejectsMalformedDataAndPreservesFatalCodes (0 ms)
+[ RUN      ] EntityQA.LargeSharedFanoutStaysLinearInReport
+[       OK ] EntityQA.LargeSharedFanoutStaysLinearInReport (26 ms)
+[ RUN      ] EntityQA.ResourceBudgetsAtAndBeyondBoundaries
+[       OK ] EntityQA.ResourceBudgetsAtAndBeyondBoundaries (26 ms)
+[ RUN      ] EntityQA.ExportJsonAndEscapedHtml
+[       OK ] EntityQA.ExportJsonAndEscapedHtml (12 ms)
+[----------] 6 tests from EntityQA (66 ms total)
+
+[----------] 9 tests from MapDocument
+[ RUN      ] MapDocument.ReadsEntireSyntheticRoomAndProjectsAxes
+[       OK ] MapDocument.ReadsEntireSyntheticRoomAndProjectsAxes (2 ms)
+[ RUN      ] MapDocument.ByteOffsetsAndOrderSurviveLossyDisplayCases
+[       OK ] MapDocument.ByteOffsetsAndOrderSurviveLossyDisplayCases (0 ms)
+[ RUN      ] MapDocument.ClassicAndValveFacesWithMaskedAndAnimatedTextures
+[       OK ] MapDocument.ClassicAndValveFacesWithMaskedAndAnimatedTextures (0 ms)
+[ RUN      ] MapDocument.UnknownExtensionsAndFaceTailsPreserveSiblings
+[       OK ] MapDocument.UnknownExtensionsAndFaceTailsPreserveSiblings (0 ms)
+[ RUN      ] MapDocument.DamageHasRangesAndAnUnclosedQuoteNeverResynchronizes
+[       OK ] MapDocument.DamageHasRangesAndAnUnclosedQuoteNeverResynchronizes (0 ms)
+[ RUN      ] MapDocument.OwnsInputAndReturnsBoundedViews
+[       OK ] MapDocument.OwnsInputAndReturnsBoundedViews (0 ms)
+[ RUN      ] MapDocument.BlockCommentsShieldStructuralCharacters
+[       OK ] MapDocument.BlockCommentsShieldStructuralCharacters (0 ms)
+[ RUN      ] MapDocument.ReopensExactBytesAfterWritingSeparateTestCopy
+[       OK ] MapDocument.ReopensExactBytesAfterWritingSeparateTestCopy (5 ms)
+[ RUN      ] MapDocument.MissingFileAndOversizedStructureAreErrors
+[       OK ] MapDocument.MissingFileAndOversizedStructureAreErrors (21 ms)
+[----------] 9 tests from MapDocument (29 ms total)
+
+[----------] 4 tests from MapDraft
+[ RUN      ] MapDraft.ExactBytesAcrossRepeatedFieldsOpaqueSyntaxAndLegacyEncoding
+[       OK ] MapDraft.ExactBytesAcrossRepeatedFieldsOpaqueSyntaxAndLegacyEncoding (5 ms)
+[ RUN      ] MapDraft.BatchIsAtomicAndStaleOrDamagedFieldsCannotChangeDraft
+[       OK ] MapDraft.BatchIsAtomicAndStaleOrDamagedFieldsCannotChangeDraft (0 ms)
+[ RUN      ] MapDraft.TemplateAssignsNewIdsAndOnlyExplicitValuesBecomePairs
+[       OK ] MapDraft.TemplateAssignsNewIdsAndOnlyExplicitValuesBecomePairs (0 ms)
+[ RUN      ] MapDraft.BrushAndOpaqueSiblingsRemainByteIdenticalAfterBatch
+[       OK ] MapDraft.BrushAndOpaqueSiblingsRemainByteIdenticalAfterBatch (0 ms)
+[----------] 4 tests from MapDraft (5 ms total)
+
+[----------] 3 tests from Fgd
+[ RUN      ] Fgd.ClassesInheritanceOptionsFlagsAndHints
+[       OK ] Fgd.ClassesInheritanceOptionsFlagsAndHints (0 ms)
+[ RUN      ] Fgd.CyclesDuplicateFieldsAndDiamond
+[       OK ] Fgd.CyclesDuplicateFieldsAndDiamond (0 ms)
+[ RUN      ] Fgd.RelativeIncludeCycleAndMalformedInput
+[       OK ] Fgd.RelativeIncludeCycleAndMalformedInput (8 ms)
+[----------] 3 tests from Fgd (8 ms total)
+
+[----------] 2 tests from EntityIndex
+[ RUN      ] EntityIndex.ForwardDuplicateDynamicAndFgdRolesTrackDraftChanges
+[       OK ] EntityIndex.ForwardDuplicateDynamicAndFgdRolesTrackDraftChanges (0 ms)
+[ RUN      ] EntityIndex.TenThousandEntitiesAndAtomicBatch
+[       OK ] EntityIndex.TenThousandEntitiesAndAtomicBatch (57 ms)
+[----------] 2 tests from EntityIndex (57 ms total)
+
+[----------] 2 tests from DraftHistory
+[ RUN      ] DraftHistory.AtomicTeleportRelinkUndoRedoAndNewBranch
+[       OK ] DraftHistory.AtomicTeleportRelinkUndoRedoAndNewBranch (0 ms)
+[ RUN      ] DraftHistory.AbandonedTemplateIdsNeverCollideWithNewBranch
+[       OK ] DraftHistory.AbandonedTemplateIdsNeverCollideWithNewBranch (0 ms)
+[----------] 2 tests from DraftHistory (0 ms total)
+
+[----------] 7 tests from MapCopy
+[ RUN      ] MapCopy.NoEditAndLocalEditRoundTripAreByteExact
+[       OK ] MapCopy.NoEditAndLocalEditRoundTripAreByteExact (32 ms)
+[ RUN      ] MapCopy.ExportPinsRevisionAndRejectsOtherSessionsAndStaleReview
+[       OK ] MapCopy.ExportPinsRevisionAndRejectsOtherSessionsAndStaleReview (15 ms)
+[ RUN      ] MapCopy.RefusesExistingSourceAliasesAndGameTree
+[       OK ] MapCopy.RefusesExistingSourceAliasesAndGameTree (12 ms)
+[ RUN      ] MapCopy.ChangedOrMissingSourceNeedsCurrentReviewAndNeverBecomesOutput
+[       OK ] MapCopy.ChangedOrMissingSourceNeedsCurrentReviewAndNeverBecomesOutput (44 ms)
+[ RUN      ] MapCopy.VerificationFailureLeavesHistoryAndLastSavedMarkerIntactForRetry
+[       OK ] MapCopy.VerificationFailureLeavesHistoryAndLastSavedMarkerIntactForRetry (37 ms)
+[ RUN      ] MapCopy.ActiveSourceWriterBlocksPublicationUntilReleased
+[       OK ] MapCopy.ActiveSourceWriterBlocksPublicationUntilReleased (19 ms)
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (25 ms)
+[----------] 7 tests from MapCopy (187 ms total)
+
+[----------] 9 tests from CompilerBuild
+[ RUN      ] CompilerBuild.FullPipelineAndProvenance
+[       OK ] CompilerBuild.FullPipelineAndProvenance (870 ms)
+[ RUN      ] CompilerBuild.IsolatedSingleStages
+[       OK ] CompilerBuild.IsolatedSingleStages (1026 ms)
+[ RUN      ] CompilerBuild.SeedTampering
+[       OK ] CompilerBuild.SeedTampering (275 ms)
+[ RUN      ] CompilerBuild.Timeout
+[       OK ] CompilerBuild.Timeout (1004 ms)
+[ RUN      ] CompilerBuild.CancelRunningProcess
+[       OK ] CompilerBuild.CancelRunningProcess (750 ms)
+[ RUN      ] CompilerBuild.ChangeOriginalDuringBuild
+[       OK ] CompilerBuild.ChangeOriginalDuringBuild (846 ms)
+[ RUN      ] CompilerBuild.CrashNonzeroAndDiagnostics
+[       OK ] CompilerBuild.CrashNonzeroAndDiagnostics (2181 ms)
+[ RUN      ] CompilerBuild.MissingCompilerAndUnresolvedWad
+[       OK ] CompilerBuild.MissingCompilerAndUnresolvedWad (89 ms)
+[ RUN      ] CompilerBuild.P15LateCrashAndCancelKeepIndependentEvidence
+[       OK ] CompilerBuild.P15LateCrashAndCancelKeepIndependentEvidence (1696 ms)
+[----------] 9 tests from CompilerBuild (8741 ms total)
+
+[----------] 1 test from CompilerFixture
+[ RUN      ] CompilerFixture.SealedRoomEndToEnd
+Sealed room / GAMS synthetic compiler / C:/Users/Administrator/AppData/Local/Temp/qt_temp-poqlsk/build_qa/1ff39419-45ea-498f-b7bc-fa5c2c43759d
+[       OK ] CompilerFixture.SealedRoomEndToEnd (832 ms)
+[----------] 1 test from CompilerFixture (832 ms total)
+
+[----------] 6 tests from SnapshotBuild
+[ RUN      ] SnapshotBuild.BuildingRevisionDoesNotFollowFurtherDraftEdits
+[       OK ] SnapshotBuild.BuildingRevisionDoesNotFollowFurtherDraftEdits (1687 ms)
+[ RUN      ] SnapshotBuild.ResourcesAndOptionsHaveSeparateIdentitiesAndVerifiedReplay
+[       OK ] SnapshotBuild.ResourcesAndOptionsHaveSeparateIdentitiesAndVerifiedReplay (3361 ms)
+[ RUN      ] SnapshotBuild.SeedMustMatchSnapshotAndPrerequisiteSettings
+[       OK ] SnapshotBuild.SeedMustMatchSnapshotAndPrerequisiteSettings (538 ms)
+[ RUN      ] SnapshotBuild.ResourceFailureLeavesNoPartialSnapshotOrCompilerOutput
+[       OK ] SnapshotBuild.ResourceFailureLeavesNoPartialSnapshotOrCompilerOutput (34 ms)
+[ RUN      ] SnapshotBuild.InvalidDraftProjectBindingAndLegacySeed
+[       OK ] SnapshotBuild.InvalidDraftProjectBindingAndLegacySeed (739 ms)
+[ RUN      ] SnapshotBuild.FailedAndCancelledDraftJobsRetainFrozenInputs
+[       OK ] SnapshotBuild.FailedAndCancelledDraftJobsRetainFrozenInputs (1452 ms)
+[----------] 6 tests from SnapshotBuild (7814 ms total)
+
+[----------] 5 tests from PreviewImport
+[ RUN      ] PreviewImport.SignedEdgesClockwiseBasisUvAndStyleZeroAtlas
+[       OK ] PreviewImport.SignedEdgesClockwiseBasisUvAndStyleZeroAtlas (6 ms)
+[ RUN      ] PreviewImport.PlaneSideAndInlineTranslation
+[       OK ] PreviewImport.PlaneSideAndInlineTranslation (2 ms)
+[ RUN      ] PreviewImport.KzStaticWallsHavePerEntityOriginsAndExcludeTriggers
+[       OK ] PreviewImport.KzStaticWallsHavePerEntityOriginsAndExcludeTriggers (1 ms)
+[ RUN      ] PreviewImport.RejectsInvalidOffsetsIndicesAndNonFiniteUnlitGeometry
+[       OK ] PreviewImport.RejectsInvalidOffsetsIndicesAndNonFiniteUnlitGeometry (0 ms)
+[ RUN      ] PreviewImport.ExplicitWadPaletteAndInvalidEntryLength
+[       OK ] PreviewImport.ExplicitWadPaletteAndInvalidEntryLength (11 ms)
+[----------] 5 tests from PreviewImport (21 ms total)
+
+[----------] 5 tests from Wad
+[ RUN      ] Wad.StoredLevelsHashesAndPalette
+[       OK ] Wad.StoredLevelsHashesAndPalette (0 ms)
+[ RUN      ] Wad.ValveQlumpyRoundTrip
+[       OK ] Wad.ValveQlumpyRoundTrip (0 ms)
+[ RUN      ] Wad.DirectoryAndUnsupportedRecords
+[       OK ] Wad.DirectoryAndUnsupportedRecords (0 ms)
+[ RUN      ] Wad.BadMipIsIsolatedAndBoundedByItsOwnEntry
+[       OK ] Wad.BadMipIsIsolatedAndBoundedByItsOwnEntry (0 ms)
+[ RUN      ] Wad.BspStillResolvesFirstArchiveInConfiguredOrder
+[       OK ] Wad.BspStillResolvesFirstArchiveInConfiguredOrder (18 ms)
+[----------] 5 tests from Wad (19 ms total)
+
+[----------] 3 tests from Sprite
+[ RUN      ] Sprite.ReadsSdkAndMixedFrameGroups
+[       OK ] Sprite.ReadsSdkAndMixedFrameGroups (0 ms)
+[ RUN      ] Sprite.PaletteModesAndTransparency
+[       OK ] Sprite.PaletteModesAndTransparency (0 ms)
+[ RUN      ] Sprite.RejectsTruncatedAndInconsistentRecords
+[       OK ] Sprite.RejectsTruncatedAndInconsistentRecords (0 ms)
+[----------] 3 tests from Sprite (0 ms total)
+
+[----------] 3 tests from AssetIndex
+[ RUN      ] AssetIndex.MapWadPriorityLocationsAndBuildBsp
+[       OK ] AssetIndex.MapWadPriorityLocationsAndBuildBsp (21 ms)
+[ RUN      ] AssetIndex.RootPrioritySidecarsTraversalAndRescan
+[       OK ] AssetIndex.RootPrioritySidecarsTraversalAndRescan (32 ms)
+[ RUN      ] AssetIndex.BspEmbeddedExternalAndUnusedSlot
+[       OK ] AssetIndex.BspEmbeddedExternalAndUnusedSlot (8 ms)
+[----------] 3 tests from AssetIndex (62 ms total)
+
+[----------] 8 tests from AiBroker
+[ RUN      ] AiBroker.SelectionIsTheEntireReadScopeAndPaginationIsBounded
+[       OK ] AiBroker.SelectionIsTheEntireReadScopeAndPaginationIsBounded (0 ms)
+[ RUN      ] AiBroker.HostDiffExactDuplicateFieldCommitAndUndo
+[       OK ] AiBroker.HostDiffExactDuplicateFieldCommitAndUndo (0 ms)
+[ RUN      ] AiBroker.AtomicValidationRejectsBadLaterOperationAndDuplicateIdentity
+[       OK ] AiBroker.AtomicValidationRejectsBadLaterOperationAndDuplicateIdentity (0 ms)
+[ RUN      ] AiBroker.CredentialsVersionAndCommitMethodAreChecked
+[       OK ] AiBroker.CredentialsVersionAndCommitMethodAreChecked (0 ms)
+[ RUN      ] AiBroker.RequestReplayIsIdempotentAndPayloadReuseIsRejected
+[       OK ] AiBroker.RequestReplayIsIdempotentAndPayloadReuseIsRejected (0 ms)
+[ RUN      ] AiBroker.ChangedDraftUndoRevocationAndExpiryInvalidateProposals
+[       OK ] AiBroker.ChangedDraftUndoRevocationAndExpiryInvalidateProposals (117 ms)
+[ RUN      ] AiBroker.PreviewPreservesStableIdsAfterHistoryAndLegacyBytes
+[       OK ] AiBroker.PreviewPreservesStableIdsAfterHistoryAndLegacyBytes (0 ms)
+[ RUN      ] AiBroker.BoundedRequestsProposalsAndNoOp
+[       OK ] AiBroker.BoundedRequestsProposalsAndNoOp (2 ms)
+[----------] 8 tests from AiBroker (122 ms total)
+
+[----------] 6 tests from Inspector
+[ RUN      ] Inspector.ReferencesScopeMultiplicityDynamicAndMissing
+[       OK ] Inspector.ReferencesScopeMultiplicityDynamicAndMissing (0 ms)
+[ RUN      ] Inspector.TypedRulesEvidenceIdentityAndRevisions
+[       OK ] Inspector.TypedRulesEvidenceIdentityAndRevisions (0 ms)
+[ RUN      ] Inspector.AssetEvidenceIsSanitizedFrozenAndVersionBound
+[       OK ] Inspector.AssetEvidenceIsSanitizedFrozenAndVersionBound (0 ms)
+[ RUN      ] Inspector.CandidateNewAssetNameIsNotLookedUpBeyondSelection
+[       OK ] Inspector.CandidateNewAssetNameIsNotLookedUpBeyondSelection (0 ms)
+[ RUN      ] Inspector.EvidenceFingerprintChangesWithSchemaAndAssetSnapshot
+[       OK ] Inspector.EvidenceFingerprintChangesWithSchemaAndAssetSnapshot (0 ms)
+[ RUN      ] Inspector.BudgetsTruncatedMatchesAndInvalidPathsAreExplicit
+[       OK ] Inspector.BudgetsTruncatedMatchesAndInvalidPathsAreExplicit (0 ms)
+[----------] 6 tests from Inspector (2 ms total)
+
+[----------] 5 tests from InspectorTools
+[ RUN      ] InspectorTools.ReadMethodsPaginateAndDenyScopeExpansion
+[       OK ] InspectorTools.ReadMethodsPaginateAndDenyScopeExpansion (0 ms)
+[ RUN      ] InspectorTools.NewTypedErrorsRejectAtomicallyAndFixesRemainPossible
+[       OK ] InspectorTools.NewTypedErrorsRejectAtomicallyAndFixesRemainPossible (0 ms)
+[ RUN      ] InspectorTools.BrokenReferenceRequiresAcknowledgementAndUndo
+[       OK ] InspectorTools.BrokenReferenceRequiresAcknowledgementAndUndo (0 ms)
+[ RUN      ] InspectorTools.UnselectedIncomingReferencesProduceRedactedImpactWarning
+[       OK ] InspectorTools.UnselectedIncomingReferencesProduceRedactedImpactWarning (0 ms)
+[ RUN      ] InspectorTools.FrozenInputsAndStaleQueriesCannotBeReinterpreted
+[       OK ] InspectorTools.FrozenInputsAndStaleQueriesCannotBeReinterpreted (0 ms)
+[----------] 5 tests from InspectorTools (1 ms total)
+
+[----------] Global test environment tear-down
+[==========] 117 tests from 24 test suites ran. (19861 ms total)
+[  PASSED  ] 117 tests.
+<end of output>
+Test time =  19.88 sec
+----------------------------------------------------------
+Test Passed.
+"core_and_pipeline" end time: Nov 26 16:29 中国标准时间
+"core_and_pipeline" time elapsed: 00:00:19
+----------------------------------------------------------
+
+2/4 Testing: offline_provider_audit
+2/4 Test: offline_provider_audit
+Command: "C:/Users/Administrator/AppData/Local/Python/pythoncore-3.14-64/python.exe" "-I" "-S" "F:/GoldSrc_AI_Map_Studio/tests/integration/offline_audit.py" "F:/GoldSrc_AI_Map_Studio/services/ai/offline_provider.py"
+Directory: F:/GoldSrc_AI_Map_Studio/build_qa/p52
+"offline_provider_audit" start time: Nov 26 16:29 中国标准时间
+Output:
+----------------------------------------------------------
+test_ambiguous_origin_has_no_network_or_process_fallback (__main__.OfflineAudit.test_ambiguous_origin_has_no_network_or_process_fallback) ... ok
+test_decimal_z_and_unchanged_xy_spelling (__main__.OfflineAudit.test_decimal_z_and_unchanged_xy_spelling) ... ok
+test_local_failure_has_no_network_or_process_fallback (__main__.OfflineAudit.test_local_failure_has_no_network_or_process_fallback) ... ok
+test_selected_origin_only_and_zero_network_attempts (__main__.OfflineAudit.test_selected_origin_only_and_zero_network_attempts) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.008s
+
+OK
+<end of output>
+Test time =   0.10 sec
+----------------------------------------------------------
+Test Passed.
+"offline_provider_audit" end time: Nov 26 16:29 中国标准时间
+"offline_provider_audit" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/4 Testing: desktop_start
+3/4 Test: desktop_start
+Command: "F:/GoldSrc_AI_Map_Studio/build_qa/p52/Release/gams.exe" "--smoke-test"
+Directory: F:/GoldSrc_AI_Map_Studio/build_qa/p52
+"desktop_start" start time: Nov 26 16:29 中国标准时间
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.14 sec
+----------------------------------------------------------
+Test Passed.
+"desktop_start" end time: Nov 26 16:29 中国标准时间
+"desktop_start" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/4 Testing: desktop_workflow
+4/4 Test: desktop_workflow
+Command: "F:/GoldSrc_AI_Map_Studio/build_qa/p52/Release/gams_ui_tests.exe"
+Directory: F:/GoldSrc_AI_Map_Studio/build_qa/p52
+"desktop_workflow" start time: Nov 26 16:29 中国标准时间
+Output:
+----------------------------------------------------------
+[==========] Running 35 tests from 12 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from Desktop
+[ RUN      ] Desktop.ProjectProbeBuildInspectHistoryAndDiagnosticNavigation
+[       OK ] Desktop.ProjectProbeBuildInspectHistoryAndDiagnosticNavigation (2240 ms)
+[ RUN      ] Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity
+[       OK ] Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity (96 ms)
+[ RUN      ] Desktop.OpensArchivedV1ReportAndNewEntityHistory
+[       OK ] Desktop.OpensArchivedV1ReportAndNewEntityHistory (41 ms)
+[ RUN      ] Desktop.InspectAndOpenGodotWindowWithoutProject
+F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp(177): Skipped
+Godot executable not configured
+
+[  SKIPPED ] Desktop.InspectAndOpenGodotWindowWithoutProject (0 ms)
+[----------] 4 tests from Desktop (2378 ms total)
+
+[----------] 4 tests from StudioDesktop
+[ RUN      ] StudioDesktop.ProjectEntryDoubleClickReferencesAndAtomicBatch
+[       OK ] StudioDesktop.ProjectEntryDoubleClickReferencesAndAtomicBatch (32 ms)
+[ RUN      ] StudioDesktop.FgdVirtualDefaultsTemplateCaptureAndReplacementCancellation
+[       OK ] StudioDesktop.FgdVirtualDefaultsTemplateCaptureAndReplacementCancellation (22 ms)
+[ RUN      ] StudioDesktop.TenThousandEntriesSearchLastId
+[       OK ] StudioDesktop.TenThousandEntriesSearchLastId (89 ms)
+[ RUN      ] StudioDesktop.LongRawValueSurvivesRenameAndMixedValuesCanBeCleared
+[       OK ] StudioDesktop.LongRawValueSurvivesRenameAndMixedValuesCanBeCleared (11 ms)
+[----------] 4 tests from StudioDesktop (156 ms total)
+
+[----------] 2 tests from CopyDesktop
+[ RUN      ] CopyDesktop.ReviewUndoRedoAndSaveThroughFileChooser
+[       OK ] CopyDesktop.ReviewUndoRedoAndSaveThroughFileChooser (99 ms)
+[ RUN      ] CopyDesktop.ExternalChangeRequiresReviewAndCancelKeepsTheDraft
+[       OK ] CopyDesktop.ExternalChangeRequiresReviewAndCancelKeepsTheDraft (52 ms)
+[----------] 2 tests from CopyDesktop (151 ms total)
+
+[----------] 1 test from SnapshotDesktop
+[ RUN      ] SnapshotDesktop.BuildSelectedDraftThenCompareViewAndReplayHistory
+[       OK ] SnapshotDesktop.BuildSelectedDraftThenCompareViewAndReplayHistory (2600 ms)
+[----------] 1 test from SnapshotDesktop (2600 ms total)
+
+[----------] 6 tests from Mdl
+[ RUN      ] Mdl.EmbeddedGeometrySkinPoseAndBounds
+[       OK ] Mdl.EmbeddedGeometrySkinPoseAndBounds (1 ms)
+[ RUN      ] Mdl.RepeatedRleAndTriangleStripOrdering
+[       OK ] Mdl.RepeatedRleAndTriangleStripOrdering (3 ms)
+[ RUN      ] Mdl.ValveStudioCompilerOutput
+[       OK ] Mdl.ValveStudioCompilerOutput (0 ms)
+[ RUN      ] Mdl.IndexedTransparencyBodyVariantsAndBlendSamples
+[       OK ] Mdl.IndexedTransparencyBodyVariantsAndBlendSamples (4 ms)
+[ RUN      ] Mdl.ExternalTexturesAndSequenceGroupReload
+[       OK ] Mdl.ExternalTexturesAndSequenceGroupReload (10 ms)
+[ RUN      ] Mdl.RejectsInvalidFieldsBeforePresentation
+[       OK ] Mdl.RejectsInvalidFieldsBeforePresentation (17 ms)
+[----------] 6 tests from Mdl (37 ms total)
+
+[----------] 1 test from MdlBrowser
+[ RUN      ] MdlBrowser.TabOpensScrubsRendersAndRetainsLastGoodModel
+[       OK ] MdlBrowser.TabOpensScrubsRendersAndRetainsLastGoodModel (186 ms)
+[----------] 1 test from MdlBrowser (186 ms total)
+
+[----------] 3 tests from WadBrowser
+[ RUN      ] WadBrowser.MainWindowFiltersConflictsAndInspectsStoredPixels
+[       OK ] WadBrowser.MainWindowFiltersConflictsAndInspectsStoredPixels (21 ms)
+[ RUN      ] WadBrowser.ReloadReflectsChangedBytesAndFailedSetIsAtomic
+[       OK ] WadBrowser.ReloadReflectsChangedBytesAndFailedSetIsAtomic (5 ms)
+[ RUN      ] WadBrowser.ProjectExplorerOpensTheSelectedWad
+[       OK ] WadBrowser.ProjectExplorerOpensTheSelectedWad (14 ms)
+[----------] 3 tests from WadBrowser (40 ms total)
+
+[----------] 1 test from AssetBrowser
+[ RUN      ] AssetBrowser.OpenIndexedEntriesPlaceAndUndo
+[       OK ] AssetBrowser.OpenIndexedEntriesPlaceAndUndo (185 ms)
+[----------] 1 test from AssetBrowser (185 ms total)
+
+[----------] 6 tests from AiProcess
+[ RUN      ] AiProcess.RealPythonQueriesProposesAndCannotChangeTheDraft
+[       OK ] AiProcess.RealPythonQueriesProposesAndCannotChangeTheDraft (105 ms)
+[ RUN      ] AiProcess.MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch
+[       OK ] AiProcess.MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch (282 ms)
+[ RUN      ] AiProcess.TimeoutCancelRevocationAndMissingExecutableDoNotFallback
+[       OK ] AiProcess.TimeoutCancelRevocationAndMissingExecutableDoNotFallback (142 ms)
+[ RUN      ] AiProcess.MalformedOversizedForgedAndCrashedProvidersAreRejected
+[       OK ] AiProcess.MalformedOversizedForgedAndCrashedProvidersAreRejected (330 ms)
+[ RUN      ] AiProcess.ManualEditDuringRequestInvalidatesTheResult
+[       OK ] AiProcess.ManualEditDuringRequestInvalidatesTheResult (64 ms)
+[ RUN      ] AiProcess.ProposalThenCrashTrailingOutputOrHangIsNeverAccepted
+[       OK ] AiProcess.ProposalThenCrashTrailingOutputOrHangIsNeverAccepted (1227 ms)
+[----------] 6 tests from AiProcess (2153 ms total)
+
+[----------] 2 tests from AiDesktop
+[ RUN      ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched
+[       OK ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched (220 ms)
+[ RUN      ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash
+[       OK ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash (91 ms)
+[----------] 2 tests from AiDesktop (311 ms total)
+
+[----------] 4 tests from InspectorDesktop
+[ RUN      ] InspectorDesktop.LocatesDuplicateFieldWithoutChangingSource
+[       OK ] InspectorDesktop.LocatesDuplicateFieldWithoutChangingSource (14 ms)
+[ RUN      ] InspectorDesktop.WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft
+[       OK ] InspectorDesktop.WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft (208 ms)
+[ RUN      ] InspectorDesktop.ProcessProposalCannotBypassLoadedFgdConstraint
+[       OK ] InspectorDesktop.ProcessProposalCannotBypassLoadedFgdConstraint (94 ms)
+[ RUN      ] InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
+[       OK ] InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity (57 ms)
+[----------] 4 tests from InspectorDesktop (374 ms total)
+
+[----------] 1 test from InspectorProcess
+[ RUN      ] InspectorProcess.NewReadToolsCrossTheProcessBoundaryBeforeProposal
+[       OK ] InspectorProcess.NewReadToolsCrossTheProcessBoundaryBeforeProposal (144 ms)
+[----------] 1 test from InspectorProcess (144 ms total)
+
+[----------] Global test environment tear-down
+[==========] 35 tests from 12 test suites ran. (8721 ms total)
+[  PASSED  ] 34 tests.
+[  SKIPPED ] 1 test, listed below:
+[  SKIPPED ] Desktop.InspectAndOpenGodotWindowWithoutProject
+<end of output>
+Test time =   8.76 sec
+----------------------------------------------------------
+Test Passed.
+"desktop_workflow" end time: Nov 26 16:29 中国标准时间
+"desktop_workflow" time elapsed: 00:00:08
+----------------------------------------------------------
+
+End testing: Nov 26 16:29 中国标准时间

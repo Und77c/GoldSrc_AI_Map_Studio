@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="1" failures="0" disabled="0" errors="0" time="2.078" timestamp="2026-11-25T21:07:04.116" name="AllTests">
+  <testsuite name="Desktop" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="2.078" timestamp="2026-11-25T21:07:04.116">
+    <testcase name="ProjectProbeBuildInspectHistoryAndDiagnosticNavigation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="20" status="run" result="completed" time="2.077" timestamp="2026-11-25T21:07:04.116" classname="Desktop" />
+  </testsuite>
+</testsuites>

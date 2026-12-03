@@ -1,0 +1,126 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>GAMS QA</title><h1>BSP QA report</h1><table><thead><tr><th>Rule</th><th>Severity</th><th>Description</th><th>Location</th><th>Suggestion</th></tr></thead><tbody><tr><td>bsp.structure</td><td>INFO</td><td>Validated BSP30 header, record ranges and references.</td><td>header</td><td>See the 15 lump statistics.</td></tr><tr><td>bsp.texture_estimate</td><td>INFO</td><td>Texture dimensions are an estimate of potential risk. Runtime AllocBlock usage is unmeasured.</td><td>Textures</td><td>Calibrate in an engine session.</td></tr></tbody></table><h2>Statistics</h2><pre>{
+    &quot;bytes&quot;: 7676,
+    &quot;entities&quot;: 3,
+    &quot;lighting_bytes&quot;: 3888,
+    &quot;lightmap_summary&quot;: {
+        &quot;largest_face_rgb_samples&quot;: 225,
+        &quot;largest_rectangle_axis&quot;: 15,
+        &quot;lit_faces&quot;: 16,
+        &quot;referenced_rgb_samples&quot;: 1296,
+        &quot;runtime_allocblock_measured&quot;: false,
+        &quot;surface_luxels_before_packing&quot;: 1296
+    },
+    &quot;lumps&quot;: [
+        {
+            &quot;bytes&quot;: 189,
+            &quot;name&quot;: &quot;Entities&quot;,
+            &quot;offset&quot;: 7436
+        },
+        {
+            &quot;bytes&quot;: 1840,
+            &quot;name&quot;: &quot;Planes&quot;,
+            &quot;offset&quot;: 124,
+            &quot;records&quot;: 92
+        },
+        {
+            &quot;bytes&quot;: 48,
+            &quot;name&quot;: &quot;Textures&quot;,
+            &quot;offset&quot;: 7628
+        },
+        {
+            &quot;bytes&quot;: 264,
+            &quot;name&quot;: &quot;Vertices&quot;,
+            &quot;offset&quot;: 2020,
+            &quot;records&quot;: 22
+        },
+        {
+            &quot;bytes&quot;: 1,
+            &quot;name&quot;: &quot;Visibility&quot;,
+            &quot;offset&quot;: 7432
+        },
+        {
+            &quot;bytes&quot;: 144,
+            &quot;name&quot;: &quot;Nodes&quot;,
+            &quot;offset&quot;: 2284,
+            &quot;records&quot;: 6
+        },
+        {
+            &quot;bytes&quot;: 120,
+            &quot;name&quot;: &quot;Texinfo&quot;,
+            &quot;offset&quot;: 2428,
+            &quot;records&quot;: 3
+        },
+        {
+            &quot;bytes&quot;: 320,
+            &quot;name&quot;: &quot;Faces&quot;,
+            &quot;offset&quot;: 2548,
+            &quot;records&quot;: 16
+        },
+        {
+            &quot;bytes&quot;: 3888,
+            &quot;name&quot;: &quot;Lighting&quot;,
+            &quot;offset&quot;: 3544
+        },
+        {
+            &quot;bytes&quot;: 144,
+            &quot;name&quot;: &quot;Clipnodes&quot;,
+            &quot;offset&quot;: 2868,
+            &quot;records&quot;: 18
+        },
+        {
+            &quot;bytes&quot;: 56,
+            &quot;name&quot;: &quot;Leaves&quot;,
+            &quot;offset&quot;: 1964,
+            &quot;records&quot;: 2
+        },
+        {
+            &quot;bytes&quot;: 32,
+            &quot;name&quot;: &quot;Marksurfaces&quot;,
+            &quot;offset&quot;: 3012,
+            &quot;records&quot;: 16
+        },
+        {
+            &quot;bytes&quot;: 148,
+            &quot;name&quot;: &quot;Edges&quot;,
+            &quot;offset&quot;: 3332,
+            &quot;records&quot;: 37
+        },
+        {
+            &quot;bytes&quot;: 288,
+            &quot;name&quot;: &quot;Surfedges&quot;,
+            &quot;offset&quot;: 3044,
+            &quot;records&quot;: 72
+        },
+        {
+            &quot;bytes&quot;: 64,
+            &quot;name&quot;: &quot;Models&quot;,
+            &quot;offset&quot;: 3480,
+            &quot;records&quot;: 1
+        }
+    ],
+    &quot;texture_risk_estimate&quot;: {
+        &quot;largest_texture_texels&quot;: 256,
+        &quot;runtime_measured&quot;: false,
+        &quot;textures_over_512_per_axis&quot;: 0
+    },
+    &quot;texture_slots&quot;: 1,
+    &quot;texture_summary&quot;: {
+        &quot;dimensions&quot;: {
+            &quot;16x16&quot;: 1
+        },
+        &quot;embedded&quot;: 0,
+        &quot;empty_slots&quot;: 0,
+        &quot;external&quot;: 1,
+        &quot;unique_headers&quot;: 1
+    },
+    &quot;textures&quot;: [
+        {
+            &quot;embedded&quot;: false,
+            &quot;height&quot;: 16,
+            &quot;name&quot;: &quot;GRID&quot;,
+            &quot;width&quot;: 16
+        }
+    ],
+    &quot;version&quot;: 30
+}
+</pre></html>

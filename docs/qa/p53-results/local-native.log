@@ -1,0 +1,76 @@
+Note: Google Test filter = LocalProvider.*:LocalDesktop.*:AiDesktop.*:AiProcess.*:InspectorDesktop.*:InspectorProcess.*
+[==========] Running 26 tests from 6 test suites.
+[----------] Global test environment set-up.
+[----------] 6 tests from AiProcess
+[ RUN      ] AiProcess.RealPythonQueriesProposesAndCannotChangeTheDraft
+[       OK ] AiProcess.RealPythonQueriesProposesAndCannotChangeTheDraft (115 ms)
+[ RUN      ] AiProcess.MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch
+[       OK ] AiProcess.MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch (283 ms)
+[ RUN      ] AiProcess.TimeoutCancelRevocationAndMissingExecutableDoNotFallback
+[       OK ] AiProcess.TimeoutCancelRevocationAndMissingExecutableDoNotFallback (159 ms)
+[ RUN      ] AiProcess.MalformedOversizedForgedAndCrashedProvidersAreRejected
+[       OK ] AiProcess.MalformedOversizedForgedAndCrashedProvidersAreRejected (334 ms)
+[ RUN      ] AiProcess.ManualEditDuringRequestInvalidatesTheResult
+[       OK ] AiProcess.ManualEditDuringRequestInvalidatesTheResult (67 ms)
+[ RUN      ] AiProcess.ProposalThenCrashTrailingOutputOrHangIsNeverAccepted
+[       OK ] AiProcess.ProposalThenCrashTrailingOutputOrHangIsNeverAccepted (1225 ms)
+[----------] 6 tests from AiProcess (2185 ms total)
+
+[----------] 2 tests from AiDesktop
+[ RUN      ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched
+[       OK ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched (203 ms)
+[ RUN      ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash
+[       OK ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash (218 ms)
+[----------] 2 tests from AiDesktop (421 ms total)
+
+[----------] 4 tests from InspectorDesktop
+[ RUN      ] InspectorDesktop.LocatesDuplicateFieldWithoutChangingSource
+[       OK ] InspectorDesktop.LocatesDuplicateFieldWithoutChangingSource (35 ms)
+[ RUN      ] InspectorDesktop.WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft
+[       OK ] InspectorDesktop.WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft (200 ms)
+[ RUN      ] InspectorDesktop.ProcessProposalCannotBypassLoadedFgdConstraint
+[       OK ] InspectorDesktop.ProcessProposalCannotBypassLoadedFgdConstraint (88 ms)
+[ RUN      ] InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
+[       OK ] InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity (94 ms)
+[----------] 4 tests from InspectorDesktop (417 ms total)
+
+[----------] 1 test from InspectorProcess
+[ RUN      ] InspectorProcess.NewReadToolsCrossTheProcessBoundaryBeforeProposal
+[       OK ] InspectorProcess.NewReadToolsCrossTheProcessBoundaryBeforeProposal (138 ms)
+[----------] 1 test from InspectorProcess (138 ms total)
+
+[----------] 10 tests from LocalProvider
+[ RUN      ] LocalProvider.OnlyExplicitLiteralLoopbackAddressesAndBoundedInputsAreAccepted
+[       OK ] LocalProvider.OnlyExplicitLiteralLoopbackAddressesAndBoundedInputsAreAccepted (29 ms)
+[ RUN      ] LocalProvider.MissingConsentInvalidConfigAndStaleDraftSendNothing
+[       OK ] LocalProvider.MissingConsentInvalidConfigAndStaleDraftSendNothing (124 ms)
+[ RUN      ] LocalProvider.ExactPreviewOnlySelectedDataAndProvenanceReachReviewedUndoableProposal
+[       OK ] LocalProvider.ExactPreviewOnlySelectedDataAndProvenanceReachReviewedUndoableProposal (31 ms)
+[ RUN      ] LocalProvider.RedirectsNeverContactAnotherEndpointAndApplicationProxyIsBypassed
+[       OK ] LocalProvider.RedirectsNeverContactAnotherEndpointAndApplicationProxyIsBypassed (294 ms)
+[ RUN      ] LocalProvider.TimeoutCancelAndDestructionAbortWithoutRetryOrLateSuccess
+[       OK ] LocalProvider.TimeoutCancelAndDestructionAbortWithoutRetryOrLateSuccess (293 ms)
+[ RUN      ] LocalProvider.HttpAuthenticationDisconnectAndUnavailableAreTerminal
+[       OK ] LocalProvider.HttpAuthenticationDisconnectAndUnavailableAreTerminal (1207 ms)
+[ RUN      ] LocalProvider.MalformedTruncatedToolCallingAndUnsupportedResponsesNeverPropose
+[       OK ] LocalProvider.MalformedTruncatedToolCallingAndUnsupportedResponsesNeverPropose (743 ms)
+[ RUN      ] LocalProvider.OversizedAndCompressedBodiesAreRejectedWithBoundedBuffer
+[       OK ] LocalProvider.OversizedAndCompressedBodiesAreRejectedWithBoundedBuffer (202 ms)
+[ RUN      ] LocalProvider.HostRejectsOutOfScopeTypedErrorsWrongPreconditionsAndAutomaticCommit
+[       OK ] LocalProvider.HostRejectsOutOfScopeTypedErrorsWrongPreconditionsAndAutomaticCommit (268 ms)
+[ RUN      ] LocalProvider.DraftChangesRevocationAndExpiryWhileWaitingInvalidateResponse
+[       OK ] LocalProvider.DraftChangesRevocationAndExpiryWhileWaitingInvalidateResponse (463 ms)
+[----------] 10 tests from LocalProvider (3659 ms total)
+
+[----------] 3 tests from LocalDesktop
+[ RUN      ] LocalDesktop.DefaultOfflineAndEveryConfigChangeInvalidatesSharing
+[       OK ] LocalDesktop.DefaultOfflineAndEveryConfigChangeInvalidatesSharing (37 ms)
+[ RUN      ] LocalDesktop.ExactRequestPreviewReviewApplyUndoCancelAndStaleCommit
+[       OK ] LocalDesktop.ExactRequestPreviewReviewApplyUndoCancelAndStaleCommit (297 ms)
+[ RUN      ] LocalDesktop.WarningNeedsSeparateAcknowledgementAndClosingAbortsPendingRequest
+[       OK ] LocalDesktop.WarningNeedsSeparateAcknowledgementAndClosingAbortsPendingRequest (127 ms)
+[----------] 3 tests from LocalDesktop (463 ms total)
+
+[----------] Global test environment tear-down
+[==========] 26 tests from 6 test suites ran. (7287 ms total)
+[  PASSED  ] 26 tests.

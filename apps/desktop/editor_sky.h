@@ -1,0 +1,17 @@
+#pragma once
+#include <QImage>
+#include <QStringList>
+#include <QVector3D>
+#include <array>
+namespace gams {
+class EditorSky {
+  public:
+    void load(const QStringList& roots, const QString& name);
+    bool available() const { return !faces[0].isNull(); }
+    QRgb sample(QVector3D direction) const;
+
+  private:
+    QStringList signature;
+    std::array<QImage, 6> faces;
+};
+} // namespace gams

@@ -1,0 +1,224 @@
+CSG H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/zhlt253-17/hlcsg.exe ["-threads","1","level"]
+CSG stdout | hlcsg v2.5.3 rel Custom Build 1.7 (Dec  9 2002)
+CSG stdout | Zoner's Half-Life Compilation Tools -- Custom Build
+CSG stdout | Based on code modifications by Sean 'Zoner' Cavanaugh
+CSG stdout | Based on Valve's version, modified with permission.
+CSG stdout | Submit detailed bug reports to (merlinis@bigpond.net.au)
+CSG stdout | -----  BEGIN  hlcsg -----
+CSG stdout | Command line: "H:\G\DOWNLOAD\mappingstuff\mapping stuff\Valve Hammer Editor\tools\zhlt253-17\hlcsg.exe"-threads 1 level 
+CSG stdout | Entering level.map
+CSG stdout | 
+CSG stdout | Current hlcsg Settings
+CSG stdout | Name                 |  Setting  |  Default
+CSG stdout | ---------------------|-----------|-------------------------
+CSG stdout | threads               [       1 ] [  Varies ]
+CSG stdout | verbose               [     off ] [     off ]
+CSG stdout | log                   [      on ] [      on ]
+CSG stdout | developer             [       0 ] [       0 ]
+CSG stdout | chart                 [     off ] [     off ]
+CSG stdout | estimate              [     off ] [     off ]
+CSG stdout | max texture memory    [ 4194304 ] [ 4194304 ]
+CSG stdout | priority              [  Normal ] [  Normal ]
+CSG stdout | 
+CSG stdout | noclip                [     off ] [     off ]
+CSG stdout | null texture stripping[      on ] [      on ]
+CSG stdout | clipnode economy mode [      on ] [      on ]
+CSG stdout | onlyents              [     off ] [     off ]
+CSG stdout | wadtextures           [      on ] [      on ]
+CSG stdout | skyclip               [      on ] [      on ]
+CSG stdout | hullfile              [    None ] [    None ]
+CSG stdout | min surface area      [   0.500 ] [   0.500 ]
+CSG stdout | brush union threshold [   0.000 ] [   0.000 ]
+CSG stdout | 
+CSG stdout | Using mapfile wad configuration
+CSG stdout | Wadinclude list :
+CSG stdout | [zhlt.wad]
+CSG stdout | 
+CSG stdout | 0 brushes (totalling 0 sides) discarded from clipping hulls
+CSG stdout | CreateBrush:
+CSG stdout | 50%... (0.00 seconds)
+CSG stdout | SetModelCenters:
+CSG stdout |  (0.00 seconds)
+CSG stdout | CSGBrush:
+CSG stdout | 50%... (0.00 seconds)
+CSG stdout | 
+CSG stdout | Using Wadfile: grid.wad
+CSG stdout |  - Contains 1 used texture, 100.00 percent of map (1 textures in wad)
+CSG stdout | 
+CSG stdout | Texture usage is at 0.00 mb (of 4.00 mb MAX)
+CSG stdout | 0.01 seconds elapsed
+CSG stdout | 
+CSG stdout | -----   END   hlcsg -----
+CSG stdout | 
+CSG stdout | 
+CSG stdout | 
+BSP H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/zhlt253-17/hlbsp.exe ["-threads","1","level"]
+BSP stdout | hlbsp v2.5.3 rel Custom Build 1.7 (Dec  9 2002)
+BSP stdout | Zoner's Half-Life Compilation Tools -- Custom Build
+BSP stdout | Based on code modifications by Sean 'Zoner' Cavanaugh
+BSP stdout | Based on Valve's version, modified with permission.
+BSP stdout | Submit detailed bug reports to (merlinis@bigpond.net.au)
+BSP stdout | -----  BEGIN  hlbsp -----
+BSP stdout | Command line: "H:\G\DOWNLOAD\mappingstuff\mapping stuff\Valve Hammer Editor\tools\zhlt253-17\hlbsp.exe"-threads 1 level 
+BSP stdout | 
+BSP stdout | Current hlbsp Settings
+BSP stdout | Name               |  Setting  |  Default
+BSP stdout | -------------------|-----------|-------------------------
+BSP stdout | threads             [      12 ] [  Varies ]
+BSP stdout | verbose             [     off ] [     off ]
+BSP stdout | log                 [      on ] [      on ]
+BSP stdout | developer           [       0 ] [       0 ]
+BSP stdout | chart               [     off ] [     off ]
+BSP stdout | estimate            [     off ] [     off ]
+BSP stdout | max texture memory  [ 4194304 ] [ 4194304 ]
+BSP stdout | priority            [  Normal ] [  Normal ]
+BSP stdout | 
+BSP stdout | noclip              [     off ] [     off ]
+BSP stdout | nofill              [     off ] [     off ]
+BSP stdout | null tex. stripping [      on ] [      on ]
+BSP stdout | notjunc             [     off ] [     off ]
+BSP stdout | subdivide size      [     240 ] [     240 ] (Min 64) (Max 512)
+BSP stdout | max node size       [    1024 ] [    1024 ] (Min 64) (Max 4096)
+BSP stdout | 
+BSP stdout | 
+BSP stdout | BSP generation successful, writing portal file 'level.prt'
+BSP stdout | 0.00 seconds elapsed
+BSP stdout | 
+BSP stdout | -----   END   hlbsp -----
+BSP stdout | 
+BSP stdout | 
+BSP stdout | 
+VIS H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/zhlt253-17/hlvis.exe ["-threads","1","-full","level"]
+VIS stdout | hlvis v2.5.3 rel Custom Build 1.7 (Dec  9 2002)
+VIS stdout | Zoner's Half-Life Compilation Tools -- Custom Build
+VIS stdout | Based on code modifications by Sean 'Zoner' Cavanaugh
+VIS stdout | Based on Valve's version, modified with permission.
+VIS stdout | Submit detailed bug reports to (merlinis@bigpond.net.au)
+VIS stdout | -----  BEGIN  hlvis -----
+VIS stdout | Command line: "H:\G\DOWNLOAD\mappingstuff\mapping stuff\Valve Hammer Editor\tools\zhlt253-17\hlvis.exe"-threads 1 -full level 
+VIS stdout |    1 portalleafs
+VIS stdout |    0 numportals
+VIS stdout | 
+VIS stdout | -= Current hlvis Settings =-
+VIS stdout | Name               |  Setting  |  Default
+VIS stdout | -------------------|-----------|-------------------------
+VIS stdout | threads             [       1 ] [  Varies ]
+VIS stdout | verbose             [     off ] [     off ]
+VIS stdout | log                 [      on ] [      on ]
+VIS stdout | developer           [       0 ] [       0 ]
+VIS stdout | chart               [     off ] [     off ]
+VIS stdout | estimate            [     off ] [     off ]
+VIS stdout | max texture memory  [ 4194304 ] [ 4194304 ]
+VIS stdout | max vis distance    [       0 ] [       0 ]
+VIS stdout | priority            [  Normal ] [  Normal ]
+VIS stdout | 
+VIS stdout | fast vis            [     off ] [     off ]
+VIS stdout | full vis            [      on ] [     off ]
+VIS stdout | 
+VIS stdout | 
+VIS stdout | BasePortalVis:
+VIS stdout |  (0.00 seconds)
+VIS stdout | LeafThread:
+VIS stdout |  (0.00 seconds)
+VIS stdout | average leafs visible: 1
+VIS stdout | g_visdatasize:3  compressed from 1
+VIS stdout | 0.00 seconds elapsed
+VIS stdout | 
+VIS stdout | -----   END   hlvis -----
+VIS stdout | 
+VIS stdout | 
+VIS stdout | 
+RAD H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/zhlt253-17/hlrad.exe ["-threads","1","-extra","-lights","input.rad","level"]
+RAD stdout | hlrad v2.5.3 rel Custom Build 1.7 (Dec  9 2002)
+RAD stdout | Zoner's Half-Life Compilation Tools -- Custom Build
+RAD stdout | Based on code modifications by Sean 'Zoner' Cavanaugh
+RAD stdout | Based on Valve's version, modified with permission.
+RAD stdout | Submit detailed bug reports to (merlinis@bigpond.net.au)
+RAD stdout | -----  BEGIN  hlrad -----
+RAD stdout | Command line: "H:\G\DOWNLOAD\mappingstuff\mapping stuff\Valve Hammer Editor\tools\zhlt253-17\hlrad.exe"-threads 1 -extra -lights input.rad level 
+RAD stdout | 
+RAD stdout | -= Current hlrad Settings =-
+RAD stdout | Name                | Setting             | Default
+RAD stdout | --------------------|---------------------|-------------------------
+RAD stdout | threads              [                 1 ] [            Varies ]
+RAD stdout | verbose              [               off ] [               off ]
+RAD stdout | log                  [                on ] [                on ]
+RAD stdout | developer            [                 0 ] [                 0 ]
+RAD stdout | chart                [               off ] [               off ]
+RAD stdout | estimate             [               off ] [               off ]
+RAD stdout | max texture memory   [           4194304 ] [           4194304 ]
+RAD stdout | priority             [            Normal ] [            Normal ]
+RAD stdout | 
+RAD stdout | vismatrix algorithm  [          Original ] [          Original ]
+RAD stdout | oversampling (-extra)[                on ] [               off ]
+RAD stdout | bounces              [                 1 ] [                 1 ]
+RAD stdout | ambient light        [ 0.000 0.000 0.000 ] [ 0.000 0.000 0.000 ]
+RAD stdout | maximum light        [           255.000 ] [           256.000 ]
+RAD stdout | circus mode          [               off ] [               off ]
+RAD stdout | 
+RAD stdout | smoothing threshold  [            50.000 ] [            50.000 ]
+RAD stdout | direct threshold     [            25.000 ] [            25.000 ]
+RAD stdout | direct light scale   [             2.000 ] [             2.000 ]
+RAD stdout | coring threshold     [             1.000 ] [             1.000 ]
+RAD stdout | patch interpolation  [                on ] [                on ]
+RAD stdout | 
+RAD stdout | texscale             [                on ] [                on ]
+RAD stdout | patch subdividing    [                on ] [                on ]
+RAD stdout | chop value           [            64.000 ] [            64.000 ]
+RAD stdout | texchop value        [            32.000 ] [            32.000 ]
+RAD stdout | 
+RAD stdout | global fade          [             1.000 ] [             1.000 ]
+RAD stdout | global falloff       [                 2 ] [                 2 ]
+RAD stdout | global light scale   [ 1.000 1.000 1.000 ] [ 1.000 1.000 1.000 ]
+RAD stdout | global gamma         [ 0.500 0.500 0.500 ] [ 0.500 0.500 0.500 ]
+RAD stdout | global light scale   [             1.000 ] [             1.000 ]
+RAD stdout | global sky diffusion [             1.000 ] [             1.000 ]
+RAD stdout | 
+RAD stdout | opaque entities      [                on ] [                on ]
+RAD stdout | sky lighting fix     [                on ] [                on ]
+RAD stdout | incremental          [               off ] [               off ]
+RAD stdout | dump                 [               off ] [               off ]
+RAD stdout | 
+RAD stdout | colour jitter        [       0.0 0.0 0.0 ] [       0.0 0.0 0.0 ]
+RAD stdout | monochromatic jitter [       0.0 0.0 0.0 ] [       0.0 0.0 0.0 ]
+RAD stdout | softlight hack       [   0.0 0.0 0.0 0.0 ] [   0.0 0.0 0.0 0.0 ]
+RAD stdout | diffuse hack         [                on ] [                on ]
+RAD stdout | spotlight points     [                on ] [                on ]
+RAD stdout | 
+RAD stdout | custom shadows with bounce light
+RAD stdout |                      [               off ] [               off ]
+RAD stdout | rgb transfers        [               off ] [               off ]
+RAD stdout | 
+RAD stdout | 
+RAD stdout | [Reading texlights from 'input.rad']
+RAD stdout | [1 texlights parsed from 'input.rad']
+RAD stdout | 
+RAD stdout | 16 faces
+RAD stdout | Create Patches : 1024 base patches
+RAD stdout | 0 opaque faces
+RAD stdout | 1820 square feet [262144.00 square inches]
+RAD stdout | 1 direct lights
+RAD stdout | 
+RAD stdout | BuildFacelights:
+RAD stdout | 50%... (0.01 seconds)
+RAD stdout | visibility matrix   :   0.1 megs
+RAD stdout | BuildVisLeafs:
+RAD stdout |  (0.02 seconds)
+RAD stdout | MakeScales:
+RAD stdout | 10%...20%...30%...40%...50%...60%...70%...80%...90%... (0.02 seconds)
+RAD stdout | SwapTransfers:
+RAD stdout | 10%...20%...30%...40%...50%...60%...70%...80%...90%... (0.00 seconds)
+RAD stdout | Transfer Lists :      851968 :  851.97k transfers
+RAD stdout |        Indices :        6656 :    6.50k bytes
+RAD stdout |           Data :     3407872 :    3.25M bytes
+RAD stdout | Bounce 1 GatherLight:
+RAD stdout | 10%...20%...30%...40%...50%...60%...70%...80%...90%... (0.01 seconds)
+RAD stdout | FinalLightFace:
+RAD stdout | 50%... (0.02 seconds)
+RAD stdout | 0.08 seconds elapsed
+RAD stdout | 
+RAD stdout | -----   END   hlrad -----
+RAD stdout | 
+RAD stdout | 
+RAD stdout | 
+Build succeeded

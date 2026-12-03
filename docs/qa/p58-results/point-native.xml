@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="3" failures="0" disabled="0" errors="0" time="0.485" timestamp="2026-11-26T19:46:26.681" name="AllTests">
+  <testsuite name="PointPlanDesktop" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0.485" timestamp="2026-11-26T19:46:26.681">
+    <testcase name="PreviewCancelOrApplyIsAtomicAndAppliedCloseReturnsAccepted" file="F:\GoldSrc_AI_Map_Studio\tests\integration\point_plan.cpp" line="29" status="run" result="completed" time="0.277" timestamp="2026-11-26T19:46:26.681" classname="PointPlanDesktop" />
+    <testcase name="InvalidLinksCanBeCorrectedBeforeImmutableReviewAndRowsAreBounded" file="F:\GoldSrc_AI_Map_Studio\tests\integration\point_plan.cpp" line="78" status="run" result="completed" time="0.037" timestamp="2026-11-26T19:46:26.959" classname="PointPlanDesktop" />
+    <testcase name="EditorCreatesSelectsAndUndoesGroupWithoutChangingSourceMap" file="F:\GoldSrc_AI_Map_Studio\tests\integration\point_plan.cpp" line="103" status="run" result="completed" time="0.17" timestamp="2026-11-26T19:46:26.996" classname="PointPlanDesktop" />
+  </testsuite>
+</testsuites>

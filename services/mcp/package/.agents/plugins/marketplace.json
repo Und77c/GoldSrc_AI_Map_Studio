@@ -1,0 +1,10 @@
+{
+  "name": "gams-local",
+  "interface": { "displayName": "GoldSrc AI Map Studio" },
+  "plugins": [{
+    "name": "gams-map-studio",
+    "source": { "source": "local", "path": "./plugins/gams-map-studio" },
+    "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+    "category": "Developer Tools"
+  }]
+}

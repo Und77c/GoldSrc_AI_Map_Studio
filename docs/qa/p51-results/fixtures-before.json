@@ -1,0 +1,90 @@
+[
+  {
+    "path": "tests/fixtures\\ai\\proposal.map",
+    "hash": "F18CCFD5CAC4739B726DDA65D9CA5035F401D19FDBA6A09D97876FB68FF67EFB"
+  },
+  {
+    "path": "tests/fixtures\\compiled\\room.bsp",
+    "hash": "9FB9D795CE92F26A91153CD34602133B860E006BCB0B14385DD60A97958C88EA"
+  },
+  {
+    "path": "tests/fixtures\\mdl\\make_fan.py",
+    "hash": "EEF1DD2DA7878C81CE3E68285317CD810D5EFEE11825B84A55A5681A73B0AFE3"
+  },
+  {
+    "path": "tests/fixtures\\mdl\\make_sdk_sample.py",
+    "hash": "107CE920BD5D8F320A7059BA2CC257272904A732E84A1C0288261F28AB32CF0D"
+  },
+  {
+    "path": "tests/fixtures\\mdl\\sdk_triangle.mdl",
+    "hash": "017E8D98D6A924E21F69F1A3B76D4D7F8BFF387B21428AD20157BB60369B4098"
+  },
+  {
+    "path": "tests/fixtures\\mdl\\workshop_fan.mdl",
+    "hash": "0C9F11F9F1FF9F411CB908C9FCB6318A4B28653238BAD0479FE09AA7567E6B7E"
+  },
+  {
+    "path": "tests/fixtures\\mock.cpp",
+    "hash": "9F7DED1CA44F3EA6947CD451A9D882C410550CC31E1B1DD48B9AFBF89B6075DA"
+  },
+  {
+    "path": "tests/fixtures\\preview.h",
+    "hash": "5D278B981F56CF2225FF7F58E7BD411512C83993732286989253292AFD466448"
+  },
+  {
+    "path": "tests/fixtures\\room\\grid.wad",
+    "hash": "A39E8EA1D0035D17C073368E929DE11CDF4949263CE3ECD3D05EA0F95A1D4AE1"
+  },
+  {
+    "path": "tests/fixtures\\room\\project.gams",
+    "hash": "C127D9E30C13F1F3EA5D5CC94402C7EA99CA54D8F411C47F5113D1F898FB1449"
+  },
+  {
+    "path": "tests/fixtures\\room\\room.map",
+    "hash": "93627F0ECC9ED58262A309C3AF902B4B5CFF93ED34C7B1CEB2B1E13F51C918CA"
+  },
+  {
+    "path": "tests/fixtures\\room\\room.rad",
+    "hash": "E8DB2B2F1D309A33013FBE79E015297FFD140FA4F55D86634A34BD1F233D8DEA"
+  },
+  {
+    "path": "tests/fixtures\\spr\\beacon.map",
+    "hash": "4761FE79D464EA4FDB4BA97DE114F60C5C79EF204AF5CA51BF6826295C01D9C5"
+  },
+  {
+    "path": "tests/fixtures\\spr\\beacon.spr",
+    "hash": "4C635E896881C5CD75A9F47695475BC9A4A7624A6B81ED6D2614E5E4AD3BBDA7"
+  },
+  {
+    "path": "tests/fixtures\\spr\\make_samples.py",
+    "hash": "B2EBF5B21918E039683131A1FD617F476EF38F1D82401BCE5BBA1F7C9689D5CA"
+  },
+  {
+    "path": "tests/fixtures\\spr\\project.gams",
+    "hash": "B74298F5FA9D1410606B9252C4DC62A93D170F32BA1DE9DFB3AA16438CA07B42"
+  },
+  {
+    "path": "tests/fixtures\\spr\\sdk_signal.spr",
+    "hash": "28264C0CEC047F303CAFAFBED0A0EDF1F02101D13E381538149D2D239400048A"
+  },
+  {
+    "path": "tests/fixtures\\synthetic.h",
+    "hash": "D316E9AE3E890E191B5A7B40D9A0F27DC0269EE8E5788229B7CABB241FB89769"
+  },
+  {
+    "path": "tests/fixtures\\wad\\alternate.wad",
+    "hash": "FA2D3A69EA2C0DAAF04480004AF7ECF5187DECDE2A1DCEBEE9D4190F066509E0"
+  },
+  {
+    "path": "tests/fixtures\\wad\\make_samples.py",
+    "hash": "674551491764A31B4631D707BDBACDC8CBAD4B0E6D90AAEE86C7D19DEA09B8A7"
+  },
+  {
+    "path": "tests/fixtures\\wad\\sdk_tile.wad",
+    "hash": "7F8E2296D2DDAE01A1738A2EB1E1DF5F10ECBB7F55087E36EB706A98A1061F37"
+  },
+  {
+    "path": "tests/fixtures\\wad\\workshop.wad",
+    "hash": "E963072053C5F0C5BF25AEE415DA8CEBE024E60CCF75664F3706B8C9A53978B9"
+  }
+]

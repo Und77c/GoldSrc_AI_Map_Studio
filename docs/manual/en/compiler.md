@@ -1,0 +1,64 @@
+# Compiler guide
+
+Open Build → Run Map (F9) to compile the current draft. Shift+F9 saves its options. Compiler Settings selects the stage programs. During a build, Cancel Build interrupts the job. Export Compiler Messages saves the output as a log or text file.
+
+## The four stages
+
+| Stage | What it does | Normal choice |
+| --- | --- | --- |
+| CSG | Processes solid geometry such as walls and floors and produces intermediate files | Normal for a fresh build |
+| BSP | Partitions space and writes the geometry to `level.bsp` | Normal for the first BSP |
+| VIS | Calculates which areas may be visible from each part of the map | Normal, Fast for a trial, or Full for a more detailed calculation |
+| LIGHT (RAD) | Calculates the lighting across surfaces | Normal or Extra sampling |
+
+## Select tools and inputs
+
+To install SDHLT or HLTools, open **Help → Check for Updates** and choose **Install and use**. GAMS verifies the official Windows ZIP and tests all four stages before switching the current profile. Later versions of this managed toolset install automatically while automatic compiler updates are enabled in the update window. You can still select your own local tools below.
+
+To switch to a compiler version already extracted on your computer, open **Compiler Settings → Update Compilers…**. Choose the family and the folder containing the executables, then click **Detect Compilers**. Review the version and path for each stage, click **Use this toolset**, then **Apply** or **OK** in Settings. This switches all four stages in the current game profile, including any with individually configured programs.
+
+On the map page press F2 → Game Configuration → Compilers, or open Compiler Settings in F9. In advanced toolchain settings, choose the main family and its program directory.
+
+| Installed programs | Family |
+| --- | --- |
+| hlcsg, hlbsp, hlvis, hlrad | ZHLT or VHLT, according to the installed version. VHLT also recognizes names ending in `_x64`. |
+| Names starting with sdhl | SDHLT |
+| qcsg, qbsp2, vis, qrad | Valve SDK |
+| One hltools program for all stages | HLTools (unified CLI) |
+| Four gams_mock programs | Synthetic test compiler |
+
+VIS and RAD can use their own families. Fill in a stage executable to override its family directory. Save, then go to Tools → Compiler Detection and run detection to check paths, versions and supported arguments.
+
+F9 compiles the current draft including in-memory changes. Enable the visible-objects option for local checks and clear it for the whole map. In Tools → Build and Inspection → Build Workbench, choose a disk MAP, the current draft or the selected history snapshot. The snapshot archives the MAP, WADs and optional RAD input. Set QA or release output, thread count and timeout per stage. Zero threads uses the compiler default.
+
+## Normal mode and partial builds
+
+To repeat an old build, select one entry in Build History and choose Rerun as Recorded. This restores settings and reads archived inputs. Packaging uses the archived sounds, models, sprites, separate model textures and numbered animation groups. The new entry links back to its original. To apply historical settings to today's map, restore the complete build settings and use F9 or the workbench to select the input.
+
+For a fresh build, set CSG and BSP to Normal. Structure Only skips VIS and LIGHT. Quick Check uses Fast VIS and Normal LIGHT. Standard Build uses Normal for both. Choose Start Build to run the stages. Shift+F9 saves the options separately.
+
+To relight a map, skip CSG, BSP and VIS in F9 and enable LIGHT, or choose standalone RAD in the workbench. Select an earlier successful build directory from the same project containing a BSP and `manifest.json`. A CSG+BSP build is sufficient. If VIS ran, existing visibility is retained. GAMS checks inputs, earlier tools, arguments and outputs, then writes the relit map in a new directory. After moving walls or changing WADs, start again with CSG and BSP.
+
+For a point-entity property change, choose Update Entities Only for CSG, skip BSP and select a previous BSP build. The tool must support `-onlyents`. World geometry, brush entities, WADs and RAD must match the previous build.
+
+## Expert mode and profiles
+
+In F9, open Expert Mode and choose a stage. Its checkbox enables it. Move Up and Move Down can swap VIS and LIGHT.
+
+1. To keep a pre-lighting BSP, put BSP before VIS and LIGHT. Select BSP and choose `$file.bsp` for the file check. `$file` stands for the temporary map name `level`. File Exists accepts an earlier file. Created or Updated requires the stage to create it or change its contents, for example when checking a standalone LIGHT pass.
+2. Under Copy Files → New, enter `before-light.bsp` as the copy name. Copying happens after the file check passes. In Build History, open the export directory and look under `BSP`.
+3. Select VIS and enter `-threads 2` in Extra Arguments to override its thread count alone. Quote argument values containing spaces.
+4. In Edit Profiles, copy and name the current settings and use the selected profile. To update an existing custom profile, select it and choose Update from Current F9 Settings. Save Options in Shift+F9 stores the changes.
+
+## Results and troubleshooting
+
+Alt+F3 shows or hides messages. Break cancels a job and Ctrl+Shift+P exports its messages. Each run has a separate `build_qa/<build-id>` or `build_release/<build-id>` directory. Read `build.log` for output, `manifest.json` for inputs, commands and artifacts, and `qa.json` or `qa.html` for checks.
+
+| Symptom | What to check |
+| --- | --- |
+| Missing WAD, model or sprite before build | Check the reference and asset roots. Put a missing companion such as `actorT.mdl` next to the main model. |
+| Unsupported argument | Check the detected stage program, expert arguments, Fast VIS and Extra lighting options. |
+| Previous build cannot be reused | Select a successful build from the same project and input. If none matches, start a fresh build. |
+| Expected output missing after a stage | Open the stage log in Build History. A normal CSG run can check `$file.p0`; check `$file.bsp` after BSP generation. |
+
+Enable automatic texture embedding and asset packaging in F9. Once the build produces a BSP, distribute `package.zip` from the build directory. Extract it with its directory structure intact. For example, the ZIP contains the map at `maps/level.bsp` and a referenced sound at `sound/ambience/fan.wav`. The manifest lists every entry under `package_files`.

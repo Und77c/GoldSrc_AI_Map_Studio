@@ -1,0 +1,127 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>GAMS QA</title><h1>BSP QA report</h1><table><thead><tr><th>Rule</th><th>Severity</th><th>Description</th><th>Location</th><th>Suggestion</th></tr></thead><tbody><tr><td>bsp.entity_target</td><td>WARNING</td><td>No static targetname matches missing</td><td>Entities[1].master</td><td>Check targetname spelling or confirm a runtime-created destination.</td></tr><tr><td>bsp.structure</td><td>INFO</td><td>Validated BSP30 header, record ranges and references.</td><td>header</td><td>See the 15 lump statistics.</td></tr><tr><td>bsp.texture_estimate</td><td>INFO</td><td>Texture dimensions are an estimate of potential risk. Runtime AllocBlock usage is unmeasured.</td><td>Textures</td><td>Calibrate in an engine session.</td></tr></tbody></table><h2>Statistics</h2><pre>{
+    &quot;bytes&quot;: 813,
+    &quot;entities&quot;: 4,
+    &quot;lighting_bytes&quot;: 12,
+    &quot;lightmap_summary&quot;: {
+        &quot;faces_with_empty_light_span&quot;: 0,
+        &quot;largest_face_rgb_samples&quot;: 4,
+        &quot;largest_rectangle_axis&quot;: 2,
+        &quot;lit_faces&quot;: 1,
+        &quot;referenced_rgb_samples&quot;: 4,
+        &quot;runtime_allocblock_measured&quot;: false,
+        &quot;surface_luxels_before_packing&quot;: 4
+    },
+    &quot;lumps&quot;: [
+        {
+            &quot;bytes&quot;: 293,
+            &quot;name&quot;: &quot;Entities&quot;,
+            &quot;offset&quot;: 520
+        },
+        {
+            &quot;bytes&quot;: 20,
+            &quot;name&quot;: &quot;Planes&quot;,
+            &quot;offset&quot;: 156,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 48,
+            &quot;name&quot;: &quot;Textures&quot;,
+            &quot;offset&quot;: 176
+        },
+        {
+            &quot;bytes&quot;: 36,
+            &quot;name&quot;: &quot;Vertices&quot;,
+            &quot;offset&quot;: 224,
+            &quot;records&quot;: 3
+        },
+        {
+            &quot;bytes&quot;: 1,
+            &quot;name&quot;: &quot;Visibility&quot;,
+            &quot;offset&quot;: 260
+        },
+        {
+            &quot;bytes&quot;: 24,
+            &quot;name&quot;: &quot;Nodes&quot;,
+            &quot;offset&quot;: 264,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 40,
+            &quot;name&quot;: &quot;Texinfo&quot;,
+            &quot;offset&quot;: 288,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 20,
+            &quot;name&quot;: &quot;Faces&quot;,
+            &quot;offset&quot;: 328,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 12,
+            &quot;name&quot;: &quot;Lighting&quot;,
+            &quot;offset&quot;: 348
+        },
+        {
+            &quot;bytes&quot;: 8,
+            &quot;name&quot;: &quot;Clipnodes&quot;,
+            &quot;offset&quot;: 360,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 56,
+            &quot;name&quot;: &quot;Leaves&quot;,
+            &quot;offset&quot;: 368,
+            &quot;records&quot;: 2
+        },
+        {
+            &quot;bytes&quot;: 2,
+            &quot;name&quot;: &quot;Marksurfaces&quot;,
+            &quot;offset&quot;: 424,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 16,
+            &quot;name&quot;: &quot;Edges&quot;,
+            &quot;offset&quot;: 428,
+            &quot;records&quot;: 4
+        },
+        {
+            &quot;bytes&quot;: 12,
+            &quot;name&quot;: &quot;Surfedges&quot;,
+            &quot;offset&quot;: 444,
+            &quot;records&quot;: 3
+        },
+        {
+            &quot;bytes&quot;: 64,
+            &quot;name&quot;: &quot;Models&quot;,
+            &quot;offset&quot;: 456,
+            &quot;records&quot;: 1
+        }
+    ],
+    &quot;texture_risk_estimate&quot;: {
+        &quot;largest_texture_texels&quot;: 256,
+        &quot;runtime_measured&quot;: false,
+        &quot;textures_over_512_per_axis&quot;: 0
+    },
+    &quot;texture_slots&quot;: 1,
+    &quot;texture_summary&quot;: {
+        &quot;dimensions&quot;: {
+            &quot;16x16&quot;: 1
+        },
+        &quot;embedded&quot;: 0,
+        &quot;empty_slots&quot;: 0,
+        &quot;external&quot;: 1,
+        &quot;unique_headers&quot;: 1
+    },
+    &quot;textures&quot;: [
+        {
+            &quot;embedded&quot;: false,
+            &quot;height&quot;: 16,
+            &quot;name&quot;: &quot;GRID&quot;,
+            &quot;width&quot;: 16
+        }
+    ],
+    &quot;version&quot;: 30
+}
+</pre><h2>Entity Browser</h2><p>BSP SHA256: dec23246615295ffec11fee57b2062ee3c8e939317d7118a1e77718dd1ae1fd7</p><table><tr><th>Entity</th><th>Class</th><th>Key</th><th>Value</th><th>Reference</th></tr><tr id='entity-0'><th>0</th><td>worldspawn</td><td colspan='3'></td></tr><tr><td></td><td></td><td>classname</td><td>worldspawn</td></tr><tr id='entity-1'><th>1</th><td>&lt;custom&gt;</td><td colspan='3'></td></tr><tr><td></td><td></td><td>classname</td><td>&lt;custom&gt;</td></tr><tr><td></td><td></td><td>targetname</td><td>start</td></tr><tr><td></td><td></td><td>target</td><td>x</td><td>multiple</td></tr><tr><td></td><td></td><td>master</td><td>missing</td><td>missing</td></tr><tr><td></td><td></td><td>killtarget</td><td>!activator</td><td>dynamic</td></tr><tr id='entity-2'><th>2</th><td>info_target</td><td colspan='3'></td></tr><tr><td></td><td></td><td>classname</td><td>info_target</td></tr><tr><td></td><td></td><td>targetname</td><td>x</td></tr><tr><td></td><td></td><td>targetname</td><td>x</td></tr><tr><td></td><td></td><td>target</td><td>start</td><td>resolved</td></tr><tr id='entity-3'><th>3</th><td>info_target</td><td colspan='3'></td></tr><tr><td></td><td></td><td>classname</td><td>info_target</td></tr><tr><td></td><td></td><td>targetname</td><td>x</td></tr></table><h3>Targetname definitions</h3><ul><li>start <a href='#entity-1'>#1</a> </li><li>x <a href='#entity-2'>#2</a> <a href='#entity-3'>#3</a> </li></ul></html>

@@ -1,0 +1,136 @@
+Note: Google Test filter = LocalBatchRepair.*:BatchRepairDesktop.*:LocalRepair.*:RepairDesktop.*:LocalExplanation.*:ExplanationDesktop.*:LocalProvider.*:LocalDesktop.*:AiDesktop.*:AiProcess.*:InspectorDesktop.*:InspectorProcess.*
+[==========] Running 47 tests from 12 test suites.
+[----------] Global test environment set-up.
+[----------] 6 tests from AiProcess
+[ RUN      ] AiProcess.RealPythonQueriesProposesAndCannotChangeTheDraft
+[       OK ] AiProcess.RealPythonQueriesProposesAndCannotChangeTheDraft (115 ms)
+[ RUN      ] AiProcess.MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch
+[       OK ] AiProcess.MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch (277 ms)
+[ RUN      ] AiProcess.TimeoutCancelRevocationAndMissingExecutableDoNotFallback
+[       OK ] AiProcess.TimeoutCancelRevocationAndMissingExecutableDoNotFallback (146 ms)
+[ RUN      ] AiProcess.MalformedOversizedForgedAndCrashedProvidersAreRejected
+[       OK ] AiProcess.MalformedOversizedForgedAndCrashedProvidersAreRejected (340 ms)
+[ RUN      ] AiProcess.ManualEditDuringRequestInvalidatesTheResult
+[       OK ] AiProcess.ManualEditDuringRequestInvalidatesTheResult (64 ms)
+[ RUN      ] AiProcess.ProposalThenCrashTrailingOutputOrHangIsNeverAccepted
+[       OK ] AiProcess.ProposalThenCrashTrailingOutputOrHangIsNeverAccepted (1226 ms)
+[----------] 6 tests from AiProcess (2170 ms total)
+
+[----------] 2 tests from AiDesktop
+[ RUN      ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched
+[       OK ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched (232 ms)
+[ RUN      ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash
+[       OK ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash (235 ms)
+[----------] 2 tests from AiDesktop (467 ms total)
+
+[----------] 4 tests from InspectorDesktop
+[ RUN      ] InspectorDesktop.LocatesDuplicateFieldWithoutChangingSource
+[       OK ] InspectorDesktop.LocatesDuplicateFieldWithoutChangingSource (53 ms)
+[ RUN      ] InspectorDesktop.WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft
+[       OK ] InspectorDesktop.WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft (262 ms)
+[ RUN      ] InspectorDesktop.ProcessProposalCannotBypassLoadedFgdConstraint
+[       OK ] InspectorDesktop.ProcessProposalCannotBypassLoadedFgdConstraint (102 ms)
+[ RUN      ] InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
+[       OK ] InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity (109 ms)
+[----------] 4 tests from InspectorDesktop (527 ms total)
+
+[----------] 1 test from InspectorProcess
+[ RUN      ] InspectorProcess.NewReadToolsCrossTheProcessBoundaryBeforeProposal
+[       OK ] InspectorProcess.NewReadToolsCrossTheProcessBoundaryBeforeProposal (148 ms)
+[----------] 1 test from InspectorProcess (148 ms total)
+
+[----------] 10 tests from LocalProvider
+[ RUN      ] LocalProvider.OnlyExplicitLiteralLoopbackAddressesAndBoundedInputsAreAccepted
+[       OK ] LocalProvider.OnlyExplicitLiteralLoopbackAddressesAndBoundedInputsAreAccepted (29 ms)
+[ RUN      ] LocalProvider.MissingConsentInvalidConfigAndStaleDraftSendNothing
+[       OK ] LocalProvider.MissingConsentInvalidConfigAndStaleDraftSendNothing (123 ms)
+[ RUN      ] LocalProvider.ExactPreviewOnlySelectedDataAndProvenanceReachReviewedUndoableProposal
+[       OK ] LocalProvider.ExactPreviewOnlySelectedDataAndProvenanceReachReviewedUndoableProposal (61 ms)
+[ RUN      ] LocalProvider.RedirectsNeverContactAnotherEndpointAndApplicationProxyIsBypassed
+[       OK ] LocalProvider.RedirectsNeverContactAnotherEndpointAndApplicationProxyIsBypassed (308 ms)
+[ RUN      ] LocalProvider.TimeoutCancelAndDestructionAbortWithoutRetryOrLateSuccess
+[       OK ] LocalProvider.TimeoutCancelAndDestructionAbortWithoutRetryOrLateSuccess (292 ms)
+[ RUN      ] LocalProvider.HttpAuthenticationDisconnectAndUnavailableAreTerminal
+[       OK ] LocalProvider.HttpAuthenticationDisconnectAndUnavailableAreTerminal (1212 ms)
+[ RUN      ] LocalProvider.MalformedTruncatedToolCallingAndUnsupportedResponsesNeverPropose
+[       OK ] LocalProvider.MalformedTruncatedToolCallingAndUnsupportedResponsesNeverPropose (727 ms)
+[ RUN      ] LocalProvider.OversizedAndCompressedBodiesAreRejectedWithBoundedBuffer
+[       OK ] LocalProvider.OversizedAndCompressedBodiesAreRejectedWithBoundedBuffer (199 ms)
+[ RUN      ] LocalProvider.HostRejectsOutOfScopeTypedErrorsWrongPreconditionsAndAutomaticCommit
+[       OK ] LocalProvider.HostRejectsOutOfScopeTypedErrorsWrongPreconditionsAndAutomaticCommit (249 ms)
+[ RUN      ] LocalProvider.DraftChangesRevocationAndExpiryWhileWaitingInvalidateResponse
+[       OK ] LocalProvider.DraftChangesRevocationAndExpiryWhileWaitingInvalidateResponse (476 ms)
+[----------] 10 tests from LocalProvider (3681 ms total)
+
+[----------] 3 tests from LocalDesktop
+[ RUN      ] LocalDesktop.DefaultOfflineAndEveryConfigChangeInvalidatesSharing
+[       OK ] LocalDesktop.DefaultOfflineAndEveryConfigChangeInvalidatesSharing (46 ms)
+[ RUN      ] LocalDesktop.ExactRequestPreviewReviewApplyUndoCancelAndStaleCommit
+[       OK ] LocalDesktop.ExactRequestPreviewReviewApplyUndoCancelAndStaleCommit (276 ms)
+[ RUN      ] LocalDesktop.WarningNeedsSeparateAcknowledgementAndClosingAbortsPendingRequest
+[       OK ] LocalDesktop.WarningNeedsSeparateAcknowledgementAndClosingAbortsPendingRequest (158 ms)
+[----------] 3 tests from LocalDesktop (481 ms total)
+
+[----------] 3 tests from LocalExplanation
+[ RUN      ] LocalExplanation.ExactSelectedEvidenceAndAnchoredResponseNeverProduceAnEdit
+[       OK ] LocalExplanation.ExactSelectedEvidenceAndAnchoredResponseNeverProduceAnEdit (60 ms)
+[ RUN      ] LocalExplanation.ForgedEvidenceOmissionsUnknownCitationsAndProposalPayloadAreRejected
+[       OK ] LocalExplanation.ForgedEvidenceOmissionsUnknownCitationsAndProposalPayloadAreRejected (323 ms)
+[ RUN      ] LocalExplanation.ConsentTimeoutCancelAndChangedDraftPreventSuccessfulExplanation
+[       OK ] LocalExplanation.ConsentTimeoutCancelAndChangedDraftPreventSuccessfulExplanation (277 ms)
+[----------] 3 tests from LocalExplanation (661 ms total)
+
+[----------] 5 tests from ExplanationDesktop
+[ RUN      ] ExplanationDesktop.OfflineGuideAndEmptySelectionNeverClaimFullValidation
+[       OK ] ExplanationDesktop.OfflineGuideAndEmptySelectionNeverClaimFullValidation (61 ms)
+[ RUN      ] ExplanationDesktop.FindingSelectionAndConfigurationChangesInvalidateSharing
+[       OK ] ExplanationDesktop.FindingSelectionAndConfigurationChangesInvalidateSharing (56 ms)
+[ RUN      ] ExplanationDesktop.UnverifiedPlainTextAndExactPreviewKeepDraftAndOriginalSeverityUnchanged
+[       OK ] ExplanationDesktop.UnverifiedPlainTextAndExactPreviewKeepDraftAndOriginalSeverityUnchanged (96 ms)
+[ RUN      ] ExplanationDesktop.FailureKeepsRuleGuideAndChangedDraftCannotBeNavigatedAsCurrent
+[       OK ] ExplanationDesktop.FailureKeepsRuleGuideAndChangedDraftCannotBeNavigatedAsCurrent (91 ms)
+[ RUN      ] ExplanationDesktop.InspectorEntryLocatesExactDuplicateFieldWithoutChangingSource
+[       OK ] ExplanationDesktop.InspectorEntryLocatesExactDuplicateFieldWithoutChangingSource (81 ms)
+[----------] 5 tests from ExplanationDesktop (387 ms total)
+
+[----------] 3 tests from LocalRepair
+[ RUN      ] LocalRepair.SelectedFieldPayloadCreatesAnchoredProposalWithoutImplicitCommit
+[       OK ] LocalRepair.SelectedFieldPayloadCreatesAnchoredProposalWithoutImplicitCommit (78 ms)
+[ RUN      ] LocalRepair.ForgedEvidenceExtraOperationsAndInvalidCandidateFailWithoutDraftMutation
+[       OK ] LocalRepair.ForgedEvidenceExtraOperationsAndInvalidCandidateFailWithoutDraftMutation (355 ms)
+[ RUN      ] LocalRepair.MissingConsentCancellationTimeoutAndDraftChangeNeverApply
+[       OK ] LocalRepair.MissingConsentCancellationTimeoutAndDraftChangeNeverApply (309 ms)
+[----------] 3 tests from LocalRepair (744 ms total)
+
+[----------] 3 tests from RepairDesktop
+[ RUN      ] RepairDesktop.ManualRetryReviewWarningsCancelStaleCommitAndUndo
+[       OK ] RepairDesktop.ManualRetryReviewWarningsCancelStaleCommitAndUndo (94 ms)
+[ RUN      ] RepairDesktop.ModelSharingIsSeparateFromRepairApprovalAndPreviewIsExact
+[       OK ] RepairDesktop.ModelSharingIsSeparateFromRepairApprovalAndPreviewIsExact (90 ms)
+[ RUN      ] RepairDesktop.InspectorExplanationRepairReturnsToUpdatedStudioAndUndoRestoresSource
+[       OK ] RepairDesktop.InspectorExplanationRepairReturnsToUpdatedStudioAndUndoRestoresSource (138 ms)
+[----------] 3 tests from RepairDesktop (324 ms total)
+
+[----------] 3 tests from LocalBatchRepair
+[ RUN      ] LocalBatchRepair.ExactScopedPayloadAndOneReviewedTransactionWithPostCheck
+[       OK ] LocalBatchRepair.ExactScopedPayloadAndOneReviewedTransactionWithPostCheck (47 ms)
+[ RUN      ] LocalBatchRepair.InvalidCoverageOrOneBadValueRejectsEntireModelReply
+[       OK ] LocalBatchRepair.InvalidCoverageOrOneBadValueRejectsEntireModelReply (337 ms)
+[ RUN      ] LocalBatchRepair.ConsentTimeoutCancelAndVersionChangePreventPartialResults
+[       OK ] LocalBatchRepair.ConsentTimeoutCancelAndVersionChangePreventPartialResults (279 ms)
+[----------] 3 tests from LocalBatchRepair (664 ms total)
+
+[----------] 4 tests from BatchRepairDesktop
+[ RUN      ] BatchRepairDesktop.ManualBatchCancelAtomicReviewPostCheckCloseAndUndo
+[       OK ] BatchRepairDesktop.ManualBatchCancelAtomicReviewPostCheckCloseAndUndo (192 ms)
+[ RUN      ] BatchRepairDesktop.ModelAuthorizationPreviewAndAppliedWindowCloseAreIndependent
+[       OK ] BatchRepairDesktop.ModelAuthorizationPreviewAndAppliedWindowCloseAreIndependent (102 ms)
+[ RUN      ] BatchRepairDesktop.MultipleDiagnosticsOnSameFieldProduceOneEditorAndOneOperation
+[       OK ] BatchRepairDesktop.MultipleDiagnosticsOnSameFieldProduceOneEditorAndOneOperation (24 ms)
+[ RUN      ] BatchRepairDesktop.InspectorMultiSelectionAppliesRechecksReturnsAndUndoesWholeBatch
+[       OK ] BatchRepairDesktop.InspectorMultiSelectionAppliesRechecksReturnsAndUndoesWholeBatch (118 ms)
+[----------] 4 tests from BatchRepairDesktop (438 ms total)
+
+[----------] Global test environment tear-down
+[==========] 47 tests from 12 test suites ran. (10698 ms total)
+[  PASSED  ] 47 tests.

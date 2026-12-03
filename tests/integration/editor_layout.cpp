@@ -1,0 +1,4365 @@
+#include "apps/desktop/map_editor.h"
+#include "apps/desktop/ui_language.h"
+#include "apps/desktop/compile_options.h"
+#include "apps/desktop/tutorial_library.h"
+#include "apps/desktop/window.h"
+#include "apps/desktop/editor_render.h"
+#include "apps/desktop/brush_selection.h"
+#include "apps/desktop/game_fgd_profiles.h"
+#include <QDirIterator>
+#include <QDataStream>
+#include <QtMath>
+#include <cmath>
+#include "core/map_core/map_copy.h"
+#include "core/map_core/pattern.h"
+#include <QSlider>
+#include <QScopeGuard>
+#include <QScreen>
+#include <QProcess>
+#include <QPainter>
+#include <QApplication>
+#include <QDockWidget>
+#include <QDialogButtonBox>
+#include <QFileDialog>
+#include <QLabel>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMdiArea>
+#include <QMdiSubWindow>
+#include <QMenu>
+#include <QMessageBox>
+#include <QSplitter>
+#include <QSpinBox>
+#include <QDoubleSpinBox>
+#include <QTest>
+#include <QTextBrowser>
+#include <QToolBar>
+#include <QToolButton>
+#include <QWheelEvent>
+#include <QWidgetAction>
+#include <QVector2D>
+#include <gtest/gtest.h>
+
+namespace gams {
+namespace {
+Window* otherMapWindow(Window& original) {
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        auto* window = dynamic_cast<Window*>(widget);
+        if (window && window != &original && window->isVisible()) return window;
+    }
+    return nullptr;
+}
+class EditorLayoutTest : public testing::Test {
+  protected:
+    QSettings prefs{QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio"};
+    void SetUp() override { prefs.remove("editor/layout"); }
+    void TearDown() override { prefs.remove("editor/layout"); }
+    void trigger(Window& window, const char* id) {
+        auto* action = window.findChild<QAction*>(id);
+        ASSERT_TRUE(action) << id;
+        action->trigger();
+        QApplication::processEvents();
+    }
+    void openRoom(Window& window) {
+        window.resize(1240, 800);
+        window.show();
+        ASSERT_TRUE(window.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/project.gams")));
+        QApplication::processEvents();
+    }
+    void inspectDialog(Window& window,const char* action,std::function<void(QDialog&)> inspect) {
+        bool visited = false;
+        QTimer::singleShot(0,&window,[&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            visited = true;
+            inspect(*dialog);
+        });
+        trigger(window,action);
+        EXPECT_TRUE(visited);
+    }
+    void capture(Window& window, const QString& name) {
+        const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!dir.isEmpty()) EXPECT_TRUE(window.grab().save(QDir(dir).filePath(name)));
+    }
+};
+TEST_F(EditorLayoutTest, MappingToolOptionsLoadFgdAcrossWindowsAndKeepManualFiles) {
+    QTemporaryDir temp;
+    const auto fgd = temp.filePath("map2prop.fgd");
+    ASSERT_TRUE(writeFile(fgd, "@SolidClass = func_map2prop [outname(string)]"));
+    const auto base = temp.filePath("base.fgd");
+    ASSERT_TRUE(writeFile(base, "@PointClass = custom_point []"));
+    prefs.setValue("editor/game/fgds", QStringList{base});
+    Window first, second;
+    auto* studio = dynamic_cast<EntityStudio*>(first.findChild<QWidget*>("mapStudio"));
+    auto* other = dynamic_cast<EntityStudio*>(second.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio && other);
+    inspectDialog(first, "configureMap2Prop", [&](QDialog& d) {
+        auto* tabs = d.findChild<QTabWidget*>("configurationTabs");
+        EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "Map2Prop");
+        auto* toggle = d.findChild<QCheckBox*>("useMap2Prop");
+        EXPECT_FALSE(toggle->isChecked());
+        toggle->click();
+        d.findChild<QLineEdit*>("map2PropProgram")->setText(temp.filePath("map2prop.exe"));
+        auto* field = d.findChild<QLineEdit*>("map2PropFgd");
+        EXPECT_EQ(field->placeholderText(), fgd);
+        field->setText(temp.filePath("missing.fgd"));
+        auto* apply = d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
+        apply->click();
+        EXPECT_FALSE(prefs.value("editor/build/useMap2Prop").toBool());
+        EXPECT_FALSE(d.findChild<QLabel*>("map2PropStatus")->text().isEmpty());
+        field->clear();
+        apply->click();
+        EXPECT_TRUE(studio->catalog().field("func_map2prop", "outname"));
+        EXPECT_TRUE(other->catalog().field("func_map2prop", "outname"));
+        EXPECT_EQ(studio->gameFgdPaths(), QStringList{base});
+        toggle->click(); // Cancel this edit after the successful Apply.
+    });
+    Window reopened;
+    auto* persisted = dynamic_cast<EntityStudio*>(reopened.findChild<QWidget*>("mapStudio"));
+    EXPECT_TRUE(persisted->catalog().field("func_map2prop", "outname"));
+    ASSERT_TRUE(other->importFgds({base, fgd}));
+    inspectDialog(first, "configureMap2Prop", [&](QDialog& d) {
+        d.findChild<QCheckBox*>("useMap2Prop")->setChecked(false);
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_FALSE(studio->catalog().classes().contains("func_map2prop"));
+    EXPECT_LT(first.findChild<QComboBox*>("editorBrushClass")->findText("func_map2prop"), 0);
+    EXPECT_TRUE(studio->catalog().classes().contains("custom_point"));
+    EXPECT_FALSE(persisted->catalog().classes().contains("func_map2prop"));
+    EXPECT_EQ(other->fgdPaths().count(fgd), 1);
+    EXPECT_TRUE(other->catalog().field("func_map2prop", "outname"));
+}
+TEST(SelectionCurve, RingSeamMatchesSourceCornersInBothDirections) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-48,-40,0},{48,-24,16},"GRID"));
+    const auto scene = BrushScene::build(draft);
+    const auto& source = scene.brushes.first();
+    for (bool right : {false,true}) {
+        const auto curve = makeSelectionCurve(draft,source,nullptr,24,12,right);
+        ASSERT_TRUE(curve) << curve.error().message.toStdString();
+        const auto map = appendCurveBrushes(draft.document(),curve.value().brushes);
+        ASSERT_TRUE(map);
+        const auto& brushes = map.value().entities().first().brushes;
+        ASSERT_EQ(brushes.size(),13);
+        for (int index : {1,12}) {
+            QList<QVector3D> corners{{48,-40,0},{48,-24,0},{48,-40,16},{48,-24,16}};
+            QList<BrushPolygon> faces;
+            QVector3D lo,hi;
+            ASSERT_TRUE(meshBrushPlanes(brushes[index],faces,lo,hi));
+            for (const auto& face : faces) for (auto v : face.vertices)
+                corners.removeIf([v](auto p){ return (p-v).length()<.01f; });
+            EXPECT_TRUE(corners.isEmpty());
+        }
+        float low=0, high=0;
+        for (const auto& edge : curve.value().edges) {
+            low=std::min(low,edge.first.y());
+            high=std::max(high,edge.first.y());
+        }
+        if (right) EXPECT_NEAR(low,-104,.05);
+        else EXPECT_NEAR(high,40,.05);
+    }
+    EXPECT_FALSE(makeSelectionCurve(draft,source,nullptr,24,0,false));
+}
+
+TEST(SelectionCurve, AdjustableSBendKeepsBothFacingCapsAndEverySharedSection) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({48,240,-5},{166,298,85},"GRID"));
+    ASSERT_TRUE(draft.addBox({60,-283,-5},{178,-225,85},"GRID"));
+    const auto scene = BrushScene::build(draft);
+    constexpr int segments = 12;
+    QImage image(630,368,QImage::Format_RGB32);
+    image.fill(QColor("#1c242d"));
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QList<QVector3D> straight;
+    for (int amplitude : {0,16,32,-32}) {
+        const auto curve = makeSelectionCurve(draft,scene.brushes[0],&scene.brushes[1],0,segments,
+                                              amplitude>=0,CurveRoute::SBend,std::abs(amplitude));
+        ASSERT_TRUE(curve) << curve.error().message.toStdString();
+        const auto combined = appendCurveBrushes(draft.document(),curve.value().brushes);
+        ASSERT_TRUE(combined);
+        MapDraft check(combined.value());
+        const auto mesh = BrushScene::build(check);
+        ASSERT_EQ(mesh.brushes.size(),segments+2);
+        auto corners = [](const SceneBrush& brush) {
+            QList<QVector3D> unique;
+            for (const auto& face : brush.faces) for (auto v : face.vertices)
+                if (std::none_of(unique.begin(),unique.end(),[&](auto p){ return (p-v).length()<.02f; }))
+                    unique.append(v);
+            return unique;
+        };
+        QList<QVector3D> centers;
+        for (int k=0; k<=segments; ++k) {
+            const auto before = corners(mesh.brushes[k==0 ? 0 : k+1]);
+            const auto after = corners(mesh.brushes[k==segments ? 1 : k+2]);
+            QVector3D center;
+            int count = 0;
+            for (auto v : before)
+                if (std::any_of(after.begin(),after.end(),[&](auto p){ return (p-v).length()<.03f; })) {
+                    center += v;
+                    ++count;
+                }
+            ASSERT_EQ(count,4) << k;
+            centers.append(center/4.f);
+        }
+        EXPECT_LT((centers.first()-QVector3D(107,240,40)).length(),.03f);
+        EXPECT_LT((centers.last()-QVector3D(119,-225,40)).length(),.03f);
+        if (amplitude==0) straight = centers;
+        const auto axis = QVector3D(465,12,0).normalized();
+        EXPECT_NEAR(QVector3D::dotProduct(centers[4]-straight[4],axis),-amplitude,.05);
+        EXPECT_NEAR(QVector3D::dotProduct(centers[8]-straight[8],axis),amplitude,.05);
+        if (amplitude<0) continue;
+        painter.save();
+        const int column = amplitude/16*210;
+        painter.setPen(QColor("#e0edf0"));
+        painter.drawText(QRect(column,2,210,28),Qt::AlignCenter,QString("S · %1").arg(amplitude));
+        painter.translate(column+105,198);
+        painter.scale(.55,-.55);
+        painter.translate(-113,-7.5);
+        for (int i=0; i<mesh.brushes.size(); ++i) {
+            painter.setPen(QPen(i<2 ? QColor("#ff977a") : QColor("#a2d7e3"),1.6));
+            painter.setBrush(i<2 ? QColor("#854e40") : QColor("#355965"));
+            for (const auto& face : mesh.brushes[i].faces) {
+                if (face.inward.z()<.99f) continue;
+                QPolygonF plan;
+                for (auto v : face.vertices) plan.append({v.x(),v.y()});
+                painter.drawPolygon(plan);
+            }
+        }
+        painter.restore();
+    }
+    painter.end();
+    const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!dir.isEmpty()) EXPECT_TRUE(image.save(QDir(dir).filePath("s-bend-widths.png")));
+}
+
+TEST_F(EditorLayoutTest, SelectionCurveSwingControlUpdatesAndRestoresThePreview) {
+    Window window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(1440,900);
+    window.show();
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({48,240,-5},{166,298,85},"GRID"));
+    ASSERT_TRUE(draft.addBox({60,-283,-5},{178,-225,85},"GRID"));
+    studio->refreshDraft();
+    QApplication::processEvents();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    const auto scale = .82*std::min(top->width()/256.,top->height()/581.);
+    auto pick = [&](int x,int y,Qt::KeyboardModifiers mods) {
+        QTest::mouseClick(top,Qt::LeftButton,mods,
+                          {qRound(top->width()/2.+(x-113)*scale),qRound(top->height()/2.-(y-7.5)*scale)});
+    };
+    pick(107,269,{});
+    pick(119,-254,Qt::ControlModifier);
+    auto* button = editor->findChild<QPushButton*>("selectedCurveButton");
+    ASSERT_EQ(button->text(),"弯道连接");
+    button->click();
+    auto* route = editor->findChild<QComboBox*>("selectedCurveRoute");
+    auto* swing = editor->findChild<QSpinBox*>("selectedCurveSwing");
+    ASSERT_TRUE(swing->isVisible());
+    ASSERT_EQ(route->currentData().toInt(),int(CurveRoute::SBend));
+    EXPECT_GT(swing->value(),0);
+    const auto before = draft.document().originalBytes();
+    auto preview = [&] { return editor->withSelectionCurves(draft.document(),false).value(); };
+    swing->setValue(16);
+    const auto gentle = preview();
+    EXPECT_EQ(gentle.entities().first().brushes.size(),10);
+    swing->setValue(32);
+    const auto deeper = preview();
+    EXPECT_EQ(deeper.entities().first().brushes.size(),10);
+    EXPECT_NE(deeper.sha256(),gentle.sha256());
+    pick(107,269,{});
+    pick(119,-254,Qt::ControlModifier);
+    EXPECT_EQ(swing->value(),32);
+    EXPECT_EQ(preview().sha256(),deeper.sha256());
+    EXPECT_EQ(draft.document().originalBytes(),before);
+    QApplication::processEvents();
+    capture(window,"s-bend-panel.png");
+}
+
+TEST_F(EditorLayoutTest, SelectionCurvePanelPreviewsRingAndBuildsConnectionFromF9) {
+    prefs.setValue("editor/build/useMap2Curve", true);
+    prefs.setValue("editor/build/curveTemplate", "missing-template.map");
+    QTemporaryDir tmp;
+    Project project;
+    project.root = tmp.path();
+    project.map = tmp.filePath("room.map");
+    project.wads = {tmp.filePath("grid.wad")};
+    const QString fixtures = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    ASSERT_TRUE(QFile::copy(fixtures + "room.map", project.map));
+    ASSERT_TRUE(QFile::copy(fixtures + "grid.wad", project.wads.first()));
+    const auto original = MapDocument::read(project.map).value();
+    Window window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(1440,900);
+    ASSERT_TRUE(window.createProject(project));
+    window.show();
+    window.findChild<QDockWidget*>("mapTextureDock")->hide();
+    QApplication::processEvents();
+    auto* editor = dynamic_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = dynamic_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(editor && studio && studio->activeDraft());
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-48,-40,0},{48,-24,16},"GRID"));
+    ASSERT_TRUE(draft.addBox({-48,24,0},{48,40,16},"GRID"));
+    studio->refreshDraft();
+    editor->frame();
+    const auto before = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    auto* top = editor->findChild<QWidget*>("topView");
+    EXPECT_FALSE(window.findChild<QAction*>("configureMap2Curve"));
+    auto* button = editor->findChild<QPushButton*>("selectedCurveButton");
+    auto* clear = editor->findChild<QPushButton*>("clearSelectionCurves");
+    auto* radius = editor->findChild<QSpinBox*>("selectedCurveRadius");
+    auto* segments = editor->findChild<QSpinBox*>("selectedCurveSegments");
+    auto* direction = editor->findChild<QComboBox*>("selectedCurveDirection");
+    auto* status = editor->findChild<QLabel*>("selectedCurveStatus");
+    ASSERT_TRUE(top && button && clear && radius && segments && direction && status);
+    EXPECT_FALSE(button->isVisible());
+    const auto scale = std::clamp(.82f*std::min(top->width()/288.f,top->height()/288.f),.01f,2.f);
+    auto pick = [&](int y, Qt::KeyboardModifiers modifiers) {
+        QTest::mouseClick(top,Qt::LeftButton,modifiers,{top->width()/2,qRound(top->height()*.5-y*scale)});
+    };
+    auto snapshot = [&] { return editor->withSelectionCurves(draft.document(), false).value(); };
+    const auto base = original.entities().first().brushes.size() + 2;
+    pick(-32,{});
+    ASSERT_TRUE(button->isVisible());
+    ASSERT_EQ(button->text(),"生成 360° 环形");
+    button->click();
+    radius->setValue(16);
+    segments->setValue(12);
+    ASSERT_TRUE(radius->isVisible());
+    ASSERT_EQ(snapshot().entities().first().brushes.size(),base+12) << status->text().toStdString();
+    const auto ring = snapshot().sha256();
+    direction->setCurrentIndex(1-direction->currentIndex());
+    EXPECT_NE(snapshot().sha256(),ring);
+    clear->click();
+    EXPECT_EQ(snapshot().originalBytes(),before);
+    pick(32,Qt::ControlModifier);
+    ASSERT_EQ(button->text(),"弯道连接");
+    button->click();
+    auto* route = editor->findChild<QComboBox*>("selectedCurveRoute");
+    ASSERT_TRUE(route && route->isVisible());
+    EXPECT_EQ(route->currentData().toInt(),int(CurveRoute::SBend));
+    ASSERT_EQ(snapshot().entities().first().brushes.size(),base+8) << status->text().toStdString();
+    route->setCurrentIndex(route->findData(int(CurveRoute::Direct)));
+    EXPECT_EQ(snapshot().entities().first().brushes.size(),base+1);
+    route->setCurrentIndex(route->findData(int(CurveRoute::Arc)));
+    direction->setCurrentIndex(0);
+    segments->setValue(8);
+    ASSERT_FALSE(radius->isVisible());
+    ASSERT_EQ(snapshot().entities().first().brushes.size(),base+8) << status->text().toStdString();
+    QApplication::processEvents();
+    const auto image = top->grab().toImage();
+    int cyan = 0;
+    for (int y=0;y<image.height();++y) for (int x=0;x<image.width();++x) {
+        const auto c = image.pixelColor(x,y);
+        if (c.green()>185 && c.blue()>195 && c.red()<115) ++cyan;
+    }
+    EXPECT_GT(cyan,30);
+    capture(window,"selection-curve-panel.png");
+
+    const auto native = qEnvironmentVariable("GAMS_TEST_MAP2CURVE_ZHLT");
+    window.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::ZHLT));
+    window.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+    inspectDialog(window,"compileEditorDraft",[](QDialog& d) {
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !window.busy(); },60000));
+    auto* history = window.findChild<QListWidget*>("history");
+    ASSERT_EQ(history->count(),1);
+    QDir output(history->item(0)->data(Qt::UserRole).toString());
+    QFile manifest(output.filePath("manifest.json")), log(output.filePath("build.log"));
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly) && log.open(QIODevice::ReadOnly));
+    const auto build = QJsonDocument::fromJson(manifest.readAll()).object();
+    ASSERT_EQ(build["status"],"succeeded") << log.readAll().toStdString();
+    EXPECT_EQ(build["stages"].toArray().size(),4);
+    EXPECT_EQ(MapDocument::read(output.filePath("level.map")).value().entities().first().brushes.size(),base+8);
+    if (!native.isEmpty()) {
+        const auto bsp = readBsp(output.filePath("level.bsp"));
+        ASSERT_TRUE(bsp);
+        QFile file(output.filePath("level.bsp"));
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly) && file.seek(bsp.value().lumps[3].offset));
+        QDataStream input(&file);
+        input.setByteOrder(QDataStream::LittleEndian);
+        input.setFloatingPointPrecision(QDataStream::SinglePrecision);
+        QList<QVector3D> midpointCorners{{72,0,16},{88,0,16}};
+        for (qint64 i=0;i<bsp.value().lumps[3].count;++i) {
+            float x,y,z;
+            input >> x >> y >> z;
+            midpointCorners.removeIf([&](QVector3D p){ return (p-QVector3D(x,y,z)).length()<.1f; });
+        }
+        EXPECT_TRUE(midpointCorners.isEmpty());
+    }
+    EXPECT_EQ(draft.document().originalBytes(),before);
+    EXPECT_EQ(draft.revision(),revision);
+    EXPECT_EQ(MapDocument::read(project.map).value().originalBytes(),original.originalBytes());
+    ASSERT_TRUE(draft.moveBrush(draft.entityIdAt(0),base-1,{0,8,0}));
+    studio->refreshDraft();
+    EXPECT_EQ(snapshot().originalBytes(),draft.document().originalBytes());
+}
+
+// Synthetic XZ stroke patterned after the loop-with-tail gesture, in map units.
+TEST(PatternTest, ProjectsNestedInkAndOutlineOnEachDrawingPlane) {
+    QImage image(20,20,QImage::Format_ARGB32);
+    image.fill(Qt::transparent);
+    {
+        QPainter p(&image);
+        p.fillRect(QRect(0,0,20,20),Qt::black);
+        p.fillRect(QRect(4,4,12,12),Qt::white);
+        p.setCompositionMode(QPainter::CompositionMode_Source);
+        p.fillRect(QRect(8,8,4,4),Qt::black);
+        p.fillRect(QRect(0,0,3,3),Qt::transparent);
+    }
+    PatternDesign design;
+    design.path = bitmapPattern(image,64);
+    design.anchor = {140,-110,240};
+    design.height = 100;
+    design.depth = 12;
+    for (int axis=0; axis<3; ++axis) for (int width : {0,4}) {
+        design.axis = axis;
+        design.wallWidth = width;
+        MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+        ASSERT_TRUE(draft.addPattern(design,"GRID"));
+        const auto scene = BrushScene::build(draft);
+        ASSERT_FALSE(scene.brushes.isEmpty());
+        const int h = axis == 0 ? 1 : 0, v = axis == 2 ? 1 : 2;
+        auto covers = [&](double x,double y) {
+            QVector3D p(design.anchor[0],design.anchor[1],design.anchor[2]);
+            p[h] += x;
+            p[v] += y;
+            p[axis] += 6;
+            return std::any_of(scene.brushes.begin(),scene.brushes.end(),[&](const auto& brush) {
+                return std::all_of(brush.faces.begin(),brush.faces.end(),[&](const auto& face) {
+                    return QVector3D::dotProduct(p,face.inward) >= face.distance-.001;
+                });
+            });
+        };
+        EXPECT_EQ(covers(0,0),width==0); // Island inside the hole.
+        EXPECT_FALSE(covers(20,0));
+        EXPECT_EQ(covers(40,0),width==0);
+        EXPECT_TRUE(covers(49,0));
+        EXPECT_FALSE(covers(-43,43)); // The transparent corner stays at the upper left.
+        EXPECT_EQ(covers(-43,-43),width==0);
+    }
+    QPainterPath block;
+    block.addRect(0,0,10,10);
+    design.path = block;
+    design.wallWidth = 0;
+    const auto rectangle = patternGeometry(design);
+    ASSERT_TRUE(rectangle);
+    ASSERT_EQ(rectangle.value().size(),1);
+    EXPECT_EQ(rectangle.value().first().size(),6);
+    design.anchor = {32760,32760,32760};
+    EXPECT_FALSE(patternGeometry(design));
+    design.path = {};
+    EXPECT_FALSE(patternGeometry(design));
+}
+
+TEST_F(EditorLayoutTest, PatternDialogCreatesTextAndPngAsUndoableBrushes) {
+    Window window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(1440,900);
+    window.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(editor && studio && studio->activeDraft());
+    auto& draft = *studio->activeDraft();
+    const auto before = draft.document().originalBytes();
+    QTemporaryDir temp;
+    QImage logo(36,36,QImage::Format_ARGB32);
+    logo.fill(Qt::transparent);
+    {
+        QPainter p(&logo);
+        p.fillRect(2,2,32,32,Qt::black);
+        p.fillRect(8,8,20,20,Qt::white);
+        p.fillRect(14,14,8,8,Qt::black);
+    }
+    const auto path = temp.filePath("sample.png");
+    ASSERT_TRUE(logo.save(path));
+    for (int source : {-1,0,1}) {
+        editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(1);
+        auto* shape = editor->findChild<QComboBox*>("brushPrimitive");
+        shape->setCurrentText("文字 / PNG 图案");
+        auto* pane = editor->findChild<QWidget*>(source==1 ? "frontView" : "topView");
+        QApplication::processEvents();
+        bool visited = false;
+        int count = 0;
+        QTimer::singleShot(0,&window,[&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&]{ if (dialog->isVisible()) dialog->reject(); });
+            visited = true;
+            auto* ok = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+            auto* input = dialog->findChild<QLineEdit*>("patternText");
+            if (source == 0 && !qEnvironmentVariableIsEmpty("GAMS_LAYOUT_SCREENSHOTS"))
+                EXPECT_TRUE(dialog->grab().save(QDir(qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS")).filePath("pattern-hui.png")));
+            input->clear();
+            EXPECT_FALSE(ok->isEnabled());
+            if (source < 0) return;
+            if (source == 0) {
+                input->setText("GAMS");
+            } else {
+                dialog->findChild<QComboBox*>("patternSource")->setCurrentIndex(1);
+                auto* filename = dialog->findChild<QLineEdit*>("patternFile");
+                filename->setText(temp.filePath("missing.png"));
+                EXPECT_FALSE(ok->isEnabled());
+                filename->setText(path);
+                dialog->findChild<QComboBox*>("patternMode")->setCurrentIndex(1);
+            }
+            dialog->findChild<QSlider*>("patternPrecision")->setValue(96);
+            dialog->findChild<QSpinBox*>("patternDepth")->setValue(16);
+            ASSERT_TRUE(ok->isEnabled());
+            const auto message = dialog->findChild<QLabel*>("patternStatus")->text();
+            count = QRegularExpression("[0-9]+").match(message).captured().toInt();
+            ASSERT_GT(count,0);
+            const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+            if (!dir.isEmpty())
+                EXPECT_TRUE(dialog->grab().save(QDir(dir).filePath(source==0 ? "pattern-text.png" : "pattern-png.png")));
+            ok->click();
+        });
+        QTest::mouseClick(pane,Qt::LeftButton,{},pane->rect().center());
+        QApplication::processEvents();
+        ASSERT_TRUE(visited);
+        if (source >= 0) {
+            EXPECT_EQ(BrushScene::build(draft).brushes.size(),count);
+            editor->frame();
+            QApplication::processEvents();
+            capture(window,source==0 ? "text-in-editor.png" : "png-in-editor.png");
+            editor->undo(false);
+        }
+        EXPECT_EQ(draft.document().originalBytes(),before);
+    }
+}
+
+FreehandStroke loopWithTail() {
+    const QList<QPointF> xz{{-115, 85}, {-119, 78}, {-119, 50}, {-115, 42}, {-102, 26}, {-84, 19}, {-66, 16},
+                            {-38, 16},  {-24, 23},  {-12, 32},  {-3, 44},   {1, 55},    {1, 76},   {-4, 80},
+                            {-29, 80},  {-37, 79},  {-39, 73},  {-39, 54},  {-31, 46},  {-20, 42}, {0, 36},
+                            {29, 34},   {47, 35},   {66, 39},   {84, 40},   {95, 46},   {111, 47}, {120, 54}};
+    FreehandStroke stroke;
+    for (auto p : xz)
+        stroke.points.append({p.y(), p.x()});
+    stroke.axis = 1;
+    stroke.base = -100;
+    stroke.width = 16;
+    stroke.depth = 64;
+    stroke.grid = 1;
+    stroke.tolerance = 2;
+    return stroke;
+}
+
+TEST(FreehandStrokeTest, StoredRidgesReloadAndReplaceOnlyThePickedRun) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile source(dir.filePath("source.map"));
+    ASSERT_TRUE(source.open(QIODevice::WriteOnly));
+    source.write("{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n");
+    source.close();
+    MapDraft draft(MapDocument::read(source.fileName()).value(),source.fileName());
+    FreehandStroke ridge;
+    ridge.points={{-96,-32},{0,20},{96,-32}};
+    ridge.pointsAreControls=true; ridge.terrain=StrokeTerrain::Mountain; ridge.axis=1;
+    ridge.pointHeights={0,77.25,28}; ridge.grid=4; ridge.smoothing=.35; ridge.seed=3197;
+    ridge.base=12; ridge.width=24; ridge.depth=56; ridge.terrainSegments=12;
+    ASSERT_TRUE(draft.addFreehand(ridge,"ROCK",true,.5));
+    const int owner=draft.entityIdAt(0);
+    StoredRidge first;
+    ASSERT_TRUE(draft.readRidge(owner,2,first));
+    EXPECT_EQ(first.stroke,ridge);
+    ridge.terrain=StrokeTerrain::Cliff; ridge.closed=true; ridge.axis=2;
+    ridge.points={{-96,-64},{96,-64},{96,64},{-96,64}}; ridge.pointHeights={28,92,0,44};
+    ASSERT_TRUE(draft.addFreehand(ridge,"CLIFF",false,.25));
+    ASSERT_TRUE(draft.addBox({160,0,0},{192,32,32},"GRID"));
+    const auto path=dir.filePath("ridges.map");
+    const auto save=PendingMapCopy::prepare(draft,draft.revision(),path);
+    ASSERT_TRUE(save);
+    ASSERT_TRUE(save.value()->publish(draft));
+    const auto disk=MapDocument::read(path);
+    ASSERT_TRUE(disk);
+    MapDraft reopened(disk.value(),path);
+    const auto before=reopened.document().originalBytes();
+    StoredRidge second;
+    QByteArray crlf=before;
+    crlf.replace("\n","\r\n");
+    MapDraft windowsMap(MapDocument::parse(crlf).value());
+    EXPECT_TRUE(windowsMap.readRidge(owner,first.count+3,second));
+    QByteArray legacy;
+    for (const auto& line : before.split('\n'))
+        if (!line.startsWith("// GAMS-RIDGE-")) legacy+=line+'\n';
+    MapDraft older(MapDocument::parse(legacy).value());
+    EXPECT_FALSE(older.readRidge(owner,first.count+3,second));
+    ASSERT_TRUE(reopened.readRidge(owner,first.count+3,second));
+    EXPECT_EQ(second.stroke,ridge);
+    EXPECT_EQ(second.first,first.count);
+    EXPECT_EQ(second.texture,"CLIFF");
+    EXPECT_EQ(second.textureScale,.25);
+    EXPECT_TRUE(second.valve220);
+    const auto originalCount=reopened.document().entities()[0].brushes.size();
+    const auto originalRevision=reopened.revision();
+    ASSERT_TRUE(reopened.replaceRidge(second,ridge));
+    EXPECT_EQ(reopened.revision(),originalRevision);
+    ridge.pointHeights[1]=120;
+    ridge.terrainSegments=20;
+    ASSERT_TRUE(reopened.replaceRidge(second,ridge));
+    EXPECT_EQ(reopened.revision(),originalRevision+1);
+    EXPECT_FALSE(reopened.replaceRidge(second,ridge));
+    StoredRidge changed,other;
+    ASSERT_TRUE(reopened.readRidge(owner,first.count+1,changed));
+    EXPECT_EQ(changed.stroke,ridge);
+    EXPECT_EQ(changed.texture,second.texture);
+    EXPECT_EQ(changed.textureScale,.25);
+    EXPECT_NE(changed.count,second.count);
+    EXPECT_EQ(reopened.document().entities()[0].brushes.size(),originalCount+changed.count-second.count);
+    ASSERT_TRUE(reopened.readRidge(owner,first.count-1,other));
+    EXPECT_EQ(other.stroke,first.stroke);
+    EXPECT_TRUE(reopened.document().originalBytes().endsWith(before.mid(disk.value().entities()[0].brushes.last().span.begin)));
+    ASSERT_TRUE(reopened.undo());
+    EXPECT_EQ(reopened.document().originalBytes(),before);
+    ASSERT_TRUE(reopened.moveBrush(owner,first.count+1,{4,0,0}));
+    EXPECT_FALSE(reopened.readRidge(owner,first.count,changed));
+    EXPECT_TRUE(reopened.readRidge(owner,0,other));
+}
+
+TEST(FreehandStrokeTest, ElevationHandlesUseTheBuiltCrestVerticesInPathOrder) {
+    for (auto terrain : {StrokeTerrain::Mountain,StrokeTerrain::Cliff}) for (int axis=0; axis<3; ++axis) {
+        FreehandStroke s;
+        s.axis=axis; s.terrain=terrain; s.base=12; s.depth=72; s.width=32;
+        s.points={{-120,0},{0,40},{72,36},{120,0}};
+        s.smoothing=.6;
+        s.pointsAreControls=true;
+        QList<PrimitivePoint> handles;
+        for (bool closed : {false,true}) {
+            if (closed) s.points={{-120,-100},{120,-100},{120,100},{-120,100}};
+            s.closed=closed;
+            s.pointHeights={};
+            for (bool manual : {false,true}) {
+                if (manual) s.pointHeights={32,100,64,20};
+                const auto geometry=freehandGeometry(s,&handles);
+                ASSERT_TRUE(geometry);
+                ASSERT_EQ(handles.size(),s.points.size());
+                for (int i=0; i<handles.size(); ++i) {
+                    const auto& point=handles[i];
+                    EXPECT_TRUE(std::any_of(geometry.value().begin(),geometry.value().end(),
+                        [&](const auto& solid){return solid.last().contains(point);}));
+                    EXPECT_LE(std::abs(point[(axis+1)%3]-s.points[i].x()),32);
+                    EXPECT_LE(std::abs(point[(axis+2)%3]-s.points[i].y()),32);
+                    if (manual) EXPECT_NEAR(point[axis]-s.base,s.pointHeights[i],.001);
+                }
+            }
+        }
+        s.points.clear();
+        EXPECT_FALSE(freehandGeometry(s,&handles));
+        EXPECT_TRUE(handles.isEmpty());
+    }
+}
+
+TEST(FreehandStrokeTest, IndependentHeightsFollowControlsAndInterpolateByDistance) {
+    for (auto terrain : {StrokeTerrain::Mountain,StrokeTerrain::Cliff}) for (int axis=0; axis<3; ++axis) {
+        FreehandStroke s;
+        s.axis=axis; s.terrain=terrain; s.base=-8; s.width=24; s.depth=48; s.terrainSegments=16;
+        s.points={{0,0},{64,0},{256,0}};
+        s.pointHeights={32,160,16};
+        s.smoothing=.8;
+        s.integerPoints=true;
+        const auto geometry=freehandGeometry(s);
+        ASSERT_TRUE(geometry);
+        auto crestAt=[&](double x) {
+            double peak=s.base;
+            for (const auto& solid : geometry.value()) for (const auto& p : solid.last())
+                if (std::abs(p[(axis+1)%3]-x)<.01) peak=std::max(peak,p[axis]);
+            return peak-s.base;
+        };
+        EXPECT_EQ(crestAt(0),32);
+        EXPECT_EQ(crestAt(32),96);
+        EXPECT_EQ(crestAt(64),160);
+        EXPECT_EQ(crestAt(160),88);
+        EXPECT_EQ(crestAt(256),16);
+        MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+        ASSERT_TRUE(draft.addFreehand(s,"GRID"));
+        const auto scene=BrushScene::build(draft);
+        ASSERT_EQ(scene.brushes.size(),geometry.value().size());
+        double committedPeak=s.base;
+        for (const auto& brush : scene.brushes) committedPeak=std::max(committedPeak,double(brush.high[axis]));
+        EXPECT_NEAR(committedPeak-s.base,160,.02);
+        s.pointHeights={};
+        const auto automatic=freehandGeometry(s);
+        ASSERT_TRUE(automatic);
+        s.pointHeights={0,0,0};
+        ASSERT_EQ(freehandGeometry(s).value(),automatic.value());
+        s.pointHeights={24};
+        EXPECT_FALSE(freehandGeometry(s));
+        s.pointHeights={24,65000,16};
+        EXPECT_FALSE(freehandGeometry(s));
+        s.closed=true;
+        s.points={{0,0},{96,0},{96,96},{0,96}};
+        s.pointHeights={112,32,96,24};
+        const auto loop=freehandGeometry(s);
+        ASSERT_TRUE(loop);
+        double seamPeak=0, approachPeak=0;
+        for (const auto& solid : loop.value()) for (const auto& p : solid.last()) {
+            const double x=p[(axis+1)%3], y=p[(axis+2)%3];
+            if (x==y && x<24) seamPeak=std::max(seamPeak,p[axis]-s.base);
+            if (y==48 && x<24) approachPeak=std::max(approachPeak,p[axis]-s.base);
+        }
+        EXPECT_EQ(seamPeak,112);
+        EXPECT_EQ(approachPeak,68);
+        s.closed=false; s.integerPoints=false;
+        s.points={{-128,0},{0,32},{128,0}};
+        s.pointHeights={24,132,32};
+        const auto smooth=freehandGeometry(s);
+        ASSERT_TRUE(smooth);
+        // At this symmetric bend the rounded arc midpoint has a vertical cross section at x=0.
+        double mid=0;
+        for (const auto& solid : smooth.value()) for (const auto& p : solid.last())
+            if (std::abs(p[(axis+1)%3])<.001) mid=std::max(mid,p[axis]-s.base);
+        EXPECT_NEAR(mid,132,.001);
+    }
+}
+
+TEST(FreehandStrokeTest, TerrainFollowsBendsAndClosedRidgesLeaveTheCentreEmpty) {
+    for (int axis=0; axis<3; ++axis) for (auto terrain : {StrokeTerrain::Mountain,StrokeTerrain::Cliff}) {
+        FreehandStroke s;
+        s.terrain=terrain; s.axis=axis; s.base=8; s.depth=48; s.width=40; s.seed=93;
+        s.points={{-96,-64},{96,-64},{96,64},{-96,64}};
+        for (bool closed : {false,true}) {
+            s.closed=closed; s.integerPoints=closed;
+            MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+            const auto before=draft.document().originalBytes();
+            const auto geometry=freehandGeometry(s);
+            ASSERT_TRUE(geometry) << geometry.error().message.toStdString();
+            ASSERT_TRUE(draft.addFreehand(s,"GRID"));
+            const auto scene=BrushScene::build(draft);
+            EXPECT_EQ(scene.brushes.size(),geometry.value().size());
+            float peak=0;
+            for (const auto& brush : scene.brushes) {
+                ASSERT_EQ(brush.faces.size(),5);
+                EXPECT_NEAR(brush.low[axis],8,.01);
+                peak=std::max(peak,brush.high[axis]);
+            }
+            EXPECT_NEAR(peak,56,.02);
+            auto covers=[&](int x,int y) {
+                QVector3D p;
+                p[axis]=8.5; p[(axis+1)%3]=x; p[(axis+2)%3]=y;
+                return std::any_of(scene.brushes.begin(),scene.brushes.end(),[&](const auto& brush) {
+                    return std::all_of(brush.faces.begin(),brush.faces.end(),[&](const auto& face) {
+                        return QVector3D::dotProduct(p,face.inward)>=face.distance-.01;
+                    });
+                });
+            };
+            EXPECT_TRUE(covers(0,-64)); EXPECT_TRUE(covers(96,0)); EXPECT_TRUE(covers(0,64));
+            EXPECT_FALSE(covers(0,0)); EXPECT_EQ(covers(-96,0),closed);
+            ASSERT_TRUE(draft.undo());
+            EXPECT_EQ(draft.document().originalBytes(),before);
+        }
+        s.closed=false;
+        s.points={{-64,-64},{64,64},{-64,64},{64,-64}};
+        EXPECT_FALSE(freehandGeometry(s));
+    }
+}
+
+TEST(FreehandStrokeTest, OpenCurvedWallUsesSharedCrossSections) {
+    FreehandStroke s;
+    s.width = 16;
+    s.points = {{18,28},{150,28},{222,48},{249,76},{274,116},{292,160},
+                {292,226},{268,252},{218,272},{150,272},{105,263},{90,248}};
+    const auto geometry = freehandGeometry(s);
+    ASSERT_TRUE(geometry);
+    const auto& solids = geometry.value();
+    const auto output = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!output.isEmpty()) {
+        QImage image(328,304,QImage::Format_RGB32);
+        image.fill(QColor("#1c242d"));
+        QPainter painter(&image);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(QColor("#a4d9e9"),1.25));
+        painter.setBrush(QColor("#344753"));
+        for (const auto& solid : solids) {
+            QPolygonF polygon;
+            for (const auto& p : solid.first()) polygon.append({p[0],p[1]});
+            painter.drawPolygon(polygon);
+        }
+        painter.end();
+        EXPECT_TRUE(image.save(QDir(output).filePath("open-curve-brushes.png")));
+    }
+
+    const auto segments = s.points.size()-1;
+    ASSERT_EQ(solids.size(),segments);
+    double area = 0, pathLength = 0;
+    for (qsizetype i = 0; i < segments; ++i) {
+        const auto& cap = solids[i].first();
+        ASSERT_EQ(cap.size(),4);
+        QPolygonF polygon;
+        for (const auto& p : cap) polygon.append({p[0],p[1]});
+        const QLineF leg(s.points[i],s.points[i+1]);
+        EXPECT_TRUE(polygon.containsPoint(leg.center(),Qt::OddEvenFill));
+        pathLength += leg.length();
+        for (int j = 0; j < 4; ++j) {
+            const auto a = polygon[j], b = polygon[(j+1)%4], c = polygon[(j+2)%4];
+            EXPECT_GT((b.x()-a.x())*(c.y()-b.y())-(b.y()-a.y())*(c.x()-b.x()),0.);
+            area += .5*(a.x()*b.y()-a.y()*b.x());
+        }
+        if (i > 0) {
+            int shared = 0;
+            for (const auto& p : cap) shared += solids[i-1].first().contains(p);
+            EXPECT_EQ(shared,2);
+        }
+    }
+    EXPECT_NEAR(area,s.width*pathLength,1e-6);
+}
+
+TEST(FreehandStrokeTest, CrossingLoopKeepsItsHoleAndBothTails) {
+    for (bool integral : {false, true}) {
+        auto stroke = loopWithTail();
+        stroke.integerPoints = integral;
+        MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+        const auto added = draft.addFreehand(stroke, "GRID");
+        ASSERT_TRUE(added) << added.error().message.toStdString();
+        const auto scene = BrushScene::build(draft);
+        ASSERT_EQ(scene.brushes.size(), draft.document().entities().first().brushes.size());
+        auto covers = [&](float x, float z) {
+            QVector3D sample(x, -70, z);
+            return std::any_of(scene.brushes.cbegin(), scene.brushes.cend(), [&](const auto& brush) {
+                return std::all_of(brush.faces.cbegin(), brush.faces.cend(), [&](const auto& face) {
+                    return QVector3D::dotProduct(face.inward, sample) >= face.distance - .01f;
+                });
+            });
+        };
+        EXPECT_TRUE(covers(-118, 66));
+        EXPECT_TRUE(covers(-6, 37));
+        EXPECT_TRUE(covers(100, 46));
+        EXPECT_FALSE(covers(-18, 60)); // The loop's interior.
+        EXPECT_FALSE(covers(60, 60));
+        const auto output = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!integral && !output.isEmpty()) {
+            EditorCamera camera;
+            camera.yaw = 103;
+            camera.pitch = -19;
+            camera.eye = QVector3D(0, -68, 49) - camera.forward() * 220.f;
+            QImage stone(2, 2, QImage::Format_ARGB32);
+            stone.fill(QColor(176, 169, 149));
+            const auto image = renderMap(scene, camera, {720, 360}, {{"GRID", stone}}, -1, -1);
+            EXPECT_TRUE(image.save(QDir(output).filePath("freehand-loop.png")));
+        }
+    }
+}
+
+TEST(FreehandStrokeTest, ClosedWallKeepsHoleAndFillCoversCenterInAllPlanes) {
+    for (int axis = 0; axis < 3; ++axis) {
+        FreehandStroke s;
+        s.axis = axis;
+        s.closed = true;
+        s.width = 8;
+        s.points = {{0,0}, {48,0}, {64,16}, {64,64}, {0,64}};
+        for (bool fill : {false, true}) {
+            s.fillClosed = fill;
+            for (double smoothing : {0., 1.}) {
+                s.smoothing = smoothing;
+                MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+                ASSERT_TRUE(draft.addFreehand(s, "GRID"));
+                const auto scene = BrushScene::build(draft);
+                auto covers = [&](double x, double y) {
+                    QVector3D p;
+                    p[axis] = 32;
+                    p[(axis+1)%3] = x;
+                    p[(axis+2)%3] = y;
+                    return std::any_of(scene.brushes.begin(),scene.brushes.end(),[&](const auto& brush) {
+                        return std::all_of(brush.faces.begin(),brush.faces.end(),[&](const auto& face) {
+                            return QVector3D::dotProduct(p,face.inward) >= face.distance - .01;
+                        });
+                    });
+                };
+                EXPECT_EQ(covers(32,32),fill);
+                EXPECT_TRUE(covers(1,32));
+                EXPECT_TRUE(covers(1,63)); // The square corner survives full smoothing.
+                EXPECT_FALSE(covers(-10,32));
+            }
+        }
+    }
+}
+
+TEST(FreehandStrokeTest, RetracedWallHasOneLayerOfMaterial) {
+    FreehandStroke stroke;
+    stroke.points = {{0, 0}, {96, 0}, {32, 0}, {64, 0}};
+    stroke.width = 16;
+    const auto geometry = freehandGeometry(stroke);
+    ASSERT_TRUE(geometry) << geometry.error().message.toStdString();
+    double area = 0;
+    for (const auto& solid : geometry.value()) {
+        const auto& cap = solid.first();
+        for (int i = 0; i < cap.size(); ++i) {
+            const auto& a = cap[i];
+            const auto& b = cap[(i + 1) % cap.size()];
+            area += (a[0] * b[1] - a[1] * b[0]) * .5;
+        }
+    }
+    EXPECT_NEAR(area, 96 * 16, .01);
+}
+
+TEST(FreehandStrokeTest, WallsTurnInThreePlanesAndClosedCrossingsFillBothLobes) {
+    for (int axis = 0; axis < 3; ++axis) {
+        FreehandStroke stroke;
+        stroke.axis = axis;
+        stroke.points = {{0, 0}, {32, 0}, {32, 32}};
+        stroke.base = 16;
+        stroke.depth = 24;
+        stroke.width = 8;
+        MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+        ASSERT_TRUE(draft.addFreehand(stroke, "GRID"));
+        const auto scene = BrushScene::build(draft);
+        ASSERT_FALSE(scene.brushes.isEmpty());
+        auto inside = [&](double u, double v) {
+            QVector3D p;
+            p[axis] = 24;
+            p[(axis + 1) % 3] = u;
+            p[(axis + 2) % 3] = v;
+            return std::any_of(scene.brushes.begin(), scene.brushes.end(), [&](const SceneBrush& brush) {
+                return std::all_of(brush.faces.begin(), brush.faces.end(), [&](const auto& f) {
+                    return QVector3D::dotProduct(p, f.inward) >= f.distance - .01f;
+                });
+            });
+        };
+        EXPECT_TRUE(inside(10, 2));
+        EXPECT_TRUE(inside(30, 20));
+        EXPECT_FALSE(inside(12, 16));
+        for (const auto& brush : scene.brushes) {
+            EXPECT_NEAR(brush.low[axis], 16, .01);
+            EXPECT_NEAR(brush.high[axis], 40, .01);
+        }
+        const auto before = draft.document().originalBytes();
+        stroke.closed = true;
+        stroke.points = {{0, 0}, {64, 48}, {0, 48}, {64, 0}, {0, 0}};
+        ASSERT_TRUE(draft.addFreehand(stroke, "GRID"));
+        EXPECT_EQ(draft.document().entities().first().brushes.size(),scene.brushes.size()+2);
+        ASSERT_TRUE(draft.undo());
+        EXPECT_EQ(draft.document().originalBytes(), before);
+        stroke.points={{0,0},{1,0},{0,0}};
+        EXPECT_FALSE(draft.addFreehand(stroke,"GRID"));
+        EXPECT_EQ(draft.document().originalBytes(), before);
+    }
+}
+
+TEST_F(EditorLayoutTest, FreehandDrawingBuildsWallAndConcaveProfileFromF9) {
+    QTemporaryDir temp;
+    Project project;
+    project.root = temp.path();
+    project.map = temp.filePath("room.map");
+    project.wads = {temp.filePath("grid.wad")};
+    const QString fixtures = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    ASSERT_TRUE(QFile::copy(fixtures + "room.map", project.map));
+    ASSERT_TRUE(QFile::copy(fixtures + "grid.wad", project.wads.first()));
+    Window window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(1440, 900);
+    ASSERT_TRUE(window.createProject(project));
+    window.show();
+    QApplication::processEvents();
+    auto* editor = dynamic_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = dynamic_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(editor && studio && studio->activeDraft());
+    auto& draft = *studio->activeDraft();
+    const auto original = draft.document().originalBytes();
+    auto* shape = editor->findChild<QComboBox*>("brushPrimitive");
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* width = editor->findChild<QDoubleSpinBox*>("freehandWidth");
+    auto* depth = editor->findChild<QDoubleSpinBox*>("primitiveThickness");
+    ASSERT_TRUE(shape && top && width && depth);
+    editor->findChild<QComboBox*>("editorGrid")->setCurrentText("8");
+    auto draw = [&](QList<QPoint> points, QWidget* xz = nullptr) {
+        editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(1);
+        shape->setCurrentText("自由画线");
+        ASSERT_TRUE(width->isVisible());
+        QApplication::processEvents();
+        editor->frame();
+        auto* view = xz ? xz : top;
+        const float scale = std::clamp(
+            .82f * std::min(view->width() / 288.f, view->height() / (xz ? 160.f : 288.f)), .01f, 2.f);
+        auto pixel = [&](QPoint p) {
+            return QPoint(qRound(view->width() * .5 + p.x() * scale),
+                          qRound(view->height() * .5 - (p.y() - (xz ? 64 : 0)) * scale));
+        };
+        QTest::mousePress(view, Qt::LeftButton, {}, pixel(points.first()));
+        for (auto p : points.sliced(1))
+            QTest::mouseMove(view, pixel(p));
+        QTest::mouseRelease(view, Qt::LeftButton, {}, pixel(points.last()));
+    };
+    const QList<QPoint> line{{-96, -64}, {-72, -64}, {-32, -64}};
+    const QList<QPoint> concave{{16, 8}, {96, 8}, {96, 32}, {48, 32}, {48, 80}, {16, 80}, {16, 8}};
+    draw(line);
+    QTest::keyClick(top, Qt::Key_Escape);
+    EXPECT_EQ(draft.document().originalBytes(), original);
+    draw(line);
+    width->setValue(24);
+    depth->setValue(16);
+    QTest::keyClick(top, Qt::Key_Return);
+    const auto baseline = MapDocument::parse(original).value().entities().first().brushes.size();
+    ASSERT_EQ(draft.document().entities().first().brushes.size(), baseline + 1);
+    const auto wall = BrushScene::build(draft).brushes.last();
+    EXPECT_NEAR(wall.high.y() - wall.low.y(), 24, .01);
+    EXPECT_NEAR(wall.high.z() - wall.low.z(), 16, .01);
+    EXPECT_TRUE(width->isEnabled());
+    const auto wallOnly = draft.document().originalBytes();
+    draw(concave);
+    auto* mode = editor->findChild<QComboBox*>("freehandMode");
+    ASSERT_TRUE(mode && mode->isEnabled());
+    EXPECT_TRUE(width->isEnabled());
+    mode->setCurrentText("填满轮廓");
+    EXPECT_FALSE(width->isEnabled());
+    QApplication::processEvents();
+    capture(window, "freehand-preview.png");
+    EXPECT_EQ(draft.document().originalBytes(), wallOnly);
+    QTest::keyClick(top, Qt::Key_Return);
+    ASSERT_EQ(draft.document().entities().first().brushes.size(), baseline + 5);
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(), wallOnly);
+    editor->undo(true);
+    auto* xz = editor->findChild<QWidget*>("frontView");
+    ASSERT_TRUE(xz);
+    editor->findChild<QComboBox*>("editorGrid")->setCurrentText("1");
+    width->setValue(16);
+    depth->setValue(64);
+    QList<QPoint> loop;
+    for (auto p : loopWithTail().points)
+        loop.append(QPoint(qRound(p.y()), qRound(p.x())));
+    draw(loop, xz);
+    QTest::keyClick(xz, Qt::Key_Return);
+    ASSERT_GT(draft.document().entities().first().brushes.size(), baseline + 5);
+    const auto native = qEnvironmentVariable("GAMS_TEST_FREEHAND_ZHLT");
+    window.findChild<QComboBox*>("family")->setCurrentIndex(
+        int(native.isEmpty() ? Family::Mock : Family::ZHLT));
+    window.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+    inspectDialog(window, "compileEditorDraft",
+                  [](QDialog& d) { d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click(); });
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !window.busy(); }, 60000));
+    auto* history = window.findChild<QListWidget*>("history");
+    ASSERT_EQ(history->count(), 1);
+    QDir out(history->item(0)->data(Qt::UserRole).toString());
+    QFile manifest(out.filePath("manifest.json")), log(out.filePath("build.log"));
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly) && log.open(QIODevice::ReadOnly));
+    const auto build = QJsonDocument::fromJson(manifest.readAll()).object();
+    ASSERT_EQ(build["status"], "succeeded") << log.readAll().toStdString();
+    EXPECT_EQ(build["stages"].toArray().size(), 4);
+    EXPECT_TRUE(QFileInfo(out.filePath("level.bsp")).size() > 0);
+    EXPECT_EQ(MapDocument::read(project.map).value().originalBytes(), original);
+}
+
+TEST_F(EditorLayoutTest, TerrainPresetsCompileAsConvexBrushesFromF9) {
+    QTemporaryDir temp;
+    Project project;
+    project.root = temp.path();
+    project.map = temp.filePath("room.map");
+    project.wads = {temp.filePath("grid.wad")};
+    const QString fixtures = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    ASSERT_TRUE(QFile::copy(fixtures+"room.map",project.map));
+    ASSERT_TRUE(QFile::copy(fixtures+"grid.wad",project.wads.first()));
+    Window window;
+    ASSERT_TRUE(window.createProject(project));
+    auto* studio = dynamic_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio && studio->activeDraft());
+    auto& draft = *studio->activeDraft();
+    const auto original = draft.document().originalBytes();
+    const auto originalCount = draft.document().entities().first().brushes.size();
+    // Enlarge the synthetic room to fit the reported 303 x 90 x 186 rock clear of the other brushes.
+    for (int i=0; i<originalCount; ++i)
+        ASSERT_TRUE(draft.transformBrush(draft.entityIdAt(0),i,{0,0,0},{2,2,2},{0,0,0}));
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-112,44,0},{-8,108,64},2,6,"GRID",true,false,1.,42));
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Cliff,{38,-108,0},{116,96,80},0,8,"GRID",false,false,1.,781));
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Rock,{-195,-232,16},{108,-142,202},1,12,"GRID",true,false,1.,8));
+    studio->refreshDraft();
+    const auto& pieces = draft.document().entities().first().brushes;
+    ASSERT_EQ(pieces.size(),originalCount+(6+8)*8+1);
+    for (auto i=originalCount;i<pieces.size();++i) {
+        QList<BrushPolygon> faces;
+        QVector3D low,high;
+        ASSERT_TRUE(meshBrushPlanes(pieces[i],faces,low,high));
+        if (i == pieces.size()-1) EXPECT_GE(faces.size(),10);
+        else EXPECT_EQ(faces.size(),5);
+        EXPECT_GE(low.z(),-.01);
+        EXPECT_GT(high.z(),0);
+    }
+    const auto native = qEnvironmentVariable("GAMS_TEST_TERRAIN_ZHLT");
+    window.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::ZHLT));
+    window.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+    inspectDialog(window,"compileEditorDraft",[](QDialog& d) {
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !window.busy(); },60000));
+    auto* history = window.findChild<QListWidget*>("history");
+    ASSERT_EQ(history->count(),1);
+    QDir output(history->item(0)->data(Qt::UserRole).toString());
+    QFile manifest(output.filePath("manifest.json")), log(output.filePath("build.log"));
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly) && log.open(QIODevice::ReadOnly));
+    const auto build = QJsonDocument::fromJson(manifest.readAll()).object();
+    ASSERT_EQ(build["status"],"succeeded") << log.readAll().toStdString();
+    EXPECT_EQ(build["stages"].toArray().size(),4);
+    if (!native.isEmpty()) {
+        const auto bsp = readBsp(output.filePath("level.bsp"));
+        ASSERT_TRUE(bsp);
+        QFile file(output.filePath("level.bsp"));
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly) && file.seek(bsp.value().lumps[3].offset));
+        QDataStream input(&file);
+        input.setByteOrder(QDataStream::LittleEndian);
+        input.setFloatingPointPrecision(QDataStream::SinglePrecision);
+        float peak=0,crest=0;
+        QList<QVector3D> stoneVertices;
+        for (qint64 i=0;i<bsp.value().lumps[3].count;++i) {
+            float x,y,z;
+            input >> x >> y >> z;
+            if (x>=-196 && x<=109 && y>=-233 && y<=-141 && z>1 && z<220)
+                stoneVertices.append(QVector3D(x,y,z));
+            if (x>=-113 && x<=-7 && y>=43 && y<=109 && z<=80) peak=std::max(peak,z);
+            if (x>=37 && x<=117 && y>=-109 && y<=97 && z<=90) crest=std::max(crest,z);
+        }
+        EXPECT_NEAR(peak,64,.2);
+        EXPECT_NEAR(crest,80,.2);
+        const auto rock = primitiveGeometry(BrushPrimitive::Rock,{-195,-232,16},{108,-142,202},1,12,true,8);
+        ASSERT_TRUE(rock);
+        for (const auto& face : rock.value().first()) for (const auto& vertex : face) {
+            const QVector3D expected(vertex[0],vertex[1],vertex[2]);
+            EXPECT_TRUE(std::any_of(stoneVertices.cbegin(),stoneVertices.cend(),
+                [&](const auto& actual) { return (actual-expected).length()<.5f; }));
+        }
+    }
+    EXPECT_EQ(MapDocument::read(project.map).value().originalBytes(),original);
+}
+
+TEST_F(EditorLayoutTest, GridSizeAndDisplayChoicesSurviveReopening) {
+    const auto size = "editor/grid/size";
+    const auto visible = "editor/grid/visible";
+    const auto names = "editor/grid/entityNames";
+    for (auto key : {size, visible, names}) prefs.remove(key);
+    const auto clean = qScopeGuard([&] {
+        for (auto key : {size, visible, names}) prefs.remove(key);
+    });
+    {
+        Window olderWindow;
+        Window window;
+        auto* grid = window.findChild<QComboBox*>("editorGrid");
+        auto* lines = window.findChild<QToolButton*>("showGridLines");
+        auto* labels = window.findChild<QToolButton*>("showEntityNames");
+        ASSERT_TRUE(grid && lines && labels);
+        EXPECT_EQ(grid->currentText(), "16");
+        EXPECT_TRUE(lines->isChecked());
+        EXPECT_TRUE(labels->isChecked());
+        grid->setCurrentText("512");
+        trigger(window, "barGrid2d");
+        labels->click();
+        EXPECT_FALSE(lines->isChecked());
+        inspectDialog(olderWindow, "configureStudio", [](QDialog& dialog) {
+            auto* sizeChoice = dialog.findChild<QComboBox*>("configGridSize");
+            ASSERT_TRUE(sizeChoice);
+            EXPECT_EQ(sizeChoice->currentText(), "512");
+            sizeChoice->setCurrentText("64");
+            dialog.reject();
+        });
+    }
+    {
+        Window reopened;
+        auto* grid = reopened.findChild<QComboBox*>("editorGrid");
+        ASSERT_TRUE(grid);
+        EXPECT_EQ(grid->currentText(), "512");
+        EXPECT_FALSE(reopened.findChild<QToolButton*>("showGridLines")->isChecked());
+        EXPECT_FALSE(reopened.findChild<QAction*>("barGrid2d")->isChecked());
+        EXPECT_FALSE(reopened.findChild<QToolButton*>("showEntityNames")->isChecked());
+        trigger(reopened, "smallerGrid");
+        EXPECT_EQ(grid->currentText(), "256");
+    }
+    Window next;
+    EXPECT_EQ(next.findChild<QComboBox*>("editorGrid")->currentText(), "256");
+}
+TEST_F(EditorLayoutTest, EditingAndBrowserPreferencesRestoreWithoutEditingTheNewMap) {
+    for (bool reopened : {false, true}) {
+        Window window;
+        const auto choose = [&](const char* name, int value) {
+            auto* box = window.findChild<QComboBox*>(name);
+            ASSERT_TRUE(box) << name;
+            if (!reopened) {
+                box->setCurrentIndex(value);
+                box->activated(value);
+                box->textActivated(box->currentText());
+            }
+            EXPECT_EQ(box->currentIndex(), value) << name;
+        };
+        choose("brushPrimitive", 2);
+        choose("editorTool", 3);
+        choose("clipSide", 2);
+        choose("editorPointClass", 1);
+        choose("editorBrushClass", 1);
+        choose("buildOutputMode", 1);
+        choose("stage", 2);
+        choose("buildInput", 1);
+        choose("wadZoom", 3);
+        choose("wadMip", 2);
+        choose("assetMode", 1);
+        for (auto [name, checked] : {std::pair{"wadMask",false}, {"sprPalette",true}, {"mdlBounds",true},
+                                     {"mdlSkeleton",true}, {"mapGroup",true}}) {
+            auto* button = window.findChild<QCheckBox*>(name);
+            ASSERT_TRUE(button) << name;
+            if (!reopened) button->setChecked(checked);
+            EXPECT_EQ(button->isChecked(), checked) << name;
+        }
+        auto* mask = window.findChild<QPushButton*>("hideFaceMask");
+        auto* together = window.findChild<QCheckBox*>("faceAlignTogether");
+        auto* modes = window.findChild<QPushButton*>("facePaintMode")->menu();
+        ASSERT_TRUE(mask && together && modes);
+        auto* mode = modes->actions().last();
+        if (!reopened) {
+            mask->setChecked(true);
+            together->setChecked(true);
+            mode->trigger();
+        }
+        EXPECT_TRUE(mask->isChecked() && together->isChecked() && mode->isChecked());
+        for (auto [name, checked] : {std::pair{"barIgnoreGroups",true}, {"displayGroup4",false}}) {
+            auto* action = window.findChild<QAction*>(name);
+            ASSERT_TRUE(action) << name;
+            if (!reopened) action->setChecked(checked);
+            EXPECT_EQ(action->isChecked(), checked) << name;
+        }
+        auto* thickness = window.findChild<QDoubleSpinBox*>("primitiveThickness");
+        auto* sides = window.findChild<QSpinBox*>("primitiveSides");
+        auto* fps = window.findChild<QSpinBox*>("sprFps");
+        auto* texture = window.findChild<QLineEdit*>("activeMaterial");
+        ASSERT_TRUE(thickness && sides && fps && texture);
+        if (!reopened) {
+            thickness->setValue(96.5);
+            sides->setValue(12);
+            fps->setValue(24);
+            texture->setText("STONE");
+        }
+        EXPECT_EQ(thickness->value(), 96.5);
+        EXPECT_EQ(sides->value(), 12);
+        EXPECT_EQ(fps->value(), 24);
+        EXPECT_EQ(texture->text(), "STONE");
+        auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+        EXPECT_EQ(studio->activeDraft()->revision(), 0);
+    }
+}
+TEST_F(EditorLayoutTest, InvalidToolPreferencesFallBackAndWindowsOnlyWriteChangedCompilerValues) {
+    prefs.setValue("editor/primitive/shape", -9);
+    prefs.setValue("editor/primitive/sides", 1000);
+    prefs.setValue("editor/primitive/thickness", "invalid");
+    Window first, older;
+    EXPECT_EQ(first.findChild<QComboBox*>("brushPrimitive")->currentIndex(), 0);
+    EXPECT_EQ(first.findChild<QSpinBox*>("primitiveSides")->value(), 8);
+    EXPECT_EQ(first.findChild<QDoubleSpinBox*>("primitiveThickness")->value(), 64);
+    first.findChild<QSpinBox*>("buildThreads")->setValue(12);
+    older.findChild<QSpinBox*>("stageTimeout")->setValue(500);
+    Window next;
+    EXPECT_EQ(next.findChild<QSpinBox*>("buildThreads")->value(), 12);
+    EXPECT_EQ(next.findChild<QSpinBox*>("stageTimeout")->value(), 500);
+}
+TEST_F(EditorLayoutTest, DialogDisplayPreferencesSurviveCancelAndReopen) {
+    QTemporaryDir library;
+    for (bool reopened : {false, true}) {
+        Window window;
+        inspectDialog(window, "chooseEditorMaterial", [&](QDialog& dialog) {
+            auto* zoom = dialog.findChild<QComboBox*>("materialZoom");
+            auto* used = dialog.findChild<QCheckBox*>("usedMaterialsOnly");
+            auto* animate = dialog.findChild<QCheckBox*>("animateMaterialTiles");
+            ASSERT_TRUE(zoom && used && animate);
+            if (!reopened) {
+                zoom->setCurrentIndex(3);
+                used->setChecked(true);
+                animate->setChecked(true);
+            }
+            EXPECT_EQ(zoom->currentData().toInt(), 200);
+            EXPECT_TRUE(used->isChecked() && animate->isChecked());
+        });
+        CompileOptions options(prefs, "normal", "normal", &window);
+        if (!reopened) options.findChild<QPushButton*>("compileModeSwitch")->click();
+        EXPECT_TRUE(options.windowTitle().contains(QStringLiteral("专家")));
+        inspectDialog(window, "configureStudio", [&](QDialog& dialog) {
+            auto* tabs = dialog.findChild<QTabWidget*>("configurationTabs");
+            if (!reopened) tabs->setCurrentIndex(2);
+            EXPECT_EQ(tabs->currentIndex(), 2);
+        });
+        inspectDialog(window, "entityReport", [&](QDialog& dialog) {
+            auto* hidden = dialog.findChild<QCheckBox*>("includeHiddenEntities");
+            if (!reopened) hidden->setChecked(false);
+            EXPECT_FALSE(hidden->isChecked());
+        });
+        TutorialLibrary reader(&window, library.path());
+        auto* section = reader.findChild<QComboBox*>("tutorialSection");
+        auto* original = reader.findChild<QCheckBox*>("tutorialOriginal");
+        if (!reopened) {
+            section->setCurrentIndex(1);
+            original->setChecked(true);
+        }
+        EXPECT_EQ(section->currentIndex(), 1);
+        EXPECT_TRUE(original->isChecked());
+    }
+}
+TEST_F(EditorLayoutTest, NormalCloseRestoresLastLayoutAndPreservesExplicitDefault) {
+    QSize closedSize;
+    QByteArray geometry;
+    {
+        Window window;
+        window.resize(1030, 720);
+        window.show();
+        QApplication::processEvents();
+        auto* dock = window.findChild<QDockWidget*>("mapPropertiesDock");
+        ASSERT_TRUE(dock && !dock->isHidden());
+        trigger(window, "saveViewLayout");
+        dock->hide();
+        trigger(window, "independentLayout");
+        geometry = window.saveGeometry();
+        closedSize = window.size();
+        ASSERT_TRUE(window.close());
+    }
+    Window reopened;
+    reopened.show();
+    QApplication::processEvents();
+    EXPECT_EQ(prefs.value("editor/layout/windowGeometry").toByteArray(), geometry);
+    if (reopened.screen()->availableGeometry().size().expandedTo(closedSize + QSize(32, 64)) ==
+        reopened.screen()->availableGeometry().size())
+        EXPECT_EQ(reopened.size(), closedSize);
+    auto* dock = reopened.findChild<QDockWidget*>("mapPropertiesDock");
+    EXPECT_TRUE(dock->isHidden());
+    EXPECT_TRUE(reopened.findChild<QAction*>("independentLayout")->isChecked());
+    trigger(reopened, "loadViewLayout");
+    EXPECT_FALSE(dock->isHidden());
+    EXPECT_FALSE(reopened.findChild<QAction*>("independentLayout")->isChecked());
+}
+TEST(DesktopPreferences, FreshProcessReadsPreviousProcessSettings) {
+    const auto step = qEnvironmentVariable("GAMS_QA_PREFS_STEP");
+    if (!step.isEmpty()) {
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, qEnvironmentVariable("GAMS_QA_PREFS_DIR"));
+        Window window;
+        window.show();
+        QApplication::processEvents();
+        auto* sides = window.findChild<QSpinBox*>("primitiveSides");
+        auto* grid = window.findChild<QComboBox*>("editorGrid");
+        auto* dock = window.findChild<QDockWidget*>("mapPropertiesDock");
+        ASSERT_TRUE(sides && grid && dock);
+        if (step == "save") {
+            EXPECT_EQ(sides->value(), 8);
+            sides->setValue(17);
+            grid->setCurrentText("512");
+            dock->hide();
+        } else {
+            EXPECT_EQ(sides->value(), 17);
+            EXPECT_EQ(grid->currentText(), "512");
+            EXPECT_TRUE(dock->isHidden());
+        }
+        ASSERT_TRUE(window.close());
+        return;
+    }
+    QTemporaryDir profile;
+    ASSERT_TRUE(profile.isValid());
+    for (auto phase : {"save", "read"}) {
+        QProcess child;
+        auto env = QProcessEnvironment::systemEnvironment();
+        env.insert("GAMS_QA_PREFS_STEP", phase);
+        env.insert("GAMS_QA_PREFS_DIR", profile.path());
+        child.setProcessEnvironment(env);
+        child.setProcessChannelMode(QProcess::MergedChannels);
+        child.start(QCoreApplication::applicationFilePath(),
+                    {"--gtest_filter=DesktopPreferences.FreshProcessReadsPreviousProcessSettings"});
+        ASSERT_TRUE(child.waitForFinished(20000)) << child.errorString().toStdString();
+        ASSERT_EQ(child.exitStatus(), QProcess::NormalExit);
+        ASSERT_EQ(child.exitCode(), 0) << child.readAll().toStdString();
+    }
+}
+TEST_F(EditorLayoutTest, DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor) {
+    Window window;
+    window.resize(1440, 900);
+    window.show();
+    QApplication::processEvents();
+    auto* files = window.findChild<QToolBar*>("mapFileBar");
+    auto* views = window.findChild<QToolBar*>("viewToolsBar");
+    ASSERT_TRUE(files && files->isVisible() && views && views->isVisible());
+    EXPECT_EQ(views->mapTo(&window, QPoint()), files->mapTo(&window, QPoint(0, files->height())));
+}
+TEST_F(EditorLayoutTest, RendererMenuMigratesDisabledGpuAndRestoresManualChoice) {
+    const auto oldGpu = prefs.value("extensions/gpuPreview");
+    const auto oldChoice = prefs.value("extensions/viewRenderer");
+    const auto restore = qScopeGuard([&] {
+        if (oldGpu.isValid()) prefs.setValue("extensions/gpuPreview", oldGpu);
+        else prefs.remove("extensions/gpuPreview");
+        if (oldChoice.isValid()) prefs.setValue("extensions/viewRenderer", oldChoice);
+        else prefs.remove("extensions/viewRenderer");
+    });
+    prefs.remove("extensions/viewRenderer");
+    prefs.setValue("extensions/gpuPreview", false);
+    {
+        Window window;
+        auto* automatic = window.findChild<QAction*>("renderer_auto");
+        ASSERT_TRUE(automatic);
+        EXPECT_TRUE(automatic->isChecked());
+    }
+    prefs.setValue("extensions/viewRenderer", "software");
+    {
+        Window window;
+        auto* automatic = window.findChild<QAction*>("renderer_auto");
+        auto* cache = window.findChild<QAction*>("staticBrushCache");
+        ASSERT_TRUE(automatic && cache);
+        EXPECT_EQ(window.findChild<QAction*>("renderer_software"), nullptr);
+        EXPECT_TRUE(automatic->isChecked());
+        EXPECT_TRUE(cache->isEnabled());
+        EXPECT_EQ(prefs.value("extensions/viewRenderer").toString(), "auto");
+#ifdef Q_OS_WIN
+        trigger(window, "renderer_d3d11");
+        EXPECT_EQ(prefs.value("extensions/viewRenderer").toString(), "d3d11");
+#endif
+        trigger(window, "renderer_opengl");
+    }
+    Window reopened;
+    auto* gl = reopened.findChild<QAction*>("renderer_opengl");
+    ASSERT_TRUE(gl);
+    EXPECT_TRUE(gl->isChecked());
+}
+TEST_F(EditorLayoutTest, OrthographicEntityColorsAndNames) {
+    Window w;
+    w.resize(1440, 900);
+    w.show();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addBox({-120,20,0}, {-96,60,32}, "GRID"));
+    ASSERT_TRUE(d.addBox({-16,40,0}, {16,64,32}, "GRID"));
+    ASSERT_TRUE(d.addBox({-16,-8,0}, {16,8,32}, "GRID"));
+    const auto door = d.convertBrushes({{0,1}, {0,2}}, "func_door");
+    ASSERT_TRUE(door);
+    const auto id = door.value().cbegin()->first;
+    ASSERT_TRUE(d.apply(d.revision(), {{PairAction::Append, id, 0, "targetname", "front_gate"}}));
+    const auto lamp = d.createPoint(d.revision(), {{"classname","light"}, {"origin","-80 -60 16"}});
+    ASSERT_TRUE(lamp);
+    const auto scene = BrushScene::build(d);
+    EXPECT_EQ(scene.entityLabels.value(id), "func_door (front_gate)");
+    EXPECT_EQ(scene.entityLabels.value(lamp.value()), "light");
+    EXPECT_FALSE(scene.entityLabels.contains(0));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* names = editor->findChild<QToolButton*>("showEntityNames");
+    ASSERT_TRUE(top && names && names->isChecked());
+    const auto scale = std::clamp(0.82f * std::min(top->width()/256.f, top->height()/128.f), 0.01f, 2.f);
+    auto xy = [&](int x, int y) {
+        return QPoint(qRound(top->width()*.5 + (x+52)*scale), qRound(top->height()*.5 - (y-2)*scale));
+    };
+    auto captureTop = [&] { return top->grab().toImage().scaled(top->size()); };
+    const auto labeled = captureTop();
+    auto* front = editor->findChild<QWidget*>("frontView");
+    auto* side = editor->findChild<QWidget*>("sideView");
+    ASSERT_TRUE(front && side);
+    const auto frontLabels = front->grab().toImage();
+    const auto sideLabels = side->grab().toImage();
+    names->setChecked(false);
+    EXPECT_NE(frontLabels, front->grab().toImage());
+    EXPECT_NE(sideLabels, side->grab().toImage());
+    const auto plain = captureTop();
+    auto hasColor = [&](QPoint pt, QColor color) {
+        const auto region = plain.copy(QRect(pt-QPoint(2,2), QSize(5,5)));
+        for (int y = 0; y < region.height(); ++y)
+            for (int x = 0; x < region.width(); ++x)
+                if (region.pixelColor(x,y) == color) return true;
+        return false;
+    };
+    EXPECT_TRUE(hasColor(xy(-120,40), QColor("#95baca")));
+    EXPECT_TRUE(hasColor(xy(-16,52), QColor("#cc8aff")));
+    EXPECT_TRUE(hasColor(xy(-16,0), QColor("#cc8aff")));
+    EXPECT_TRUE(hasColor(xy(-80,-60) + QPoint(4,0), QColor("#cc8aff")));
+    auto labelChanged = [&](QPoint anchor) {
+        QRect area(anchor - QPoint(0,top->fontMetrics().ascent()), QSize(90,top->fontMetrics().height()));
+        return labeled.copy(area) != plain.copy(area);
+    };
+    const auto gap = QPoint(0, 4 + top->fontMetrics().descent());
+    EXPECT_TRUE(labelChanged(xy(0,64) - gap));
+    const auto doorBounds = QRect(xy(-16,64),xy(16,-8)).normalized();
+    EXPECT_EQ(labeled.copy(doorBounds), plain.copy(doorBounds));
+    const auto light = xy(-80,-60);
+    EXPECT_TRUE(labelChanged(light - QPoint(0,4) - gap));
+    EXPECT_EQ(labeled.copy(QRect(light-QPoint(4,4),QSize(9,9))),
+              plain.copy(QRect(light-QPoint(4,4),QSize(9,9))));
+    names->setChecked(true);
+    EXPECT_EQ(labeled, captureTop());
+    EXPECT_EQ(frontLabels, front->grab().toImage());
+    EXPECT_EQ(sideLabels, side->grab().toImage());
+}
+TEST_F(EditorLayoutTest, OverlappingGridBrushesPickOutlinesAndCycleInViewDepthOrder) {
+    struct Projection { const char* pane; int horizontal, depth, towardViewer; };
+    for (const auto view : {Projection{"topView",0,2,1}, Projection{"frontView",0,1,-1}, Projection{"sideView",1,0,1}}) {
+        SCOPED_TRACE(view.pane);
+        Window w;
+        w.resize(1440,900);
+        w.show();
+        QApplication::processEvents();
+        auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto& d = *studio->activeDraft();
+        auto box = [&](int halfWidth, int depth) {
+            std::array<double,3> lo, hi;
+            lo.fill(-halfWidth);
+            hi.fill(halfWidth);
+            lo[view.depth] = depth-8;
+            hi[view.depth] = depth+8;
+            return d.addBox(lo, hi, "GRID");
+        };
+        ASSERT_TRUE(box(24,-32*view.towardViewer));
+        ASSERT_TRUE(box(48,32*view.towardViewer));
+        const auto door = d.convertBrush(0,1,"func_door");
+        ASSERT_TRUE(door);
+        studio->refreshDraft();
+        editor->frame();
+        auto* pane = editor->findChild<QWidget*>(view.pane);
+        ASSERT_TRUE(pane);
+        const auto scale = std::clamp(0.82f*std::min(pane->width()/256.f,pane->height()/128.f),0.01f,2.f);
+        const QPoint center(qRound(pane->width()*.5),qRound(pane->height()*.5));
+        const auto before = d.document().originalBytes();
+        const auto interior = center + QPoint(qRound(12*scale),qRound(10*scale));
+        QTest::mouseClick(pane,Qt::LeftButton,{},interior);
+        EXPECT_EQ(editor->selectedEntity(),-1);
+        // Start a marquee inside the larger unselected door, around only the smaller brush.
+        const QPoint margin(qRound(34*scale),qRound(34*scale));
+        QTest::mousePress(pane,Qt::LeftButton,{},center-margin);
+        QTest::mouseRelease(pane,Qt::LeftButton,{},center+margin);
+        EXPECT_EQ(editor->selectedEntity(),0);
+        QTest::mouseClick(pane,Qt::LeftButton,{},center+margin);
+        QTest::mouseClick(pane,Qt::LeftButton,{},center);
+        EXPECT_EQ(editor->selectedEntity(),door.value().first);
+        QTest::mouseClick(pane,Qt::LeftButton,Qt::ShiftModifier,center);
+        EXPECT_EQ(editor->selectedEntity(),0);
+        QTest::mouseClick(pane,Qt::LeftButton,Qt::ShiftModifier,center);
+        EXPECT_EQ(editor->selectedEntity(),door.value().first);
+        const auto innerEdge = center + QPoint(qRound(24*scale),0);
+        // The rear outline is under the pointer. Shift-drag must clone the selected door.
+        editor->findChild<QComboBox*>("editorGrid")->setCurrentText("16");
+        const auto drop = innerEdge + QPoint(qRound(67*scale),0);
+        const auto revision = d.revision();
+        QTest::mousePress(pane,Qt::LeftButton,Qt::ShiftModifier,innerEdge);
+        QTest::mouseMove(pane,drop);
+        EXPECT_EQ(editor->selectedEntity(),door.value().first);
+        EXPECT_EQ(d.revision(),revision);
+        QTest::mouseRelease(pane,Qt::LeftButton,Qt::ShiftModifier,drop);
+        ASSERT_EQ(d.revision(),revision+1);
+        const auto cloned = BrushScene::build(d);
+        ASSERT_EQ(cloned.brushes.size(),3);
+        const auto& source = cloned.brushes[1];
+        const auto& copy = cloned.brushes[2];
+        QVector3D offset;
+        offset[view.horizontal] = 64;
+        EXPECT_EQ(source.entity,door.value().first);
+        EXPECT_EQ(source.low[view.horizontal],-48);
+        EXPECT_EQ(copy.low,source.low+offset);
+        EXPECT_EQ(copy.high,source.high+offset);
+        EXPECT_NE(copy.entity,source.entity);
+        EXPECT_EQ(d.firstValue(copy.entity,"classname"),"func_door");
+        EXPECT_EQ(editor->selectedEntity(),copy.entity);
+        editor->undo(false);
+        ASSERT_EQ(d.document().originalBytes(),before);
+        QTest::mouseClick(pane,Qt::LeftButton,{},center);
+        // Moving from another brush's edge within the current selection keeps the drag target.
+        QTest::mousePress(pane,Qt::LeftButton,{},innerEdge);
+        QTest::mouseRelease(pane,Qt::LeftButton,{},innerEdge + QPoint(qRound(64*scale),0));
+        const auto shiftedDoor = BrushScene::build(d);
+        EXPECT_EQ(shiftedDoor.brushes.first().low[view.horizontal],-24);
+        EXPECT_GT(shiftedDoor.brushes.last().low[view.horizontal],-48);
+        editor->undo(false);
+        QTest::mouseClick(pane,Qt::LeftButton,{},center + margin);
+        QTest::mouseClick(pane,Qt::LeftButton,{},center);
+        QTest::mouseClick(pane,Qt::LeftButton,{},innerEdge);
+        EXPECT_EQ(editor->selectedEntity(),0);
+        EXPECT_EQ(d.document().originalBytes(),before);
+        // Drag the selected rear brush through the front door's projected interior.
+        QTest::mousePress(pane,Qt::LeftButton,{},interior);
+        QTest::mouseRelease(pane,Qt::LeftButton,{},interior+QPoint(qRound(64*scale),0));
+        const auto moved = BrushScene::build(d);
+        EXPECT_GT(moved.brushes.first().low[view.horizontal],-24);
+        EXPECT_EQ(moved.brushes.last().low[view.horizontal],-48);
+    }
+}
+TEST_F(EditorLayoutTest, TranslatedBuildProfileNamesKeepTheirSavedIdentity) {
+    QTemporaryDir temp;
+    QSettings config(temp.filePath("language.ini"), QSettings::IniFormat);
+    config.setValue(languageSetting, "en");
+    loadUiLanguage(config);
+    const auto reset = qScopeGuard([&] { loadUiLanguage(prefs); });
+    const QString setting = "editor/build/qualityProfile";
+    config.setValue(setting, "标准编译");
+    // A user could already have named a profile after the English built-in label.
+    config.setValue("editor/build/qualityProfiles", QVariantMap{{"Standard Build", QStringList{"fast", "extra"}}});
+    CompileOptions builtIn(config, "normal", "normal", nullptr);
+    auto* profiles = builtIn.findChild<QComboBox*>("compileProfiles");
+    ASSERT_TRUE(profiles);
+    EXPECT_EQ(profiles->currentText(), "Standard Build");
+    builtIn.accept();
+    EXPECT_EQ(config.value(setting).toString(), "标准编译");
+    config.setValue(setting, "Standard Build");
+    CompileOptions custom(config, "fast", "extra", nullptr);
+    auto* saved = custom.findChild<QComboBox*>("compileProfiles");
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(saved->currentData().toStringList(), (QStringList{"fast", "extra"}));
+    custom.accept();
+    EXPECT_EQ(config.value(setting).toString(), "Standard Build");
+}
+TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
+    QVariantMap original;
+    for (const auto& key : prefs.allKeys()) original.insert(key, prefs.value(key));
+    const auto restore = qScopeGuard([&] {
+        prefs.clear();
+        for (auto it = original.cbegin(); it != original.cend(); ++it) prefs.setValue(it.key(), it.value());
+        loadUiLanguage(prefs);
+    });
+    prefs.clear();
+    prefs.setValue(languageSetting, "unsupported");
+    loadUiLanguage(prefs);
+    EXPECT_EQ(uiLanguage(), "zh-CN");
+    Window window;
+    window.show();
+    auto* mainPages = static_cast<QTabWidget*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(mainPages->widget(1));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft && draft->addBox({0,0,0}, {32,32,32}, "GRID"));
+    studio->refreshDraft();
+    const auto revision = draft->revision();
+    const auto bytes = draft->document().originalBytes();
+    auto* input = window.findChild<QPlainTextEdit*>("assistantInput");
+    ASSERT_TRUE(input);
+    input->setPlainText(QStringLiteral("工程与工具"));
+    mainPages->setCurrentWidget(studio);
+    auto* manual = window.findChild<QAction*>("openReferenceManual");
+    ASSERT_TRUE(manual);
+    manual->trigger();
+    auto* dialog = window.findChild<QDialog*>("gamsReferenceManual");
+    ASSERT_TRUE(dialog);
+    auto* tabs = dialog->findChild<QTabWidget*>();
+    auto* search = dialog->findChild<QLineEdit*>("manualSearch");
+    ASSERT_TRUE(tabs && search);
+    tabs->setCurrentIndex(1);
+    search->setText("-onlyents");
+    const QStringList codes{"ru","ja","ko","en"};
+    const QStringList headings{"Проекты и инструменты","プロジェクトとツール","프로젝트와 도구","Projects and tools"};
+    const QStringList options{"Настройки GAMS…","GAMS の設定…","GAMS 설정…","Configure GAMS…"};
+    inspectDialog(window, "configureStudio", [&](QDialog& config) {
+        auto* language = config.findChild<QComboBox*>(languageSetting);
+        auto* buttons = config.findChild<QDialogButtonBox*>();
+        auto* configPages = config.findChild<QTabWidget*>("configurationTabs");
+        ASSERT_TRUE(language && buttons && configPages);
+        ASSERT_EQ(language->count(), 5);
+        for (int i = 0; i < codes.size(); ++i) {
+            language->setCurrentIndex(language->findData(codes[i]));
+            QApplication::processEvents();
+            EXPECT_EQ(uiLanguage(), codes[i]);
+            EXPECT_EQ(config.windowTitle(), uiText("配置 GAMS"));
+            EXPECT_EQ(configPages->tabText(0), uiText("常规"));
+            EXPECT_EQ(buttons->button(QDialogButtonBox::Apply)->text(), uiText("应用"));
+            if (codes[i] == "ru") {
+                auto* option = config.findChild<QCheckBox*>("editor/primitive/fractional");
+                ASSERT_TRUE(option);
+                EXPECT_GT(option->heightForWidth(145), option->sizeHint().height());
+            }
+            EXPECT_GE(buttons->button(QDialogButtonBox::Apply)->width(),
+                      buttons->button(QDialogButtonBox::Apply)->fontMetrics().horizontalAdvance(uiText("应用")));
+            EXPECT_EQ(mainPages->tabText(1), uiText("实体工作台"));
+            EXPECT_EQ(mainPages->currentWidget(), studio);
+            EXPECT_EQ(input->toPlainText(), QStringLiteral("工程与工具"));
+            EXPECT_EQ(QCoreApplication::translate("QPlatformTheme", "Cancel"), uiText("取消"));
+            EXPECT_EQ(window.findChild<QAction*>("configureStudio")->text(), options[i]);
+            EXPECT_EQ(dialog->windowTitle(), uiText("GAMS 参考手册"));
+            EXPECT_EQ(tabs->currentIndex(), 1);
+            EXPECT_EQ(tabs->tabText(1), headings[i]);
+            EXPECT_EQ(search->text(), "-onlyents");
+            auto* hits = dialog->findChild<QListWidget*>("manualSearchResults");
+            ASSERT_TRUE(hits && hits->count());
+            EXPECT_TRUE(hits->item(0)->text().contains(tabs->tabText(hits->item(0)->data(Qt::UserRole).toInt())));
+            for (int j = 0; j < tabs->count(); ++j) {
+                auto* page = qobject_cast<QTextBrowser*>(tabs->widget(j));
+                ASSERT_TRUE(page);
+                EXPECT_TRUE(page->source().path().startsWith("/manual/" + codes[i] + "/"));
+                EXPECT_GT(page->toPlainText().size(), 150);
+            }
+            EXPECT_EQ(studio->activeDraft(), draft);
+            EXPECT_EQ(draft->revision(), revision);
+            EXPECT_EQ(draft->document().originalBytes(), bytes);
+            EXPECT_TRUE(draft->dirty());
+        }
+        buttons->button(QDialogButtonBox::Cancel)->click();
+    });
+    EXPECT_EQ(uiLanguage(), "zh-CN");
+    EXPECT_EQ(prefs.value(languageSetting).toString(), "unsupported");
+    EXPECT_EQ(tabs->tabText(1), QStringLiteral("工程与工具"));
+    inspectDialog(window, "configureStudio", [&](QDialog& config) {
+        auto* language = config.findChild<QComboBox*>(languageSetting);
+        auto* buttons = config.findChild<QDialogButtonBox*>();
+        ASSERT_TRUE(language && buttons);
+        language->setCurrentText("English");
+        buttons->button(QDialogButtonBox::Apply)->click();
+        EXPECT_EQ(prefs.value(languageSetting).toString(), "en");
+        language->setCurrentText("한국어");
+        config.reject();
+    });
+    EXPECT_EQ(uiLanguage(), "en");
+    loadUiLanguage(prefs);
+    EXPECT_EQ(uiLanguage(), "en");
+    const QStringList phrases{"sample room", "project.gams", "Ctrl+Shift+G", "Ctrl+Tab",
+                              "gams_textures", "cordon", "-onlyents", "Ctrl+Shift+P"};
+    ASSERT_EQ(tabs->count(), phrases.size());
+    for (int i = 0; i < phrases.size(); ++i) {
+        auto* page = qobject_cast<QTextBrowser*>(tabs->widget(i));
+        ASSERT_TRUE(page);
+        EXPECT_TRUE(page->source().path().startsWith("/manual/en/"));
+        EXPECT_TRUE(page->toPlainText().contains(phrases[i], Qt::CaseInsensitive));
+    }
+    tabs->setCurrentIndex(0);
+    auto* start = qobject_cast<QTextBrowser*>(tabs->widget(0));
+    dialog->resize(820, 500);
+    QApplication::processEvents();
+    const auto wideHeight = start->document()->size().height();
+    dialog->resize(460, 500);
+    QApplication::processEvents();
+    EXPECT_GT(start->document()->size().height(), wideHeight);
+    start->anchorClicked(QUrl("projects.md"));
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "Projects and tools");
+    auto* field = dialog->findChild<QLineEdit*>("manualSearch");
+    ASSERT_TRUE(field);
+    field->setText("-onlyents");
+    QTest::keyClick(field, Qt::Key_Return);
+    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "Compiler guide");
+    EXPECT_EQ(qobject_cast<QTextBrowser*>(tabs->currentWidget())->textCursor().selectedText(), "-onlyents");
+}
+TEST_F(EditorLayoutTest, LanguageResourcesHaveMatchingKeysArgumentsAndChapterLinks) {
+    auto dictionary = [](const QString& language) {
+        QFile file(":/i18n/" + language + ".json");
+        if (!file.open(QIODevice::ReadOnly)) return QJsonObject{};
+        return QJsonDocument::fromJson(file.readAll()).object();
+    };
+    auto tokens = [](const QString& source) {
+        static const QRegularExpression pattern(R"(%[1-9]\d*|\(\*[^)]*\)|;;|\n|\t)");
+        QStringList found;
+        auto matches = pattern.globalMatch(source);
+        while (matches.hasNext()) found.append(matches.next().captured());
+        found.sort();
+        return found;
+    };
+    const auto english = dictionary("en");
+    ASSERT_FALSE(english.isEmpty());
+    const QStringList chapters{"getting-started", "projects", "objects", "views", "materials", "toolbars", "compiler", "shortcuts"};
+    for (const QString& code : QStringList{"zh-CN", "en", "ru", "ja", "ko"}) {
+        SCOPED_TRACE(code.toStdString());
+        if (code != "zh-CN") {
+            const auto dict = dictionary(code);
+            ASSERT_EQ(dict.keys(), english.keys());
+            for (auto it = dict.begin(); it != dict.end(); ++it) {
+                const auto translation = it.value().toString();
+                EXPECT_FALSE(translation.trimmed().isEmpty()) << it.key().toStdString();
+                EXPECT_EQ(tokens(translation), tokens(english[it.key()].toString())) << it.key().toStdString();
+            }
+        }
+        const auto directory = code == "zh-CN" ? QString(":/manual/") : ":/manual/" + code + "/";
+        for (const auto& chapter : chapters) {
+            QFile file(directory + chapter + ".md");
+            ASSERT_TRUE(file.open(QIODevice::ReadOnly)) << chapter.toStdString();
+            const auto markdown = QString::fromUtf8(file.readAll());
+            EXPECT_TRUE(markdown.startsWith("# "));
+            static const QRegularExpression link(R"(\]\(([^)#]+\.md)\))");
+            auto links = link.globalMatch(markdown);
+            while (links.hasNext()) EXPECT_TRUE(QFile::exists(directory + links.next().captured(1)));
+        }
+    }
+}
+TEST_F(EditorLayoutTest, HelpMenuAndF1OpenBundledManual) {
+    Window window;
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    auto* action = window.findChild<QAction*>("openReferenceManual");
+    ASSERT_TRUE(action);
+    EXPECT_EQ(action->text(), QStringLiteral("GAMS 参考手册…"));
+    QTest::keyClick(&window, Qt::Key_F1);
+    QApplication::processEvents();
+    auto* dialog = window.findChild<QDialog*>("gamsReferenceManual");
+    ASSERT_TRUE(dialog && dialog->isVisible());
+    auto* chapters = dialog->findChild<QTabWidget*>();
+    ASSERT_TRUE(chapters);
+    const QList<QPair<QString, QString>> sections{
+        {"使用入门", "示例房间"}, {"工程与工具", "再次导出 MAP 副本"}, {"对象编辑", "按编号定位固体"},
+        {"视图与窗口", "恢复初始四视图布局"}, {"纹理与资源", "导入图片为地图纹理"},
+        {"工具栏", "制图工具栏"}, {"编译器手册", "manifest.json"}, {"快捷键速查", "Ctrl+Shift+P"}};
+    ASSERT_EQ(chapters->count(), sections.size());
+    EXPECT_EQ(chapters->currentIndex(), 0);
+    auto* indexPage = qobject_cast<QTextBrowser*>(chapters->currentWidget());
+    ASSERT_TRUE(indexPage);
+    ASSERT_TRUE(indexPage->find("工程与工具"));
+    auto cursor = indexPage->textCursor();
+    cursor.setPosition(cursor.selectionStart() + 1);
+    const auto linkPosition = indexPage->cursorRect(cursor).center();
+    ASSERT_FALSE(indexPage->anchorAt(linkPosition).isEmpty());
+    QTest::mouseClick(indexPage->viewport(), Qt::LeftButton, Qt::NoModifier, linkPosition);
+    EXPECT_EQ(chapters->tabText(chapters->currentIndex()), QStringLiteral("工程与工具"));
+    for (int i = 0; i < chapters->count(); ++i) {
+        const auto& [title, phrase] = sections.at(i);
+        SCOPED_TRACE(title.toStdString());
+        EXPECT_EQ(chapters->tabText(i), title);
+        chapters->setCurrentIndex(i);
+        auto* page = qobject_cast<QTextBrowser*>(chapters->currentWidget());
+        ASSERT_TRUE(page && page->isVisible());
+        EXPECT_EQ(page->source().scheme(), "qrc");
+        EXPECT_TRUE(page->toPlainText().contains(phrase));
+    }
+    dialog->close();
+    action->trigger();
+    EXPECT_TRUE(dialog->isVisible());
+    EXPECT_EQ(chapters->tabText(chapters->currentIndex()), QStringLiteral("快捷键速查"));
+}
+TEST_F(EditorLayoutTest, ManualSearchJumpsToMatchingParagraphAndTableRow) {
+    Window window;
+    window.show();
+    trigger(window, "openReferenceManual");
+    auto* dialog = window.findChild<QDialog*>("gamsReferenceManual");
+    ASSERT_TRUE(dialog && QTest::qWaitForWindowActive(dialog));
+    auto* field = dialog->findChild<QLineEdit*>("manualSearch");
+    auto* results = dialog->findChild<QListWidget*>("manualSearchResults");
+    auto* empty = dialog->findChild<QLabel*>("manualSearchEmpty");
+    auto* chapters = dialog->findChild<QTabWidget*>();
+    ASSERT_TRUE(field && results && empty && chapters);
+    EXPECT_FALSE(results->isVisible());
+    field->setText("运行地图");
+    auto menus = results->findItems("编译器手册", Qt::MatchStartsWith);
+    ASSERT_FALSE(menus.isEmpty());
+    results->scrollToItem(menus.first());
+    QTest::mouseClick(results->viewport(), Qt::LeftButton, Qt::NoModifier,
+                      results->visualItemRect(menus.first()).center());
+    auto* page = qobject_cast<QTextBrowser*>(chapters->currentWidget());
+    ASSERT_TRUE(page);
+    EXPECT_EQ(chapters->tabText(chapters->currentIndex()), QStringLiteral("编译器手册"));
+    EXPECT_EQ(page->textCursor().selectedText(), QStringLiteral("运行地图"));
+    EXPECT_FALSE(page->textCursor().currentTable());
+    QTest::keyClick(page, Qt::Key_F, Qt::ControlModifier);
+    EXPECT_TRUE(field->hasFocus());
+    EXPECT_EQ(field->selectedText(), QStringLiteral("运行地图"));
+    field->setText("放大镜");
+    EXPECT_FALSE(results->findItems("工具栏", Qt::MatchStartsWith).isEmpty());
+    field->setText("  ctrl + shift ＋ p  ");
+    auto keys = results->findItems("快捷键速查", Qt::MatchStartsWith);
+    ASSERT_EQ(keys.size(), 1);
+    EXPECT_TRUE(keys.first()->text().contains("导出消息"));
+    results->setCurrentItem(keys.first());
+    QTest::keyClick(field, Qt::Key_Return);
+    page = qobject_cast<QTextBrowser*>(chapters->currentWidget());
+    ASSERT_TRUE(page);
+    EXPECT_EQ(chapters->tabText(chapters->currentIndex()), QStringLiteral("快捷键速查"));
+    EXPECT_EQ(page->textCursor().selectedText(), QStringLiteral("Ctrl+Shift+P"));
+    EXPECT_TRUE(page->textCursor().currentTable());
+    EXPECT_TRUE(page->viewport()->rect().intersects(page->cursorRect()));
+    field->setText("[找不到的操作]");
+    EXPECT_EQ(results->count(), 0);
+    EXPECT_TRUE(empty->isVisible());
+    field->clear();
+    EXPECT_FALSE(results->isVisible());
+    EXPECT_FALSE(empty->isVisible());
+    EXPECT_EQ(page, chapters->currentWidget());
+}
+TEST_F(EditorLayoutTest, ClassicCommandBarChangesPixelsVisibilityAndExports) {
+    Window window;
+    openRoom(window);
+    window.resize(1810, 900);
+    QApplication::processEvents();
+    auto* bar = window.findChild<QToolBar*>("mapFileBar");
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto& draft = *studio->activeDraft();
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* top = editor->findChild<QWidget*>("topView");
+    for (auto id :
+         {"barGrid2d",       "barGrid3d",      "barSnap",        "smallerGrid",         "largerGrid",
+          "barUvGrid",       "loadViewLayout", "saveViewLayout", "transformComponents", "barAlign0",
+          "barFlip1",        "turnBrushLeft",  "hollowBrush", "carveBrush",     "mergeBrushes",        "groupBrushes",
+          "barIgnoreGroups", "barHide",        "barIsolate",     "barReveal",           "cutSelection",
+          "copyBrush",       "pasteBrush",     "barCordon",      "barCordonEdit",       "barCenterOnly",
+          "barAuto2d",       "barAuto3d",      "barMoveLock",    "barScaleLock",        "barUvLock",
+          "barFaceAxes",     "barVertexCheck", "barWeld",        "barCoplanar",         "compileEditorDraft",
+          "barMasked",       "barOpacity",     "barLinks",       "barModels",           "barSky",
+          "barAnimation",    "displayGroup1",  "displayGroup2",  "displayGroup4",       "displayGroup8"}) {
+        auto* a = window.findChild<QAction*>(id);
+        ASSERT_TRUE(a) << id;
+        EXPECT_TRUE(bar->actions().contains(a)) << id;
+        EXPECT_FALSE(a->icon().isNull()) << id;
+    }
+    const auto before = draft.document().originalBytes();
+    const auto rev = draft.revision();
+    const auto image = camera->grab().toImage();
+    auto* gridButton =
+        qobject_cast<QToolButton*>(bar->widgetForAction(window.findChild<QAction*>("barGrid3d")));
+    ASSERT_TRUE(gridButton && gridButton->isVisible());
+    QTest::mouseClick(gridButton, Qt::LeftButton);
+    EXPECT_NE(image, camera->grab().toImage());
+    trigger(window, "barGrid3d");
+    EXPECT_EQ(image, camera->grab().toImage());
+    trigger(window, "barUvGrid");
+    EXPECT_NE(image, camera->grab().toImage());
+    trigger(window, "barUvGrid");
+    const auto gridImage = top->grab().toImage();
+    trigger(window, "barGrid2d");
+    EXPECT_NE(gridImage, top->grab().toImage());
+    trigger(window, "barGrid2d");
+    editor->locateEntity(draft.entityIdAt(2), false);
+    trigger(window, "barHide");
+    EXPECT_TRUE(editor->isEntityHidden(draft.entityIdAt(2)));
+    trigger(window, "barReveal");
+    EXPECT_FALSE(editor->isEntityHidden(draft.entityIdAt(2)));
+    EXPECT_EQ(draft.revision(), rev);
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    QTemporaryDir dir;
+    const auto first = dir.filePath("room.map");
+    auto copy = PendingMapCopy::prepare(draft, rev, first);
+    ASSERT_TRUE(copy);
+    ASSERT_TRUE(copy.value()->publish(draft));
+    trigger(window, "repeatMapExport");
+    EXPECT_EQ(draft.lastCopy(), dir.filePath("room-export-1.map"));
+    trigger(window, "repeatMapExport");
+    EXPECT_EQ(draft.lastCopy(), dir.filePath("room-export-2.map"));
+    trigger(window, "barGrid3d");
+    trigger(window, "barUvGrid");
+    capture(window, "classic-command-bar.png");
+    const auto firstCamera = camera->grab().toImage();
+    top->setFocus();
+    QTest::keySequence(top, QKeySequence("Shift+C"));
+    const auto origin = top->rect().center();
+    QTest::mousePress(top, Qt::LeftButton, {}, origin);
+    QTest::mouseRelease(top, Qt::LeftButton, {}, origin + QPoint(45, 12));
+    EXPECT_NE(firstCamera, camera->grab().toImage());
+    EXPECT_EQ(draft.revision(), rev);
+    trigger(window, "barGrid3d");
+    trigger(window, "barUvGrid");
+}
+TEST_F(EditorLayoutTest, MergeAndCordonRunFromToolbarAndUndoOnce) {
+    Window w;
+    w.show();
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({0, 0, 0}, {32, 32, 32}, "BRICK"));
+    ASSERT_TRUE(draft.addBox({32, 0, 0}, {64, 32, 32}, "WOOD"));
+    studio->refreshDraft();
+    auto before = draft.document().originalBytes();
+    auto rev = draft.revision();
+    editor->locateEntity(draft.entityIdAt(0), false);
+    ASSERT_TRUE(w.findChild<QAction*>("mergeBrushes")->isEnabled());
+    trigger(w, "mergeBrushes");
+    ASSERT_EQ(draft.revision(), rev + 1);
+    const auto merged = BrushScene::build(draft);
+    ASSERT_EQ(merged.brushes.size(), 1);
+    EXPECT_NEAR(merged.brushes.first().high.x(), 64, 0.001);
+    EXPECT_EQ(merged.brushes.first().faces.size(), 6);
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    inspectDialog(w, "barCordonEdit", [&](QDialog& d) {
+        const auto spins = d.findChildren<QSpinBox*>();
+        ASSERT_EQ(spins.size(), 6);
+        spins[0]->setValue(100);
+        spins[3]->setValue(200);
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_TRUE(w.findChild<QAction*>("barCordon")->isChecked());
+    trigger(w, "barCordon");
+    EXPECT_EQ(draft.document().originalBytes(), before);
+}
+TEST_F(EditorLayoutTest, HiddenBrushFollowsItsGeometryWhenEarlierBrushIsDeleted) {
+    Window w;
+    w.show();
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
+    auto& draft = *studio->activeDraft();
+    const int world = draft.entityIdAt(0);
+    for (int i = 0; i < 3; ++i)
+        ASSERT_TRUE(draft.addBox({64. * i, 0, 0}, {64. * i + 32, 32, 32}, "WALL"));
+    studio->refreshDraft();
+    inspectDialog(w, "goToBrush", [&](QDialog& d) {
+        d.findChild<QSpinBox*>("sourceBrushNumber")->setValue(1);
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    trigger(w, "barHide");
+    ASSERT_TRUE(draft.removeBrush(world, 0));
+    studio->refreshDraft();
+    // The original second brush is now number zero. Only the last box can be selected.
+    inspectDialog(w, "goToBrush", [&](QDialog& d) {
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        EXPECT_TRUE(d.isVisible());
+    });
+    inspectDialog(w, "goToBrush", [&](QDialog& d) {
+        d.findChild<QSpinBox*>("sourceBrushNumber")->setValue(1);
+        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        EXPECT_FALSE(d.isVisible());
+    });
+    trigger(w, "barReveal");
+    editor->locateEntity(world, false);
+    EXPECT_TRUE(w.findChild<QAction*>("mergeBrushes")->isEnabled());
+}
+TEST(CommandBarGeometry, SixLocalSkyFacesSupportRawAndRleImages) {
+    QTemporaryDir root;
+    QDir assets(root.path());
+    ASSERT_TRUE(assets.mkpath("gfx/env"));
+    const QStringList suffixes{"rt", "lf", "bk", "ft", "up", "dn"};
+    const QVector3D directions[]{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (int i = 0; i < suffixes.size(); ++i) {
+        QByteArray tga(18, char(0));
+        tga[2] = i % 2 ? 10 : 2;
+        tga[12] = 1;
+        tga[14] = 1;
+        tga[16] = 24;
+        if (i % 2)
+            tga.append(char(-128));
+        tga.append(char(20)).append(char(30)).append(char(40 + i));
+        QFile file(assets.filePath("gfx/env/synth" + suffixes[i] + ".tga"));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        ASSERT_EQ(file.write(tga), tga.size());
+    }
+    EditorSky sky;
+    sky.load({root.path()}, "synth");
+    ASSERT_TRUE(sky.available());
+    for (int i = 0; i < suffixes.size(); ++i)
+        EXPECT_EQ(sky.sample(directions[i]), qRgb(40 + i, 30, 20));
+    ASSERT_TRUE(QFile::remove(assets.filePath("gfx/env/synthft.tga")));
+    sky.load({root.path()}, "synth");
+    EXPECT_FALSE(sky.available());
+}
+TEST(CommandBarGeometry, SkyOpacityAndMixedToolFaceFiltersAffectOnlyTheirPass) {
+    auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value());
+    ASSERT_TRUE(draft.addBox({30, -40, -40}, {60, 40, 40}, "SKY"));
+    auto scene = BrushScene::build(draft);
+    EditorCamera camera;
+    camera.eye = {0, 0, 0};
+    camera.yaw = 0;
+    camera.pitch = 0;
+    const QSize size{160, 120};
+    auto image = [&](int filtered = 0) { return renderMap(scene, camera, size, {}, -1, -1, filtered); };
+    const auto normal = image();
+    camera.dynamicSky = true;
+    EXPECT_NE(normal, image());
+    camera.dynamicSky = false;
+    auto& solid = scene.brushes.first();
+    solid.renderMode = 2;
+    solid.renderAmount = 75;
+    camera.entityOpacity = true;
+    EXPECT_NE(normal, image());
+    const auto constantOpacity = image();
+    solid.renderEffect = 3;
+    camera.animationFrame = 4;
+    EXPECT_NE(constantOpacity, image());
+    camera.animationFrame = -1;
+    EXPECT_EQ(constantOpacity, image());
+    camera.entityOpacity = false;
+    for (auto& f : solid.faces)
+        if (f.inward.x() > .99)
+            f.texture = "CLIP";
+    EXPECT_EQ(normal, image());
+    EXPECT_NE(normal, image(ClipGroup));
+}
+TEST(CommandBarGeometry, TextureLocksVertexWeldAndFaceAxesChangeTheResult) {
+    auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n");
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value());
+    ASSERT_TRUE(draft.addBox({0, 0, 0}, {64, 64, 64}, "GRID"));
+    const int world = draft.entityIdAt(0);
+    const BrushKeys keys{{world, 0}};
+    auto original = BrushScene::build(draft);
+    const auto& face = original.brushes[0].faces[0];
+    const auto p = face.vertices[0], delta = face.u.normalized() * 16;
+    auto texel = [](const BrushSurface& f, QVector3D at) {
+        return QVector3D::dotProduct(f.u, at) + f.shift.x();
+    };
+    for (bool lock : {false, true}) {
+        ASSERT_TRUE(BrushSelection::transform(draft, original, keys, delta, 0, 1, 0, lock));
+        const auto moved = BrushScene::build(draft);
+        const auto expected = texel(face, lock ? p : p + delta);
+        EXPECT_NEAR(texel(moved.brushes[0].faces[0], p + delta), expected, 1e-4);
+        ASSERT_TRUE(draft.undo());
+    }
+    const auto& box = original.brushes.first();
+    auto corners = brushCorners(box);
+    const auto a = corners.first(), b = box.faces.first().vertices[1];
+    const auto c = a == b ? box.faces.first().vertices[2] : b;
+    EXPECT_FALSE(BrushReshape::drag(draft, box, {a}, c - a, true, false));
+    auto locked = BrushReshape::drag(draft, box, {a}, {8, 4, 3}, false, true, true);
+    ASSERT_TRUE(locked) << locked.error().message.toStdString();
+    EXPECT_TRUE(locked.value().commit(draft));
+    ASSERT_TRUE(draft.undo());
+    const QVector3D corner(64,64,64), raised(0,0,16);
+    auto peak = BrushReshape::drag(draft, box, {corner}, raised);
+    ASSERT_TRUE(peak);
+    ASSERT_TRUE(peak.value().commit(draft));
+    const auto peaked = BrushScene::build(draft).brushes.first();
+    EXPECT_FALSE(BrushReshape::drag(draft, peaked, {corner+raised}, -raised, true, true, false, false));
+    EXPECT_TRUE(BrushReshape::drag(draft, peaked, {corner+raised}, -raised, true, true, false, true));
+    ASSERT_TRUE(draft.undo());
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Wedge, {0, 0, 0}, {64, 48, 32}, 2, 4, "GRID", false, true));
+    const auto wedge = BrushScene::build(draft).brushes.last();
+    for (const auto& f : wedge.faces) {
+        EXPECT_NEAR(QVector3D::dotProduct(f.u, f.inward), 0, 1e-5);
+        EXPECT_NEAR(QVector3D::dotProduct(f.v, f.inward), 0, 1e-5);
+    }
+}
+TEST_F(EditorLayoutTest, FourViewsSplitMaximizeRenderAndReturnFromWalking) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* columns = editor->findChild<QSplitter*>("viewColumns");
+    ASSERT_TRUE(top && camera && columns);
+    trigger(window, "equalizeViews");
+    EXPECT_LE(qAbs(top->width() - camera->width()), 2);
+    const int available = columns->width();
+    auto* handle = columns->handle(1);
+    const auto begin = handle->rect().center();
+    QTest::mousePress(handle, Qt::LeftButton, {}, begin);
+    QTest::mouseMove(handle, begin + QPoint(75, 0));
+    QTest::mouseRelease(handle, Qt::LeftButton, {}, begin + QPoint(75, 0));
+    EXPECT_GT(camera->width(), available / 2 + 30);
+    EXPECT_LE(qAbs(camera->width() - editor->findChild<QWidget*>("frontView")->width()), 2);
+    const auto split = columns->sizes();
+    top->setFocus();
+    QTest::mouseMove(top, top->rect().center());
+    EXPECT_TRUE(window.findChild<QLabel*>("viewCoordinates")->text().contains("缩放"));
+    QTest::keyClick(top, Qt::Key_Z, Qt::ShiftModifier);
+    ASSERT_TRUE(top->isVisible());
+    ASSERT_FALSE(camera->isVisible());
+    const auto at = top->rect().center();
+    QWheelEvent wheel(at, top->mapToGlobal(at), {}, {0, 120}, {}, {}, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(top, &wheel);
+    const auto zoomed = top->grab().toImage();
+    editor->preview();
+    ASSERT_TRUE(editor->walkingPosition());
+    EXPECT_TRUE(camera->isVisible());
+    editor->stopPreview();
+    EXPECT_TRUE(top->isVisible());
+    EXPECT_FALSE(camera->isVisible());
+    EXPECT_EQ(top->grab().toImage(), zoomed);
+    trigger(window, "maximizeView");
+    EXPECT_EQ(columns->sizes(), split);
+    QTest::keyClick(top, Qt::Key_4, Qt::ControlModifier);
+    EXPECT_LE(qAbs(top->width() - camera->width()), 2);
+    camera->setFocus();
+    editor->frame();
+    const auto shaded = camera->grab().toImage();
+    for (int mode : {4, 5, 6, 1, 2, 3, 0}) {
+        trigger(window, qPrintable(QString("layoutMode%1").arg(mode)));
+        EXPECT_EQ(camera->property("viewMode").toInt(), mode);
+        if (mode >= 4) EXPECT_NE(camera->grab().toImage(), shaded);
+    }
+    capture(window, "four-views.png");
+}
+TEST_F(EditorLayoutTest, ZoomAtExactGridCenterRepaintsOnlyThatProjection) {
+    Window window;
+    openRoom(window);
+    auto* top = window.findChild<QWidget*>("topView");
+    auto* front = window.findChild<QWidget*>("frontView");
+    auto* side = window.findChild<QWidget*>("sideView");
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(top && front && side && camera);
+    QApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+    struct PaintCounter : QObject {
+        QHash<QObject*, int> counts;
+        bool eventFilter(QObject* obj, QEvent* event) override {
+            if (event->type() == QEvent::Paint) ++counts[obj];
+            return false;
+        }
+    } paints;
+    for (auto* pane : {top, front, side, camera}) pane->installEventFilter(&paints);
+    const QPointF anchor(top->width() * .5, top->height() * .5);
+    QWheelEvent wheel(anchor, top->mapToGlobal(anchor), {}, {0, 120}, {}, {}, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(top, &wheel);
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+    EXPECT_GT(paints.counts.value(top), 0);
+    EXPECT_EQ(paints.counts.value(front), 0);
+    EXPECT_EQ(paints.counts.value(side), 0);
+    EXPECT_EQ(paints.counts.value(camera), 0);
+}
+TEST_F(EditorLayoutTest, ReportFiltersLocatesHidesAndEditsWorldAtomically) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    const auto before = draft->document().originalBytes();
+    const auto originalRevision = draft->revision();
+    const int light = draft->entityIdAt(2);
+    inspectDialog(window,"entityReport",[&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("reportEntities");
+        ASSERT_TRUE(table);
+        EXPECT_EQ(table->rowCount(),3);
+        dialog.findChild<QLineEdit*>("entitySearch")->setText("_light");
+        ASSERT_EQ(table->rowCount(),1);
+        ASSERT_EQ(table->item(0,0)->data(Qt::UserRole).toInt(),light);
+        auto click = [&](QString text) {
+            for (auto* button : dialog.findChildren<QPushButton*>()) {
+                if (button->text()==text) { button->click(); return; }
+            }
+            ADD_FAILURE() << text.toStdString();
+        };
+        click("隐藏");
+        EXPECT_TRUE(editor->isEntityHidden(light));
+        auto* hidden = dialog.findChild<QCheckBox*>("includeHiddenEntities");
+        hidden->setChecked(false);
+        EXPECT_EQ(table->rowCount(),0);
+        hidden->setChecked(true);
+        click("转到");
+    });
+    EXPECT_EQ(editor->selectedEntity(), light);
+    EXPECT_FALSE(editor->isEntityHidden(light));
+    EXPECT_EQ(draft->revision(),originalRevision);
+    for (bool accept : {false,true}) inspectDialog(window,"mapProperties",[&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        ASSERT_TRUE(table);
+        for (auto* button : dialog.findChildren<QPushButton*>()) if (button->text()=="添加属性") button->click();
+        const int row = table->rowCount()-1;
+        table->setFocus();
+        table->item(row,0)->setText("message");
+        table->item(row,1)->setText("QA room");
+        auto* buttons = dialog.findChild<QDialogButtonBox*>();
+        buttons->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        EXPECT_EQ(draft->revision(), originalRevision + (accept ? 1 : 0));
+    });
+    EXPECT_EQ(draft->firstValue(draft->entityIdAt(0),"message"),"QA room");
+    ASSERT_TRUE(draft->undo());
+    EXPECT_EQ(draft->document().originalBytes(),before);
+}
+TEST_F(EditorLayoutTest, ToolRailSwitchesObjectAndTextureControls) {
+    Window window;
+    openRoom(window);
+    auto* dock = window.findChild<QDockWidget*>("mapPropertiesDock");
+    auto* rail = window.findChild<QToolBar*>("mapToolsBar");
+    auto* point = dock->findChild<QComboBox*>("editorPointClass");
+    auto* shape = dock->findChild<QComboBox*>("brushPrimitive");
+    auto* texture = dock->findChild<QLineEdit*>("toolMaterial");
+    ASSERT_TRUE(point && shape && texture && rail);
+    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    const auto before = draft->revision();
+    auto select = [&](QString name) {
+        for (auto* action : rail->actions()) {
+            if (action->text() != name) continue;
+            action->trigger();
+            QApplication::processEvents();
+            return;
+        }
+        ADD_FAILURE() << name.toStdString();
+    };
+    select("放置实体");
+    EXPECT_TRUE(point->isVisible());
+    EXPECT_FALSE(shape->isVisible());
+    capture(window, "tool-entity.png");
+    point->setCurrentText("info_target");
+    select("绘制方块");
+    EXPECT_TRUE(shape->isVisible());
+    EXPECT_FALSE(point->isVisible());
+    shape->setCurrentIndex(2);
+    capture(window, "tool-solid.png");
+    select("给面贴纹理");
+    auto* palette = window.findChild<QDockWidget*>("mapTextureDock");
+    ASSERT_TRUE(palette && palette->isVisible());
+    EXPECT_TRUE(dock->findChild<QLabel*>("toolMaterialPreview")->isVisible());
+    EXPECT_FALSE(texture->isVisible());
+    palette->hide();
+    EXPECT_TRUE(texture->isVisible());
+    EXPECT_FALSE(shape->isVisible());
+    EXPECT_FALSE(point->isVisible());
+    texture->setText("BRICK");
+    capture(window, "tool-texture.png");
+    EXPECT_EQ(window.findChild<QLineEdit*>("activeMaterial")->text(), "BRICK");
+    select("放置实体");
+    EXPECT_EQ(point->currentText(), "info_target");
+    EXPECT_FALSE(texture->isVisible());
+    select("绘制方块");
+    EXPECT_EQ(shape->currentIndex(), 2);
+    EXPECT_EQ(draft->revision(), before);
+}
+TEST_F(EditorLayoutTest, ChineseLightDisplaysTranslatedFieldsAndKeepsMapValues) {
+    Window window;
+    openRoom(window);
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    auto light = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "16 0 32"}, {"style", "10"}});
+    ASSERT_TRUE(light);
+    studio->refreshDraft();
+    editor->locateEntity(light.value(), true);
+    const auto before = draft->document().originalBytes();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        auto* classes = dialog.findChild<QComboBox*>("objectClass");
+        ASSERT_TRUE(table && classes);
+        EXPECT_EQ(classes->currentText(), "light");
+        EXPECT_EQ(classes->toolTip(), "不可见点光源");
+        const auto fields = table->findItems("_light", Qt::MatchExactly);
+        ASSERT_EQ(fields.size(), 1);
+        EXPECT_EQ(fields.first()->data(Qt::UserRole + 1).toString(), "亮度");
+        EXPECT_TRUE(fields.first()->toolTip().contains("FGD 默认值"));
+        const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!dir.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(dir).filePath("light-chinese-fgd.png")));
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+TEST_F(EditorLayoutTest, SparseLightShowsEveryFgdFieldInBothModes) {
+    Window window;
+    openRoom(window);
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    ASSERT_TRUE(studio->importFgds(bundledGameFgds("Counter-Strike")));
+    auto* draft = studio->activeDraft();
+    auto light = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "16 0 32"}});
+    ASSERT_TRUE(light);
+    studio->refreshDraft();
+    editor->locateEntity(light.value(), true);
+    const auto revision = draft->revision();
+    const auto before = draft->document().originalBytes();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        auto* toggle = dialog.findChild<QPushButton*>("objectSmart");
+        ASSERT_TRUE(table && toggle);
+        const auto cls = studio->catalog().classes().value("light");
+        ASSERT_TRUE(cls.fields.contains("_light") && cls.fields.contains("style") && cls.fields.contains("targetname"));
+        for (bool smart : {true, false}) {
+            toggle->setChecked(smart);
+            for (const auto& field : cls.fields) {
+                const auto matches = table->findItems(field.key, Qt::MatchExactly);
+                ASSERT_EQ(matches.size(), 1) << field.key.toStdString();
+                EXPECT_FALSE(table->isRowHidden(matches.first()->row()));
+            }
+            const auto row = table->findItems("_light", Qt::MatchExactly).first()->row();
+            EXPECT_EQ(table->item(row, 1)->text(), "255 255 255 200");
+            EXPECT_TRUE(table->item(row, 0)->toolTip().contains("Brightness"));
+        }
+        const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!dir.isEmpty())
+            EXPECT_TRUE(dialog.grab().save(QDir(dir).filePath("light-fgd-properties.png")));
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+
+TEST_F(EditorLayoutTest, FgdPropertiesFollowClassAndCommitOnlyEditedValues) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("objects.fgd");
+    ASSERT_TRUE(writeFile(path, R"(@BaseClass = Shared [title(string) : "Title" : "new"]
+        @PointClass base(Shared) = first [oldkey(string) : "Old" : "first" scratch(string)]
+        @PointClass base(Shared) = second [newkey(integer) : "New" : 42 spawnflags(flags) = [1 : "A" : 1 4 : "B" : 1]]
+    )"));
+    Window window;
+    openRoom(window);
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    ASSERT_TRUE(studio->importFgds({path}));
+    auto* draft = studio->activeDraft();
+    auto entity = draft->createPoint(draft->revision(), {{"classname", "first"}, {"origin", "16 0 32"},
+        {"TITLE", "saved"}, {"custom", "kept"}});
+    ASSERT_TRUE(entity);
+    studio->refreshDraft();
+    editor->locateEntity(entity.value(), true);
+    const auto before = draft->document().originalBytes();
+    for (bool accept : {false, true}) {
+        inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+            auto* table = dialog.findChild<QTableWidget*>("mapFields");
+            auto* cls = dialog.findChild<QComboBox*>("objectClass");
+            ASSERT_TRUE(table && cls);
+            auto value = [&](const QString& key) -> QTableWidgetItem* {
+                const auto matches = table->findItems(key, Qt::MatchFixedString);
+                return matches.size() == 1 ? table->item(matches.first()->row(), 1) : nullptr;
+            };
+            ASSERT_TRUE(value("title") && value("scratch") && value("oldkey"));
+            EXPECT_EQ(value("title")->text(), "saved");
+            value("scratch")->setText("staged");
+            cls->setCurrentText("second");
+            EXPECT_FALSE(value("oldkey"));
+            ASSERT_TRUE(value("newkey") && value("scratch") && value("spawnflags"));
+            EXPECT_EQ(value("newkey")->text(), "42");
+            EXPECT_EQ(value("scratch")->text(), "staged");
+            value("newkey")->setText("64");
+            dialog.findChild<QTabWidget*>()->setCurrentIndex(1);
+            EXPECT_EQ(dialog.findChild<QLineEdit*>("objectSpawnflags")->text(), "5");
+            dialog.findChild<QDialogButtonBox*>()->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        });
+        if (!accept) EXPECT_EQ(draft->document().originalBytes(), before);
+    }
+    EXPECT_EQ(draft->firstValue(entity.value(), "classname"), "second");
+    EXPECT_EQ(draft->firstValue(entity.value(), "newkey"), "64");
+    EXPECT_EQ(draft->firstValue(entity.value(), "scratch"), "staged");
+    EXPECT_EQ(draft->firstValue(entity.value(), "TITLE"), "saved");
+    EXPECT_EQ(draft->firstValue(entity.value(), "custom"), "kept");
+    EXPECT_EQ(draft->document().entities()[draft->rowOfEntity(entity.value())].pairs.size(), 6);
+    ASSERT_TRUE(draft->undo());
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+
+TEST_F(EditorLayoutTest, ObjectPropertiesStagesYawFlagsAndVisibility) {
+    Window window;
+    openRoom(window);
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* draft = studio->activeDraft();
+    auto created = draft->createPoint(draft->revision(), {{"classname", "info_player_start"},
+        {"origin", "1024 0 64"}, {"angles", "12.5 15.25 34.75"}, {"spawnflags", "1024"}});
+    ASSERT_TRUE(created);
+    studio->refreshDraft();
+    editor->locateEntity(created.value(), true);
+    const auto before = draft->document().originalBytes();
+    const auto revision = draft->revision();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* yaw = dialog.findChild<QDoubleSpinBox*>("objectYaw");
+        ASSERT_TRUE(yaw);
+        EXPECT_EQ(yaw->text(), QStringLiteral("15°"));
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(draft->document().originalBytes(), before);
+    EXPECT_EQ(draft->revision(), revision);
+    for (bool accept : {false, true}) {
+        inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+            auto* pages = dialog.findChild<QTabWidget*>();
+            ASSERT_TRUE(pages);
+            EXPECT_EQ(pages->tabText(0), "类信息");
+            EXPECT_EQ(pages->tabText(1), "标志");
+            EXPECT_EQ(pages->tabText(2), "可见组");
+            auto* yaw = dialog.findChild<QDoubleSpinBox*>("objectYaw");
+            ASSERT_TRUE(yaw);
+            EXPECT_EQ(yaw->value(), 15);
+            yaw->setValue(90);
+            EXPECT_EQ(yaw->text(), QStringLiteral("90°"));
+            pages->setCurrentIndex(1);
+            auto* mask = dialog.findChild<QLineEdit*>("objectSpawnflags");
+            ASSERT_TRUE(mask);
+            EXPECT_EQ(mask->text(), "1024");
+            mask->setText("1025");
+            pages->setCurrentIndex(2);
+            auto* visible = pages->currentWidget()->findChild<QCheckBox*>();
+            ASSERT_TRUE(visible);
+            visible->setChecked(false);
+            EXPECT_EQ(draft->revision(), revision);
+            dialog.findChild<QDialogButtonBox*>()->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        });
+        EXPECT_EQ(tabs->currentWidget(), editor);
+        EXPECT_EQ(editor->isEntityHidden(created.value()), accept);
+        EXPECT_EQ(draft->revision(), revision + int(accept));
+    }
+    EXPECT_EQ(draft->firstValue(created.value(), "angles"), "12.5 90 34.75");
+    EXPECT_EQ(draft->firstValue(created.value(), "spawnflags"), "1025");
+    ASSERT_TRUE(draft->undo());
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+TEST_F(EditorLayoutTest, ObjectPropertiesPicksModelAndSpriteAsRelativeReferences) {
+    QTemporaryDir assets, outside;
+    ASSERT_TRUE(assets.isValid() && outside.isValid());
+    const auto root = QDir(assets.path());
+    ASSERT_TRUE(root.mkpath("models/props") && root.mkpath("sprites/effects"));
+    const QString model = "models/props/workshop_fan.mdl", sprite = "sprites/effects/beacon.spr";
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"), root.filePath(model)));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/beacon.spr"), root.filePath(sprite)));
+    ASSERT_TRUE(root.mkpath("testmod/models/props"));
+    ASSERT_TRUE(writeFile(root.filePath("testmod/liblist.gam"), "game \"Fixture\""));
+    const auto modFile = root.filePath("testmod/models/props/picked.mdl");
+    ASSERT_TRUE(QFile::copy(root.filePath(model), modFile));
+    const QDir pack(outside.path());
+    ASSERT_TRUE(pack.mkpath("sprites/effects"));
+    const auto packFile = pack.filePath("sprites/effects/picked.spr");
+    ASSERT_TRUE(QFile::copy(root.filePath(sprite), packFile));
+    const QString outsideFile = outside.filePath("unknown.mdl");
+    ASSERT_TRUE(QFile::copy(root.filePath(model), outsideFile));
+    const auto originalResources = prefs.value("editor/game/resources");
+    const bool nativeDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([&] {
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled);
+        if (originalResources.isValid()) prefs.setValue("editor/game/resources", originalResources);
+        else prefs.remove("editor/game/resources");
+    });
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    prefs.setValue("editor/game/resources", QVariantMap{{"modDir", root.path()}});
+    Window window;
+    openRoom(window);
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* draft = studio->activeDraft();
+    for (const QString& relative : {model, sprite}) {
+        const bool isModel = relative == model;
+        const QString pickedRef = isModel ? "models/props/picked.mdl" : "sprites/effects/picked.spr";
+        PointFields fields{{"classname", isModel ? "cycler" : "env_sprite"}, {"origin", "2048 0 1024"}};
+        if (!isModel) fields.emplaceBack("model", "sprites/old.spr");
+        auto id = draft->createPoint(draft->revision(), fields);
+        ASSERT_TRUE(id);
+        studio->refreshDraft();
+        editor->locateEntity(id.value(), true);
+        auto* camera = editor->findChild<QWidget*>("cameraView");
+        ASSERT_TRUE(camera);
+        // Property feedback can resize the viewport. Compare the asset at the same projection.
+        camera->setFixedSize(camera->size());
+        const auto marker = camera->grab().toImage();
+        const auto before = draft->document().originalBytes();
+        const auto revision = draft->revision();
+        for (bool accept : {false, true}) {
+            inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+                auto* browse = dialog.findChild<QPushButton*>("browseEntityAsset");
+                auto* table = dialog.findChild<QTableWidget*>("mapFields");
+                ASSERT_TRUE(browse && browse->isVisible() && table);
+                auto pick = [&](const QString& file) {
+                    QTimer::singleShot(0, &dialog, [&] {
+                        auto* chooser = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                        ASSERT_TRUE(chooser);
+                        EXPECT_TRUE(chooser->nameFilters().first().contains(isModel ? "*.mdl" : "*.spr"));
+                        if (file.isEmpty()) chooser->reject();
+                        else {
+                            chooser->selectFile(file);
+                            QMetaObject::invokeMethod(chooser, "accept");
+                        }
+                    });
+                    browse->click();
+                };
+                pick(root.filePath(relative));
+                const auto rows = table->findItems("model", Qt::MatchExactly);
+                ASSERT_EQ(rows.size(), 1);
+                EXPECT_EQ(table->item(rows.first()->row(), 1)->text(), relative);
+                table->item(rows.first()->row(), 1)->setText({});
+                pick(isModel ? modFile : packFile);
+                pick({});
+                if (isModel) pick(outsideFile);
+                EXPECT_EQ(table->item(rows.first()->row(), 1)->text(), pickedRef);
+                EXPECT_EQ(draft->revision(), revision);
+                dialog.findChild<QDialogButtonBox*>()->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+            });
+            if (!accept) EXPECT_EQ(draft->document().originalBytes(), before);
+        }
+        EXPECT_EQ(draft->firstValue(id.value(), "model"), pickedRef);
+        EXPECT_EQ(draft->revision(), revision + 1);
+        const auto drawn = camera->grab().toImage();
+        EXPECT_NE(drawn, marker);
+        if (!isModel)
+            EXPECT_TRUE(QTest::qWaitFor([&] { return camera->grab().toImage() != drawn; }, 1500));
+        ASSERT_TRUE(draft->undo());
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        studio->refreshDraft();
+        editor->locateEntity(id.value(), true);
+        EXPECT_EQ(camera->grab().toImage(), marker);
+    }
+}
+TEST_F(EditorLayoutTest, OpeningPlayerPropertiesKeepsMissingAnglesImplicit) {
+    Window window;
+    openRoom(window);
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* draft = studio->activeDraft();
+    const auto before = draft->document().originalBytes();
+    const auto revision = draft->revision();
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    editor->locateEntity(draft->entityIdAt(1), false);
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* classes = dialog.findChild<QComboBox*>("objectClass");
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        ASSERT_TRUE(classes && table);
+        EXPECT_EQ(classes->currentText(), "info_player_start");
+        auto matches = table->findItems("angles", Qt::MatchExactly);
+        ASSERT_EQ(matches.size(), 1);
+        EXPECT_FALSE(table->isRowHidden(matches.first()->row()));
+        EXPECT_EQ(table->item(matches.first()->row(), 1)->text(), "0 0 0");
+        auto* yaw = dialog.findChild<QDoubleSpinBox*>("objectYaw");
+        ASSERT_TRUE(yaw);
+        EXPECT_EQ(yaw->text(), QStringLiteral("0°"));
+        const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!dir.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(dir).filePath("object-properties.png")));
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+TEST_F(EditorLayoutTest, StatisticsCountSuccessfulPointOnceAndSurviveRestart) {
+    const auto key = "editor/statistics/point";
+    const auto before = prefs.value(key).toLongLong();
+    {
+        Window w;
+        openRoom(w);
+        auto* top = w.findChild<QWidget*>("topView");
+        auto* tool = w.findChild<QComboBox*>("editorTool");
+        ASSERT_TRUE(tool && top);
+        tool->setCurrentText("放置实体");
+        ASSERT_EQ(tool->currentText(),"放置实体");
+        QTest::mouseClick(top,Qt::LeftButton,{},top->rect().center());
+        EXPECT_EQ(prefs.value(key).toLongLong(),before+1);
+        QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+    }
+    Window w;
+    inspectDialog(w,"operationStatistics",[&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>();
+        const auto matches = table->findItems("创建点实体",Qt::MatchExactly);
+        ASSERT_EQ(matches.size(),1);
+        EXPECT_EQ(table->item(matches.first()->row(),1)->text().toLongLong(),before+1);
+    });
+}
+TEST_F(EditorLayoutTest, BundledFgdVisualsRenderAndFollowTheActiveConfiguration) {
+    const auto paths = bundledGameFgds("Counter-Strike");
+    ASSERT_EQ(paths.size(), 1);
+    auto catalog = FgdCatalog::readFiles(paths);
+    ASSERT_TRUE(catalog);
+    QTemporaryDir dir;
+    const QByteArray source = R"({"classname" "worldspawn"}
+        {"classname" "trigger_camera" "origin" "160 -64 0"}
+        {"classname" "ambient_generic" "origin" "160 64 0"}
+        {"classname" "trigger_changetarget" "origin" "160 0 0"}
+        {"classname" "env_shooter" "origin" "180 0 0"}
+        {"classname" "trigger_camera" "origin" "160 0 0" "model" "custom.mdl"}
+        {"classname" "ambient_generic" "origin" "160 0 0" "model" "missing.spr"}
+        {"classname" "hostage_entity" "origin" "160 0 0"}
+        {"classname" "cycler_sprite" "origin" "160 0 0" "model" "custom.spr"})";
+    const auto parsed = MapDocument::parse(source);
+    ASSERT_TRUE(parsed);
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),
+                            dir.filePath("custom.mdl")));
+    ASSERT_TRUE(QDir(dir.path()).mkdir("models"));
+    ASSERT_TRUE(QFile::copy(dir.filePath("custom.mdl"), dir.filePath("models/hostage.mdl")));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/sdk_signal.spr"),
+                            dir.filePath("custom.spr")));
+    MapDraft draft(parsed.value(), dir.filePath("visuals.map"));
+    const auto scene = BrushScene::build(draft);
+    MapModels models;
+    models.preloadFgdAssets(paths);
+    models.refresh(draft, scene.points, catalog.value());
+    auto model = [&](int row) { return models.get(draft.entityIdAt(row)); };
+    auto sprite = [&](int row) { return models.sprite(draft.entityIdAt(row)); };
+    ASSERT_TRUE(model(1) && sprite(2) && sprite(3) && model(4) && model(5) && model(7));
+    EXPECT_TRUE(model(1)->mesh->source.endsWith("/CS/TriggerCamera.mdl"));
+    EXPECT_TRUE(sprite(2)->asset->source.endsWith("/CS/AmbientGeneric.spr"));
+    EXPECT_TRUE(sprite(2)->editorIcon);
+    EXPECT_TRUE(sprite(3)->asset->source.endsWith("/CS/TriggerChangeTarget.spr"));
+    EXPECT_TRUE(model(4)->mesh->source.endsWith("/CS/envshooter.mdl"));
+    EXPECT_EQ(model(5)->mesh->name, "workshop_fan");
+    EXPECT_EQ(model(7)->mesh->name, "workshop_fan");
+    EXPECT_FALSE(sprite(6));
+    ASSERT_TRUE(sprite(8));
+    EXPECT_TRUE(sprite(8)->asset->source.endsWith("/custom.spr"));
+    EXPECT_EQ(models.loadReport().rows.size(), 1);
+    EXPECT_EQ(draft.document().originalBytes(), source);
+    EditorCamera camera;
+    camera.eye = {0,0,0};
+    camera.yaw = 0;
+    camera.pitch = 0;
+    for (const auto row : {1, 2}) {
+        auto isolated = scene;
+        isolated.points.removeIf([&](const ScenePoint& p) { return p.entity != draft.entityIdAt(row); });
+        camera.models = nullptr;
+        const auto marker = renderMap(isolated, camera, {320,240}, {}, -1, -1);
+        camera.models = &models;
+        EXPECT_NE(renderMap(isolated, camera, {320,240}, {}, -1, -1), marker);
+    }
+    models.preloadFgdAssets({});
+    models.refresh(draft, scene.points);
+    EXPECT_FALSE(model(1));
+    EXPECT_FALSE(sprite(2));
+    EXPECT_TRUE(model(5));
+}
+TEST_F(EditorLayoutTest, BundledEditorArtFilesDecode) {
+    QDirIterator it(":/fgd/Counter-Strike", {"*.mdl", "*.spr"}, QDir::Files, QDirIterator::Subdirectories);
+    int models = 0, sprites = 0;
+    while (it.hasNext()) {
+        const auto path = it.next();
+        SCOPED_TRACE(path.toStdString());
+        if (path.endsWith(".mdl")) {
+            const auto model = mdl::open(path);
+            ASSERT_TRUE(model) << model.error().message.toStdString();
+            EXPECT_FALSE(model.value().parts.isEmpty());
+            ++models;
+        } else {
+            const auto sprite = spr::open(path);
+            ASSERT_TRUE(sprite) << sprite.error().message.toStdString();
+            EXPECT_FALSE(sprite.value().image(0).isNull());
+            ++sprites;
+        }
+    }
+    EXPECT_EQ(models, 2);
+    EXPECT_EQ(sprites, 50);
+}
+TEST_F(EditorLayoutTest, MapModelsProjectAnimateAndRespectDistance) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),root.filePath("fan.mdl")));
+    const QByteArray data = "{\n\"classname\" \"worldspawn\"\n}\n"
+        "{\n\"classname\" \"cycler\"\n\"origin\" \"80 0 0\"\n\"model\" \"fan.mdl\"\n}\n";
+    auto parsed = MapDocument::parse(data);
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value(),root.filePath("test.map"));
+    auto scene = BrushScene::build(draft);
+    MapModels models;
+    models.refresh(draft,scene.points);
+    ASSERT_TRUE(models.get(draft.entityIdAt(1)));
+    EditorCamera camera;
+    camera.yaw=0; camera.pitch=0; camera.eye={0,0,32};
+    auto render = [&]{ return renderMap(scene,camera,{320,240},{},-1,-1); };
+    const auto marker = render();
+    camera.models=&models;
+    const auto still = render();
+    EXPECT_NE(marker,still);
+    const auto* mesh = models.get(draft.entityIdAt(1));
+    QPoint sample(-1, -1);
+    for (int y = 0; y < still.height() && sample.x() < 0; ++y)
+        for (int x = 0; x < still.width(); ++x)
+            if (still.pixel(x,y) != still.pixel(0,0) && still.pixel(x,y) != marker.pixel(x,y)) {
+                sample = {x, y};
+                break;
+            }
+    ASSERT_GE(sample.x(), 0);
+    const auto surface = pickMapSurface(scene, camera, still.size(), sample, {}, 0, RenderStyle::Shaded);
+    ASSERT_TRUE(surface);
+    const float lens = still.width() * camera.focalRatio;
+    const QVector3D ray(1, (160 - sample.x() - .5f) / lens, (120 - sample.y() - .5f) / lens);
+    EXPECT_NEAR(surface->position.x(), mesh->hitDistance(camera.eye, ray, 1000.f, 0), .01f);
+    EXPECT_NEAR(surface->normal.length(), 1.f, .001f);
+    EXPECT_LT(QVector3D::dotProduct(ray, surface->normal), 0.f);
+    float expected = 1000.f;
+    mesh->faces(0,[&](const auto& vertices,const auto&,const QImage*) {
+        if (expected<1000.f) return;
+        const auto normal=QVector3D::crossProduct(vertices[1]-vertices[0],vertices[2]-vertices[0]).normalized();
+        if (normal.isNull()) return;
+        const auto middle=(vertices[0]+vertices[1]+vertices[2])/3;
+        expected=mesh->hitDistance(middle+normal*10,-normal,1000.f,0);
+    });
+    EXPECT_LE(expected,10.001f);
+    camera.modelSeconds=0.25;
+    EXPECT_NE(still,render());
+    camera.modelDistance=20;
+    EXPECT_EQ(marker,render());
+    EXPECT_FALSE(pickMapSurface(scene, camera, still.size(), sample, {}, 0, RenderStyle::Shaded));
+}
+TEST_F(EditorLayoutTest, ClickingVisibleModelAwayFromOriginSelectsItInCameraAndGrid) {
+    QTemporaryDir root;
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"), root.filePath("fan.mdl")));
+    const auto path = root.filePath("pick.map");
+    ASSERT_TRUE(writeFile(path, "{\"classname\" \"worldspawn\"}\n{\"classname\" \"cycler\" \"origin\" \"0 0 0\" \"model\" \"fan.mdl\"}"));
+    Window window;
+    window.resize(1240, 800);
+    window.show();
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->openMap(path));
+    QApplication::processEvents();
+    QSettings settings(root.filePath("view.ini"), QSettings::IniFormat);
+    settings.setValue("editor/grid/models", true);
+    settings.setValue("editor/models/precise", false);
+    editor->restoreConfiguration(settings);
+    // Sample a rendered model pixel. Its name now sits outside the pickable mesh.
+    auto* names = editor->findChild<QToolButton*>("showEntityNames");
+    ASSERT_TRUE(names);
+    names->setChecked(false);
+    const int id = studio->activeDraft()->entityIdAt(1);
+    editor->frame();
+    for (const auto* pane : {"cameraView", "frontView", "topView"}) {
+        SCOPED_TRACE(pane);
+        auto* view = editor->findChild<QWidget*>(pane);
+        ASSERT_TRUE(view);
+        editor->locateEntity(id, true);
+        editor->locateEntity(-1, false);
+        editor->setEntityHidden(id,true);
+        const auto background = view->grab().toImage();
+        editor->setEntityHidden(id,false);
+        const auto unselected = view->grab().toImage();
+        QPoint hit(-1, -1);
+        for (int y = 32; y < view->height() - 3 && hit.x() < 0; ++y) {
+            for (int x = 3; x < view->width() - 3; ++x) {
+                if (QLineF(QPoint(x,y), view->rect().center()).length() < 17) continue;
+                if (background.pixel(x,y) != unselected.pixel(x,y)) { hit = {x,y}; break; }
+            }
+        }
+        ASSERT_GE(hit.x(), 0);
+        QTest::mouseClick(view, Qt::LeftButton, {}, hit);
+        EXPECT_EQ(editor->selectedEntity(), id);
+    }
+}
+TEST_F(EditorLayoutTest, SelectedLightShowsPurpleMarkerInAllFourViews) {
+    Window window;
+    openRoom(window);
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    studio->clearFgd();
+    auto* draft = studio->activeDraft();
+    auto light = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "2048 0 1024"}});
+    ASSERT_TRUE(light);
+    studio->refreshDraft();
+    editor->locateEntity(light.value(), true);
+    const auto revision = draft->revision();
+    for (const auto* name : {"topView", "sideView", "frontView", "cameraView"}) {
+        auto* view = editor->findChild<QWidget*>(name);
+        ASSERT_TRUE(view);
+        EXPECT_TRUE(QTest::qWaitFor([&] {
+            const auto image = view->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            bool lightTile = false, darkTile = false;
+            for (int y = 0; y < image.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                for (int x = 0; x < image.width(); ++x) {
+                    lightTile |= row[x] == qRgb(204, 138, 255);
+                    darkTile |= row[x] == qRgb(132, 68, 185);
+                    if (lightTile && darkTile) return true;
+                }
+            }
+            return false;
+        }, 1500)) << name;
+    }
+    auto* cameraView = editor->findChild<QWidget*>("cameraView");
+    editor->locateEntity(-1, false);
+    QPoint sidePixel(-1, -1);
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        const auto pixmap = cameraView->grab();
+        const auto image = pixmap.toImage().convertToFormat(QImage::Format_RGB32);
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                if (image.pixel(x, y) == qRgb(168, 96, 218)) {
+                    sidePixel = (QPointF(x, y) / pixmap.devicePixelRatio()).toPoint();
+                    return true;
+                }
+            }
+        }
+        return false;
+    }, 1500));
+    QTest::mouseClick(cameraView, Qt::LeftButton, {}, sidePixel);
+    EXPECT_EQ(editor->selectedEntity(), light.value());
+    capture(window, "purple-point-cube.png");
+    EXPECT_EQ(draft->revision(), revision);
+}
+
+TEST_F(EditorLayoutTest, PurplePointCubeProjectsFacesAndPicksOnlyVisiblePixels) {
+    BrushScene scene;
+    const QVector3D origin(100, 0, 0);
+    scene.points.append(ScenePoint{7, origin, "light"});
+    EditorCamera camera;
+    QImage ids;
+    camera.pointIds = &ids;
+    const QSize size(320, 240);
+    auto aim = [&](float yaw, float pitch) {
+        camera.yaw = yaw;
+        camera.pitch = pitch;
+        camera.eye = origin - camera.forward() * 100;
+    };
+    aim(0, 0);
+    const auto front = renderMap(scene, camera, size, {}, -1, -1);
+    EXPECT_EQ(front.pixel(160, 120), pointMarkerDark);
+    EXPECT_EQ(ids.pixel(160, 120), 8u);
+    aim(45, -30);
+    for (auto style : {RenderStyle::Shaded, RenderStyle::Textured, RenderStyle::Flat, RenderStyle::Wireframe}) {
+        for (bool selected : {false, true}) {
+            const auto view = renderMap(scene, camera, size, {}, selected ? 7 : -1, -1, 0, {}, {}, style);
+            ASSERT_EQ(view.size(), size);
+            EXPECT_NE(view, front);
+            QSet<QRgb> colors;
+            QRect bounds;
+            for (int y = 0; y < size.height(); ++y) {
+                for (int x = 0; x < size.width(); ++x) {
+                    if (ids.pixel(x,y) != 8u) continue;
+                    colors.insert(view.pixel(x,y));
+                    bounds |= QRect(x,y,1,1);
+                }
+            }
+            ASSERT_TRUE(bounds.isValid());
+            EXPECT_TRUE(colors.contains(pointMarkerLight));
+            EXPECT_TRUE(colors.contains(qRgb(168, 96, 218)));
+            EXPECT_TRUE(colors.contains(pointMarkerDark));
+            EXPECT_EQ(colors.contains(qRgb(255, 69, 69)), selected);
+            EXPECT_EQ(ids.pixel(bounds.topLeft()), 0u);
+            EXPECT_EQ(ids.pixel(160, 120), 8u);
+        }
+    }
+    EXPECT_FALSE(pickMapSurface(scene, camera, size, {160, 120}, {}, 0, RenderStyle::Shaded));
+    aim(0, 0);
+    camera.farClip = 96; // The front face is visible even though the origin is clipped.
+    renderMap(scene, camera, size, {}, -1, -1);
+    EXPECT_EQ(ids.pixel(160, 120), 8u);
+    camera.farClip = 94;
+    renderMap(scene, camera, size, {}, -1, -1);
+    EXPECT_EQ(ids.pixel(160, 120), 0u);
+    camera.farClip = 0;
+    auto map = MapDocument::parse("{\"classname\" \"worldspawn\"}");
+    ASSERT_TRUE(map);
+    MapDraft draft(map.value(), "cube-test.map");
+    ASSERT_TRUE(draft.addBox({80,-32,-32}, {82,32,32}, "GRID"));
+    scene.brushes = BrushScene::build(draft).brushes;
+    renderMap(scene, camera, size, {}, -1, -1);
+    EXPECT_EQ(ids.pixel(160, 120), 0u);
+}
+
+TEST_F(EditorLayoutTest, EnvSpriteRendersTimedFramesWithTransparentPixelsAndOcclusion) {
+    QTemporaryDir root;
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/beacon.spr"), root.filePath("signal.spr")));
+    auto map = MapDocument::parse("{\"classname\" \"worldspawn\"}\n{\"classname\" \"env_sprite\" \"origin\" \"100 0 0\" "
+                                  "\"model\" \"signal.spr\" \"framerate\" \"5\"}");
+    ASSERT_TRUE(map);
+    MapDraft draft(map.value(), root.filePath("sprite.map"));
+    auto scene = BrushScene::build(draft);
+    MapModels models;
+    models.refresh(draft, scene.points);
+    ASSERT_TRUE(models.animatedSprites);
+    auto* sprite = models.sprite(draft.entityIdAt(1));
+    ASSERT_TRUE(sprite);
+    EXPECT_EQ(sprite->frameAt(.19), 0);
+    EXPECT_EQ(sprite->frameAt(.21), 1);
+    EXPECT_EQ(sprite->frameAt(.30), 2);
+    EXPECT_EQ(sprite->frameAt(.61), 0);
+    EditorCamera camera;
+    camera.yaw = camera.pitch = 0;
+    camera.models = &models;
+    QImage ids;
+    camera.pointIds = &ids;
+    auto render = [&] { return renderMap(scene, camera, {320,240}, {}, -1, -1); };
+    const auto first = render();
+    const auto firstIds = ids;
+    camera.spriteSeconds = .3;
+    EXPECT_NE(first, render());
+    camera.farClip = 50;
+    const auto empty = render();
+    EXPECT_NE(first, empty);
+    int opaque = 0, transparent = 0;
+    QPoint solidPixel, hole;
+    const auto source = sprite->asset->image(0);
+    const auto origin = sprite->asset->frames[0].origin;
+    const double zoom = first.width() * camera.focalRatio / 100.;
+    for (int y = 0; y < source.height(); ++y) for (int x = 0; x < source.width(); ++x) {
+        const QPoint sample(int(160 + (origin.x() + x + .5) * zoom), int(120 + (y - origin.y() + .5) * zoom));
+        ASSERT_TRUE(first.rect().contains(sample));
+        EXPECT_EQ(ids.pixel(sample), 0u);
+        if (qAlpha(source.pixel(x, y))) {
+            solidPixel = sample;
+            EXPECT_EQ(firstIds.pixel(sample), quint32(draft.entityIdAt(1) + 1));
+            ++opaque;
+        } else {
+            hole = sample;
+            EXPECT_EQ(firstIds.pixel(sample), 0u);
+            EXPECT_EQ(first.pixel(sample), empty.pixel(sample));
+            ++transparent;
+        }
+    }
+    EXPECT_GT(opaque, 100);
+    EXPECT_GT(transparent, 100);
+    camera.spriteSeconds = 0;
+    auto surfaceAt = [&](QPoint pixel) {
+        return pickMapSurface(scene, camera, first.size(), pixel, {}, 0, RenderStyle::Shaded);
+    };
+    EXPECT_FALSE(surfaceAt(solidPixel)); // Beyond far clip.
+    camera.farClip = 0;
+    ASSERT_TRUE(surfaceAt(solidPixel));
+    EXPECT_EQ(surfaceAt(solidPixel)->normal, QVector3D(-1,0,0));
+    EXPECT_NEAR(surfaceAt(solidPixel)->position.x(), 100.f, .001f);
+    EXPECT_FALSE(surfaceAt(hole));
+    ASSERT_TRUE(draft.addBox({140,-150,-150},{150,150,150},"GRID"));
+    scene = BrushScene::build(draft);
+    ASSERT_TRUE(surfaceAt(hole));
+    EXPECT_NEAR(surfaceAt(hole)->position.x(), 140.f, .001f);
+    ASSERT_TRUE(surfaceAt(solidPixel));
+    EXPECT_NEAR(surfaceAt(solidPixel)->position.x(), 100.f, .001f);
+    const int id = draft.entityIdAt(1);
+    ASSERT_TRUE(draft.apply(draft.revision(), {{PairAction::Set, id, draft.pairId(id, 3), "framerate", "0"}}));
+    models.refresh(draft, scene.points);
+    ASSERT_FALSE(models.animatedSprites);
+    ASSERT_TRUE(models.sprite(id));
+    EXPECT_EQ(models.sprite(id)->frameAt(4.), 0);
+    ASSERT_TRUE(draft.addBox({40,-70,-70},{60,70,70},"GRID"));
+    camera.farClip = 0;
+    scene = BrushScene::build(draft);
+    const auto blocked = render();
+    ASSERT_TRUE(surfaceAt(solidPixel));
+    EXPECT_NEAR(surfaceAt(solidPixel)->position.x(), 40.f, .001f);
+    scene.points.clear();
+    EXPECT_EQ(blocked, render());
+}
+TEST_F(EditorLayoutTest, PreloadSeparatesWorldViewAndUnresolvedModelCounts) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"), dir.filePath("fan.mdl")));
+    const auto entity = [](const QByteArray& type, const QByteArray& name, int x) -> QByteArray {
+        return "{\n\"classname\" \"" + type + "\"\n\"model\" \"" + name + "\"\n\"origin\" \"" +
+               QByteArray::number(x) + " 0 0\"\n}\n";
+    };
+    auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n" +
+        entity("cycler", "fan.mdl", 300) + entity("cycler", "fan.mdl", -300) +
+        entity("info_player_start", "fan.mdl", 300) + entity("cycler", "missing.mdl", 300));
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value(), dir.filePath("load.map"));
+    MapModels models;
+    models.refresh(draft, BrushScene::build(draft).points);
+    EditorCamera camera;
+    camera.yaw = camera.pitch = 0;
+    const auto report = models.loadReport(&camera, {640, 480});
+    ASSERT_EQ(report.rows.size(), 2);
+    EXPECT_EQ(report.rows[0].path, "fan.mdl");
+    EXPECT_EQ(report.rows[0].instances, 2);
+    EXPECT_EQ(report.rows[0].inView, 1);
+    EXPECT_GT(report.viewTriangles, 0);
+    EXPECT_EQ(report.triangles, report.viewTriangles * 2);
+    EXPECT_EQ(report.unresolved, 1);
+    EXPECT_EQ(report.rows[1].unresolved, 1);
+    camera.yaw = 90;
+    EXPECT_EQ(models.loadReport(&camera, {640, 480}).viewTriangles, 0);
+}
+TEST_F(EditorLayoutTest, PreloadCountsSelectedBodyVariantsOnly) {
+    auto asset = std::make_shared<mdl::Model>();
+    for (int partIndex = 0; partIndex < 2; ++partIndex) {
+        mdl::BodyPart part;
+        for (int variant = 0; variant < 2; ++variant) {
+            mdl::PartModel sub{};
+            sub.triangles.resize((partIndex + 1) * (variant + 1));
+            part.models.append(sub);
+        }
+        asset->parts.append(part);
+    }
+    MapModel instance;
+    instance.mesh = asset;
+    for (int body = 0; body < 4; ++body) {
+        instance.body = body;
+        EXPECT_EQ(instance.triangleCount(), 3 + body);
+    }
+}
+TEST_F(EditorLayoutTest, GridWirePoseFollowsTheModelWhenTheDraftIsRefreshed) {
+    QTemporaryDir root;
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),
+                            root.filePath("fan.mdl")));
+    const auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n"
+        "{\n\"classname\" \"cycler\"\n\"model\" \"fan.mdl\"\n\"origin\" \"80 0 0\"\n}\n");
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value(), root.filePath("test.map"));
+    const int id = draft.entityIdAt(1);
+    auto points = BrushScene::build(draft).points;
+    MapModels models;
+    models.refresh(draft, points);
+    ASSERT_TRUE(models.get(id));
+    const auto first = models.get(id)->gridMesh();
+    ASSERT_FALSE(first.triangles.isEmpty());
+    const QVector3D offset(128, 64, -16);
+    points[0].position += offset;
+    models.refresh(draft, points);
+    ASSERT_TRUE(models.get(id));
+    const auto& moved = models.get(id)->gridMesh();
+    ASSERT_EQ(first.triangles.size(), moved.triangles.size());
+    EXPECT_LT((moved.low - first.low - offset).length(), .001f);
+    EXPECT_LT((moved.high - first.high - offset).length(), .001f);
+    EXPECT_LT((moved.triangles.first()[0] - first.triangles.first()[0] - offset).length(), .001f);
+}
+TEST_F(EditorLayoutTest, PreloadWarnsOnMapOpenAndClearsOnSwitch) {
+    Window window;
+    openRoom(window);
+    QTemporaryDir dir;
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"), dir.filePath("fan.mdl")));
+    const QByteArray header = "{\n\"classname\" \"worldspawn\"\n}\n";
+    const QByteArray fan = "{\n\"classname\" \"cycler_sprite\"\n\"model\" \"fan.mdl\"\n\"origin\" \"32 32 32\"\n}\n";
+    const auto high = dir.filePath("dense.map"), low = dir.filePath("sparse.map");
+    ASSERT_TRUE(writeFile(high, header + fan.repeated(170)));
+    ASSERT_TRUE(writeFile(low, header + fan));
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* warning = window.findChild<QAction*>("modelPreloadWarning");
+    ASSERT_TRUE(warning);
+    ASSERT_TRUE(studio->openMap(high));
+    EXPECT_TRUE(warning->isVisible());
+    EXPECT_EQ(warning->text(), "⚠ 模型面数较高");
+    inspectDialog(window, "modelLoadReport", [](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>();
+        ASSERT_TRUE(table);
+        ASSERT_EQ(table->rowCount(), 1);
+        EXPECT_EQ(table->item(0, 1)->text(), "170");
+        EXPECT_GE(table->item(0, 2)->text().toLongLong(), ModelLoadReport::reviewTriangles);
+    });
+    ASSERT_TRUE(studio->openMap(low));
+    EXPECT_FALSE(warning->isVisible());
+}
+TEST_F(EditorLayoutTest, ModelSettingsDrawInGridAndAltDragChangesOneUndoStep) {
+    Window window;
+    openRoom(window);
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),temp.filePath("fan.mdl")));
+    const QString path=temp.filePath("model.map");
+    ASSERT_TRUE(writeFile(path,"{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"cycler\"\n\"origin\" \"0 0 0\"\n\"model\" \"fan.mdl\"\n}\n"));
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    ASSERT_TRUE(studio->openMap(path));
+    auto* editor=static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* top=window.findChild<QWidget*>("topView");
+    ASSERT_TRUE(top && editor);
+    editor->frame();
+    QSettings local(temp.filePath("prefs.ini"),QSettings::IniFormat);
+    editor->restoreConfiguration(local);
+    const auto markers=top->grab().toImage();
+    local.setValue("editor/grid/models",true);
+    local.setValue("editor/models/dragScale",true);
+    editor->restoreConfiguration(local);
+    EXPECT_NE(markers,top->grab().toImage());
+    auto* draft=studio->activeDraft();
+    const auto id=draft->entityIdAt(1);
+    const auto pos=top->rect().center();
+    QTest::mousePress(top,Qt::LeftButton,Qt::AltModifier,pos);
+    QTest::mouseRelease(top,Qt::LeftButton,Qt::AltModifier,pos-QPoint(0,80));
+    EXPECT_EQ(draft->firstValue(id,"scale"),"2");
+    ASSERT_TRUE(draft->undo());
+    EXPECT_TRUE(draft->firstValue(id,"scale").isEmpty());
+}
+TEST_F(EditorLayoutTest, IndependentWindowsAndPanelPositionsSurviveRestart) {
+    QRect placement(32, 39, 300, 220);
+    {
+        Window window;
+        openRoom(window);
+        auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+        auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+        const auto bytes = draft->document().originalBytes();
+        const auto revision = draft->revision();
+        trigger(window, "independentLayout");
+        auto* mdi = window.findChild<QMdiArea*>("independentViews");
+        ASSERT_EQ(mdi->subWindowList().size(), 4);
+        trigger(window, "newLayoutView4");
+        ASSERT_EQ(mdi->subWindowList().size(), 5);
+        EXPECT_EQ(mdi->activeSubWindow()->widget()->property("viewMode").toInt(), 4);
+        trigger(window, "cascadeViews");
+        for (bool across : {true, false}) {
+            trigger(window, across ? "tileAcross" : "tileDown");
+            const auto children = mdi->subWindowList();
+            for (int i = 1; i < children.size(); ++i) {
+                const auto a = children[i - 1]->geometry(), b = children[i]->geometry();
+                if (across) { EXPECT_EQ(a.y(), b.y()); EXPECT_LT(a.right(), b.left()); }
+                else { EXPECT_EQ(a.x(), b.x()); EXPECT_LT(a.bottom(), b.top()); }
+            }
+        }
+        trigger(window, "tileViews");
+        trigger(window, "closeLayoutView");
+        ASSERT_TRUE(QTest::qWaitFor([&] { return mdi->subWindowList().size() == 4; }));
+        trigger(window, "newLayoutView6");
+        auto* current = mdi->activeSubWindow();
+        current->setGeometry(placement);
+        trigger(window, "maximizeView");
+        EXPECT_TRUE(current->isMaximized());
+        trigger(window, "maximizeView");
+        EXPECT_EQ(current->geometry(), placement);
+        auto* dock = window.findChild<QDockWidget*>("mapPropertiesDock");
+        auto* workbench = editor->findChild<QMainWindow*>("editorWorkbench");
+        workbench->addDockWidget(Qt::LeftDockWidgetArea, dock);
+        workbench->splitDockWidget(dock, window.findChild<QDockWidget*>("mapTextureDock"), Qt::Vertical);
+        window.findChild<QToolBar*>("mapToolsBar")->hide();
+        trigger(window, "tileViews");
+        capture(window, "independent-views.png");
+        mdi->setActiveSubWindow(current);
+        current->setGeometry(placement);
+        trigger(window, "maximizeView");
+        trigger(window, "saveViewLayout");
+        editor->preview();
+        EXPECT_FALSE(mdi->isVisible());
+        editor->stopPreview();
+        EXPECT_TRUE(mdi->isVisible());
+        EXPECT_EQ(mdi->subWindowList().size(), 5);
+        trigger(window, "resetViewLayout");
+        EXPECT_TRUE(editor->findChild<QWidget*>("sideView")->isVisible());
+        EXPECT_TRUE(window.findChild<QToolBar*>("mapToolsBar")->isVisible());
+        EXPECT_EQ(workbench->dockWidgetArea(dock), Qt::RightDockWidgetArea);
+        EXPECT_EQ(draft->revision(), revision);
+        EXPECT_EQ(draft->document().originalBytes(), bytes);
+    }
+    Window second;
+    openRoom(second);
+    auto* mdi = second.findChild<QMdiArea*>("independentViews");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return mdi->isVisible() && mdi->subWindowList().size() == 5; }));
+    ASSERT_TRUE(mdi->currentSubWindow());
+    EXPECT_TRUE(mdi->currentSubWindow()->isMaximized());
+    trigger(second, "maximizeView");
+    EXPECT_EQ(mdi->currentSubWindow()->geometry(), placement);
+    EXPECT_EQ(mdi->currentSubWindow()->widget()->property("viewMode").toInt(), 6);
+    EXPECT_TRUE(second.findChild<QToolBar*>("mapToolsBar")->isHidden());
+    auto* dock = second.findChild<QDockWidget*>("mapPropertiesDock");
+    EXPECT_EQ(second.findChild<QMainWindow*>("editorWorkbench")->dockWidgetArea(dock), Qt::LeftDockWidgetArea);
+    trigger(second, "autoViewLayout");
+    trigger(second, "resetViewLayout");
+    openRoom(second);
+    EXPECT_FALSE(mdi->isVisible());
+    trigger(second, "loadViewLayout");
+    EXPECT_TRUE(mdi->isVisible());
+}
+TEST_F(EditorLayoutTest, GridCameraGuideTracksEyeAndLookPoint) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* tool = window.findChild<QComboBox*>("editorTool");
+    ASSERT_TRUE(editor && studio && tool);
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* perspective = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(top && perspective);
+    const auto revision = studio->activeDraft()->revision();
+    const auto eyeColor = QColor("#68c9fd").rgb(), targetColor = QColor("#ffc761").rgb();
+    auto hasMark = [](QWidget* pane, QRgb color, QRect region = {}) {
+        const auto pixmap = pane->grab();
+        const auto image = pixmap.toImage().convertToFormat(QImage::Format_RGB32);
+        if (region.isNull()) region = image.rect();
+        else region = QRectF(region.x()*pixmap.devicePixelRatio(), region.y()*pixmap.devicePixelRatio(),
+                             region.width()*pixmap.devicePixelRatio(), region.height()*pixmap.devicePixelRatio()).toAlignedRect();
+        region = region.intersected(image.rect());
+        for (int y = region.top(); y <= region.bottom(); ++y)
+            for (int x = region.left(); x <= region.right(); ++x)
+                if (image.pixel(x,y) == color) return true;
+        return false;
+    };
+    auto nearby = [](QPoint pos) { return QRect(pos-QPoint(5,5), QSize(11,11)); };
+    auto drag = [](QWidget* pane, QPoint from, QPoint to) {
+        QTest::mousePress(pane, Qt::LeftButton, {}, from);
+        QMouseEvent move(QEvent::MouseMove, QPointF(to), QPointF(pane->mapToGlobal(to)),
+                         Qt::NoButton, Qt::LeftButton, {});
+        QApplication::sendEvent(pane, &move);
+        QTest::mouseRelease(pane, Qt::LeftButton, {}, to);
+    };
+    for (const auto* name : {"topView", "frontView", "sideView"}) {
+        auto* pane = editor->findChild<QWidget*>(name);
+        ASSERT_TRUE(pane);
+        EXPECT_TRUE(hasMark(pane, eyeColor)) << name;
+        EXPECT_TRUE(hasMark(pane, targetColor)) << name;
+    }
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath("display.ini"), QSettings::IniFormat);
+    settings.setValue("editor/grid/camera", false);
+    editor->restoreConfiguration(settings);
+    EXPECT_FALSE(hasMark(top, targetColor));
+    tool->setCurrentText("相机");
+    const auto eye = top->rect().center() - QPoint(65,18);
+    const auto target = eye + QPoint(130,42);
+    drag(top, eye, target);
+    EXPECT_TRUE(hasMark(top, eyeColor, nearby(eye)));
+    EXPECT_TRUE(hasMark(top, targetColor, nearby(target)));
+    capture(window, "camera-and-look-point.png");
+    const auto center = perspective->rect().center();
+    drag(perspective, center, center + QPoint(100, 0));
+    EXPECT_TRUE(hasMark(top, eyeColor, nearby(eye)));
+    EXPECT_FALSE(hasMark(top, targetColor, nearby(target)));
+    EXPECT_TRUE(hasMark(top, targetColor));
+    drag(perspective, center, center + QPoint(30, 0));
+    const auto firstTurn = top->grab().toImage();
+    drag(perspective, center, center + QPoint(30, 0));
+    const auto secondTurn = top->grab().toImage();
+    EXPECT_NE(firstTurn, secondTurn);
+    EXPECT_EQ(secondTurn, top->grab().toImage());
+    for (const auto* name : {"frontView", "sideView"}) {
+        auto* pane = editor->findChild<QWidget*>(name);
+        ASSERT_TRUE(pane);
+        const auto from = pane->rect().center() - QPoint(40, 15);
+        const auto to = from + QPoint(68, -32);
+        drag(pane, from, to);
+        EXPECT_TRUE(hasMark(pane, eyeColor, nearby(from))) << name;
+        EXPECT_TRUE(hasMark(pane, targetColor, nearby(to))) << name;
+    }
+    tool->setCurrentIndex(0);
+    EXPECT_FALSE(hasMark(top, targetColor));
+    EXPECT_EQ(studio->activeDraft()->revision(), revision);
+}
+
+TEST_F(EditorLayoutTest, RestoreModeAndDrawTheMovingIndependentCamera) {
+    Window first;
+    openRoom(first);
+    trigger(first, "saveViewLayout");
+    prefs.setValue("editor/layout/independentPreference", true);
+    Window second;
+    openRoom(second);
+    auto* mdi = second.findChild<QMdiArea*>("independentViews");
+    ASSERT_TRUE(mdi->isVisible());
+    ASSERT_EQ(mdi->subWindowList().size(), 4);
+    auto* editor = static_cast<MapEditor*>(second.findChild<QWidget*>("mapEditor"));
+    QSettings cameraPrefs(QSettings::IniFormat, QSettings::UserScope, "GAMS", "camera-marker-test");
+    cameraPrefs.setValue("editor/grid/camera", true);
+    cameraPrefs.setValue("editor/grid/followCamera", true);
+    editor->restoreConfiguration(cameraPrefs);
+    QWidget *camera = nullptr, *top = nullptr;
+    for (auto* sub : mdi->subWindowList()) {
+        auto* pane = sub->widget();
+        if (pane->property("viewMode").toInt() == 0) camera = pane;
+        if (pane->property("viewMode").toInt() == 1) top = pane;
+    }
+    ASSERT_TRUE(camera && top);
+    const auto at = camera->rect().center();
+    QWheelEvent wheel(at, camera->mapToGlobal(at), {}, {0,480}, {}, {}, Qt::NoScrollPhase, false);
+    QApplication::sendEvent(camera, &wheel);
+    const auto image = top->grab().toImage();
+    bool marker = false;
+    const auto center = image.rect().center();
+    for (int y=center.y()-5; y<=center.y()+5; ++y)
+        for (int x=center.x()-5; x<=center.x()+5; ++x)
+            marker |= image.pixelColor(x,y) == QColor("#68c9fd");
+    EXPECT_TRUE(marker);
+    trigger(second, "loadViewLayout");
+    EXPECT_FALSE(mdi->isVisible());
+}
+TEST_F(EditorLayoutTest, DockShortcutsAndMessages) {
+    Window window;
+    openRoom(window);
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    for (const auto& [name, key] : {std::pair{"mapPropertiesDock", Qt::Key_F6},
+                                    {"mapTextureDock", Qt::Key_F7}, {"mapFilterDock", Qt::Key_F8}}) {
+        auto* dock = window.findChild<QDockWidget*>(name);
+        ASSERT_TRUE(dock);
+        const bool hidden = dock->isHidden();
+        QTest::keyClick(camera, key);
+        EXPECT_NE(dock->isHidden(), hidden);
+        QTest::keyClick(camera, key);
+        EXPECT_EQ(dock->isHidden(), hidden);
+    }
+    auto* dock = window.findChild<QDockWidget*>("editorMessages");
+    ASSERT_TRUE(dock && dock->isVisible());
+    EXPECT_EQ(window.dockWidgetArea(dock), Qt::BottomDockWidgetArea);
+    EXPECT_LT(window.centralWidget()->geometry().bottom(), dock->geometry().top());
+    EXPECT_EQ(dock->toggleViewAction()->text(), QStringLiteral("消息窗口"));
+    QTest::keyClick(camera, Qt::Key_F3, Qt::AltModifier);
+    ASSERT_FALSE(dock->isVisible());
+    QTest::keyClick(camera, Qt::Key_F3, Qt::AltModifier);
+    ASSERT_TRUE(dock->isVisible());
+    auto* log = window.findChild<QPlainTextEdit*>("console");
+    log->appendPlainText("synthetic message");
+    EXPECT_EQ(dock->findChild<QPlainTextEdit*>()->toPlainText(), log->toPlainText());
+}
+TEST_F(EditorLayoutTest, NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone) {
+    Window window;
+    openRoom(window);
+    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    const auto revision = draft->revision();
+    const auto bytes = draft->document().originalBytes();
+    auto* top = window.findChild<QWidget*>("topView");
+    auto* tools = window.findChild<QComboBox*>("editorTool");
+    auto* grid = window.findChild<QComboBox*>("editorGrid");
+    auto* lines = window.findChild<QToolButton*>("showGridLines");
+    auto* status = window.findChild<QLabel*>("viewCoordinates");
+    ASSERT_TRUE(top && tools && grid && lines && status);
+    top->setFocus();
+    QTest::keyClick(top, Qt::Key_BracketLeft);
+    EXPECT_EQ(grid->currentText(), "8");
+    QTest::keyClick(top, Qt::Key_BracketRight);
+    EXPECT_EQ(grid->currentText(), "16");
+    QTest::keyClick(top, Qt::Key_R, Qt::ShiftModifier);
+    EXPECT_FALSE(lines->isChecked());
+    QTest::keyClick(top, Qt::Key_R, Qt::ShiftModifier);
+    EXPECT_TRUE(lines->isChecked());
+    const QPoint at = top->rect().center() + QPoint(48, 30);
+    QTest::keyClick(top, Qt::Key_G, Qt::ShiftModifier);
+    ASSERT_EQ(tools->currentText(), "放大镜");
+    // Deliver the move before sampling the label. Native Windows can queue QTest's cursor warp.
+    auto moveToAnchor = [&] {
+        const auto global = top->mapToGlobal(at);
+        QCursor::setPos(global);
+        QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(global), Qt::NoButton, {}, {});
+        QApplication::sendEvent(top, &move);
+    };
+    moveToAnchor();
+    const auto before = status->text();
+    QTest::mouseClick(top, Qt::LeftButton, {}, at);
+    EXPECT_NE(before, status->text());
+    EXPECT_EQ(before.section("缩放", 0, 0), status->text().section("缩放", 0, 0));
+    QTest::mouseClick(top, Qt::RightButton, {}, at);
+    EXPECT_EQ(before, status->text());
+    EXPECT_FALSE(QApplication::activePopupWidget());
+    QTest::keyClick(top, Qt::Key_Plus);
+    EXPECT_NE(before, status->text());
+    QTest::keyClick(top, Qt::Key_Minus);
+    moveToAnchor();
+    EXPECT_EQ(before, status->text());
+    QTest::keyClick(top, Qt::Key_B, Qt::ShiftModifier);
+    ASSERT_EQ(tools->currentText(), "绘制方块");
+    const auto beforePan = top->grab().toImage();
+    QTest::keyPress(top, Qt::Key_Space);
+    QTest::mousePress(top, Qt::LeftButton, {}, at);
+    QTest::mouseMove(top, at + QPoint(90, 0));
+    QTest::keyRelease(top, Qt::Key_Space);
+    QTest::mouseRelease(top, Qt::LeftButton, {}, at + QPoint(90, 0));
+    QTest::mouseMove(top, at);
+    EXPECT_NE(beforePan, top->grab().toImage());
+    QTest::keyClick(top, Qt::Key_Tab);
+    EXPECT_EQ(top->property("viewMode").toInt(), 2);
+    QTest::keyClick(top, Qt::Key_Backtab, Qt::ShiftModifier);
+    EXPECT_EQ(top->property("viewMode").toInt(), 1);
+    trigger(window, "newLayoutView4");
+    auto* sub = window.findChild<QMdiArea*>("independentViews")->activeSubWindow();
+    ASSERT_TRUE(sub);
+    auto* pane = sub->widget();
+    pane->setFocus();
+    QTest::keyClick(pane, Qt::Key_Tab);
+    EXPECT_EQ(pane->property("viewMode").toInt(), 5);
+    EXPECT_EQ(sub->windowTitle(), pane->accessibleName());
+    QTest::keyClick(pane, Qt::Key_S, Qt::ShiftModifier);
+    EXPECT_EQ(tools->currentIndex(), 0);
+    auto* input = window.findChild<QLineEdit*>("activeMaterial");
+    ASSERT_TRUE(input);
+    input->setFocus();
+    input->clear();
+    QTest::keyClick(input, Qt::Key_G, Qt::ShiftModifier);
+    QTest::keyClick(input, Qt::Key_BracketLeft);
+    EXPECT_EQ(input->text().toUpper(), "G[");
+    EXPECT_EQ(grid->currentText(), "16");
+    EXPECT_EQ(tools->currentIndex(), 0);
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->document().originalBytes(), bytes);
+}
+TEST_F(EditorLayoutTest, GoToSourceBrushByNumberAndClearSelection) {
+    Window window;
+    openRoom(window);
+    auto* top = window.findChild<QWidget*>("topView");
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    const auto revision = draft->revision();
+    top->setFocus();
+    bool opened = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        opened = true;
+        auto* row = dialog->findChild<QSpinBox*>("sourceEntityNumber");
+        auto* brush = dialog->findChild<QSpinBox*>("sourceBrushNumber");
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (!row || !brush || !buttons) { dialog->reject(); return; }
+        row->setValue(1); // Player start is a point with no brushes.
+        auto* ok = buttons->button(QDialogButtonBox::Ok);
+        ok->click();
+        EXPECT_TRUE(dialog->isVisible());
+        EXPECT_EQ(editor->selectedEntity(), -1);
+        row->setValue(0);
+        brush->setValue(2);
+        ok->click();
+        if (dialog->isVisible()) dialog->reject();
+    });
+    QTest::keyClick(top, Qt::Key_G, Qt::ControlModifier | Qt::ShiftModifier);
+    QApplication::processEvents();
+    EXPECT_TRUE(opened);
+    EXPECT_EQ(editor->selectedEntity(), draft->entityIdAt(0));
+    const auto labels = editor->findChildren<QLabel*>();
+    EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](auto* l) { return l->text().contains("Entity 0, Brush 2"); }));
+    window.activateWindow();
+    top->setFocus();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return top->hasFocus(); }));
+    QTest::keyClick(top, Qt::Key_Q, Qt::ControlModifier);
+    EXPECT_EQ(editor->selectedEntity(), -1);
+    EXPECT_EQ(draft->revision(), revision);
+}
+TEST_F(EditorLayoutTest, ChangingToolsOrLeavingTheViewCancelsHeldMouseInput) {
+    Window window;
+    openRoom(window);
+    auto* top = window.findChild<QWidget*>("topView");
+    auto* tools = window.findChild<QComboBox*>("editorTool");
+    auto* input = window.findChild<QLineEdit*>("activeMaterial");
+    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    const auto revision = draft->revision();
+    const auto count = draft->document().entities().size();
+    const auto from = top->rect().center(), to = from + QPoint(45, 35);
+    top->setFocus();
+    QTest::keyClick(top, Qt::Key_B, Qt::ShiftModifier);
+    QTest::mousePress(top, Qt::LeftButton, {}, from);
+    QTest::mouseMove(top, to);
+    QTest::keyClick(top, Qt::Key_E, Qt::ShiftModifier);
+    ASSERT_EQ(tools->currentText(), "放置实体");
+    QTest::mouseRelease(top, Qt::LeftButton, {}, to);
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->document().entities().size(), count);
+
+    QTest::mousePress(top, Qt::LeftButton, {}, from);
+    input->setFocus();
+    ASSERT_TRUE(input->hasFocus());
+    QTest::mouseRelease(top, Qt::LeftButton, {}, from);
+    EXPECT_EQ(draft->document().entities().size(), count);
+    top->setFocus();
+    QTest::mousePress(top, Qt::LeftButton, {}, from);
+    QTest::keyClick(top, Qt::Key_Escape);
+    QTest::mouseRelease(top, Qt::LeftButton, {}, from);
+    EXPECT_EQ(draft->document().entities().size(), count);
+    QTest::mouseClick(top, Qt::LeftButton, {}, to);
+    EXPECT_EQ(draft->document().entities().size(), count + 1);
+}
+TEST_F(EditorLayoutTest, MagnifierLeavesPerspectiveRightDragAvailable) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    const auto revision = draft->revision();
+    camera->setFocus();
+    for (auto toolKey : {Qt::Key_S, Qt::Key_G}) {
+        QTest::keyClick(camera, toolKey, Qt::ShiftModifier);
+        editor->frame();
+        const auto from = camera->rect().center(), to = from + QPoint(60, 20);
+        const auto before = camera->grab().toImage();
+        QTest::mousePress(camera, Qt::RightButton, {}, from);
+        QTest::mouseMove(camera, to);
+        QTest::mouseRelease(camera, Qt::RightButton, {}, to);
+        EXPECT_NE(camera->grab().toImage(), before) << int(toolKey);
+        EXPECT_FALSE(QApplication::activePopupWidget());
+    }
+    EXPECT_EQ(draft->revision(), revision);
+}
+TEST_F(EditorLayoutTest, WalkingDoesNotSwitchEditingToolsOrCaptureMovementKeys) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* top = window.findChild<QWidget*>("topView");
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    auto* tools = window.findChild<QComboBox*>("editorTool");
+    top->setFocus();
+    QTest::keyClick(top, Qt::Key_B, Qt::ShiftModifier);
+    QTest::keyClick(top, Qt::Key_F5);
+    const auto start = editor->walkingPosition();
+    ASSERT_TRUE(start);
+    QTest::keyPress(camera, Qt::Key_S, Qt::ShiftModifier);
+    const bool moved = QTest::qWaitFor([&] {
+        const auto now = editor->walkingPosition();
+        return now && QVector2D(*now - *start).length() > 1.f;
+    }, 600);
+    QTest::keyRelease(camera, Qt::Key_S, Qt::ShiftModifier);
+    EXPECT_TRUE(moved);
+    QTest::keyPress(camera, Qt::Key_W, Qt::ControlModifier);
+    EXPECT_TRUE(QTest::qWaitFor([&] {
+        const auto eye = editor->walkingPosition();
+        return eye && eye->z() < 21;
+    }, 1000));
+    QTest::keyRelease(camera, Qt::Key_W, Qt::ControlModifier);
+    EXPECT_TRUE(QTest::qWaitFor([&] {
+        const auto eye = editor->walkingPosition();
+        return eye && eye->z() > 35;
+    }, 1000));
+    QTest::keyClick(camera, Qt::Key_Escape);
+    EXPECT_FALSE(editor->walkingPosition());
+    EXPECT_EQ(tools->currentText(), "绘制方块");
+    top->setFocus();
+    QTest::keyClick(top, Qt::Key_S, Qt::ShiftModifier);
+    EXPECT_EQ(tools->currentText(), "选择 / 移动");
+}
+TEST_F(EditorLayoutTest, WalkSpeedReadoutTracksHorizontalMotionAndResetsOnEntry) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* readout = camera->findChild<QLabel*>("walkSpeedReadout");
+    ASSERT_TRUE(readout);
+    EXPECT_FALSE(readout->isVisible());
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QSettings settings(dir.filePath("speed.ini"), QSettings::IniFormat);
+    settings.setValue(WalkControls::speedSetting, 240);
+    editor->restoreConfiguration(settings);
+    camera->setFocus();
+    QTest::keyClick(camera, Qt::Key_F5);
+    ASSERT_TRUE(readout->isVisible());
+    auto shows = [&](int speed) {
+        return QTest::qWaitFor([&] { return readout->text().section('\n', 0, 0) == QString("水平速度  %1 u/s").arg(speed); }, 1000);
+    };
+    const auto emptyJump = QStringLiteral("起跳速度  —\n跳跃距离  —");
+    EXPECT_TRUE(readout->text().endsWith(emptyJump));
+    EXPECT_TRUE(shows(0));
+    // The synthetic room spawns the walker just above its floor.
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        const auto eye = editor->walkingPosition();
+        return eye && eye->z() < 36.1f;
+    }, 1000));
+    QTest::keyPress(camera, Qt::Key_Space);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return editor->walkingPosition()->z() > 39; }, 1000));
+    EXPECT_TRUE(shows(0));
+    EXPECT_TRUE(readout->text().endsWith("起跳速度  0 u/s\n跳跃距离  0.0 u"));
+    QTest::keyRelease(camera, Qt::Key_Space);
+    auto restart = [&] {
+        QTest::keyClick(camera, Qt::Key_Escape);
+        QTest::keyClick(camera, Qt::Key_F5);
+    };
+    // Give each run the same clear stretch of floor in the small fixture.
+    for (auto [modifier, speed] : {std::pair{Qt::Key_Shift, 125}, std::pair{Qt::Key_Control, 80}}) {
+        restart();
+        QTest::keyPress(camera, modifier);
+        QTest::keyPress(camera, Qt::Key_W);
+        EXPECT_TRUE(shows(speed));
+        QTest::keyRelease(camera, Qt::Key_W);
+        QTest::keyRelease(camera, modifier);
+        EXPECT_TRUE(shows(0));
+    }
+    restart();
+    QTest::keyPress(camera, Qt::Key_W);
+    ASSERT_TRUE(shows(240));
+    QTest::keyPress(camera, Qt::Key_Space);
+    EXPECT_TRUE(QTest::qWaitFor([&] {
+        return readout->text().contains("起跳速度  240 u/s\n") && !readout->text().endsWith("  0.0 u");
+    }, 1000));
+    QTest::keyRelease(camera, Qt::Key_Space);
+    QTest::keyClick(camera, Qt::Key_Escape);
+    QTest::keyRelease(camera, Qt::Key_W);
+    EXPECT_FALSE(readout->isVisible());
+    QTest::keyClick(camera, Qt::Key_F5);
+    EXPECT_TRUE(readout->isVisible());
+    EXPECT_TRUE(shows(0));
+    EXPECT_TRUE(readout->text().endsWith(emptyJump));
+    QTest::keyClick(camera, Qt::Key_Escape);
+}
+void selectWalkKeys(QToolButton* button, const QList<int>& inputs) {
+    auto* action = qobject_cast<QWidgetAction*>(button->menu()->actions().first());
+    ASSERT_TRUE(action);
+    const auto checks = action->defaultWidget()->findChildren<QCheckBox*>();
+    ASSERT_EQ(checks.size(), WalkControls::choices().size());
+    QStringList labels;
+    for (int input : inputs) labels << WalkControls::keyName(input);
+    for (auto* check : checks) check->setChecked(labels.contains(check->text()));
+}
+
+TEST_F(EditorLayoutTest, WalkKeysPersistAndMouseTurnsWithoutHoldingAButton) {
+    QVariantMap previous;
+    for (const auto& name : prefs.allKeys()) previous.insert(name, prefs.value(name));
+    const auto restore = qScopeGuard([&] {
+        prefs.clear();
+        for (auto it = previous.cbegin(); it != previous.cend(); ++it) prefs.setValue(it.key(), it.value());
+    });
+    prefs.clear();
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    inspectDialog(window, "configureStudio", [&](QDialog& dialog) {
+        auto* box = dialog.findChild<QToolButton*>("walkKey_forward");
+        ASSERT_TRUE(box);
+        auto* jump = dialog.findChild<QToolButton*>("walkKey_jump");
+        ASSERT_TRUE(jump);
+        EXPECT_EQ(jump->toolTip(), "空格 / 滚轮向上");
+        jump->menu()->popup(jump->mapToGlobal(QPoint(0, jump->height())));
+        auto* panel = static_cast<QWidgetAction*>(jump->menu()->actions().first())->defaultWidget();
+        auto checks = panel->findChildren<QCheckBox*>();
+        auto up = std::find_if(checks.begin(), checks.end(), [](auto* check) { return check->text() == "滚轮向上"; });
+        ASSERT_NE(up, checks.end());
+        QTest::mouseClick(*up, Qt::LeftButton, {}, QPoint(8, (*up)->height() / 2));
+        EXPECT_TRUE(jump->menu()->isVisible());
+        EXPECT_FALSE((*up)->isChecked());
+        jump->menu()->close();
+        auto* speed = dialog.findChild<QComboBox*>("walkMaxSpeed");
+        ASSERT_TRUE(speed);
+        EXPECT_EQ(speed->currentData().toInt(), 250);
+        auto* air = dialog.findChild<QComboBox*>("walkAirAcceleration");
+        ASSERT_TRUE(air);
+        ASSERT_EQ(air->count(), 2);
+        EXPECT_EQ(air->currentText(), "10AA");
+        auto* crouch = dialog.findChild<QToolButton*>("walkKey_crouch");
+        ASSERT_TRUE(crouch);
+        EXPECT_EQ(crouch->toolTip(), "Ctrl / 滚轮向下");
+        selectWalkKeys(crouch, {Qt::Key_C});
+        EXPECT_EQ(air->itemText(1), "100AA");
+        air->setCurrentIndex(air->findData(100));
+        ASSERT_EQ(speed->count(), 6);
+        for (int i = 0; i < 6; ++i) EXPECT_EQ(speed->itemData(i).toInt(), 210 + 10 * i);
+        speed->setCurrentIndex(speed->findData(260));
+        selectWalkKeys(box, {Qt::Key_S});
+        bool warned = false;
+        QTimer::singleShot(0, &dialog, [&] {
+            if (auto* warning = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+                warned = true;
+                warning->accept();
+            }
+        });
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        EXPECT_TRUE(warned);
+        EXPECT_FALSE(prefs.contains("editor/navigation/walkKeys"));
+        EXPECT_FALSE(prefs.contains(WalkControls::speedSetting));
+        EXPECT_FALSE(prefs.contains(WalkControls::airAccelerationSetting));
+        selectWalkKeys(box, {Qt::Key_Up});
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(WalkControls::load(prefs).keys[WalkControls::Forward], QList<int>{Qt::Key_Up});
+    EXPECT_EQ(WalkControls::load(prefs).keys[WalkControls::Jump], QList<int>{Qt::Key_Space});
+    inspectDialog(window, "configureStudio", [&](QDialog& dialog) {
+        auto* jump = dialog.findChild<QToolButton*>("walkKey_jump");
+        ASSERT_TRUE(jump);
+        EXPECT_EQ(jump->toolTip(), "空格");
+        auto* box = dialog.findChild<QToolButton*>("walkKey_forward");
+        ASSERT_TRUE(box);
+        EXPECT_EQ(box->text(), WalkControls::keyName(Qt::Key_Up));
+        auto* speed = dialog.findChild<QComboBox*>("walkMaxSpeed");
+        ASSERT_TRUE(speed);
+        EXPECT_EQ(speed->currentData().toInt(), 260);
+        auto* air = dialog.findChild<QComboBox*>("walkAirAcceleration");
+        ASSERT_TRUE(air);
+        EXPECT_EQ(air->currentData().toInt(), 100);
+        air->setCurrentIndex(air->findData(10));
+        speed->setCurrentIndex(speed->findData(210));
+        selectWalkKeys(box, {Qt::Key_W});
+        dialog.reject();
+    });
+    EXPECT_EQ(WalkControls::load(prefs).maxSpeed, 260);
+    EXPECT_EQ(WalkControls::load(prefs).airAcceleration, 100);
+    EXPECT_EQ(WalkControls::load(prefs).keys[WalkControls::Crouch], QList<int>{Qt::Key_C});
+    window.activateWindow();
+    camera->setFocus();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return camera->hasFocus() && window.isActiveWindow(); }, 1000));
+    QTest::keyClick(camera, Qt::Key_F5);
+    const auto start = editor->walkingPosition();
+    ASSERT_TRUE(start);
+    ASSERT_EQ(camera->cursor().shape(), Qt::BlankCursor);
+    QTest::keyPress(camera, Qt::Key_W);
+    QTest::qWait(100);
+    QTest::keyRelease(camera, Qt::Key_W);
+    EXPECT_LT(QVector2D(*editor->walkingPosition() - *start).length(), .01f);
+    QTest::keyPress(camera, Qt::Key_C);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return editor->walkingPosition()->z() < 21; }, 1000));
+    QTest::keyRelease(camera, Qt::Key_C);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return editor->walkingPosition()->z() > 35; }, 1000));
+    auto stepForward = [&] {
+        const auto from = *editor->walkingPosition();
+        QTest::keyPress(camera, Qt::Key_Up);
+        EXPECT_TRUE(QTest::qWaitFor([&] {
+            return QVector2D(*editor->walkingPosition() - from).length() > 2;
+        }, 700));
+        QTest::keyRelease(camera, Qt::Key_Up);
+        return QVector2D(*editor->walkingPosition() - from).normalized();
+    };
+    const auto initialHeading = stepForward();
+    QTest::qWait(400); // Let friction stop the first run before measuring the next heading.
+    QCursor::setPos(QCursor::pos() + QPoint(200, 0));
+    EXPECT_LT(QVector2D::dotProduct(initialHeading, stepForward()), .8f);
+    QTest::keyClick(camera, Qt::Key_Escape);
+    EXPECT_FALSE(editor->walkingPosition());
+    EXPECT_NE(camera->cursor().shape(), Qt::BlankCursor);
+    EXPECT_NE(QWidget::mouseGrabber(), camera);
+}
+TEST_F(EditorLayoutTest, WheelJumpUsesBothDirectionsAndRearmsAfterLanding) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QSettings settings(dir.filePath("navigation.ini"), QSettings::IniFormat);
+    const auto at = camera->rect().center();
+    auto scroll = [&](int x, int y) {
+        QWheelEvent event(at, camera->mapToGlobal(at), {}, {x,y}, {}, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(camera, &event);
+    };
+    for (int sign : {1,-1}) {
+        settings.setValue("editor/navigation/walkKeys", QVariantMap{
+            {"jump", QVariantList{sign > 0 ? WalkControls::wheelUp : WalkControls::wheelDown}},
+            {"crouch", QVariantList{int(Qt::Key_Control)}}});
+        editor->restoreConfiguration(settings);
+        QTest::keyClick(camera, Qt::Key_F5);
+        ASSERT_TRUE(editor->walkingPosition());
+        auto z = [&] { return editor->walkingPosition()->z(); };
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 36.1f; }, 1000));
+        scroll(120, 0);
+        scroll(0, -120 * sign);
+        scroll(0, 60 * sign);
+        QTest::qWait(60);
+        EXPECT_LT(z(), 36.1f);
+        scroll(0, 60 * sign);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() > 42; }, 500));
+        scroll(0, 120 * sign); // A tap in midair cannot become a jump on landing.
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 36.1f; }, 1200));
+        QTest::qWait(100);
+        EXPECT_LT(z(), 36.1f);
+        scroll(0, 120 * sign);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() > 42; }, 500));
+        QTest::keyClick(camera, Qt::Key_Escape);
+    }
+}
+TEST_F(EditorLayoutTest, AllFiveMouseButtonsSupportHeldActionsAndRelease) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QSettings settings(dir.filePath("navigation.ini"), QSettings::IniFormat);
+    for (auto button : {Qt::LeftButton, Qt::RightButton, Qt::MiddleButton, Qt::BackButton, Qt::ForwardButton}) {
+        SCOPED_TRACE(int(button));
+        settings.setValue("editor/navigation/walkKeys", QVariantMap{{"crouch", WalkControls::mouseKey(button)}});
+        settings.setValue("editor/navigation/walkMouseLook", button != Qt::RightButton);
+        editor->restoreConfiguration(settings);
+        QTest::keyClick(camera, Qt::Key_F5);
+        ASSERT_TRUE(editor->walkingPosition());
+        QTest::mousePress(camera, button);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return editor->walkingPosition()->z() < 19; }, 1000));
+        QTest::mouseRelease(camera, button);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return editor->walkingPosition()->z() > 35; }, 500));
+        QTest::keyClick(camera, Qt::Key_Escape);
+    }
+}
+TEST_F(EditorLayoutTest, SpaceAndBothWheelDirectionsJumpInOneSession) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QSettings prefs(dir.filePath("walk.ini"), QSettings::IniFormat);
+    prefs.setValue("editor/navigation/walkKeys",
+        QVariantMap{{"jump", QVariantList{int(Qt::Key_Space), WalkControls::wheelUp, WalkControls::wheelDown}},
+                    {"crouch", QVariantList{int(Qt::Key_Control), WalkControls::mouseKey(Qt::BackButton)}}});
+    editor->restoreConfiguration(prefs);
+    QTest::keyClick(camera, Qt::Key_F5);
+    ASSERT_TRUE(editor->walkingPosition());
+    auto z = [&] { return editor->walkingPosition()->z(); };
+    for (int delta : {0, 120, -120}) {
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 36.1f; }, 1200));
+        if (delta == 0) QTest::keyClick(camera, Qt::Key_Space);
+        else {
+            const auto at = camera->rect().center();
+            QWheelEvent event(at, camera->mapToGlobal(at), {}, {0, delta}, {}, {}, Qt::NoScrollPhase, false);
+            QApplication::sendEvent(camera, &event);
+        }
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() > 42; }, 500));
+    }
+    ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 36.1f; }, 1200));
+    QTest::keyPress(camera, Qt::Key_Control);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 19; }, 1000));
+    QTest::mousePress(camera, Qt::BackButton);
+    QTest::keyRelease(camera, Qt::Key_Control);
+    QTest::qWait(100);
+    EXPECT_LT(z(), 19);
+    QTest::mouseRelease(camera, Qt::BackButton);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return z() > 35; }, 500));
+    QTest::keyClick(camera, Qt::Key_Escape);
+}
+TEST(EditorWalkControls, MigratingJumpKeepsWheelAssignmentsAndHonorsLaterRemovals) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("bindings.ini");
+    {
+        QSettings settings(path, QSettings::IniFormat);
+        settings.setValue("editor/navigation/walkKeys", QVariantMap{
+            {"jump", WalkControls::wheelDown}, {"use", WalkControls::wheelUp}});
+        const auto migrated = WalkControls::load(settings);
+        EXPECT_EQ(migrated.keys[WalkControls::Jump], (QList<int>{WalkControls::wheelDown, Qt::Key_Space}));
+        EXPECT_EQ(migrated.keys[WalkControls::Use], QList<int>{WalkControls::wheelUp});
+        settings.setValue("editor/navigation/walkKeys", QVariantMap{
+            {"jump", QVariantList{int(Qt::Key_Space)}}, {"use", QVariantList{}}});
+    }
+    const auto saved = WalkControls::load(QSettings(path, QSettings::IniFormat));
+    EXPECT_EQ(saved.keys[WalkControls::Jump], QList<int>{Qt::Key_Space});
+    EXPECT_TRUE(saved.keys[WalkControls::Use].empty());
+}
+TEST(EditorWalkControls, PreviousFactoryPairUpgradesWhileExplicitRebindPersists) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QSettings settings(dir.filePath("binding.ini"), QSettings::IniFormat);
+    QVariantMap oldPair{{"jump", QVariantList{int(Qt::Key_Space), WalkControls::wheelUp, WalkControls::wheelDown}},
+                        {"crouch", QVariantList{int(Qt::Key_Control)}}, {"forward", QVariantList{int(Qt::Key_Up)}}};
+    settings.setValue("editor/navigation/walkKeys", oldPair);
+    const auto migrated = WalkControls::load(settings);
+    EXPECT_EQ(migrated.keys[WalkControls::Jump], WalkControls::defaults[WalkControls::Jump]);
+    EXPECT_EQ(migrated.keys[WalkControls::Crouch], WalkControls::defaults[WalkControls::Crouch]);
+    EXPECT_EQ(migrated.keys[WalkControls::Forward], QList<int>{Qt::Key_Up});
+    oldPair.insert("_version", WalkControls::bindingVersion);
+    settings.setValue("editor/navigation/walkKeys", oldPair);
+    EXPECT_TRUE(WalkControls::load(settings).keys[WalkControls::Jump].contains(WalkControls::wheelDown));
+    EXPECT_EQ(WalkControls::load(settings).keys[WalkControls::Crouch], QList<int>{Qt::Key_Control});
+}
+TEST_F(EditorLayoutTest, DefaultWheelDownDuckTapsAndControlHoldsWhileSpaceAndWheelUpJump) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* hud = camera->findChild<QLabel*>("walkSpeedReadout");
+    ASSERT_TRUE(hud);
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QSettings settings(dir.filePath("defaults.ini"), QSettings::IniFormat);
+    editor->restoreConfiguration(settings);
+    QTest::keyClick(camera, Qt::Key_F5);
+    ASSERT_TRUE(editor->walkingPosition());
+    auto z = [&] { return editor->walkingPosition()->z(); };
+    auto scroll = [&](int delta) {
+        auto at = camera->rect().center();
+        QWheelEvent event(at, camera->mapToGlobal(at), {}, {0, delta}, {}, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(camera, &event);
+    };
+    ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 36.1f; }, 1000));
+    const float standing = z();
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        scroll(-120);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() > standing + 10; }, 500));
+        EXPECT_LE(z(), standing + 18.01f);
+        EXPECT_TRUE(hud->text().endsWith("起跳速度  —\n跳跃距离  —"));
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 36.1f; }, 1000));
+    }
+    QTimer rapidScroll;
+    QObject::connect(&rapidScroll, &QTimer::timeout, camera, [&] { scroll(-120); });
+    rapidScroll.start(3);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return z() > standing + 10; }, 400));
+    rapidScroll.stop();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return std::abs(z() - standing) < .1f; }, 1000));
+    QTest::keyPress(camera, Qt::Key_Control);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 19; }, 1000));
+    scroll(-120);
+    QTest::qWait(100);
+    EXPECT_LT(z(), 19);
+    QTest::keyRelease(camera, Qt::Key_Control);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return z() > 35; }, 500));
+    for (bool useWheel : {false, true}) {
+        if (useWheel) scroll(120);
+        else QTest::keyClick(camera, Qt::Key_Space);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() > standing + 19; }, 500));
+        EXPECT_TRUE(hud->text().contains("起跳速度  0 u/s"));
+        ASSERT_TRUE(QTest::qWaitFor([&] { return z() < 36.1f; }, 1000));
+    }
+    QTest::keyClick(camera, Qt::Key_Escape);
+}
+TEST(EditorWalkControls, RunningAndSlowWalkingReachTheirConfiguredSpeeds) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-512, -512, -16}, {512, 512, 0}, "FLOOR"));
+    const auto floor = BrushScene::build(draft);
+    for (int speed : WalkControls::speeds) {
+        QVector3D regular{0, 0, 36.015f}, slow = regular;
+        QVector3D normalVelocity, slowVelocity;
+        WalkerState normalState, slowState;
+        for (int i = 0; i < 100; ++i) {
+            floor.advanceWalker(normalState, regular, normalVelocity, {1, 1, 0}, false, .01f, false, speed);
+            floor.advanceWalker(slowState, slow, slowVelocity, {1, 1, 0}, false, .01f, true, speed);
+        }
+        EXPECT_NEAR(normalVelocity.length(), speed, .005f);
+        EXPECT_LT(QVector2D(regular).length(), speed);
+        EXPECT_NEAR(slowVelocity.length(), speed * .52f, .005f);
+        EXPECT_LT(QVector2D(slow).length(), speed * .52f);
+        EXPECT_NEAR(regular.z(), slow.z(), .001f);
+    }
+}
+TEST(EditorWalkControls, OlderOrInvalidSpeedKeepsDefaultAndExistingBindings) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QSettings settings(dir.filePath("walk.ini"), QSettings::IniFormat);
+    settings.setValue("editor/navigation/walkKeys", QVariantMap{{"forward", int(Qt::Key_Up)}});
+    for (const QVariant& value : {QVariant{}, QVariant{180}, QVariant{255}, QVariant{"invalid"}}) {
+        if (value.isValid()) settings.setValue(WalkControls::speedSetting, value);
+        const auto controls = WalkControls::load(settings);
+        EXPECT_EQ(controls.maxSpeed, 250);
+        EXPECT_EQ(controls.keys[WalkControls::Forward], QList<int>{Qt::Key_Up});
+    }
+    settings.setValue(WalkControls::speedSetting, 220);
+    settings.setValue(WalkControls::airAccelerationSetting, 50);
+    const auto controls = WalkControls::load(settings);
+    EXPECT_EQ(controls.airAcceleration, 10);
+    EXPECT_EQ(controls.maxSpeed, 220);
+    EXPECT_EQ(controls.keys[WalkControls::Forward], QList<int>{Qt::Key_Up});
+}
+TEST(EditorWalkControls, AddingCrouchPreservesExistingCtrlAndCBindings) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QSettings settings(dir.filePath("walk.ini"), QSettings::IniFormat);
+    settings.setValue("editor/navigation/walkKeys", QVariantMap{{"jump", int(Qt::Key_Control)}, {"use", int(Qt::Key_C)}});
+    const auto keys = WalkControls::load(settings).keys;
+    EXPECT_EQ(keys[WalkControls::Jump], (QList<int>{Qt::Key_Control, Qt::Key_Space, WalkControls::wheelUp}));
+    EXPECT_EQ(keys[WalkControls::Use], QList<int>{Qt::Key_C});
+    ASSERT_EQ(keys[WalkControls::Crouch].size(), 2);
+    EXPECT_TRUE(keys[WalkControls::Crouch].contains(WalkControls::wheelDown));
+    QSet<int> assigned;
+    for (const auto& inputs : keys)
+        for (int key : inputs) {
+            EXPECT_FALSE(assigned.contains(key));
+            assigned.insert(key);
+        }
+}
+TEST_F(EditorLayoutTest, PendingPlacementDoesNotFollowNewMapOrUndo) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* top = window.findChild<QWidget*>("topView");
+    const auto at = top->rect().center();
+    top->setFocus();
+    QTest::keyClick(top, Qt::Key_E, Qt::ShiftModifier);
+    const auto oldId = studio->activeDraft()->documentId();
+    QTest::mousePress(top, Qt::LeftButton, {}, at);
+    QTest::keySequence(top, QKeySequence::New);
+    QApplication::processEvents();
+    auto* other = otherMapWindow(window);
+    ASSERT_TRUE(other);
+    const auto cleanup = qScopeGuard([other] { delete other; });
+    auto* draft = studio->activeDraft();
+    ASSERT_EQ(draft->documentId(), oldId);
+    const auto freshBytes = draft->document().originalBytes();
+    const auto freshRevision = draft->revision();
+    QTest::mouseRelease(top, Qt::LeftButton, {}, at);
+    EXPECT_EQ(draft->revision(), freshRevision);
+    EXPECT_EQ(draft->document().originalBytes(), freshBytes);
+
+    window.activateWindow();
+    top->setFocus();
+    QApplication::processEvents();
+    QTest::mouseClick(top, Qt::LeftButton, {}, at);
+    QTest::mousePress(top, Qt::LeftButton, {}, at + QPoint(20, 20));
+    QTest::keySequence(top, QKeySequence::Undo);
+    ASSERT_TRUE(draft->canRedo());
+    const auto undone = draft->revision();
+    QTest::mouseRelease(top, Qt::LeftButton, {}, at + QPoint(20, 20));
+    EXPECT_EQ(draft->revision(), undone);
+    EXPECT_TRUE(draft->canRedo());
+}
+TEST_F(EditorLayoutTest, NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft);
+    const auto original = draft->documentId();
+    ASSERT_TRUE(draft->addBox({0, 0, 0}, {16, 16, 16}, "GRID"));
+    studio->refreshDraft();
+    const auto revision = draft->revision();
+    trigger(window, "newViewWindow");
+    EXPECT_EQ(studio->activeDraft()->documentId(), original);
+    EXPECT_EQ(studio->activeDraft()->revision(), revision);
+    trigger(window, "newEditorMap");
+    auto* other = otherMapWindow(window);
+    ASSERT_TRUE(other);
+    const auto cleanup = qScopeGuard([other] { delete other; });
+    auto* second = static_cast<EntityStudio*>(other->findChild<QWidget*>("mapStudio"));
+    ASSERT_NE(second->draft()->documentId(), original);
+    EXPECT_FALSE(second->draft()->dirty());
+    EXPECT_TRUE(window.isWindowModified());
+    auto* maps = other->findChild<QMenu*>("openMapWindows");
+    ASSERT_TRUE(maps);
+    maps->aboutToShow();
+    ASSERT_EQ(maps->actions().size(), 2);
+    for (auto* entry : maps->actions()) {
+        if (entry->isChecked()) continue;
+        EXPECT_TRUE(entry->text().contains("room.map"));
+        entry->trigger();
+    }
+    for (auto choice : {QMessageBox::Cancel, QMessageBox::Discard}) {
+        bool prompted = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(prompt);
+            prompted = true;
+            EXPECT_EQ(prompt->defaultButton(), prompt->button(QMessageBox::Cancel));
+            auto* button = prompt->button(choice);
+            if (button) button->click();
+            else prompt->reject();
+            EXPECT_NE(button, nullptr);
+        });
+        EXPECT_EQ(window.close(), choice == QMessageBox::Discard);
+        ASSERT_TRUE(prompted);
+        if (choice == QMessageBox::Cancel) {
+            EXPECT_EQ(studio->activeDraft()->documentId(), original);
+            EXPECT_EQ(studio->activeDraft()->revision(), revision);
+            EXPECT_TRUE(studio->activeDraft()->dirty());
+        }
+    }
+    EXPECT_TRUE(other->isVisible());
+    EXPECT_FALSE(second->draft()->dirty());
+    maps->aboutToShow();
+    EXPECT_EQ(maps->actions().size(), 1);
+}
+TEST_F(EditorLayoutTest, MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow) {
+    QTemporaryDir dir(QStringLiteral(GAMS_SOURCE_DIR "/build_qa/multimap-XXXXXX"));
+    ASSERT_TRUE(dir.isValid());
+    const QString fixture = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    for (const auto* name : {"first.map", "second.map"})
+        ASSERT_TRUE(QFile::copy(fixture + "room.map", dir.filePath(name)));
+    ASSERT_TRUE(QFile::copy(fixture + "grid.wad", dir.filePath("grid.wad")));
+    Window window;
+    window.show();
+    const bool previous = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([previous] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previous); });
+    auto pick = [&](const QString& names) {
+        QTimer::singleShot(0, &window, [&] {
+            auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            EXPECT_EQ(dialog->fileMode(), QFileDialog::ExistingFiles);
+            dialog->setDirectory(dir.path());
+            dialog->findChild<QLineEdit*>("fileNameEdit")->setText(names);
+            static_cast<QDialog*>(dialog)->accept();
+            if (dialog->isVisible()) dialog->reject();
+        });
+        trigger(window, "openEditorMap");
+    };
+    pick("\"first.map\" \"second.map\"");
+    auto* other = otherMapWindow(window);
+    ASSERT_TRUE(other);
+    const auto cleanup = qScopeGuard([other] { delete other; });
+    auto* first = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* second = static_cast<EntityStudio*>(other->findChild<QWidget*>("mapStudio"));
+    EXPECT_NE(first->openedPath(), second->openedPath());
+    EXPECT_TRUE(other->windowTitle().contains(QFileInfo(second->openedPath()).fileName()));
+    auto* draft = second->activeDraft();
+    ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname","info_target"}, {"targetname","second_window"}}));
+    second->refreshDraft();
+    const auto id = draft->documentId();
+    pick(QFileInfo(second->openedPath()).fileName());
+    EXPECT_EQ(second->draft()->documentId(), id);
+    auto* list = window.findChild<QMenu*>("openMapWindows");
+    list->aboutToShow();
+    EXPECT_EQ(list->actions().size(), 2);
+    other->findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    other->findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
+    QTimer::singleShot(0, other, [] {
+        auto* dialog = QApplication::activeModalWidget();
+        ASSERT_TRUE(dialog);
+        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    trigger(*other, "compileEditorDraft");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !other->busy(); }, 30000));
+    auto* history = other->findChild<QListWidget*>("history");
+    ASSERT_EQ(history->count(), 1);
+    const QDir output(history->item(0)->data(Qt::UserRole).toString());
+    QFile manifest(output.filePath("manifest.json"));
+    ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+    EXPECT_EQ(QJsonDocument::fromJson(manifest.readAll()).object()["status"].toString(), "succeeded");
+    auto snapshot = MapDocument::read(output.filePath("snapshot/level.map"));
+    ASSERT_TRUE(snapshot);
+    EXPECT_EQ(snapshot.value().sha256(), draft->document().sha256());
+    EXPECT_NE(snapshot.value().sha256(), first->draft()->document().sha256());
+    EXPECT_EQ(window.findChild<QListWidget*>("history")->count(), 0);
+    EXPECT_FALSE(first->draft()->dirty());
+}
+TEST_F(EditorLayoutTest, HeldPointPlacementCannotCrossProjectionOrWalkBoundary) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    auto* pane = window.findChild<QWidget*>("cameraView");
+    pane->setFocus();
+    trigger(window, "layoutMode1");
+    QTest::keyClick(pane, Qt::Key_E, Qt::ShiftModifier);
+    const auto at = pane->rect().center();
+    const auto initial = draft->revision();
+    QTest::mousePress(pane, Qt::LeftButton, {}, at);
+    trigger(window, "layoutMode2");
+    ASSERT_EQ(pane->property("viewMode").toInt(), 2);
+    QTest::mouseRelease(pane, Qt::LeftButton, {}, at);
+    EXPECT_EQ(draft->revision(), initial);
+
+    QTest::mousePress(pane, Qt::LeftButton, {}, at);
+    QTest::keyClick(pane, Qt::Key_F5);
+    ASSERT_TRUE(editor->walkingPosition());
+    QTest::mouseRelease(pane, Qt::LeftButton, {}, at);
+    EXPECT_EQ(draft->revision(), initial);
+    const auto beforeExit = draft->revision();
+    QTest::mousePress(pane, Qt::LeftButton, {}, at);
+    QTest::keyClick(pane, Qt::Key_Escape);
+    ASSERT_FALSE(editor->walkingPosition());
+    QTest::mouseRelease(pane, Qt::LeftButton, {}, at);
+    EXPECT_EQ(draft->revision(), beforeExit);
+    QTest::mouseClick(pane, Qt::LeftButton, {}, at);
+    EXPECT_EQ(draft->revision(), beforeExit + 1);
+}
+TEST_F(EditorLayoutTest, PreviewProtectsSelectionAndUndoRedoHistory) {
+    for (const auto key : {QKeySequence::Delete, QKeySequence::Undo, QKeySequence::Redo}) {
+        SCOPED_TRACE(QKeySequence(key).toString().toStdString());
+        Window window;
+        openRoom(window);
+        auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+        auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+        auto* top = window.findChild<QWidget*>("topView");
+        auto* camera = window.findChild<QWidget*>("cameraView");
+        top->setFocus();
+        QTest::keyClick(top, Qt::Key_E, Qt::ShiftModifier);
+        QTest::mouseClick(top, Qt::LeftButton, {}, top->rect().center());
+        ASSERT_GE(editor->selectedEntity(), 0);
+        if (key == QKeySequence::Redo) {
+            QTest::keySequence(top, QKeySequence::Undo);
+            ASSERT_TRUE(draft->canRedo());
+        }
+        const auto bytes = draft->document().originalBytes();
+        const auto revision = draft->revision();
+        QTest::keyClick(top, Qt::Key_F5);
+        ASSERT_TRUE(editor->walkingPosition());
+        QTest::keySequence(camera, QKeySequence(key));
+        EXPECT_TRUE(editor->walkingPosition());
+        EXPECT_EQ(draft->revision(), revision);
+        EXPECT_EQ(draft->document().originalBytes(), bytes);
+        editor->stopPreview();
+        top->setFocus();
+        QTest::keySequence(top, QKeySequence(key));
+        EXPECT_EQ(draft->revision(), revision + 1);
+    }
+}
+TEST_F(EditorLayoutTest, FullscreenShortcutFollowsLoadedAndResetLayout) {
+    Window window;
+    openRoom(window);
+    auto* pane = window.findChild<QWidget*>("cameraView");
+    auto* full = window.findChild<QAction*>("fullScreenLayout");
+    ASSERT_TRUE(pane && full);
+    auto pressF11 = [&] {
+        pane->setFocus();
+        QTest::keyClick(pane, Qt::Key_F11);
+        QApplication::processEvents();
+    };
+    pressF11();
+    ASSERT_TRUE(window.isFullScreen());
+    trigger(window, "saveViewLayout");
+    pressF11();
+    ASSERT_FALSE(window.isFullScreen());
+    trigger(window, "loadViewLayout");
+    ASSERT_TRUE(window.isFullScreen());
+    EXPECT_TRUE(full->isChecked());
+    pressF11();
+    EXPECT_FALSE(window.isFullScreen());
+    trigger(window, "loadViewLayout");
+    trigger(window, "resetViewLayout");
+    ASSERT_FALSE(window.isFullScreen());
+    EXPECT_FALSE(full->isChecked());
+    pressF11();
+    EXPECT_TRUE(window.isFullScreen());
+}
+TEST_F(EditorLayoutTest, WindowMenuNavigatesAndDuplicatesTheSelectedProjection) {
+    Window window;
+    openRoom(window);
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    auto* top = window.findChild<QWidget*>("topView");
+    auto* list = window.findChild<QMenu*>("switchLayoutView");
+    auto* mdi = window.findChild<QMdiArea*>("independentViews");
+    ASSERT_TRUE(camera && top && list && mdi);
+    camera->setFocus();
+    trigger(window, "maximizeView");
+    QTest::keyClick(camera, Qt::Key_Tab, Qt::ControlModifier);
+    ASSERT_TRUE(top->hasFocus());
+    QTest::keyClick(top, Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
+    ASSERT_TRUE(camera->hasFocus());
+    EXPECT_FALSE(top->isVisible());
+    list->aboutToShow();
+    ASSERT_EQ(list->actions().size(), 4);
+    EXPECT_TRUE(list->actions().first()->isChecked());
+    list->actions()[1]->trigger();
+    EXPECT_TRUE(top->hasFocus());
+    EXPECT_FALSE(camera->isVisible());
+    trigger(window, "newViewWindow");
+    ASSERT_EQ(mdi->subWindowList().size(), 5);
+    auto* copy = mdi->currentSubWindow();
+    ASSERT_TRUE(copy);
+    EXPECT_EQ(copy->widget()->property("viewMode"), top->property("viewMode"));
+    list->aboutToShow();
+    ASSERT_EQ(list->actions().size(), 5);
+    EXPECT_TRUE(list->actions().last()->isChecked());
+    QTest::keyClick(copy->widget(), Qt::Key_Tab, Qt::ControlModifier);
+    ASSERT_EQ(mdi->currentSubWindow(), mdi->subWindowList().first());
+    QTest::keyClick(mdi->currentSubWindow()->widget(), Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_EQ(mdi->currentSubWindow(), copy);
+}
+TEST_F(EditorLayoutTest, WindowMessagesStayAvailableOnTheCompilerTab) {
+    Window window;
+    openRoom(window);
+    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
+    auto* create = window.findChild<QAction*>("newViewWindow");
+    ASSERT_TRUE(create && tabs);
+    auto* menu = qobject_cast<QMenu*>(create->parent());
+    auto* dock = window.findChild<QDockWidget*>("editorMessages");
+    auto* console = window.findChild<QPlainTextEdit*>("console");
+    auto* exportLog = window.findChild<QAction*>("exportCompileMessages");
+    ASSERT_TRUE(menu && dock && console && exportLog);
+    auto* editorPage = tabs->currentWidget();
+    auto* stage = window.findChild<QComboBox*>("stage");
+    ASSERT_TRUE(stage);
+    for (int i = 0; i < tabs->count(); ++i)
+        if (tabs->widget(i)->isAncestorOf(stage)) tabs->setCurrentIndex(i);
+    ASSERT_TRUE(tabs->currentWidget()->isAncestorOf(stage));
+    EXPECT_TRUE(menu->menuAction()->isEnabled());
+    EXPECT_FALSE(create->isEnabled());
+    EXPECT_TRUE(menu->actions().contains(dock->toggleViewAction()));
+    EXPECT_TRUE(menu->actions().contains(exportLog));
+    console->clear();
+    EXPECT_FALSE(exportLog->isEnabled());
+    console->appendPlainText("synthetic window message");
+    EXPECT_TRUE(exportLog->isEnabled());
+    dock->close();
+    EXPECT_FALSE(dock->toggleViewAction()->isChecked());
+    dock->toggleViewAction()->trigger();
+    EXPECT_TRUE(dock->isVisible());
+    EXPECT_EQ(dock->findChild<QPlainTextEdit*>()->toPlainText(), console->toPlainText());
+    QTemporaryDir output;
+    ASSERT_TRUE(output.isValid());
+    const auto path = output.filePath("window.log");
+    const auto previousDialogSetting = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([&] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previousDialogSetting); });
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        dialog->selectFile(path);
+        QMetaObject::invokeMethod(dialog, "accept");
+    });
+    exportLog->trigger();
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    EXPECT_EQ(file.readAll(), console->toPlainText().toUtf8());
+    tabs->setCurrentWidget(editorPage);
+    EXPECT_TRUE(create->isEnabled());
+}
+TEST_F(EditorLayoutTest, FirstViewAfterClosingAllCanMaximizeByKeyboard) {
+    Window window;
+    openRoom(window);
+    trigger(window, "independentLayout");
+    auto* mdi = window.findChild<QMdiArea*>("independentViews");
+    auto* maximize = window.findChild<QAction*>("maximizeView");
+    auto* menu = qobject_cast<QMenu*>(maximize->parent());
+    ASSERT_TRUE(mdi && menu);
+    for (int i = 0; i < 4; ++i) trigger(window, "closeLayoutView");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return mdi->subWindowList().isEmpty(); }));
+    menu->popup(window.mapToGlobal(QPoint(20, 20)));
+    QApplication::processEvents();
+    EXPECT_FALSE(maximize->isEnabled());
+    menu->close();
+    trigger(window, "saveViewLayout");
+    trigger(window, "loadViewLayout");
+    ASSERT_TRUE(mdi->subWindowList().isEmpty());
+    trigger(window, "newLayoutView2");
+    auto* sub = mdi->currentSubWindow();
+    ASSERT_TRUE(sub);
+    sub->widget()->setFocus();
+    EXPECT_TRUE(maximize->isEnabled());
+    QTest::keyClick(sub->widget(), Qt::Key_Z, Qt::ShiftModifier);
+    EXPECT_TRUE(sub->isMaximized());
+}
+TEST_F(EditorLayoutTest, ClassicAndIndependentViewsKeepTheirOwnActivePane) {
+    Window window;
+    openRoom(window);
+    auto* front = window.findChild<QWidget*>("frontView");
+    auto* mdi = window.findChild<QMdiArea*>("independentViews");
+    front->setFocus();
+    trigger(window, "independentLayout");
+    trigger(window, "newLayoutView6");
+    auto* active = mdi->currentSubWindow();
+    ASSERT_TRUE(active);
+    const QRect position(110, 65, 300, 180);
+    active->setGeometry(position);
+    trigger(window, "independentLayout");
+    EXPECT_TRUE(front->hasFocus());
+    trigger(window, "saveViewLayout");
+    trigger(window, "resetViewLayout");
+    trigger(window, "loadViewLayout");
+    EXPECT_TRUE(front->hasFocus());
+    trigger(window, "independentLayout");
+    ASSERT_EQ(mdi->subWindowList().size(), 5);
+    ASSERT_TRUE(mdi->currentSubWindow());
+    EXPECT_EQ(mdi->currentSubWindow()->widget()->property("viewMode").toInt(), 6);
+    EXPECT_EQ(mdi->currentSubWindow()->geometry(), position);
+    window.hide();
+    Window reopened;
+    openRoom(reopened);
+    auto* restoredMdi = reopened.findChild<QMdiArea*>("independentViews");
+    ASSERT_FALSE(restoredMdi->isVisible());
+    trigger(reopened, "independentLayout");
+    ASSERT_EQ(restoredMdi->subWindowList().size(), 5);
+    ASSERT_TRUE(restoredMdi->currentSubWindow());
+    EXPECT_EQ(restoredMdi->currentSubWindow()->widget()->property("viewMode").toInt(), 6);
+    EXPECT_EQ(restoredMdi->currentSubWindow()->geometry(), position);
+}
+TEST_F(EditorLayoutTest, KeyboardCyclesVisibleViewsAfterClosingAnIndependentWindow) {
+    Window window;
+    openRoom(window);
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    camera->setFocus();
+    QTest::keyClick(camera, Qt::Key_Z, Qt::ShiftModifier);
+    for (const char* name : {"topView", "frontView", "sideView", "cameraView"}) {
+        auto* pane = QApplication::focusWidget();
+        ASSERT_TRUE(pane);
+        QTest::keyClick(pane, Qt::Key_F6, Qt::ControlModifier);
+        auto* expected = window.findChild<QWidget*>(name);
+        EXPECT_TRUE(expected->isVisible()) << name;
+        EXPECT_TRUE(expected->hasFocus()) << name;
+    }
+    trigger(window, "independentLayout");
+    trigger(window, "closeLayoutView");
+    auto* mdi = window.findChild<QMdiArea*>("independentViews");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return mdi->subWindowList().size() == 3; }));
+    auto* first = mdi->currentSubWindow();
+    ASSERT_TRUE(first);
+    QSet<QMdiSubWindow*> visited;
+    for (int i = 0; i < 3; ++i) {
+        auto* sub = mdi->currentSubWindow();
+        ASSERT_TRUE(sub);
+        visited.insert(sub);
+        QTest::keyClick(sub->widget(), Qt::Key_F6, Qt::ControlModifier);
+    }
+    EXPECT_EQ(visited.size(), 3);
+    EXPECT_EQ(mdi->currentSubWindow(), first);
+}
+} // namespace
+} // namespace gams

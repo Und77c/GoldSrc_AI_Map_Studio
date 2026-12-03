@@ -1,0 +1,682 @@
+{
+    "items": [
+        {
+            "description": "Warning: Entity 529: 'zhlt_usemodel' requires the entity to have an origin brush.",
+            "location": "build.log:11",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 29 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (1408,1696,-976) - (1472,1920,-716))",
+            "location": "build.log:149",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 30 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (1024,1984,-992) - (1344,2112,-728))",
+            "location": "build.log:150",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 32 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (1104,1568,-968) - (1360,1632,-752))",
+            "location": "build.log:151",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 34 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (976,1216,-968) - (1040,1472,-784))",
+            "location": "build.log:152",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 36 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (1056,864,-964) - (1120,1152,-816))",
+            "location": "build.log:153",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 58 (entity: classname \"func_conveyor\", origin \"\", targetname \"\", range (64,3072,-416) - (192,3200,-384))",
+            "location": "build.log:154",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 61 (entity: classname \"func_conveyor\", origin \"\", targetname \"\", range (-1840,2304,-614) - (-1712,2432,-582))",
+            "location": "build.log:155",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: Empty solid entity: model 200 (entity: classname \"func_wall\", origin \"-1708 -588 -1484\", targetname \"\")",
+            "location": "build.log:156",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: Empty solid entity: model 201 (entity: classname \"func_wall\", origin \"-228 -1316 -964\", targetname \"\")",
+            "location": "build.log:157",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "No static targetname matches counter_off",
+            "location": "Entities[333].target",
+            "rule_id": "bsp.entity_target",
+            "severity": "WARNING",
+            "suggestion": "Check targetname spelling or confirm a runtime-created destination."
+        },
+        {
+            "description": "No static targetname matches counter_start",
+            "location": "Entities[334].target",
+            "rule_id": "bsp.entity_target",
+            "severity": "WARNING",
+            "suggestion": "Check targetname spelling or confirm a runtime-created destination."
+        },
+        {
+            "description": "Validated BSP30 header, record ranges and references.",
+            "location": "header",
+            "rule_id": "bsp.structure",
+            "severity": "INFO",
+            "suggestion": "See the 15 lump statistics."
+        },
+        {
+            "description": "Texture dimensions are an estimate of potential risk. Runtime AllocBlock usage is unmeasured.",
+            "location": "Textures",
+            "rule_id": "bsp.texture_estimate",
+            "severity": "INFO",
+            "suggestion": "Calibrate in an engine session."
+        }
+    ],
+    "schema_version": 1,
+    "statistics": {
+        "bytes": 3651060,
+        "entities": 468,
+        "lighting_bytes": 989958,
+        "lightmap_summary": {
+            "faces_with_empty_light_span": 470,
+            "largest_face_rgb_samples": 272,
+            "largest_rectangle_axis": 17,
+            "lit_faces": 15899,
+            "referenced_rgb_samples": 329711,
+            "runtime_allocblock_measured": false,
+            "surface_luxels_before_packing": 329711
+        },
+        "lumps": [
+            {
+                "bytes": 114311,
+                "name": "Entities",
+                "offset": 3529180
+            },
+            {
+                "bytes": 140200,
+                "name": "Planes",
+                "offset": 124,
+                "records": 7010
+            },
+            {
+                "bytes": 7568,
+                "name": "Textures",
+                "offset": 3643492
+            },
+            {
+                "bytes": 286572,
+                "name": "Vertices",
+                "offset": 362896,
+                "records": 23881
+            },
+            {
+                "bytes": 348632,
+                "name": "Visibility",
+                "offset": 3180548
+            },
+            {
+                "bytes": 268800,
+                "name": "Nodes",
+                "offset": 649468,
+                "records": 11200
+            },
+            {
+                "bytes": 186800,
+                "name": "Texinfo",
+                "offset": 918268,
+                "records": 4670
+            },
+            {
+                "bytes": 343260,
+                "name": "Faces",
+                "offset": 1105068,
+                "records": 17163
+            },
+            {
+                "bytes": 989958,
+                "name": "Lighting",
+                "offset": 2190588
+            },
+            {
+                "bytes": 189344,
+                "name": "Clipnodes",
+                "offset": 1448328,
+                "records": 23668
+            },
+            {
+                "bytes": 222572,
+                "name": "Leaves",
+                "offset": 140324,
+                "records": 7949
+            },
+            {
+                "bytes": 47262,
+                "name": "Marksurfaces",
+                "offset": 1637672,
+                "records": 23631
+            },
+            {
+                "bytes": 167316,
+                "name": "Edges",
+                "offset": 2004584,
+                "records": 41829
+            },
+            {
+                "bytes": 319648,
+                "name": "Surfedges",
+                "offset": 1684936,
+                "records": 79912
+            },
+            {
+                "bytes": 18688,
+                "name": "Models",
+                "offset": 2171900,
+                "records": 292
+            }
+        ],
+        "texture_risk_estimate": {
+            "largest_texture_texels": 262144,
+            "runtime_measured": false,
+            "textures_over_512_per_axis": 0
+        },
+        "texture_slots": 75,
+        "texture_summary": {
+            "dimensions": {
+                "128x128": 3,
+                "16x16": 8,
+                "256x256": 11,
+                "32x32": 15,
+                "400x512": 1,
+                "416x512": 1,
+                "512x256": 1,
+                "512x400": 1,
+                "512x512": 25,
+                "64x64": 9
+            },
+            "embedded": 2,
+            "empty_slots": 0,
+            "external": 73,
+            "unique_headers": 75
+        },
+        "textures": [
+            {
+                "embedded": true,
+                "height": 32,
+                "name": "black_HIDDEN",
+                "width": 32
+            },
+            {
+                "embedded": true,
+                "height": 32,
+                "name": "sky",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "!whitecum",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "2001accent",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "2001alt",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001cat12",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001cat22",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "2001cc",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "2001contrast",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001deftones",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "2001floor",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "2001goldnoise",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001keita",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001qcg2",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "2001rj",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "2001rush",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001space",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001spacec",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001thanks",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001thanks2",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "2001vario2",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "2001wall",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "2001wall2",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "2001whitenoise",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "2001xj",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "bhop_purple",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "bhop_teal",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "blueglass",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "borzoi",
+                "width": 416
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "cramp32_cut",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "credits2A",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "customdarkgrey",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "customramp",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 128,
+                "name": "customramptest",
+                "width": 128
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "customramp_32",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "customramp_32_i",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "customwhite",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 128,
+                "name": "driftgrad",
+                "width": 128
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "drift_duck",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "drift_stand",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "fog1ples",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "glowcoolgreen",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "glowcoolgreen2",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "glowlightblue",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "glowlightblue2",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "glowpurple",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "glowpurple2",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "glowredish",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "glowredish2",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "glowwhite",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "glowwhite2",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "grass01",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "horsememe",
+                "width": 400
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "leak",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 128,
+                "name": "not_the_end",
+                "width": 128
+            },
+            {
+                "embedded": false,
+                "height": 400,
+                "name": "redpanda",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "{2001info",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "{customramp_32",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "{driftplea",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "{drifttps",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "{driftwait",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "{flytip",
+                "width": 512
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "{nuke_metalgrat",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 32,
+                "name": "black",
+                "width": 32
+            },
+            {
+                "embedded": false,
+                "height": 256,
+                "name": "fogring2",
+                "width": 256
+            },
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "generic99",
+                "width": 16
+            },
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "generic99b",
+                "width": 16
+            },
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "generic99c",
+                "width": 16
+            },
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "generic99d",
+                "width": 16
+            },
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "green",
+                "width": 16
+            },
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "lavender",
+                "width": 16
+            },
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "lavender_dark",
+                "width": 16
+            },
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "lightblue",
+                "width": 16
+            },
+            {
+                "embedded": false,
+                "height": 64,
+                "name": "red",
+                "width": 64
+            },
+            {
+                "embedded": false,
+                "height": 512,
+                "name": "white",
+                "width": 512
+            }
+        ],
+        "version": 30
+    }
+}

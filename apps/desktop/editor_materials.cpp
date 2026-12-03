@@ -1,0 +1,240 @@
+#include "ui_language.h"
+#include "editor_materials.h"
+#include "zhlt_texture_help.h"
+#include <QFileInfo>
+#include <QPainter>
+#include <algorithm>
+
+namespace gams {
+namespace {
+int archiveCost(const wad::Archive& archive) { return int((archive.byteSize() + 1023) / 1024); }
+} // namespace
+
+QStringList EditorMaterials::load(const QStringList& paths) {
+    beginResetModel();
+    textures.clear();
+    sources.clear();
+    rows.clear();
+    names.clear();
+    archives.clear();
+    thumbs.clear();
+    gallery.clear();
+    QStringList errors;
+    for (const auto& path : paths) {
+        auto loaded = wad::Archive::open(path);
+        if (!loaded) {
+            errors << QFileInfo(path).fileName() + " · " + loaded.error().message;
+            continue;
+        }
+        const auto& archive = loaded.value();
+        const int source = int(sources.size());
+        sources.append({archive.path(), archive.sha256()});
+        for (int i = 0; i < archive.entries().size(); ++i) {
+            const auto& e = archive.entries()[i];
+            const auto key = e.name.toUpper();
+            if (!e.previewable()) {
+                if (e.type == 0x43)
+                    errors << QFileInfo(path).fileName() + " · " + e.name + " · " + e.problem;
+                continue;
+            }
+            if (!names.contains(key)) names.insert(key, int(rows.size()));
+            rows.append({e.name, {e.mip.width, e.mip.height}, source, i});
+        }
+        archives.insert(source, new wad::Archive(archive), archiveCost(archive));
+    }
+    endResetModel();
+    return errors;
+}
+int EditorMaterials::find(const QString& name) const { return names.value(name.toUpper(), -1); }
+QStringList EditorMaterials::unavailableUsedTextures() const {
+    QStringList missing;
+    for (auto it = uses.cbegin(); it != uses.cend(); ++it)
+        if (find(it.key()) < 0) missing << it.key();
+    missing.sort();
+    return missing;
+}
+QString EditorMaterials::sourcePath(const QString& name) const {
+    const auto row = find(name);
+    return row >= 0 ? sources[rows[row].source].path : QString{};
+}
+void EditorMaterials::setBrightness(int percent) {
+    percent = qBound(25, percent, 200);
+    if (brightness_ == percent) return;
+    brightness_ = percent;
+    thumbs.clear();
+    gallery.clear();
+    textures.clear();
+    updateUsed(uses);
+    if (!rows.isEmpty()) emit dataChanged(index(0), index(rowCount()-1), {Qt::DecorationRole});
+}
+int EditorMaterials::rowCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : int(rows.size());
+}
+QImage EditorMaterials::image(int row, int mip) const {
+    const auto& m = rows[row];
+    const auto& s = sources[m.source];
+    auto* archive = archives.object(m.source);
+    if (!archive) {
+        auto a = wad::Archive::open(s.path);
+        if (!a || a.value().sha256() != s.digest)
+            return {};
+        archive = new wad::Archive(a.value());
+        if (!archives.insert(m.source, archive, archiveCost(*archive)))
+            return {};
+    }
+    auto result = archive->image(m.entry, mip);
+    if (!result) return {};
+    if (brightness_ == 100) return result.value();
+    auto pixels = result.value().convertToFormat(QImage::Format_ARGB32);
+    auto channel = [this](int value) { return qMin(255, (value * brightness_ + 50) / 100); };
+    for (int y = 0; y < pixels.height(); ++y) {
+        auto* line = reinterpret_cast<QRgb*>(pixels.scanLine(y));
+        for (int x = 0; x < pixels.width(); ++x) {
+            const auto p = line[x];
+            line[x] = qRgba(channel(qRed(p)), channel(qGreen(p)), channel(qBlue(p)), qAlpha(p));
+        }
+    }
+    return pixels;
+}
+QPixmap EditorMaterials::thumbnail(int row) const {
+    if (row < 0 || row >= rows.size())
+        return {};
+    if (auto* cached = thumbs.object(row))
+        return *cached;
+    const auto size = rows[row].size;
+    int mip = 0;
+    while (mip < 3 && (std::max(size.width(), size.height()) >> (mip + 1)) >= 96)
+        ++mip;
+    auto pixels = image(row, mip);
+    if (pixels.isNull())
+        return {};
+    auto tile = pixels.scaled(96, 96, Qt::KeepAspectRatio, Qt::FastTransformation);
+    QPixmap pix(96, 96);
+    pix.fill(Qt::transparent);
+    QPainter painter(&pix);
+    const QPoint origin((pix.width() - tile.width()) / 2, (pix.height() - tile.height()) / 2);
+    if (rows[row].name.startsWith('{')) {
+        painter.setClipRect(QRect(origin, tile.size()));
+        for (int y = 0; y < tile.height(); y += 8)
+            for (int x = 0; x < tile.width(); x += 8)
+                painter.fillRect(QRect(origin + QPoint(x, y), QSize(8, 8)),
+                                 ((x + y) / 8) % 2 ? QColor("#dedede") : QColor("#f4f4f4"));
+    }
+    painter.drawImage(origin, tile);
+    painter.end();
+    thumbs.insert(row, new QPixmap(pix));
+    return pix;
+}
+QStringList EditorMaterials::sourcePaths() const {
+    QStringList paths;
+    for (const auto& source : sources) paths << source.path;
+    return paths;
+}
+
+QPixmap EditorMaterials::galleryImage(int row, QSize target, int frame) const {
+    if (row < 0 || row >= rows.size()) return {};
+    const QString name = rows[row].name.toUpper();
+    if (frame && name.size() > 2 && name[0] == '+' && name[1].isDigit() && find(name) == row) {
+        const QString suffix = name.mid(2);
+        int count = 0;
+        while (count < 10 && find("+" + QString::number(count) + suffix) >= 0) ++count;
+        if (count) row = find("+" + QString::number((frame + name[1].digitValue()) % count) + suffix);
+    }
+    const auto size = rows[row].size;
+    int mip = 0;
+    while (mip < 3 && (size.width() >> (mip + 1)) >= target.width() &&
+           (size.height() >> (mip + 1)) >= target.height()) ++mip;
+    const int key = row * 4 + mip;
+    if (auto* hit = gallery.object(key)) return *hit;
+    const auto pix = QPixmap::fromImage(image(row, mip));
+    if (!pix.isNull()) gallery.insert(key, new QPixmap(pix), qMax(1, int(qint64(pix.width()) * pix.height() * 4 / 1024)));
+    return pix;
+}
+
+QVariant EditorMaterials::data(const QModelIndex& ix, int role) const {
+    if (!ix.isValid() || ix.row() < 0 || ix.row() >= rows.size())
+        return {};
+    const auto& m = rows[ix.row()];
+    switch (role) {
+    case Qt::DisplayRole:
+        return m.name;
+    case Qt::DecorationRole:
+        return thumbnail(ix.row());
+    case EffectiveRole:
+        return find(m.name) == ix.row();
+    case SizeRole:
+        return m.size;
+    case SourceRole:
+        return m.source;
+    case UsedRole:
+        return find(m.name) == ix.row() ? uses.value(m.name.toUpper()) : 0;
+    case Qt::ToolTipRole: {
+        auto info = uiText("%1 · %2 × %3 · %4 个面使用")
+            .arg(QFileInfo(sources[m.source].path).fileName())
+            .arg(m.size.width())
+            .arg(m.size.height())
+            .arg(find(m.name) == ix.row() ? uses.value(m.name.toUpper()) : 0);
+        const auto help = zhltTextureHelp(sources[m.source].path, m.name);
+        if (!help.isEmpty()) info += "\n" + help;
+        return info;
+    }
+    default:
+        return {};
+    }
+}
+void EditorMaterials::setCacheOptions(int megabytes, bool onDemand, bool animate) {
+    if (budgetMiB == megabytes && onDemand_ == onDemand && animate_ == animate) return;
+    budgetMiB = megabytes;
+    onDemand_ = onDemand;
+    animate_ = animate;
+    textures.clear();
+    updateUsed(uses);
+}
+void EditorMaterials::setPreviewTextures(QSet<QString> requested) {
+    if (previewTextures == requested) return;
+    previewTextures = std::move(requested);
+    updateUsed(uses);
+}
+void EditorMaterials::updateUsed(QHash<QString, int> counts) {
+    const bool changed = counts != uses;
+    uses = std::move(counts);
+    auto wanted = uses;
+    for (const auto& name : previewTextures) wanted.insert(name, 1);
+    if (animate_) {
+        for (const auto& key : wanted.keys()) {
+            if (key.size() < 2 || key[0] != '+' || !key[1].isDigit()) continue;
+            for (int frame = 0; frame < 10; ++frame)
+                wanted.insert("+" + QString::number(frame) + key.mid(2), 1);
+        }
+    }
+    textures.removeIf([&](auto it) { return (onDemand_ || changed) && !wanted.contains(it.key()); });
+    qsizetype budget = qsizetype(budgetMiB) * 1024 * 1024;
+    for (const auto& pixels : std::as_const(textures))
+        budget -= pixels.sizeInBytes();
+    QList<int> needed;
+    for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
+        int row = find(it.key());
+        if (row >= 0 && !textures.contains(it.key()))
+            needed << row;
+    }
+    std::sort(needed.begin(), needed.end()); // Decode each WAD's requested entries together.
+    if (!onDemand_) {
+        for (int i = 0; i < rows.size(); ++i) {
+            const auto key = rows[i].name.toUpper();
+            if (find(key) == i && !wanted.contains(key) && !textures.contains(key)) needed << i;
+        }
+    }
+    for (int row : needed) {
+        const auto& m = rows[row];
+        if (qint64(m.size.width()) * m.size.height() * 4 > budget)
+            continue;
+        auto pixels = image(row, 0).convertToFormat(QImage::Format_ARGB32);
+        if (pixels.isNull())
+            continue;
+        budget -= pixels.sizeInBytes();
+        textures.insert(m.name.toUpper(), std::move(pixels));
+    }
+    if (changed && !rows.isEmpty())
+        emit dataChanged(index(0), index(rowCount() - 1), {UsedRole, Qt::ToolTipRole});
+}
+} // namespace gams

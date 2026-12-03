@@ -1,0 +1,109 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>GAMS QA</title><h1>BSP QA report</h1><table><thead><tr><th>Rule</th><th>Severity</th><th>Description</th><th>Location</th><th>Suggestion</th></tr></thead><tbody><tr><td>bsp.structure</td><td>INFO</td><td>Validated BSP30 header, record ranges and references.</td><td>header</td><td>See the 15 lump statistics.</td></tr><tr><td>bsp.texture_estimate</td><td>INFO</td><td>Texture dimensions are an estimate of potential risk. Runtime AllocBlock usage is unmeasured.</td><td>Textures</td><td>Calibrate in an engine session.</td></tr></tbody></table><h2>Statistics</h2><pre>{
+    &quot;bytes&quot;: 520,
+    &quot;entities&quot;: 1,
+    &quot;lighting_bytes&quot;: 12,
+    &quot;lumps&quot;: [
+        {
+            &quot;bytes&quot;: 30,
+            &quot;name&quot;: &quot;Entities&quot;,
+            &quot;offset&quot;: 124
+        },
+        {
+            &quot;bytes&quot;: 20,
+            &quot;name&quot;: &quot;Planes&quot;,
+            &quot;offset&quot;: 156,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 48,
+            &quot;name&quot;: &quot;Textures&quot;,
+            &quot;offset&quot;: 176
+        },
+        {
+            &quot;bytes&quot;: 36,
+            &quot;name&quot;: &quot;Vertices&quot;,
+            &quot;offset&quot;: 224,
+            &quot;records&quot;: 3
+        },
+        {
+            &quot;bytes&quot;: 1,
+            &quot;name&quot;: &quot;Visibility&quot;,
+            &quot;offset&quot;: 260
+        },
+        {
+            &quot;bytes&quot;: 24,
+            &quot;name&quot;: &quot;Nodes&quot;,
+            &quot;offset&quot;: 264,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 40,
+            &quot;name&quot;: &quot;Texinfo&quot;,
+            &quot;offset&quot;: 288,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 20,
+            &quot;name&quot;: &quot;Faces&quot;,
+            &quot;offset&quot;: 328,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 12,
+            &quot;name&quot;: &quot;Lighting&quot;,
+            &quot;offset&quot;: 348
+        },
+        {
+            &quot;bytes&quot;: 8,
+            &quot;name&quot;: &quot;Clipnodes&quot;,
+            &quot;offset&quot;: 360,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 56,
+            &quot;name&quot;: &quot;Leaves&quot;,
+            &quot;offset&quot;: 368,
+            &quot;records&quot;: 2
+        },
+        {
+            &quot;bytes&quot;: 2,
+            &quot;name&quot;: &quot;Marksurfaces&quot;,
+            &quot;offset&quot;: 424,
+            &quot;records&quot;: 1
+        },
+        {
+            &quot;bytes&quot;: 16,
+            &quot;name&quot;: &quot;Edges&quot;,
+            &quot;offset&quot;: 428,
+            &quot;records&quot;: 4
+        },
+        {
+            &quot;bytes&quot;: 12,
+            &quot;name&quot;: &quot;Surfedges&quot;,
+            &quot;offset&quot;: 444,
+            &quot;records&quot;: 3
+        },
+        {
+            &quot;bytes&quot;: 64,
+            &quot;name&quot;: &quot;Models&quot;,
+            &quot;offset&quot;: 456,
+            &quot;records&quot;: 1
+        }
+    ],
+    &quot;texture_risk_estimate&quot;: {
+        &quot;largest_texture_texels&quot;: 256,
+        &quot;runtime_measured&quot;: false,
+        &quot;textures_over_512_per_axis&quot;: 0
+    },
+    &quot;texture_slots&quot;: 1,
+    &quot;textures&quot;: [
+        {
+            &quot;embedded&quot;: false,
+            &quot;height&quot;: 16,
+            &quot;name&quot;: &quot;GRID&quot;,
+            &quot;width&quot;: 16
+        }
+    ],
+    &quot;version&quot;: 30
+}
+</pre></html>

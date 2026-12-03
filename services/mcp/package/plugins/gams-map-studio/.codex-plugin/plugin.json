@@ -1,0 +1,14 @@
+{
+  "name": "gams-map-studio",
+  "version": "1.0.1",
+  "description": "Inspect a saved GoldSrc map and its resource package, measure the editor renderer, and consult local mapping tutorials.",
+  "author": { "name": "GoldSrc AI Map Studio" },
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "GAMS 地图助手",
+    "shortDescription": "检查地图资源、测试预览卡顿、查阅制图教程",
+    "category": "Developer Tools",
+    "capabilities": ["Read"],
+    "defaultPrompt": ["检查这张 GoldSrc 地图的资源，并实测预览是否卡顿。"]
+  }
+}

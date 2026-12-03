@@ -1,0 +1,29 @@
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  bootstrap.cpp
+  adapter.cpp
+  bsp.cpp
+  project.cpp
+  qa.cpp
+  p15.cpp
+  entity_qa.cpp
+  map_document.cpp
+  entity_studio.cpp
+  map_copy.cpp
+  build.cpp
+  build_snapshot.cpp
+  preview.cpp
+  wad.cpp
+  assets_spr.cpp
+  ai_broker.cpp
+  inspector.cpp
+  explanation.cpp
+  repair.cpp
+  batch_repair.cpp
+  正在生成代码...
+  正在编译...
+  repair_history.cpp
+  point_plan.cpp
+  正在生成代码...
+  gams_tests.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p58\Release\gams_tests.exe

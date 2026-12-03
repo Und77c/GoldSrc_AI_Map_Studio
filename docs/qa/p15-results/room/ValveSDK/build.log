@@ -1,0 +1,68 @@
+CSG F:/Steam/steamapps/common/Half-Life SDK/Hammer Editor/tools/qcsg.exe ["-threads","1","level"]
+CSG stdout | qcsg.exe v2.8 (Jan 31 2000)
+CSG stdout | ---- qcsg ----
+CSG stdout | entering F:\GoldSrc_AI_Map_Studio\out\p15\matrix\ValveSDK\build_qa\0e04f016-ae2f-4592-a457-2e80c802c4a8\level.map
+CSG stdout | CreateBrush:         0...1...3...5...6...8... (0)
+CSG stdout | CSGBrush:            0...1...3...5...6...8... (0)
+CSG stdout | Using WAD File: grid.wad
+CSG stdout |     0 seconds elapsed
+BSP F:/Steam/steamapps/common/Half-Life SDK/Hammer Editor/tools/qbsp2.exe ["-threads","1","level"]
+BSP stdout | qbsp2.exe v2.2 (Dec 28 1998)
+BSP stdout | ---- qbsp2 ----
+BSP stdout | writing F:\GoldSrc_AI_Map_Studio\out\p15\matrix\ValveSDK\build_qa\0e04f016-ae2f-4592-a457-2e80c802c4a8\level.prt
+BSP stdout |     0 seconds elapsed
+VIS F:/Steam/steamapps/common/Half-Life SDK/Hammer Editor/tools/vis.exe ["-threads","1","level"]
+VIS stdout | vis.exe v1.3 (Dec 30 1998)
+VIS stdout | ---- vis ----
+VIS stdout | 1 thread(s)
+VIS stdout |    1 portalleafs
+VIS stdout |    0 numportals
+VIS stdout | BasePortalVis:        (0)
+VIS stdout | LeafThread:           (0)
+VIS stdout | average leafs visible: 1
+VIS stdout | visdatasize:1  compressed from 1
+VIS stdout |   0.0 seconds elapsed
+RAD F:/Steam/steamapps/common/Half-Life SDK/Hammer Editor/tools/qrad.exe ["-threads","1","-extra","-lights","input.rad","level"]
+RAD stdout | qrad.exe v 1.5 (Apr  6 2000)
+RAD stdout | ----- Radiosity ----
+RAD stdout | 1 threads
+RAD stdout | [Reading texlights from 'F:\Steam\steamapps\common\Half-Life SDK\Hammer Editor\tools\lights.rad']
+RAD stdout | [1 texlights parsed from 'F:\Steam\steamapps\common\Half-Life SDK\Hammer Editor\tools\lights.rad']
+RAD stdout | 
+RAD stdout | [Reading texlights from 'input.rad']
+RAD stdout | [1 texlights parsed from 'input.rad']
+RAD stdout | 
+RAD stdout | 16 faces
+RAD stdout | 1820 square feet [262144.00 square inches]
+RAD stdout | 306 patches after subdivision
+RAD stdout | 1 direct lights
+RAD stdout | BuildFacelights:     0...1...2...3...4...5...6...7...8...9... (0)
+RAD stdout | visibility matrix:   0.0 megs
+RAD stdout | BuildVisLeafs:       0... (0)
+RAD stdout | MakeScales:          0...1...2...3...4...5...6...7...8...9... (0)
+RAD stdout | transfer lists:   0.3 megs
+RAD stdout | SwapTransfersTask:   0...1...2...3...4...5...6...7...8...9... (0)
+RAD stdout | GatherLight:         0...1...2...3...4...5...6...7...8...9... (0)
+RAD stdout | 	Bounce #1 added RGB(11721, 11031, 9652)
+RAD stdout | FinalLightFace:      0...1...2...3...4...5...6...7...8...9... (0)
+RAD stdout | 
+RAD stdout | Object names  Objects/Maxobjs  Memory / Maxmem  Fullness
+RAD stdout | ------------  ---------------  ---------------  --------
+RAD stdout | models              1/400           64/25600    ( 0.3%)
+RAD stdout | planes             92/32767       1840/655340   ( 0.3%)
+RAD stdout | vertexes           22/65535        264/786420   ( 0.0%)
+RAD stdout | nodes               6/32767        144/786408   ( 0.0%)
+RAD stdout | texinfos            3/8192         120/327680   ( 0.0%)
+RAD stdout | faces              16/65535        320/1310700  ( 0.0%)
+RAD stdout | clipnodes          18/32767        144/262136   ( 0.1%)
+RAD stdout | leaves              2/8192          56/229376   ( 0.0%)
+RAD stdout | marksurfaces       16/65535         32/131070   ( 0.0%)
+RAD stdout | surfedges          72/512000       288/2048000  ( 0.0%)
+RAD stdout | edges              37/256000       148/1024000  ( 0.0%)
+RAD stdout | texdata          [variable]         48/2097152  ( 0.0%)
+RAD stdout | lightdata        [variable]       3888/2097152  ( 0.2%)
+RAD stdout | visdata          [variable]          1/2097152  ( 0.0%)
+RAD stdout | entdata          [variable]        189/131072   ( 0.1%)
+RAD stdout | === Total BSP file data space used: 7546 bytes ===
+RAD stdout |     0 seconds elapsed
+Build succeeded

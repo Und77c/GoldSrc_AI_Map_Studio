@@ -1,0 +1,84 @@
+{
+    "items": [
+        {
+            "description": "Warning: Entity 529: 'zhlt_usemodel' requires the entity to have an origin brush.",
+            "location": "build.log:11",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 29 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (1408,1696,-976) - (1472,1920,-716))",
+            "location": "build.log:149",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 30 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (1024,1984,-992) - (1344,2112,-728))",
+            "location": "build.log:150",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 32 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (1104,1568,-968) - (1360,1632,-752))",
+            "location": "build.log:151",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 34 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (976,1216,-968) - (1040,1472,-784))",
+            "location": "build.log:152",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 36 (entity: classname \"remec_slip_ramp\", origin \"\", targetname \"\", range (1056,864,-964) - (1120,1152,-816))",
+            "location": "build.log:153",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 58 (entity: classname \"func_conveyor\", origin \"\", targetname \"\", range (64,3072,-416) - (192,3200,-384))",
+            "location": "build.log:154",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: No visible brushes in solid entity: model 61 (entity: classname \"func_conveyor\", origin \"\", targetname \"\", range (-1840,2304,-614) - (-1712,2432,-582))",
+            "location": "build.log:155",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: Empty solid entity: model 200 (entity: classname \"func_wall\", origin \"-1708 -588 -1484\", targetname \"\")",
+            "location": "build.log:156",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Warning: Empty solid entity: model 201 (entity: classname \"func_wall\", origin \"-228 -1316 -964\", targetname \"\")",
+            "location": "build.log:157",
+            "rule_id": "compiler.output",
+            "severity": "WARNING",
+            "suggestion": "Review the stage log and source input."
+        },
+        {
+            "description": "Light offset present without a style",
+            "location": "Faces[9809]",
+            "rule_id": "bsp.light_styles",
+            "severity": "FATAL",
+            "suggestion": "Inspect the first invalid field or recompile the BSP."
+        }
+    ],
+    "schema_version": 1,
+    "statistics": {
+    }
+}

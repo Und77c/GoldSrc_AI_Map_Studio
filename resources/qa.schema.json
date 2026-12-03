@@ -1,0 +1,93 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "items",
+    "statistics"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "statistics": {
+      "type": "object",
+      "properties": {
+        "entity_qa": {
+          "type": "object",
+          "required": ["bsp_sha256", "records", "definitions"],
+          "properties": {
+            "bsp_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "records": {
+              "type": "array",
+              "maxItems": 8192,
+              "items": {
+                "type": "object",
+                "required": ["classname", "pairs"],
+                "properties": {
+                  "classname": {"type": "string"},
+                  "pairs": {
+                    "type": "array",
+                    "maxItems": 1024,
+                    "items": {
+                      "type": "array",
+                      "minItems": 2,
+                      "maxItems": 3,
+                      "prefixItems": [
+                        {"type": "string"},
+                        {"type": "string"},
+                        {"enum": ["resolved", "multiple", "missing", "dynamic"]}
+                      ]
+                    }
+                  }
+                }
+              }
+            },
+            "definitions": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {"type": "integer", "minimum": 0, "maximum": 8191}
+              }
+            }
+          }
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "rule_id",
+          "severity",
+          "description",
+          "location",
+          "suggestion"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "severity": {
+            "enum": [
+              "INFO",
+              "WARNING",
+              "ERROR",
+              "FATAL"
+            ]
+          },
+          "location": {
+            "type": "string"
+          },
+          "suggestion": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

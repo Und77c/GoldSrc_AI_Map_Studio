@@ -1,0 +1,102 @@
+{
+  "version": 5,
+  "configurePresets": [
+    {
+      "name": "msvc2022",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/out/msvc2022",
+      "cacheVariables": {
+        "CMAKE_PREFIX_PATH": "$env{GAMS_QT_ROOT}",
+        "GAMS_GTEST_SOURCE": "$env{GAMS_GTEST_SOURCE}",
+        "BUILD_TESTING": "ON"
+      }
+    },
+    {"name":"msvc2022-p15","inherits":"msvc2022","binaryDir":"${sourceDir}/out/p15/msvc"},
+    {"name":"msvc2022-p16","inherits":"msvc2022","binaryDir":"${sourceDir}/build_qa/p16"},
+    {"name":"msvc2022-p22","inherits":"msvc2022","binaryDir":"${sourceDir}/build_qa/p22"},
+    {"name":"msvc2022-p23","inherits":"msvc2022","binaryDir":"${sourceDir}/build_qa/p23"},
+    {"name":"msvc2022-p24","inherits":"msvc2022","binaryDir":"${sourceDir}/build_qa/p24"},
+    {"name":"msvc2022-p31","inherits":"msvc2022","binaryDir":"${sourceDir}/build_qa/p31",
+     "cacheVariables":{"GAMS_GODOT_EXECUTABLE":"$env{GAMS_GODOT_EXECUTABLE}"}},
+    {"name":"msvc2022-p32","inherits":"msvc2022-p31","binaryDir":"${sourceDir}/build_qa/p32"},
+    {"name":"msvc2022-p33","inherits":"msvc2022-p31","binaryDir":"${sourceDir}/build_qa/p33"},
+    {"name":"msvc2022-p41","inherits":"msvc2022-p31","binaryDir":"${sourceDir}/build_qa/p41"},
+    {"name":"msvc2022-p42","inherits":"msvc2022-p31","binaryDir":"${sourceDir}/build_qa/p42"},
+    {"name":"msvc2022-p43","inherits":"msvc2022-p31","binaryDir":"${sourceDir}/build_qa/p43"},
+    {"name":"msvc2022-p51","inherits":"msvc2022","binaryDir":"${sourceDir}/build_qa/p51",
+     "cacheVariables":{"GAMS_GODOT_EXECUTABLE":""}},
+    {"name":"msvc2022-p52","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/p52"},
+    {"name":"msvc2022-p53","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/p53"},
+    {"name":"msvc2022-p54","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/p54"},
+    {"name":"msvc2022-p55","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/p55"},
+    {"name":"msvc2022-p56","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/p56"},
+    {"name":"msvc2022-p57","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/p57"},
+    {"name":"msvc2022-p58","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/p58"},
+    {"name":"msvc2022-editor","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/editor"},
+    {"name":"msvc2022-p59","inherits":"msvc2022-p51","binaryDir":"${sourceDir}/build_qa/p59"}
+  ],
+  "buildPresets": [
+    {"name":"msvc2022-editor","inherits":"msvc2022","configurePreset":"msvc2022-editor"},
+    {
+      "name": "msvc2022",
+      "configurePreset": "msvc2022",
+      "configuration": "Release"
+    },
+    {"name":"msvc2022-p15","inherits":"msvc2022","configurePreset":"msvc2022-p15"},
+    {"name":"msvc2022-p16","inherits":"msvc2022","configurePreset":"msvc2022-p16"},
+    {"name":"msvc2022-p22","inherits":"msvc2022","configurePreset":"msvc2022-p22"},
+    {"name":"msvc2022-p23","inherits":"msvc2022","configurePreset":"msvc2022-p23"},
+    {"name":"msvc2022-p24","inherits":"msvc2022","configurePreset":"msvc2022-p24"},
+    {"name":"msvc2022-p31","inherits":"msvc2022","configurePreset":"msvc2022-p31"},
+    {"name":"msvc2022-p32","inherits":"msvc2022","configurePreset":"msvc2022-p32"},
+    {"name":"msvc2022-p33","inherits":"msvc2022","configurePreset":"msvc2022-p33"},
+    {"name":"msvc2022-p41","inherits":"msvc2022","configurePreset":"msvc2022-p41"},
+    {"name":"msvc2022-p42","inherits":"msvc2022","configurePreset":"msvc2022-p42"},
+    {"name":"msvc2022-p43","inherits":"msvc2022","configurePreset":"msvc2022-p43"},
+    {"name":"msvc2022-p51","inherits":"msvc2022","configurePreset":"msvc2022-p51"},
+    {"name":"msvc2022-p52","inherits":"msvc2022","configurePreset":"msvc2022-p52"},
+    {"name":"msvc2022-p53","inherits":"msvc2022","configurePreset":"msvc2022-p53"},
+    {"name":"msvc2022-p54","inherits":"msvc2022","configurePreset":"msvc2022-p54"},
+    {"name":"msvc2022-p55","inherits":"msvc2022","configurePreset":"msvc2022-p55"},
+    {"name":"msvc2022-p56","inherits":"msvc2022","configurePreset":"msvc2022-p56"},
+    {"name":"msvc2022-p57","inherits":"msvc2022","configurePreset":"msvc2022-p57"},
+    {"name":"msvc2022-p58","inherits":"msvc2022","configurePreset":"msvc2022-p58"},
+    {"name":"msvc2022-p59","inherits":"msvc2022","configurePreset":"msvc2022-p59"}
+  ],
+  "testPresets": [
+    {"name":"msvc2022-editor","inherits":"msvc2022","configurePreset":"msvc2022-editor",
+     "environment":{"TEMP":"${sourceDir}/build_qa/editor","TMP":"${sourceDir}/build_qa/editor"}},
+    {
+      "name": "msvc2022",
+      "configurePreset": "msvc2022",
+      "configuration": "Release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "PATH": "$env{GAMS_QT_ROOT}/bin;$penv{PATH}"
+      }
+    },
+    {"name":"msvc2022-p15","inherits":"msvc2022","configurePreset":"msvc2022-p15"},
+    {"name":"msvc2022-p16","inherits":"msvc2022","configurePreset":"msvc2022-p16"},
+    {"name":"msvc2022-p22","inherits":"msvc2022","configurePreset":"msvc2022-p22"},
+    {"name":"msvc2022-p23","inherits":"msvc2022","configurePreset":"msvc2022-p23"},
+    {"name":"msvc2022-p24","inherits":"msvc2022","configurePreset":"msvc2022-p24"},
+    {"name":"msvc2022-p31","inherits":"msvc2022","configurePreset":"msvc2022-p31"},
+    {"name":"msvc2022-p32","inherits":"msvc2022","configurePreset":"msvc2022-p32"},
+    {"name":"msvc2022-p33","inherits":"msvc2022","configurePreset":"msvc2022-p33"},
+    {"name":"msvc2022-p41","inherits":"msvc2022","configurePreset":"msvc2022-p41"},
+    {"name":"msvc2022-p42","inherits":"msvc2022","configurePreset":"msvc2022-p42"},
+    {"name":"msvc2022-p43","inherits":"msvc2022","configurePreset":"msvc2022-p43"},
+    {"name":"msvc2022-p51","inherits":"msvc2022","configurePreset":"msvc2022-p51"},
+    {"name":"msvc2022-p52","inherits":"msvc2022","configurePreset":"msvc2022-p52"},
+    {"name":"msvc2022-p53","inherits":"msvc2022","configurePreset":"msvc2022-p53"},
+    {"name":"msvc2022-p54","inherits":"msvc2022","configurePreset":"msvc2022-p54"},
+    {"name":"msvc2022-p55","inherits":"msvc2022","configurePreset":"msvc2022-p55"},
+    {"name":"msvc2022-p56","inherits":"msvc2022","configurePreset":"msvc2022-p56"},
+    {"name":"msvc2022-p57","inherits":"msvc2022","configurePreset":"msvc2022-p57"},
+    {"name":"msvc2022-p58","inherits":"msvc2022","configurePreset":"msvc2022-p58"},
+    {"name":"msvc2022-p59","inherits":"msvc2022","configurePreset":"msvc2022-p59"}
+  ]
+}

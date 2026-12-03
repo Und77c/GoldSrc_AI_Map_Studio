@@ -1,0 +1,9 @@
+CSG F:/GoldSrc_AI_Map_Studio/out/msvc2022/Release/gams_mock_csg.exe ["-threads","2","level"]
+CSG stdout | Starting csg
+BSP F:/GoldSrc_AI_Map_Studio/out/msvc2022/Release/gams_mock_bsp.exe ["-threads","2","level"]
+BSP stdout | Starting bsp
+VIS F:/GoldSrc_AI_Map_Studio/out/msvc2022/Release/gams_mock_vis.exe ["-threads","2","-full","level"]
+VIS stdout | Starting vis
+RAD F:/GoldSrc_AI_Map_Studio/out/msvc2022/Release/gams_mock_rad.exe ["-threads","2","-extra","-lights","input.rad","level"]
+RAD stdout | Starting rad
+Build succeeded

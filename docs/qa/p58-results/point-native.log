@@ -1,0 +1,15 @@
+Note: Google Test filter = PointPlanDesktop.*
+[==========] Running 3 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 3 tests from PointPlanDesktop
+[ RUN      ] PointPlanDesktop.PreviewCancelOrApplyIsAtomicAndAppliedCloseReturnsAccepted
+[       OK ] PointPlanDesktop.PreviewCancelOrApplyIsAtomicAndAppliedCloseReturnsAccepted (277 ms)
+[ RUN      ] PointPlanDesktop.InvalidLinksCanBeCorrectedBeforeImmutableReviewAndRowsAreBounded
+[       OK ] PointPlanDesktop.InvalidLinksCanBeCorrectedBeforeImmutableReviewAndRowsAreBounded (37 ms)
+[ RUN      ] PointPlanDesktop.EditorCreatesSelectsAndUndoesGroupWithoutChangingSourceMap
+[       OK ] PointPlanDesktop.EditorCreatesSelectsAndUndoesGroupWithoutChangingSourceMap (170 ms)
+[----------] 3 tests from PointPlanDesktop (485 ms total)
+
+[----------] Global test environment tear-down
+[==========] 3 tests from 1 test suite ran. (485 ms total)
+[  PASSED  ] 3 tests.

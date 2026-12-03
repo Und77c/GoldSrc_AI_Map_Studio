@@ -1,0 +1,315 @@
+#include "ui_language.h"
+#include "brush_clipboard.h"
+#include "brush_selection.h"
+#include "core/map_core/source.h"
+#include <cmath>
+
+namespace gams {
+namespace {
+Error invalid(QString why) { return {"brush.clipboard", std::move(why), "MAP"}; }
+} // namespace
+Result<BrushClipboard> BrushClipboard::capture(const MapDraft& d, const BrushKeys& keys) {
+    QByteArray world = "{\n\"classname\" \"worldspawn\"\n", entities;
+    const auto& doc = d.document();
+    qsizetype found = 0;
+    for (int row = 0; row < doc.entities().size(); ++row) {
+        int id = d.entityIdAt(row);
+        const auto& e = doc.entities()[row];
+        bool isWorld = d.firstValue(id, "classname").compare("worldspawn", Qt::CaseInsensitive) == 0;
+        BrushSelection::Replacements omitted;
+        bool used = false;
+        for (int i = 0; i < e.brushes.size(); ++i) {
+            const auto span = e.brushes[i].span;
+            if (keys.contains({id, i})) {
+                if (!d.editable(id) || e.region != MapRegion::Known)
+                    return invalid(uiText("请选择可编辑的固体。"));
+                ++found;
+                used = true;
+                if (isWorld) {
+                    world.append(doc.view(span));
+                    world += '\n';
+                }
+            } else if (!isWorld)
+                omitted.insert(span.begin, {span, {}});
+        }
+        if (used && !isWorld) {
+            auto fragment = rewriteMapSpans(doc.view(e.span), e.span.begin, omitted);
+            if (!fragment)
+                return fragment.error();
+            entities += fragment.value() + '\n';
+        }
+    }
+    if (found == 0 || found != keys.size())
+        return invalid(uiText("草稿已改变，请重新选择固体。"));
+    return read(world + "}\n" + entities);
+}
+Result<BrushClipboard> BrushClipboard::read(const QByteArray& bytes) {
+    auto doc = MapDocument::parse(bytes);
+    if (!doc || doc.value().region() != MapRegion::Known || doc.value().entities().isEmpty())
+        return invalid(uiText("剪贴板中的固体选区无法读取。"));
+    BrushClipboard clip(doc.value());
+    QVector3D low, high;
+    for (int row = 0; row < clip.source.entities().size(); ++row) {
+        const auto& e = clip.source.entities()[row];
+        int classes = 0;
+        for (const auto& pair : e.pairs) {
+            const auto key = clip.source.view(pair.key);
+            if (key == "classname") {
+                const auto value = clip.source.view(pair.value);
+                if (value.trimmed().isEmpty() ||
+                    (value.compare("worldspawn", Qt::CaseInsensitive) == 0) != (row == 0))
+                    return invalid(uiText("剪贴板实体的类别无效。"));
+                ++classes;
+            } else if (row > 0 && key == "origin") {
+                auto checked = movedOrigin(clip.source.view(pair.value), {});
+                if (!checked)
+                    return checked.error();
+            }
+        }
+        if (classes != 1 || (row > 0 && e.brushes.isEmpty()))
+            return invalid(uiText("剪贴板只支持地图固体和固体实体。"));
+        for (const auto& b : e.brushes) {
+            auto stamp = BrushStamp::read(clip.source.view(b.span).toByteArray());
+            if (!stamp)
+                return stamp.error();
+            const auto& mesh = stamp.value().mesh_;
+            if (clip.stamps.isEmpty()) {
+                low = mesh.low;
+                high = mesh.high;
+            }
+            for (int axis = 0; axis < 3; ++axis) {
+                low[axis] = std::min(low[axis], mesh.low[axis]);
+                high[axis] = std::max(high[axis], mesh.high[axis]);
+            }
+            clip.ghosts.insert({-2, int(clip.stamps.size())});
+            clip.stamps.append(stamp.value());
+        }
+    }
+    if (clip.stamps.isEmpty())
+        return invalid(uiText("剪贴板中没有固体。"));
+    clip.anchor = (low + high) * 0.5f;
+    return clip;
+}
+Result<BrushClipboard> BrushClipboard::fromSingleBrush(const QByteArray& raw) {
+    auto stamp = BrushStamp::read(raw);
+    if (!stamp)
+        return stamp.error();
+    return read("{\n\"classname\" \"worldspawn\"\n" + raw + "\n}\n");
+}
+Result<BrushClipboard> BrushClipboard::fromPoint(const QByteArray& raw) {
+    auto point = PointStamp::read(raw);
+    if (!point)
+        return point.error();
+    auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n" + raw);
+    if (!parsed)
+        return parsed.error();
+    return BrushClipboard(parsed.value());
+}
+void BrushClipboard::appendPreview(BrushScene& scene) const {
+    for (int i = 0; i < stamps.size(); ++i) {
+        auto mesh = stamps[i].mesh_;
+        mesh.entity = -2;
+        mesh.index = i;
+        scene.brushes.append(std::move(mesh));
+    }
+}
+Result<BrushKeys> BrushClipboard::paste(MapDraft& d, QVector3D delta) const {
+    auto pasted = pasteSeries(d, {1, delta, {}});
+    if (!pasted)
+        return pasted.error();
+    return pasted.value().brushes;
+}
+Result<PastedSelection> BrushClipboard::pasteCut(MapDraft& d, const PasteSeries& options,
+                                                const BrushKeys& originals, int originalPoint) const {
+    MapDraft staged(d.original_);
+    staged.current_ = d.current_;
+    staged.originalIds_ = d.originalIds_;
+    staged.originalEntityIds_ = d.originalEntityIds_;
+    staged.nextEntityId_ = d.nextEntityId_;
+    staged.nextId_ = d.nextId_;
+    staged.setUndoLimit(0);
+    auto erased = originals.isEmpty() ? staged.removePoint(originalPoint)
+                                      : BrushSelection::erase(staged, BrushScene::build(staged), originals);
+    if (!erased) return erased.error();
+    auto paste = pasteCopies(staged, options, true);
+    if (!paste) return paste.error();
+    d.nextEntityId_ = staged.nextEntityId_;
+    d.publish(std::move(staged.current_), staged.nextId_, "paste_cut");
+    return paste;
+}
+Result<PastedSelection> BrushClipboard::pasteSeries(MapDraft& d, const PasteSeries& options) const {
+    return pasteCopies(d, options, false);
+}
+Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeries& options, bool movingFirst) const {
+    if (options.copies < 1 || options.copies > PasteSeries::maxCopies)
+        return invalid(uiText("副本数量超出范围。"));
+    if (stamps.isEmpty() &&
+        (d.document().region() == MapRegion::Damaged ||
+         (d.original().originalBytes().isValidUtf8() && !source.originalBytes().isValidUtf8())))
+        return invalid(uiText("当前地图无法安全插入这个点实体。"));
+    for (int i = 0; i < 3; ++i)
+        if (!std::isfinite(options.offset[i]) || !std::isfinite(options.degrees[i]))
+            return invalid(uiText("偏移和角度必须是有限数值。"));
+    const int firstNewRow = int(d.document().entities().size());
+    int world = -1;
+    for (int row = 0; row < firstNewRow; ++row) {
+        const int id = d.entityIdAt(row);
+        if (d.firstValue(id, "classname").compare("worldspawn", Qt::CaseInsensitive) == 0) {
+            if (world >= 0)
+                return invalid(uiText("地图包含多个 worldspawn。"));
+            world = id;
+        }
+    }
+    if (!d.editable(world) || d.document().entities()[d.rowOfEntity(world)].region != MapRegion::Known)
+        return invalid(uiText("需要一个可编辑的 worldspawn。"));
+    const auto& destWorld = d.document().entities()[d.rowOfEntity(world)];
+    const int firstBrush = int(destWorld.brushes.size());
+    QByteArray worldBrushes, owners;
+    const auto step = BrushRotation::xyz(options.degrees);
+    BrushRotation rotation;
+    QSet<QByteArray> occupied;
+    QList<QByteArray> internal;
+    if (options.relinkClones) {
+        for (const auto& owner : d.document().entities())
+            for (const auto& pair : owner.pairs)
+                if (d.document().view(pair.key) == "targetname") occupied.insert(d.document().view(pair.value).toByteArray());
+        for (const auto& owner : source.entities())
+            for (const auto& pair : owner.pairs) {
+                const auto name = source.view(pair.value).toByteArray();
+                if (source.view(pair.key) == "targetname" && !name.isEmpty() && !internal.contains(name)) {
+                    internal << name;
+                    occupied.insert(name);
+                }
+            }
+    }
+    QHash<QByteArray,int> nextSuffix;
+    for (int i = 1; i <= options.copies; ++i) {
+        rotation = rotation.followedBy(step);
+        QHash<QByteArray,QByteArray> names;
+        // A cut moves the first instance. Existing entities may still target its original name.
+        if (!movingFirst || i > 1) {
+            for (const auto& base : internal) {
+                QByteArray candidate;
+                do { candidate = base + "_copy" + QByteArray::number(++nextSuffix[base]); }
+                while (occupied.contains(candidate));
+                occupied.insert(candidate);
+                names.insert(base, candidate);
+            }
+        }
+        auto result = appendCopy(d, world, options.offset * i, rotation, options, names, worldBrushes, owners);
+        if (!result)
+            return invalid(uiText("第 %1 份：%2").arg(i).arg(result.error().message));
+    }
+    BrushSelection::Replacements changes;
+    if (!worldBrushes.isEmpty()) {
+        const auto pos = destWorld.span.end - 1;
+        changes.insert(pos, {{pos, pos}, '\n' + worldBrushes});
+    }
+    if (!owners.isEmpty()) {
+        const auto pos = d.document().originalBytes().size();
+        changes.insert(pos, {{pos, pos}, '\n' + owners});
+    }
+    const int perCopy = int(source.entities().size()) - 1;
+    auto result = BrushSelection::commit(d, changes, "paste_selection", {}, options.copies * perCopy);
+    if (!result)
+        return result.error();
+    PastedSelection selected;
+    for (int copy = 0; copy < options.copies; ++copy)
+        for (int row = 0; row < source.entities().size(); ++row) {
+            int id = row ? d.entityIdAt(firstNewRow + copy * perCopy + row - 1) : world;
+            int count = int(source.entities()[row].brushes.size());
+            if (row && !count)
+                selected.lastPoint = id;
+            for (int i = 0; i < count; ++i)
+                selected.brushes.insert({id, row ? i : firstBrush + copy * count + i});
+        }
+    return selected;
+}
+Result<bool> BrushClipboard::appendCopy(const MapDraft& d, int world, QVector3D delta,
+                                        const BrushRotation& rotation, const PasteSeries& options,
+                                        const QHash<QByteArray,QByteArray>& names, QByteArray& worldBrushes,
+                                        QByteArray& owners) const {
+    QHash<QUuid, QUuid> groups;
+    const auto budget = maxMapBytes - d.document().originalBytes().size();
+    int member = 0;
+    for (int row = 0; row < source.entities().size(); ++row) {
+        const auto& e = source.entities()[row];
+        BrushSelection::Replacements patches;
+        for (const auto& b : e.brushes) {
+            const auto& stamp = stamps[member++];
+            const auto old = stamp.mesh_.group;
+            if (!old.isNull() && !groups.contains(old))
+                groups.insert(old, QUuid::createUuid());
+            auto raw = stamp.placedBytes(d, world, delta, groups.value(old), rotation, anchor);
+            if (!raw)
+                return raw.error();
+            auto checked = BrushStamp::read(raw.value());
+            if (!checked)
+                return checked.error();
+            if (worldBrushes.size() + owners.size() + raw.value().size() + 1 > budget)
+                return invalid(uiText("结果超出 MAP 大小限制。"));
+            if (!row)
+                worldBrushes += raw.value() + '\n';
+            else
+                patches.insert(b.span.begin, {b.span, raw.value()});
+        }
+        if (!row)
+            continue;
+        const bool point = e.brushes.isEmpty();
+        bool oriented = false;
+        for (const auto& p : e.pairs) {
+            const auto key = source.view(p.key);
+            if ((key == "targetname" || key == "target" || key == "killtarget" || key == "master") &&
+                names.contains(source.view(p.value).toByteArray()))
+                patches.insert(p.value.begin, {p.value, names.value(source.view(p.value).toByteArray())});
+            if (key == "origin" && (!delta.isNull() || !rotation.isIdentity())) {
+                auto moved =
+                    movedOrigin(source.view(p.value), delta, {point ? BrushRotation{} : rotation}, anchor);
+                if (!moved)
+                    return moved.error();
+                patches.insert(p.value.begin, {p.value, moved.value()});
+            }
+            if (point && options.rotatePointAngles && !rotation.isIdentity() && (key == "angles" || key == "angle")) {
+                QVector3D xyz;
+                if (key == "angles") {
+                    auto v = parseMapVector(source.view(p.value));
+                    if (!v)
+                        return v.error();
+                    xyz = QVector3D(std::remainder(v.value()[2], 360.), std::remainder(v.value()[0], 360.),
+                                    std::remainder(v.value()[1], 360.));
+                } else {
+                    bool ok;
+                    const auto a = source.view(p.value).toDouble(&ok);
+                    if (!ok || !std::isfinite(a))
+                        return invalid(uiText("实体 angle 无效。"));
+                    if (a == -1 || a == -2)
+                        xyz.setY(a == -1 ? -90 : 90);
+                    else
+                        xyz.setZ(std::remainder(a, 360.0));
+                }
+                const auto angles = BrushRotation::xyz(xyz).followedBy(rotation).entityAngles();
+                if (key == "angle" && std::abs(angles[0]) < 1e-9 && std::abs(angles[2]) < 1e-9) {
+                    const auto yaw = std::fmod(angles[1] + 360.0, 360.0);
+                    patches.insert(p.value.begin, {p.value, QByteArray::number(yaw, 'g', 17)});
+                } else {
+                    if (key == "angle")
+                        patches.insert(p.key.begin, {p.key, "angles"});
+                    patches.insert(p.value.begin, {p.value, mapVectorBytes(angles)});
+                }
+                oriented = true;
+            }
+        }
+        if (point && options.rotatePointAngles && !options.preserveMissingAngles && !rotation.isIdentity() && !oriented) {
+            const auto pos = e.span.end - 1;
+            patches.insert(pos, {{pos, pos}, "\n\"angles\" \"" + mapVectorBytes(rotation.entityAngles()) + "\"\n"});
+        }
+        auto owner = rewriteMapSpans(source.view(e.span), e.span.begin, patches);
+        if (!owner)
+            return owner.error();
+        if (worldBrushes.size() + owners.size() + owner.value().size() + 1 > budget)
+            return invalid(uiText("结果超出 MAP 大小限制。"));
+        owners += owner.value() + '\n';
+    }
+    return true;
+}
+} // namespace gams

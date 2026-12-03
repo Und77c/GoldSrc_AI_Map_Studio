@@ -1,0 +1,105 @@
+Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+Note: Google Test filter = BatchRepair.*:Repair.*:Explanation.*:Inspector.*:InspectorTools.*:AiBroker.*
+[==========] Running 40 tests from 6 test suites.
+[----------] Global test environment set-up.
+[----------] 8 tests from AiBroker
+[ RUN      ] AiBroker.SelectionIsTheEntireReadScopeAndPaginationIsBounded
+[       OK ] AiBroker.SelectionIsTheEntireReadScopeAndPaginationIsBounded (1 ms)
+[ RUN      ] AiBroker.HostDiffExactDuplicateFieldCommitAndUndo
+[       OK ] AiBroker.HostDiffExactDuplicateFieldCommitAndUndo (0 ms)
+[ RUN      ] AiBroker.AtomicValidationRejectsBadLaterOperationAndDuplicateIdentity
+[       OK ] AiBroker.AtomicValidationRejectsBadLaterOperationAndDuplicateIdentity (0 ms)
+[ RUN      ] AiBroker.CredentialsVersionAndCommitMethodAreChecked
+[       OK ] AiBroker.CredentialsVersionAndCommitMethodAreChecked (0 ms)
+[ RUN      ] AiBroker.RequestReplayIsIdempotentAndPayloadReuseIsRejected
+[       OK ] AiBroker.RequestReplayIsIdempotentAndPayloadReuseIsRejected (0 ms)
+[ RUN      ] AiBroker.ChangedDraftUndoRevocationAndExpiryInvalidateProposals
+[       OK ] AiBroker.ChangedDraftUndoRevocationAndExpiryInvalidateProposals (119 ms)
+[ RUN      ] AiBroker.PreviewPreservesStableIdsAfterHistoryAndLegacyBytes
+[       OK ] AiBroker.PreviewPreservesStableIdsAfterHistoryAndLegacyBytes (0 ms)
+[ RUN      ] AiBroker.BoundedRequestsProposalsAndNoOp
+[       OK ] AiBroker.BoundedRequestsProposalsAndNoOp (3 ms)
+[----------] 8 tests from AiBroker (126 ms total)
+
+[----------] 6 tests from Inspector
+[ RUN      ] Inspector.ReferencesScopeMultiplicityDynamicAndMissing
+[       OK ] Inspector.ReferencesScopeMultiplicityDynamicAndMissing (0 ms)
+[ RUN      ] Inspector.TypedRulesEvidenceIdentityAndRevisions
+[       OK ] Inspector.TypedRulesEvidenceIdentityAndRevisions (0 ms)
+[ RUN      ] Inspector.AssetEvidenceIsSanitizedFrozenAndVersionBound
+[       OK ] Inspector.AssetEvidenceIsSanitizedFrozenAndVersionBound (0 ms)
+[ RUN      ] Inspector.CandidateNewAssetNameIsNotLookedUpBeyondSelection
+[       OK ] Inspector.CandidateNewAssetNameIsNotLookedUpBeyondSelection (0 ms)
+[ RUN      ] Inspector.EvidenceFingerprintChangesWithSchemaAndAssetSnapshot
+[       OK ] Inspector.EvidenceFingerprintChangesWithSchemaAndAssetSnapshot (0 ms)
+[ RUN      ] Inspector.BudgetsTruncatedMatchesAndInvalidPathsAreExplicit
+[       OK ] Inspector.BudgetsTruncatedMatchesAndInvalidPathsAreExplicit (0 ms)
+[----------] 6 tests from Inspector (3 ms total)
+
+[----------] 5 tests from InspectorTools
+[ RUN      ] InspectorTools.ReadMethodsPaginateAndDenyScopeExpansion
+[       OK ] InspectorTools.ReadMethodsPaginateAndDenyScopeExpansion (0 ms)
+[ RUN      ] InspectorTools.NewTypedErrorsRejectAtomicallyAndFixesRemainPossible
+[       OK ] InspectorTools.NewTypedErrorsRejectAtomicallyAndFixesRemainPossible (0 ms)
+[ RUN      ] InspectorTools.BrokenReferenceRequiresAcknowledgementAndUndo
+[       OK ] InspectorTools.BrokenReferenceRequiresAcknowledgementAndUndo (0 ms)
+[ RUN      ] InspectorTools.UnselectedIncomingReferencesProduceRedactedImpactWarning
+[       OK ] InspectorTools.UnselectedIncomingReferencesProduceRedactedImpactWarning (0 ms)
+[ RUN      ] InspectorTools.FrozenInputsAndStaleQueriesCannotBeReinterpreted
+[       OK ] InspectorTools.FrozenInputsAndStaleQueriesCannotBeReinterpreted (0 ms)
+[----------] 5 tests from InspectorTools (2 ms total)
+
+[----------] 6 tests from Explanation
+[ RUN      ] Explanation.RuleGuidePreservesOriginalFindingsAndDoesNotEquateUnknownWithMissing
+[       OK ] Explanation.RuleGuidePreservesOriginalFindingsAndDoesNotEquateUnknownWithMissing (0 ms)
+[ RUN      ] Explanation.ContextIncludesOnlyRequestedDiagnosticsAndExactFieldsInStableOrder
+[       OK ] Explanation.ContextIncludesOnlyRequestedDiagnosticsAndExactFieldsInStableOrder (0 ms)
+[ RUN      ] Explanation.SelectionLimitsDuplicatesUnknownIdsAndMissingLocationsReject
+[       OK ] Explanation.SelectionLimitsDuplicatesUnknownIdsAndMissingLocationsReject (0 ms)
+[ RUN      ] Explanation.WrongHashOmissionsDuplicatesForgedCitationsAndWritePropertiesReject
+[       OK ] Explanation.WrongHashOmissionsDuplicatesForgedCitationsAndWritePropertiesReject (0 ms)
+[ RUN      ] Explanation.ValidNotesRetainHostSeverityLocationAndAreAlwaysHypotheses
+[       OK ] Explanation.ValidNotesRetainHostSeverityLocationAndAreAlwaysHypotheses (0 ms)
+[ RUN      ] Explanation.EvidenceHashChangesWithDraftSchemaAndAssetFingerprint
+[       OK ] Explanation.EvidenceHashChangesWithDraftSchemaAndAssetFingerprint (0 ms)
+[----------] 6 tests from Explanation (1 ms total)
+
+[----------] 7 tests from Repair
+[ RUN      ] Repair.ManualProposalBindsOriginalFindingPreservesDuplicateFieldsAndUndoesExactly
+[       OK ] Repair.ManualProposalBindsOriginalFindingPreservesDuplicateFieldsAndUndoesExactly (0 ms)
+[ RUN      ] Repair.BoundTargetCannotBeBypassedWithAnotherFieldBatchOrNewTarget
+[       OK ] Repair.BoundTargetCannotBeBypassedWithAnotherFieldBatchOrNewTarget (0 ms)
+[ RUN      ] Repair.NoOpInvalidValuesAndUnresolvedRuleDoNotProduceSuccessfulRepairs
+[       OK ] Repair.NoOpInvalidValuesAndUnresolvedRuleDoNotProduceSuccessfulRepairs (1 ms)
+[ RUN      ] Repair.UnverifiedAssetCannotBeDeclaredResolvedByChangingItsUnknownName
+[       OK ] Repair.UnverifiedAssetCannotBeDeclaredResolvedByChangingItsUnknownName (0 ms)
+[ RUN      ] Repair.ForgedIdentityContextAndUnexpectedOutputPropertiesReject
+[       OK ] Repair.ForgedIdentityContextAndUnexpectedOutputPropertiesReject (1 ms)
+[ RUN      ] Repair.RemainingWarningsRequireSeparateAcknowledgementAndStaleCommitFails
+[       OK ] Repair.RemainingWarningsRequireSeparateAcknowledgementAndStaleCommitFails (1 ms)
+[ RUN      ] Repair.StaleOrRevokedSessionCannotBuildANewRepairProposal
+[       OK ] Repair.StaleOrRevokedSessionCannotBuildANewRepairProposal (0 ms)
+[----------] 7 tests from Repair (5 ms total)
+
+[----------] 8 tests from BatchRepair
+[ RUN      ] BatchRepair.AtomicMultiEntityCommitRechecksNewRevisionAndSingleUndoRestoresBytes
+[       OK ] BatchRepair.AtomicMultiEntityCommitRechecksNewRevisionAndSingleUndoRestoresBytes (0 ms)
+[ RUN      ] BatchRepair.OneBadValueOrUnresolvedTargetRejectsTheWholeBatch
+[       OK ] BatchRepair.OneBadValueOrUnresolvedTargetRejectsTheWholeBatch (1 ms)
+[ RUN      ] BatchRepair.DuplicateFindingsOnOneFieldHaveOneReplacementAndBothRulesAreChecked
+[       OK ] BatchRepair.DuplicateFindingsOnOneFieldHaveOneReplacementAndBothRulesAreChecked (0 ms)
+[ RUN      ] BatchRepair.ExactCoverageRejectsMissingExtraDuplicateForgedAndOversizedValues
+[       OK ] BatchRepair.ExactCoverageRejectsMissingExtraDuplicateForgedAndOversizedValues (1 ms)
+[ RUN      ] BatchRepair.DirectToolCannotOmitRepeatOrEscapeBoundFieldsOrSwitchRepairMode
+[       OK ] BatchRepair.DirectToolCannotOmitRepeatOrEscapeBoundFieldsOrSwitchRepairMode (0 ms)
+[ RUN      ] BatchRepair.StableSelectionHashAndBudgetsDoNotShareOtherFields
+[       OK ] BatchRepair.StableSelectionHashAndBudgetsDoNotShareOtherFields (0 ms)
+[ RUN      ] BatchRepair.WarningsStaleRevisionAndRevocationPreventUnreviewedCommit
+[       OK ] BatchRepair.WarningsStaleRevisionAndRevocationPreventUnreviewedCommit (2 ms)
+[ RUN      ] BatchRepair.PostCommitRecheckExposesStaleAssetsAndReappearingTargetRules
+[       OK ] BatchRepair.PostCommitRecheckExposesStaleAssetsAndReappearingTargetRules (0 ms)
+[----------] 8 tests from BatchRepair (8 ms total)
+
+[----------] Global test environment tear-down
+[==========] 40 tests from 6 test suites ran. (148 ms total)
+[  PASSED  ] 40 tests.

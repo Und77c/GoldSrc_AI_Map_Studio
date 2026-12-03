@@ -1,0 +1,137 @@
+{
+    "artifacts": {
+        "level.bsp": "7cee78d5cfed2ccfa220c695ae032447ec9e0380cfeeb1200ea79c1f07e7d939",
+        "level.p0": "dbb490892a63acb3e5f706cecc889292a0fa079bae0837ef547e70aa74b045f3",
+        "level.p1": "aabbc33579b8acf13fd05c634f3c163ddcd28f22093b54d9c427646fef717d09",
+        "level.p2": "0efd08a16b634e86d07ba6d7ebb99b7a52b4fb7f67ea0175d812110e332dec83",
+        "level.p3": "c3f817ada85c5e79703839d739d2d7fdc2b0d48c0650c56daa62ce596bb906cd",
+        "level.prt": "379a60f85a5621652cded226bc453e7e3cc881a157f01e0cb9d3e60d86f89da1"
+    },
+    "build_id": "d58f9f06-ffaa-410c-abc8-df73b18988cb",
+    "family": "Valve SDK",
+    "finished_utc": "2026-11-25T13:25:05.083Z",
+    "inputs": [
+        {
+            "sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.map",
+            "staged": "level.map"
+        },
+        {
+            "sha256": "a39e8ea1d0035d17c073368e929de11cdf4949263ce3ecd3d05ea0f95a1d4ae1",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/grid.wad",
+            "staged": "grid.wad"
+        },
+        {
+            "sha256": "e8db2b2f1d309a33013fbe79e015297ffd140fa4f55d86634a34bd1f233d8dea",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.rad",
+            "staged": "input.rad"
+        }
+    ],
+    "inputs_after": [
+        {
+            "sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.map"
+        },
+        {
+            "sha256": "a39e8ea1d0035d17c073368e929de11cdf4949263ce3ecd3d05ea0f95a1d4ae1",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/grid.wad"
+        },
+        {
+            "sha256": "e8db2b2f1d309a33013fbe79e015297ffd140fa4f55d86634a34bd1f233d8dea",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.rad"
+        }
+    ],
+    "map_info": {
+        "bytes": 3267,
+        "encoding": "UTF-8 compatible",
+        "modified_utc": "2026-11-25T12:57:46.311Z"
+    },
+    "release": false,
+    "schema_version": 1,
+    "seed": "",
+    "staged_map_sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+    "stages": [
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/qcsg.exe",
+            "rejected_options": [
+            ],
+            "stage": "CSG",
+            "version": "qcsg.exe v2.8 (Jan 31 2000)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/qbsp2.exe",
+            "rejected_options": [
+            ],
+            "stage": "BSP",
+            "version": "qbsp2.exe v2.2 (Dec 28 1998)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/vis.exe",
+            "rejected_options": [
+                "-level"
+            ],
+            "stage": "VIS",
+            "version": "vis.exe v1.3 (Dec 30 1998)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "-extra",
+                "-lights",
+                "input.rad",
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-extra",
+                "-lights"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/qrad.exe",
+            "rejected_options": [
+            ],
+            "stage": "RAD",
+            "version": "qrad.exe v 1.5 (Apr  6 2000)"
+        }
+    ],
+    "started_utc": "2026-11-25T13:25:03.714Z",
+    "status": "succeeded",
+    "timeout_ms": 3600000,
+    "working_directory": "F:/GoldSrc_AI_Map_Studio/out/p15/matrix/ValveHammer/build_qa/d58f9f06-ffaa-410c-abc8-df73b18988cb"
+}

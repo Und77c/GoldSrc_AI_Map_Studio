@@ -1,0 +1,336 @@
+{
+  "inputs": [
+    {
+      "file": "F:\\GAMS_Testtest\\src\\arte_drift.map",
+      "size": 3671123,
+      "mtime_ns": 1738648506000000000,
+      "sha256": "2ff24dadffcfd98cad2535e3b1dae2f03c9dae29d5ceda3da0f3fceaaaca3185"
+    },
+    {
+      "file": "F:\\GAMS_Testtest\\src\\arte_drift.wad",
+      "size": 11101824,
+      "mtime_ns": 1738641946000000000,
+      "sha256": "15f84de34d605b74a5dfc6da20218c63fe4ec841879b6dd9dfec2aefd438d8ac"
+    },
+    {
+      "file": "F:\\GAMS_Testtest\\src\\colors.wad",
+      "size": 454860,
+      "mtime_ns": 1726712076000000000,
+      "sha256": "f33261f2d78a97ff41826e8d06a6d02a1b5ae781b607b3fc84c67830c5ba0389"
+    },
+    {
+      "file": "F:\\GAMS_Testtest\\src\\sdhlt.wad",
+      "size": 108480,
+      "mtime_ns": 1726751810000000000,
+      "sha256": "18b459ab2040299050be4aac6a2ef7431954d10b060e88315a0dbbe62109a582"
+    }
+  ],
+  "wad_references": [
+    "/home/khang/map_compiler/sdhlt.wad",
+    "/home/khang/map_compiler/arte_drift.wad",
+    "/home/khang/map_compiler/colors.wad"
+  ],
+  "brush_face_lines": 26312,
+  "source_textures": 85,
+  "missing": [],
+  "textures_to_wads": {
+    "!whitecum": [
+      "arte_drift.wad"
+    ],
+    "2001accent": [
+      "arte_drift.wad"
+    ],
+    "2001alt": [
+      "arte_drift.wad"
+    ],
+    "2001cat12": [
+      "arte_drift.wad"
+    ],
+    "2001cat22": [
+      "arte_drift.wad"
+    ],
+    "2001cc": [
+      "arte_drift.wad"
+    ],
+    "2001contrast": [
+      "arte_drift.wad"
+    ],
+    "2001deftones": [
+      "arte_drift.wad"
+    ],
+    "2001floor": [
+      "arte_drift.wad"
+    ],
+    "2001goldnoise": [
+      "arte_drift.wad"
+    ],
+    "2001keita": [
+      "arte_drift.wad"
+    ],
+    "2001qcg2": [
+      "arte_drift.wad"
+    ],
+    "2001rj": [
+      "arte_drift.wad"
+    ],
+    "2001rush": [
+      "arte_drift.wad"
+    ],
+    "2001space": [
+      "arte_drift.wad"
+    ],
+    "2001spacec": [
+      "arte_drift.wad"
+    ],
+    "2001thanks": [
+      "arte_drift.wad"
+    ],
+    "2001thanks2": [
+      "arte_drift.wad"
+    ],
+    "2001vario2": [
+      "arte_drift.wad"
+    ],
+    "2001wall": [
+      "arte_drift.wad"
+    ],
+    "2001wall2": [
+      "arte_drift.wad"
+    ],
+    "2001whitenoise": [
+      "arte_drift.wad"
+    ],
+    "2001xj": [
+      "arte_drift.wad"
+    ],
+    "aaatrigger": [
+      "sdhlt.wad"
+    ],
+    "bhop_purple": [
+      "arte_drift.wad"
+    ],
+    "bhop_teal": [
+      "arte_drift.wad"
+    ],
+    "black": [
+      "colors.wad"
+    ],
+    "black_hidden": [
+      "sdhlt.wad"
+    ],
+    "blueglass": [
+      "arte_drift.wad"
+    ],
+    "borzoi": [
+      "arte_drift.wad"
+    ],
+    "clip": [
+      "sdhlt.wad"
+    ],
+    "cliphull1": [
+      "sdhlt.wad"
+    ],
+    "cliphull3": [
+      "sdhlt.wad"
+    ],
+    "contentwater": [
+      "sdhlt.wad"
+    ],
+    "cramp32_cut": [
+      "arte_drift.wad"
+    ],
+    "credits2a": [
+      "arte_drift.wad"
+    ],
+    "customdarkgrey": [
+      "arte_drift.wad"
+    ],
+    "customramp": [
+      "arte_drift.wad"
+    ],
+    "customramp_32": [
+      "arte_drift.wad"
+    ],
+    "customramp_32_i": [
+      "arte_drift.wad"
+    ],
+    "customramptest": [
+      "arte_drift.wad"
+    ],
+    "customwhite": [
+      "arte_drift.wad"
+    ],
+    "drift_duck": [
+      "arte_drift.wad"
+    ],
+    "drift_stand": [
+      "arte_drift.wad"
+    ],
+    "driftgrad": [
+      "arte_drift.wad"
+    ],
+    "fog1ples": [
+      "arte_drift.wad"
+    ],
+    "fogring2": [
+      "colors.wad"
+    ],
+    "generic99": [
+      "colors.wad"
+    ],
+    "generic99b": [
+      "colors.wad"
+    ],
+    "generic99c": [
+      "colors.wad"
+    ],
+    "generic99d": [
+      "colors.wad"
+    ],
+    "glowcoolgreen": [
+      "arte_drift.wad"
+    ],
+    "glowcoolgreen2": [
+      "arte_drift.wad"
+    ],
+    "glowlightblue": [
+      "arte_drift.wad"
+    ],
+    "glowlightblue2": [
+      "arte_drift.wad"
+    ],
+    "glowpurple": [
+      "arte_drift.wad"
+    ],
+    "glowpurple2": [
+      "arte_drift.wad"
+    ],
+    "glowredish": [
+      "arte_drift.wad"
+    ],
+    "glowredish2": [
+      "arte_drift.wad"
+    ],
+    "glowwhite": [
+      "arte_drift.wad"
+    ],
+    "glowwhite2": [
+      "arte_drift.wad"
+    ],
+    "grass01": [
+      "arte_drift.wad"
+    ],
+    "green": [
+      "colors.wad"
+    ],
+    "hint": [
+      "sdhlt.wad"
+    ],
+    "horsememe": [
+      "arte_drift.wad"
+    ],
+    "lavender": [
+      "colors.wad"
+    ],
+    "lavender_dark": [
+      "colors.wad"
+    ],
+    "leak": [
+      "arte_drift.wad"
+    ],
+    "lightblue": [
+      "colors.wad"
+    ],
+    "noclip": [
+      "sdhlt.wad"
+    ],
+    "not_the_end": [
+      "arte_drift.wad"
+    ],
+    "null": [
+      "sdhlt.wad"
+    ],
+    "origin": [
+      "sdhlt.wad"
+    ],
+    "red": [
+      "colors.wad"
+    ],
+    "redpanda": [
+      "arte_drift.wad"
+    ],
+    "skip": [
+      "sdhlt.wad"
+    ],
+    "sky": [
+      "sdhlt.wad"
+    ],
+    "white": [
+      "colors.wad"
+    ],
+    "{2001info": [
+      "arte_drift.wad"
+    ],
+    "{customramp_32": [
+      "arte_drift.wad"
+    ],
+    "{driftplea": [
+      "arte_drift.wad"
+    ],
+    "{drifttps": [
+      "arte_drift.wad"
+    ],
+    "{driftwait": [
+      "arte_drift.wad"
+    ],
+    "{flytip": [
+      "arte_drift.wad"
+    ],
+    "{nuke_metalgrat": [
+      "arte_drift.wad"
+    ]
+  },
+  "wad_texture_counts": {
+    "arte_drift.wad": 63,
+    "colors.wad": 12,
+    "sdhlt.wad": 27
+  },
+  "skyname": "black",
+  "runtime_asset_references": [
+    "arte/drift/bass.wav",
+    "arte/drift/cheer.wav",
+    "arte/drift/distorted.wav",
+    "arte/drift/greevil.wav",
+    "arte/drift/hire.wav",
+    "arte/drift/secret.wav",
+    "arte/drift/space.wav",
+    "models/arte/drift/antinous2.mdl",
+    "models/arte/drift/athena.mdl",
+    "models/arte/drift/cat01.mdl",
+    "models/arte/drift/cherry3.mdl",
+    "models/arte/drift/christ.mdl",
+    "models/arte/drift/cypoak2.mdl",
+    "models/arte/drift/david.mdl",
+    "models/arte/drift/discus.mdl",
+    "models/arte/drift/drift.mdl",
+    "models/arte/drift/heart5.mdl",
+    "models/arte/drift/hercules.mdl",
+    "models/arte/drift/maxwell.mdl",
+    "models/arte/drift/not_end6.mdl",
+    "models/arte/drift/perseus.mdl",
+    "models/arte/drift/pose_buddha.mdl",
+    "models/arte/drift/pose_egyptian.mdl",
+    "models/arte/drift/pose_kneel.mdl",
+    "models/arte/drift/pose_praise.mdl",
+    "models/arte/drift/pose_pray.mdl",
+    "models/arte/drift/pose_sit.mdl",
+    "models/arte/drift/pose_wry.mdl",
+    "models/arte/drift/root.mdl",
+    "models/arte/drift/stitchedfinal.mdl",
+    "models/arte/drift/stitchedfly.mdl",
+    "models/arte/drift/stitchedr1.mdl",
+    "models/arte/drift/venus.mdl",
+    "models/arte/test/not_end2.mdl",
+    "sprites/glow01.spr"
+  ]
+}

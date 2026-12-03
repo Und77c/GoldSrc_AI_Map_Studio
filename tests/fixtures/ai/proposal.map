@@ -1,0 +1,15 @@
+// Synthetic P5.1 demo. Select info_teleport_destination in Entity Studio.
+{
+"classname" "worldspawn"
+"message" "Offline proposal demo"
+}
+{
+"classname" "info_teleport_destination"
+"targetname" "checkpoint_demo"
+"origin" "128 0 32"
+}
+{
+"classname" "info_target"
+"targetname" "reference_only"
+"origin" "256 0 32"
+}

@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="62" failures="0" disabled="0" errors="0" time="14.65" timestamp="2026-11-26T17:48:56.096" name="AllTests">
+  <testsuite name="Desktop" tests="4" failures="0" disabled="0" skipped="1" errors="0" time="2.391" timestamp="2026-11-26T17:48:56.096">
+    <testcase name="ProjectProbeBuildInspectHistoryAndDiagnosticNavigation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="22" status="run" result="completed" time="2.25" timestamp="2026-11-26T17:48:56.096" classname="Desktop" />
+    <testcase name="EntityWarningDoubleClickPropertiesAndSnapshotIdentity" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="82" status="run" result="completed" time="0.097" timestamp="2026-11-26T17:48:58.347" classname="Desktop" />
+    <testcase name="OpensArchivedV1ReportAndNewEntityHistory" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="141" status="run" result="completed" time="0.042" timestamp="2026-11-26T17:48:58.444" classname="Desktop" />
+    <testcase name="InspectAndOpenGodotWindowWithoutProject" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="175" status="run" result="skipped" time="0." timestamp="2026-11-26T17:48:58.487" classname="Desktop">
+      <skipped message="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp:177&#x0A;Godot executable not configured&#x0A;"><![CDATA[F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp:177
+Godot executable not configured
+]]></skipped>
+    </testcase>
+  </testsuite>
+  <testsuite name="StudioDesktop" tests="4" failures="0" disabled="0" skipped="0" errors="0" time="0.155" timestamp="2026-11-26T17:48:58.487">
+    <testcase name="ProjectEntryDoubleClickReferencesAndAtomicBatch" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="19" status="run" result="completed" time="0.031" timestamp="2026-11-26T17:48:58.487" classname="StudioDesktop" />
+    <testcase name="FgdVirtualDefaultsTemplateCaptureAndReplacementCancellation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="113" status="run" result="completed" time="0.024" timestamp="2026-11-26T17:48:58.519" classname="StudioDesktop" />
+    <testcase name="TenThousandEntriesSearchLastId" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="169" status="run" result="completed" time="0.087" timestamp="2026-11-26T17:48:58.544" classname="StudioDesktop">
+      <properties>
+        <property name="load_filter_ms" value="75"/>
+      </properties>
+    </testcase>
+    <testcase name="LongRawValueSurvivesRenameAndMixedValuesCanBeCleared" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="190" status="run" result="completed" time="0.012" timestamp="2026-11-26T17:48:58.631" classname="StudioDesktop" />
+  </testsuite>
+  <testsuite name="CopyDesktop" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0.154" timestamp="2026-11-26T17:48:58.643">
+    <testcase name="ReviewUndoRedoAndSaveThroughFileChooser" file="F:\GoldSrc_AI_Map_Studio\tests\integration\map_copy.cpp" line="19" status="run" result="completed" time="0.1" timestamp="2026-11-26T17:48:58.643" classname="CopyDesktop" />
+    <testcase name="ExternalChangeRequiresReviewAndCancelKeepsTheDraft" file="F:\GoldSrc_AI_Map_Studio\tests\integration\map_copy.cpp" line="101" status="run" result="completed" time="0.054" timestamp="2026-11-26T17:48:58.743" classname="CopyDesktop" />
+  </testsuite>
+  <testsuite name="SnapshotDesktop" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="2.622" timestamp="2026-11-26T17:48:58.798">
+    <testcase name="BuildSelectedDraftThenCompareViewAndReplayHistory" file="F:\GoldSrc_AI_Map_Studio\tests\integration\snapshot_desktop.cpp" line="18" status="run" result="completed" time="2.622" timestamp="2026-11-26T17:48:58.798" classname="SnapshotDesktop" />
+  </testsuite>
+  <testsuite name="Mdl" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="0.036" timestamp="2026-11-26T17:49:01.420">
+    <testcase name="EmbeddedGeometrySkinPoseAndBounds" file="F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp" line="35" status="run" result="completed" time="0.001" timestamp="2026-11-26T17:49:01.420" classname="Mdl" />
+    <testcase name="RepeatedRleAndTriangleStripOrdering" file="F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp" line="64" status="run" result="completed" time="0.003" timestamp="2026-11-26T17:49:01.422" classname="Mdl" />
+    <testcase name="ValveStudioCompilerOutput" file="F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp" line="89" status="run" result="completed" time="0." timestamp="2026-11-26T17:49:01.425" classname="Mdl" />
+    <testcase name="IndexedTransparencyBodyVariantsAndBlendSamples" file="F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp" line="106" status="run" result="completed" time="0.004" timestamp="2026-11-26T17:49:01.426" classname="Mdl" />
+    <testcase name="ExternalTexturesAndSequenceGroupReload" file="F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp" line="140" status="run" result="completed" time="0.009" timestamp="2026-11-26T17:49:01.430" classname="Mdl" />
+    <testcase name="RejectsInvalidFieldsBeforePresentation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp" line="189" status="run" result="completed" time="0.016" timestamp="2026-11-26T17:49:01.440" classname="Mdl" />
+  </testsuite>
+  <testsuite name="MdlBrowser" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.189" timestamp="2026-11-26T17:49:01.456">
+    <testcase name="TabOpensScrubsRendersAndRetainsLastGoodModel" file="F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp" line="226" status="run" result="completed" time="0.189" timestamp="2026-11-26T17:49:01.456" classname="MdlBrowser" />
+  </testsuite>
+  <testsuite name="WadBrowser" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0.041" timestamp="2026-11-26T17:49:01.646">
+    <testcase name="MainWindowFiltersConflictsAndInspectsStoredPixels" file="F:\GoldSrc_AI_Map_Studio\tests\integration\wad_browser.cpp" line="19" status="run" result="completed" time="0.021" timestamp="2026-11-26T17:49:01.646" classname="WadBrowser" />
+    <testcase name="ReloadReflectsChangedBytesAndFailedSetIsAtomic" file="F:\GoldSrc_AI_Map_Studio\tests\integration\wad_browser.cpp" line="80" status="run" result="completed" time="0.004" timestamp="2026-11-26T17:49:01.667" classname="WadBrowser" />
+    <testcase name="ProjectExplorerOpensTheSelectedWad" file="F:\GoldSrc_AI_Map_Studio\tests\integration\wad_browser.cpp" line="110" status="run" result="completed" time="0.015" timestamp="2026-11-26T17:49:01.672" classname="WadBrowser" />
+  </testsuite>
+  <testsuite name="AssetBrowser" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.181" timestamp="2026-11-26T17:49:01.687">
+    <testcase name="OpenIndexedEntriesPlaceAndUndo" file="F:\GoldSrc_AI_Map_Studio\tests\integration\asset_browser.cpp" line="52" status="run" result="completed" time="0.181" timestamp="2026-11-26T17:49:01.687" classname="AssetBrowser" />
+  </testsuite>
+  <testsuite name="AiProcess" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="2.146" timestamp="2026-11-26T17:49:01.869">
+    <testcase name="RealPythonQueriesProposesAndCannotChangeTheDraft" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="31" status="run" result="completed" time="0.119" timestamp="2026-11-26T17:49:01.869" classname="AiProcess" />
+    <testcase name="MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="52" status="run" result="completed" time="0.281" timestamp="2026-11-26T17:49:01.988" classname="AiProcess" />
+    <testcase name="TimeoutCancelRevocationAndMissingExecutableDoNotFallback" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="68" status="run" result="completed" time="0.126" timestamp="2026-11-26T17:49:02.269" classname="AiProcess" />
+    <testcase name="MalformedOversizedForgedAndCrashedProvidersAreRejected" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="98" status="run" result="completed" time="0.324" timestamp="2026-11-26T17:49:02.396" classname="AiProcess" />
+    <testcase name="ManualEditDuringRequestInvalidatesTheResult" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="126" status="run" result="completed" time="0.062" timestamp="2026-11-26T17:49:02.721" classname="AiProcess" />
+    <testcase name="ProposalThenCrashTrailingOutputOrHangIsNeverAccepted" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="140" status="run" result="completed" time="1.231" timestamp="2026-11-26T17:49:02.783" classname="AiProcess" />
+  </testsuite>
+  <testsuite name="AiDesktop" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0.297" timestamp="2026-11-26T17:49:04.015">
+    <testcase name="PreviewCancelAndStaleApprovalKeepDraftUntouched" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="160" status="run" result="completed" time="0.205" timestamp="2026-11-26T17:49:04.015" classname="AiDesktop" />
+    <testcase name="EntityStudioEntryExplicitApprovalUndoAndSourceHash" file="F:\GoldSrc_AI_Map_Studio\tests\integration\ai_proposal.cpp" line="194" status="run" result="completed" time="0.091" timestamp="2026-11-26T17:49:04.220" classname="AiDesktop" />
+  </testsuite>
+  <testsuite name="InspectorDesktop" tests="4" failures="0" disabled="0" skipped="0" errors="0" time="0.374" timestamp="2026-11-26T17:49:04.312">
+    <testcase name="LocatesDuplicateFieldWithoutChangingSource" file="F:\GoldSrc_AI_Map_Studio\tests\integration\inspector.cpp" line="24" status="run" result="completed" time="0.015" timestamp="2026-11-26T17:49:04.312" classname="InspectorDesktop" />
+    <testcase name="WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft" file="F:\GoldSrc_AI_Map_Studio\tests\integration\inspector.cpp" line="69" status="run" result="completed" time="0.206" timestamp="2026-11-26T17:49:04.328" classname="InspectorDesktop" />
+    <testcase name="ProcessProposalCannotBypassLoadedFgdConstraint" file="F:\GoldSrc_AI_Map_Studio\tests\integration\inspector.cpp" line="106" status="run" result="completed" time="0.094" timestamp="2026-11-26T17:49:04.534" classname="InspectorDesktop" />
+    <testcase name="AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity" file="F:\GoldSrc_AI_Map_Studio\tests\integration\inspector.cpp" line="118" status="run" result="completed" time="0.057" timestamp="2026-11-26T17:49:04.629" classname="InspectorDesktop" />
+  </testsuite>
+  <testsuite name="InspectorProcess" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.144" timestamp="2026-11-26T17:49:04.687">
+    <testcase name="NewReadToolsCrossTheProcessBoundaryBeforeProposal" file="F:\GoldSrc_AI_Map_Studio\tests\integration\inspector.cpp" line="171" status="run" result="completed" time="0.144" timestamp="2026-11-26T17:49:04.687" classname="InspectorProcess" />
+  </testsuite>
+  <testsuite name="LocalProvider" tests="10" failures="0" disabled="0" skipped="0" errors="0" time="3.742" timestamp="2026-11-26T17:49:04.831">
+    <testcase name="OnlyExplicitLiteralLoopbackAddressesAndBoundedInputsAreAccepted" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="114" status="run" result="completed" time="0.03" timestamp="2026-11-26T17:49:04.831" classname="LocalProvider" />
+    <testcase name="MissingConsentInvalidConfigAndStaleDraftSendNothing" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="153" status="run" result="completed" time="0.125" timestamp="2026-11-26T17:49:04.862" classname="LocalProvider" />
+    <testcase name="ExactPreviewOnlySelectedDataAndProvenanceReachReviewedUndoableProposal" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="179" status="run" result="completed" time="0.062" timestamp="2026-11-26T17:49:04.987" classname="LocalProvider" />
+    <testcase name="RedirectsNeverContactAnotherEndpointAndApplicationProxyIsBypassed" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="214" status="run" result="completed" time="0.278" timestamp="2026-11-26T17:49:05.049" classname="LocalProvider" />
+    <testcase name="TimeoutCancelAndDestructionAbortWithoutRetryOrLateSuccess" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="243" status="run" result="completed" time="0.294" timestamp="2026-11-26T17:49:05.328" classname="LocalProvider" />
+    <testcase name="HttpAuthenticationDisconnectAndUnavailableAreTerminal" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="275" status="run" result="completed" time="1.207" timestamp="2026-11-26T17:49:05.623" classname="LocalProvider" />
+    <testcase name="MalformedTruncatedToolCallingAndUnsupportedResponsesNeverPropose" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="306" status="run" result="completed" time="0.782" timestamp="2026-11-26T17:49:06.830" classname="LocalProvider" />
+    <testcase name="OversizedAndCompressedBodiesAreRejectedWithBoundedBuffer" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="347" status="run" result="completed" time="0.217" timestamp="2026-11-26T17:49:07.613" classname="LocalProvider" />
+    <testcase name="HostRejectsOutOfScopeTypedErrorsWrongPreconditionsAndAutomaticCommit" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="374" status="run" result="completed" time="0.262" timestamp="2026-11-26T17:49:07.830" classname="LocalProvider" />
+    <testcase name="DraftChangesRevocationAndExpiryWhileWaitingInvalidateResponse" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="399" status="run" result="completed" time="0.48" timestamp="2026-11-26T17:49:08.093" classname="LocalProvider" />
+  </testsuite>
+  <testsuite name="LocalDesktop" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0.407" timestamp="2026-11-26T17:49:08.573">
+    <testcase name="DefaultOfflineAndEveryConfigChangeInvalidatesSharing" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="423" status="run" result="completed" time="0.03" timestamp="2026-11-26T17:49:08.573" classname="LocalDesktop" />
+    <testcase name="ExactRequestPreviewReviewApplyUndoCancelAndStaleCommit" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="456" status="run" result="completed" time="0.237" timestamp="2026-11-26T17:49:08.604" classname="LocalDesktop" />
+    <testcase name="WarningNeedsSeparateAcknowledgementAndClosingAbortsPendingRequest" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="496" status="run" result="completed" time="0.139" timestamp="2026-11-26T17:49:08.842" classname="LocalDesktop" />
+  </testsuite>
+  <testsuite name="LocalExplanation" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0.695" timestamp="2026-11-26T17:49:08.981">
+    <testcase name="ExactSelectedEvidenceAndAnchoredResponseNeverProduceAnEdit" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="568" status="run" result="completed" time="0.06" timestamp="2026-11-26T17:49:08.981" classname="LocalExplanation" />
+    <testcase name="ForgedEvidenceOmissionsUnknownCitationsAndProposalPayloadAreRejected" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="599" status="run" result="completed" time="0.323" timestamp="2026-11-26T17:49:09.042" classname="LocalExplanation" />
+    <testcase name="ConsentTimeoutCancelAndChangedDraftPreventSuccessfulExplanation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="633" status="run" result="completed" time="0.31" timestamp="2026-11-26T17:49:09.366" classname="LocalExplanation" />
+  </testsuite>
+  <testsuite name="ExplanationDesktop" tests="5" failures="0" disabled="0" skipped="0" errors="0" time="0.255" timestamp="2026-11-26T17:49:09.677">
+    <testcase name="OfflineGuideAndEmptySelectionNeverClaimFullValidation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="661" status="run" result="completed" time="0.007" timestamp="2026-11-26T17:49:09.677" classname="ExplanationDesktop" />
+    <testcase name="FindingSelectionAndConfigurationChangesInvalidateSharing" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="701" status="run" result="completed" time="0.039" timestamp="2026-11-26T17:49:09.684" classname="ExplanationDesktop" />
+    <testcase name="UnverifiedPlainTextAndExactPreviewKeepDraftAndOriginalSeverityUnchanged" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="734" status="run" result="completed" time="0.079" timestamp="2026-11-26T17:49:09.724" classname="ExplanationDesktop" />
+    <testcase name="FailureKeepsRuleGuideAndChangedDraftCannotBeNavigatedAsCurrent" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="764" status="run" result="completed" time="0.078" timestamp="2026-11-26T17:49:09.803" classname="ExplanationDesktop" />
+    <testcase name="InspectorEntryLocatesExactDuplicateFieldWithoutChangingSource" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="783" status="run" result="completed" time="0.05" timestamp="2026-11-26T17:49:09.882" classname="ExplanationDesktop" />
+  </testsuite>
+  <testsuite name="LocalRepair" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0.662" timestamp="2026-11-26T17:49:09.932">
+    <testcase name="SelectedFieldPayloadCreatesAnchoredProposalWithoutImplicitCommit" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="844" status="run" result="completed" time="0.074" timestamp="2026-11-26T17:49:09.932" classname="LocalRepair" />
+    <testcase name="ForgedEvidenceExtraOperationsAndInvalidCandidateFailWithoutDraftMutation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="872" status="run" result="completed" time="0.292" timestamp="2026-11-26T17:49:10.006" classname="LocalRepair" />
+    <testcase name="MissingConsentCancellationTimeoutAndDraftChangeNeverApply" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="901" status="run" result="completed" time="0.295" timestamp="2026-11-26T17:49:10.299" classname="LocalRepair" />
+  </testsuite>
+  <testsuite name="RepairDesktop" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0.152" timestamp="2026-11-26T17:49:10.595">
+    <testcase name="ManualRetryReviewWarningsCancelStaleCommitAndUndo" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="926" status="run" result="completed" time="0.011" timestamp="2026-11-26T17:49:10.595" classname="RepairDesktop" />
+    <testcase name="ModelSharingIsSeparateFromRepairApprovalAndPreviewIsExact" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="986" status="run" result="completed" time="0.067" timestamp="2026-11-26T17:49:10.606" classname="RepairDesktop" />
+    <testcase name="InspectorExplanationRepairReturnsToUpdatedStudioAndUndoRestoresSource" file="F:\GoldSrc_AI_Map_Studio\tests\integration\local_provider.cpp" line="1023" status="run" result="completed" time="0.072" timestamp="2026-11-26T17:49:10.674" classname="RepairDesktop" />
+  </testsuite>
+</testsuites>

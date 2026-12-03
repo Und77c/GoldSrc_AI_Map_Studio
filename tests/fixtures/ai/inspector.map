@@ -1,0 +1,20 @@
+// Synthetic inspector input. Nothing is compiled or installed by this example.
+{
+"classname" "inspection_probe"
+"origin" "128 0 32"
+"count" "many"
+"mode" "1"
+"target" "missing_checkpoint"
+"master" "checkpoint"
+"model" "missing_marker.spr"
+}
+{
+"classname" "info_target"
+"targetname" "checkpoint"
+"origin" "0 0 32"
+}
+{
+"classname" "info_target"
+"targetname" "checkpoint"
+"origin" "64 0 32"
+}

@@ -1,0 +1,407 @@
+#include "ui_language.h"
+#include "brush_selection.h"
+#include "entity_studio.h"
+#include "map_editor.h"
+#include <QComboBox>
+#include <QCryptographicHash>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QMenu>
+#include <QPainter>
+#include <QPainterPath>
+#include <QSettings>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QToolBar>
+#include <QToolButton>
+#include <algorithm>
+#include <limits>
+
+namespace gams {
+namespace {
+QIcon symbol(const QString& id, const QString& glyph, QColor color) {
+    QPixmap image(44, 44);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.setPen(QPen(color, 2.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    if (id == "barGrid2d" || id == "barGrid3d" || id == "barSnap" || id == "barUvGrid" || id == "smallerGrid" ||
+        id == "largerGrid") {
+        p.save();
+        if (id == "barGrid3d") {
+            p.translate(8, 13);
+            p.shear(-.42, 0);
+            p.scale(1, .62);
+        }
+        for (int at : {8, 17, 26, 35}) {
+            p.drawLine(at, 6, at, 36);
+            p.drawLine(6, at, 36, at);
+        }
+        p.restore();
+        if (id == "barSnap") {
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor("#f0ac38"));
+            p.drawEllipse(QPoint(26, 26), 6, 6);
+        }
+        if (id == "barUvGrid") {
+            p.setPen(QPen(QColor("#d65346"), 4));
+            p.drawLine(8, 36, 8, 6);
+            p.setPen(QPen(QColor("#379a59"), 4));
+            p.drawLine(8, 36, 36, 36);
+        }
+        if (id == "largerGrid" || id == "smallerGrid") {
+            p.fillRect(QRect(20, 20, 22, 22), QColor("#f7f7f7"));
+            p.setPen(QPen(color, 3));
+            p.drawLine(22, 30, 39, 30);
+            if (id == "largerGrid")
+                p.drawLine(30, 22, 30, 39);
+        }
+        return QIcon(image);
+    }
+    if (id == "loadViewLayout" || id == "saveViewLayout") {
+        p.drawRoundedRect(QRect(4, 5, 32, 29), 2, 2);
+        p.drawLine(19, 6, 19, 32);
+        p.drawLine(5, 19, 35, 19);
+        const bool save = id == "saveViewLayout";
+        const int tail = save ? 22 : 39, head = save ? 39 : 22;
+        p.fillRect(QRect(26, 20, 17, 22), Qt::white);
+        p.setPen(QPen(save ? QColor("#318454") : color, 3));
+        p.drawLine(33, tail, 33, head);
+        p.drawLine(33, head, 28, head + (save ? -5 : 5));
+        p.drawLine(33, head, 38, head + (save ? -5 : 5));
+        return QIcon(image);
+    }
+    if (id == "barHide" || id == "barReveal" || id == "barIsolate") {
+        QPainterPath eye;
+        eye.moveTo(3, 22);
+        eye.quadTo(21, 2, 40, 22);
+        eye.quadTo(21, 41, 3, 22);
+        p.drawPath(eye);
+        p.setBrush(color);
+        p.drawEllipse(QPoint(22, 22), 5, 5);
+        if (id == "barHide") {
+            p.setPen(QPen(QColor("#b64846"), 4));
+            p.drawLine(6, 38, 37, 5);
+        } else if (id == "barIsolate") {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(color, 2, Qt::DashLine));
+            p.drawRect(2, 7, 38, 30);
+        }
+        return QIcon(image);
+    }
+    if (id == "barCordon" || id == "barCordonEdit" || id == "barCenterOnly") {
+        p.setPen(QPen(color, 2.6, Qt::DashLine));
+        p.drawRect(6, 7, 31, 29);
+        p.setPen(QPen(color, 3));
+        if (id == "barCenterOnly") {
+            p.drawLine(14, 22, 30, 22);
+            p.drawLine(22, 14, 22, 30);
+        } else if (id == "barCordonEdit") {
+            p.setBrush(QColor("#e9ab62"));
+            for (auto corner : {QPoint(6, 7), QPoint(37, 7), QPoint(6, 36), QPoint(37, 36)})
+                p.drawRect(QRect(corner - QPoint(3, 3), QSize(7, 7)));
+        } else {
+            for (int i = 0; i < 3; ++i)
+                p.drawLine(9 + i * 8, 29, 18 + i * 8, 13);
+        }
+        return QIcon(image);
+    }
+    if (id.startsWith("barAlign")) {
+        const int direction = id.right(1).toInt();
+        p.translate(22, 22);
+        p.rotate(direction == 1 ? 180 : direction == 2 ? 90 : direction == 3 ? -90 : 0);
+        p.drawLine(-16, -17, -16, 17);
+        p.setBrush(QColor("#8db7d7"));
+        p.drawRect(-12, -12, 20, 8);
+        p.drawRect(-12, 3, 29, 8);
+        return QIcon(image);
+    }
+    if (id.startsWith("barFlip")) {
+        p.translate(22, 22);
+        if (id.endsWith('1'))
+            p.rotate(90);
+        p.drawLine(0, -16, 0, 16);
+        p.setBrush(QColor("#95bddc"));
+        p.drawPolygon(QPolygonF{{-4, -12}, {-4, 12}, {-16, 12}});
+        p.setBrush(QColor("#b4d7c4"));
+        p.drawPolygon(QPolygonF{{4, -12}, {4, 12}, {16, 12}});
+        return QIcon(image);
+    }
+    if (id == "groupBrushes" || id == "ungroupBrushes" || id == "mergeBrushes" || id == "carveBrush") {
+        p.setBrush(QColor("#a4c6dc"));
+        p.drawRect(6, 12, 19, 18);
+        p.setBrush(QColor("#aed1a1"));
+        p.drawRect(20, 7, 16, 16);
+        if (id == "groupBrushes" || id == "ungroupBrushes") {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(color, 2, Qt::DashLine));
+            p.drawRect(id == "groupBrushes" ? QRect(2, 3, 38, 32) : QRect(3, 9, 25, 25));
+        } else if (id == "carveBrush") {
+            p.setPen(QPen(QColor("#c35539"), 4));
+            p.drawLine(16, 35, 31, 8);
+        }
+        return QIcon(image);
+    }
+    if (id == "copyBrush" || id == "pasteBrush") {
+        p.setBrush(QColor("#c0d9e9"));
+        p.drawRect(7, 7, 21, 24);
+        p.setBrush(Qt::white);
+        p.drawRect(15, 14, 21, 24);
+        if (id == "pasteBrush") {
+            p.setBrush(QColor("#cead68"));
+            p.drawRoundedRect(18, 9, 15, 8, 2, 2);
+        }
+        p.drawLine(19, 23, 32, 23);
+        p.drawLine(19, 28, 30, 28);
+        return QIcon(image);
+    }
+    p.setPen(color);
+    auto font = p.font();
+    font.setBold(true);
+    font.setPixelSize(glyph.size() > 2 ? 17 : glyph.size() == 2 ? 22 : 31);
+    p.setFont(font);
+    p.drawText(image.rect(), Qt::AlignCenter, glyph);
+    return QIcon(image);
+}
+} // namespace
+void MapEditor::rebuildVisibility() {
+    visibilityRefresh = true;
+    revision = std::numeric_limits<quint64>::max();
+    refresh();
+    visibilityRefresh = false;
+}
+void MapEditor::hideSelection(bool others) {
+    if (walkingPosition() || (solids.isEmpty() && entity < 0))
+        return;
+    const auto keep = solids;
+    const int point = solids.isEmpty() ? entity : -1;
+    const auto& draft = *studio.activeDraft();
+    for (const auto& b : scene.brushes)
+        if (keep.contains({b.entity, b.index}) != others) {
+            const auto key = qMakePair(b.entity, b.index);
+            hiddenBrushes.insert(key);
+            const auto span = draft.document().entities()[draft.rowOfEntity(b.entity)].brushes[b.index].span;
+            hiddenBrushIdentity[key] =
+                QCryptographicHash::hash(draft.document().view(span), QCryptographicHash::Sha256);
+        }
+    for (const auto& p : scene.points)
+        if ((p.entity == point) != others)
+            hiddenEntities.insert(p.entity);
+    rebuildVisibility();
+    if (others)
+        setSelection(keep, point);
+}
+void MapEditor::editCordon() {
+    QDialog d(this);
+    d.setWindowTitle(uiText("编辑警戒线边界"));
+    QFormLayout form(&d);
+    std::array<QSpinBox, 6> inputs;
+    for (int i = 0; i < 6; ++i) {
+        auto& input = inputs[i];
+        input.setRange(-32768, 32768);
+        input.setValue(qRound((i < 3 ? cordonLow : cordonHigh)[i % 3]));
+        form.addRow(QString(i < 3 ? uiText("最小 %1") : uiText("最大 %1")).arg(QString("XYZ").at(i % 3)), &input);
+    }
+    QLabel error;
+    form.addRow(&error);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form.addRow(&buttons);
+    connect(&buttons, &QDialogButtonBox::rejected, &d, &QDialog::reject);
+    connect(&buttons, &QDialogButtonBox::accepted, &d, [&] {
+        for (int i = 0; i < 3; ++i)
+            if (inputs[i].value() >= inputs[i + 3].value()) {
+                error.setText(uiText("各轴最大值须大于最小值。"));
+                return;
+            }
+        for (int i = 0; i < 3; ++i) {
+            cordonLow[i] = inputs[i].value();
+            cordonHigh[i] = inputs[i + 3].value();
+        }
+        cordonEnabled = true;
+        d.accept();
+    });
+    if (d.exec() == QDialog::Accepted)
+        rebuildVisibility();
+}
+void MapEditor::mergeBrushes() {
+    auto* draft = studio.activeDraft();
+    if (!draft)
+        return;
+    auto result = BrushReshape::merge(*draft, scene, solids);
+    if (!result) {
+        hint->setText(result.error().message);
+        return;
+    }
+    if (operationCompleted)
+        operationCompleted("merge");
+    studio.refreshDraft();
+    setSelection({result.value()});
+}
+void MapEditor::refreshBarFlags() {
+    for (auto [name, checked] : {std::pair{"barGrid2d", showGrid},
+                                 {"barCordon", cordonEnabled},
+                                 {"barCenterOnly", centerOnly},
+                                 {"barAuto2d", autoConfirmSelection},
+                                 {"barModels", gridModels},
+                                 {"barAnimation", textureAnimation},
+                                 {"barMasked", maskedTextures}}) {
+        if (auto* action = displayCommands.value(name)) {
+            QSignalBlocker block(action);
+            action->setChecked(checked);
+        }
+    }
+}
+void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build) {
+    QColor color("#24608c");
+    auto add = [&](QAction* action, QString glyph) {
+        if (!action)
+            return;
+        action->setIcon(symbol(action->objectName(), glyph, color));
+        action->setStatusTip(action->text());
+        if (action->toolTip().isEmpty())
+            action->setToolTip(action->text());
+        bar->addAction(action);
+    };
+    auto command = [&](QString id, QString text, QString glyph, auto callback) {
+        auto* action = new QAction(text, this);
+        action->setObjectName(id);
+        connect(action, &QAction::triggered, this, callback);
+        add(action, glyph);
+        return action;
+    };
+    auto toggle = [&](QString id, QString text, QString glyph, bool& value, QString key, auto callback) {
+        auto* action = new QAction(text, this);
+        action->setObjectName(id);
+        displayCommands.insert(id, action);
+        if (!key.isEmpty())
+            value = barSettings->value(key, value).toBool();
+        action->setCheckable(true);
+        action->setChecked(value);
+        connect(action, &QAction::toggled, this, [this, &value, key, callback](bool on) {
+            value = on;
+            if (!key.isEmpty())
+                barSettings->setValue(key, on);
+            callback();
+        });
+        add(action, glyph);
+        return action;
+    };
+    auto shortcut = [this](QAction* action, QKeySequence key) {
+        action->setShortcut(key);
+        action->setShortcutContext(Qt::WidgetShortcut);
+        for (auto* pane : findChildren<QWidget*>())
+            if (pane->property("viewMode").isValid())
+                pane->addAction(action);
+    };
+    auto repaint = [this] { updateViews(); };
+    auto refresh = [this] { rebuildVisibility(); };
+    auto rendering = [this] {
+        configureViewTimers();
+        updateViews();
+    };
+    auto group = [&](QColor next) {
+        bar->addSeparator();
+        color = next;
+    };
+    group(QColor("#226487"));
+    auto* grid2d = toggle("barGrid2d", uiText("显示二维网格"), "▦", showGrid, {}, [this] {
+        auto* button = findChild<QToolButton*>("showGridLines");
+        button->setChecked(showGrid);
+        updateViews();
+    });
+    connect(findChild<QToolButton*>("showGridLines"), &QToolButton::toggled, grid2d, &QAction::setChecked);
+    auto* three = toggle("barGrid3d", uiText("在三维表面显示世界网格"), "3D", grid3d, "editor/bar/grid3d", repaint);
+    shortcut(three, Qt::Key_P);
+    add(findChild<QAction*>("smallerGrid"), "−");
+    add(findChild<QAction*>("largerGrid"), "+");
+    toggle("barSnap", uiText("吸附到当前网格"), "⌗", gridSnap, "editor/bar/snap", repaint);
+    toggle("barUvGrid", uiText("在三维表面显示 UV 网格"), "UV", uvGrid, "editor/bar/uvGrid", repaint);
+    for (const auto& entry : {std::pair{"loadViewLayout", "▤"}, {"saveViewLayout", "▣"}})
+        add(windows->findChild<QAction*>(entry.first), entry.second);
+    group(QColor("#355fa7"));
+    add(componentAction, "✎");
+    for (int i = 0; i < 4; ++i) {
+        const QStringList labels{uiText("左对齐"), uiText("右对齐"), uiText("上对齐"), uiText("下对齐")}, icons{"⇤", "⇥", "⤒", "⤓"};
+        alignCommands << command(QString("barAlign%1").arg(i), labels[i], icons[i], [this, i] {
+            if (auto* d = studio.activeDraft())
+                finishSelectionEdit(BrushSelection::align(
+                    *d, scene, solids, i < 2 ? activePlaneH : activePlaneV,
+                    i == 0 || i == 3 ? BrushAlignment::Minimum : BrushAlignment::Maximum, textureMoveLock));
+        });
+    }
+    for (int i = 0; i < 2; ++i) {
+        auto* flip =
+            command(QString("barFlip%1").arg(i), i ? uiText("垂直翻转") : uiText("水平翻转"), i ? "↕" : "↔", [this, i] {
+                if (auto* d = studio.activeDraft())
+                    finishSelectionEdit(BrushSelection::mirror(
+                        *d, scene, solids, i ? activePlaneV : activePlaneH, textureMoveLock));
+            });
+        flipCommands << flip;
+        shortcut(flip, QKeySequence(i ? "Ctrl+I" : "Ctrl+L"));
+    }
+    add(counterClockwiseAction, "↶");
+    add(clockwiseAction, "↷");
+    group(QColor("#42765a"));
+    add(carveAction, uiText("刻"));
+    add(hollowAction, uiText("空"));
+    mergeCommand = command("mergeBrushes", uiText("将同一实体内的选中固体合为一个凸包（填满间隙）"), uiText("合"),
+                           [this] { mergeBrushes(); });
+    shortcut(mergeCommand, QKeySequence("Ctrl+Shift+M"));
+    add(groupAction, uiText("组"));
+    add(ungroupAction, uiText("拆"));
+    auto* ignore =
+        toggle("barIgnoreGroups", uiText("忽略组合，单独选择成员"), "iG", ignoreGroups, "editor/bar/ignoreGroups", [this] { choose(-1, -1); });
+    shortcut(ignore, QKeySequence("Ctrl+Shift+W"));
+    hideCommand = command("barHide", uiText("临时隐藏所选对象"), "◌", [this] { hideSelection(false); });
+    isolateCommand = command("barIsolate", uiText("只显示选中对象"), "◎", [this] { hideSelection(true); });
+    shortcut(hideCommand, Qt::Key_H);
+    shortcut(isolateCommand, QKeySequence("Ctrl+Shift+H"));
+    auto* reveal = command("barReveal", uiText("显示临时隐藏的全部对象"), uiText("显"), [this] {
+        hiddenBrushes.clear();
+        hiddenBrushIdentity.clear();
+        hiddenEntities.clear();
+        rebuildVisibility();
+    });
+    shortcut(reveal, Qt::Key_U);
+    group(QColor("#396386"));
+    add(cutAction, "✂");
+    add(copyAction, "▧");
+    add(pasteAction, "▣");
+    group(QColor("#8c613b"));
+    toggle("barCordon", uiText("启用警戒线视图范围"), "▨", cordonEnabled, {}, refresh);
+    command("barCordonEdit", uiText("设置警戒线六个边界"), "▢", [this] { editCordon(); });
+    toggle("barCenterOnly", uiText("框选时仅检查中心点"), "⊙", centerOnly, "editor/grid/centerOnly", repaint);
+    toggle("barAuto2d", uiText("二维拖框后自动确认选区"), "2D", autoConfirmSelection, "editor/grid/autoConfirm",
+           repaint);
+    toggle("barAuto3d", uiText("三维视图按住左键拖动时自动选择"), "3D", selectOnHover, "editor/bar/auto3d", repaint);
+    group(QColor("#76529b"));
+    auto* move =
+        toggle("barMoveLock", uiText("移动和旋转时锁定纹理"), "TL", textureMoveLock, "editor/bar/moveLock", repaint);
+    auto* scale =
+        toggle("barScaleLock", uiText("缩放时锁定纹理"), "SL", textureScaleLock, "editor/bar/scaleLock", repaint);
+    auto* uv = toggle("barUvLock", uiText("移动顶点时锁定纹理 UV"), "UV", vertexUvLock, "editor/bar/vertexUv", repaint);
+    shortcut(move, QKeySequence("Shift+L"));
+    shortcut(scale, QKeySequence("Ctrl+Shift+L"));
+    shortcut(uv, QKeySequence("Ctrl+Alt+L"));
+    toggle("barFaceAxes", uiText("新建固体纹理沿面投影（关闭时沿世界轴）"), uiText("轴"), faceAxes, "editor/bar/faceAxes",
+           repaint);
+    toggle("barVertexCheck", uiText("顶点操作时保持凸体边界"), uiText("凸"), strictVertices, "editor/bar/strictVertices",
+           repaint);
+    toggle("barCoplanar", uiText("顶点操作时自动合并共面"), uiText("面"), mergeCoplanar, "editor/bar/coplanar", repaint);
+    toggle("barWeld", uiText("顶点重合时自动焊接"), uiText("焊"), weldVertices, "editor/bar/weld", repaint);
+    group(QColor("#3a7954"));
+    add(build, "▶");
+    toggle("barMasked", uiText("显示透明纹理的镂空区域"), "α", maskedTextures, "editor/render/alpha", rendering);
+    toggle("barOpacity", uiText("按实体的 rendermode 和 renderamt 显示透明度"), uiText("半"), entityOpacity,
+           "editor/bar/opacity", repaint);
+    toggle("barLinks", uiText("显示实体目标连线"), uiText("链"), drawLinks, "editor/bar/links", refresh);
+    toggle("barModels", uiText("二维视图显示模型"), uiText("模"), gridModels, "editor/grid/models", repaint);
+    toggle("barSky", uiText("在 SKY 表面预览动态天空"), uiText("天"), dynamicSky, "editor/bar/sky", rendering);
+    toggle("barAnimation", uiText("播放动画纹理和实体透明度特效"), uiText("动"), textureAnimation,
+           "editor/render/animateTextures", rendering);
+    for (auto entry :
+         {std::pair{NoDrawGroup, "ND"}, {HintGroup, "HI"}, {ClipGroup, "CL"}, {TriggerGroup, "TR"}})
+        add(findChild<QAction*>("displayGroup" + QString::number(entry.first)), entry.second);
+    updateBrushActions();
+}
+} // namespace gams

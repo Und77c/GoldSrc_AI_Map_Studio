@@ -1,0 +1,16 @@
+Note: Google Test filter = AssetBrowser.*:SnapshotDesktop.*
+[==========] Running 2 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 1 test from SnapshotDesktop
+[ RUN      ] SnapshotDesktop.BuildSelectedDraftThenCompareViewAndReplayHistory
+[       OK ] SnapshotDesktop.BuildSelectedDraftThenCompareViewAndReplayHistory (2970 ms)
+[----------] 1 test from SnapshotDesktop (2970 ms total)
+
+[----------] 1 test from AssetBrowser
+[ RUN      ] AssetBrowser.OpenIndexedEntriesPlaceAndUndo
+[       OK ] AssetBrowser.OpenIndexedEntriesPlaceAndUndo (303 ms)
+[----------] 1 test from AssetBrowser (303 ms total)
+
+[----------] Global test environment tear-down
+[==========] 2 tests from 2 test suites ran. (3274 ms total)
+[  PASSED  ] 2 tests.

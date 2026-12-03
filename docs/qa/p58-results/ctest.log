@@ -1,0 +1,14 @@
+Internal ctest changing into directory: F:/GoldSrc_AI_Map_Studio/build_qa/p58
+Test project F:/GoldSrc_AI_Map_Studio/build_qa/p58
+    Start 1: core_and_pipeline
+1/4 Test #1: core_and_pipeline ................   Passed   19.74 sec
+    Start 2: offline_provider_audit
+2/4 Test #2: offline_provider_audit ...........   Passed    0.10 sec
+    Start 3: desktop_start
+3/4 Test #3: desktop_start ....................   Passed    0.13 sec
+    Start 4: desktop_workflow
+4/4 Test #4: desktop_workflow .................   Passed   15.82 sec
+
+100% tests passed, 0 tests failed out of 4
+
+Total Test time (real) =  35.80 sec

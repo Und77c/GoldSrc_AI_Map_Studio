@@ -1,0 +1,26 @@
+{
+"classname" "worldspawn"
+"wad" "workshop.wad;alternate.wad"
+{
+( -64 -64 -16 ) ( -64 -63 -16 ) ( -64 -64 -15 ) GAMS_RELAY 0 0 0 1 1
+( 64 -64 -16 ) ( 64 -64 -15 ) ( 64 -63 -16 ) GAMS_RELAY 0 0 0 1 1
+( -64 -64 -16 ) ( -64 -64 -15 ) ( -63 -64 -16 ) GAMS_RELAY 0 0 0 1 1
+( -64 64 -16 ) ( -63 64 -16 ) ( -64 64 -15 ) GAMS_RELAY 0 0 0 1 1
+( -64 -64 -16 ) ( -63 -64 -16 ) ( -64 -63 -16 ) GAMS_RELAY 0 0 0 1 1
+( -64 -64 0 ) ( -64 -63 0 ) ( -63 -64 0 ) GAMS_RELAY 0 0 0 1 1
+}
+}
+{
+"classname" "env_sprite"
+"model" "beacon.spr"
+"origin" "0 0 48"
+}
+{
+"classname" "cycler"
+"model" "workshop_fan.mdl"
+"origin" "64 0 16"
+}
+{
+"classname" "env_laser"
+"texture" "missing_glow.spr"
+}

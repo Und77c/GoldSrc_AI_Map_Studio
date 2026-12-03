@@ -1,0 +1,15 @@
+Note: Google Test filter = WadBrowser.*
+[==========] Running 3 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 3 tests from WadBrowser
+[ RUN      ] WadBrowser.MainWindowFiltersConflictsAndInspectsStoredPixels
+[       OK ] WadBrowser.MainWindowFiltersConflictsAndInspectsStoredPixels (410 ms)
+[ RUN      ] WadBrowser.ReloadReflectsChangedBytesAndFailedSetIsAtomic
+[       OK ] WadBrowser.ReloadReflectsChangedBytesAndFailedSetIsAtomic (5 ms)
+[ RUN      ] WadBrowser.ProjectExplorerOpensTheSelectedWad
+[       OK ] WadBrowser.ProjectExplorerOpensTheSelectedWad (15 ms)
+[----------] 3 tests from WadBrowser (431 ms total)
+
+[----------] Global test environment tear-down
+[==========] 3 tests from 1 test suite ran. (431 ms total)
+[  PASSED  ] 3 tests.

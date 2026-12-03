@@ -1,0 +1,479 @@
+﻿visgroups
+{
+}
+world
+{
+    "id" "1"
+    "classname" "worldspawn"
+    "mapversion" "220"
+    "wad" "grid.wad"
+    solid
+    {
+        "id" "2"
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 -144.00 -16.00) (-144.00 144.00 -16.00) (-144.00 144.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(144.00 144.00 -16.00) (144.00 -144.00 -16.00) (144.00 -144.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(144.00 -144.00 -16.00) (-144.00 -144.00 -16.00) (-144.00 -144.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 144.00 -16.00) (144.00 144.00 -16.00) (144.00 144.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 -144.00 -16.00) (144.00 -144.00 -16.00) (144.00 144.00 -16.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 144.00 0.00) (144.00 144.00 0.00) (144.00 -144.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        editor
+        {
+            "color" "255 255 255"
+        }
+    }
+    solid
+    {
+        "id" "3"
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 -144.00 128.00) (-144.00 144.00 128.00) (-144.00 144.00 144.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(144.00 144.00 128.00) (144.00 -144.00 128.00) (144.00 -144.00 144.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(144.00 -144.00 128.00) (-144.00 -144.00 128.00) (-144.00 -144.00 144.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 144.00 128.00) (144.00 144.00 128.00) (144.00 144.00 144.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 -144.00 128.00) (144.00 -144.00 128.00) (144.00 144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 144.00 144.00) (144.00 144.00 144.00) (144.00 -144.00 144.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        editor
+        {
+            "color" "255 255 255"
+        }
+    }
+    solid
+    {
+        "id" "4"
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 -144.00 -0.00) (-144.00 144.00 -0.00) (-144.00 144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 144.00 -0.00) (-128.00 -144.00 -0.00) (-128.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 -144.00 -0.00) (-144.00 -144.00 -0.00) (-144.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 144.00 -0.00) (-128.00 144.00 -0.00) (-128.00 144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 -144.00 0.00) (-128.00 -144.00 0.00) (-128.00 144.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-144.00 144.00 128.00) (-128.00 144.00 128.00) (-128.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        editor
+        {
+            "color" "255 255 255"
+        }
+    }
+    solid
+    {
+        "id" "5"
+        side
+        {
+            "id" "0"
+            "plane" "(128.00 -144.00 -0.00) (128.00 144.00 -0.00) (128.00 144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(144.00 144.00 -0.00) (144.00 -144.00 -0.00) (144.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(144.00 -144.00 -0.00) (128.00 -144.00 -0.00) (128.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(128.00 144.00 -0.00) (144.00 144.00 -0.00) (144.00 144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(128.00 -144.00 0.00) (144.00 -144.00 0.00) (144.00 144.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(128.00 144.00 128.00) (144.00 144.00 128.00) (144.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        editor
+        {
+            "color" "255 255 255"
+        }
+    }
+    solid
+    {
+        "id" "6"
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 -144.00 -0.00) (-128.00 -128.00 -0.00) (-128.00 -128.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(128.00 -128.00 -0.00) (128.00 -144.00 -0.00) (128.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(128.00 -144.00 -0.00) (-128.00 -144.00 -0.00) (-128.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 -128.00 -0.00) (128.00 -128.00 -0.00) (128.00 -128.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 -144.00 0.00) (128.00 -144.00 0.00) (128.00 -128.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 -128.00 128.00) (128.00 -128.00 128.00) (128.00 -144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        editor
+        {
+            "color" "255 255 255"
+        }
+    }
+    solid
+    {
+        "id" "7"
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 128.00 -0.00) (-128.00 144.00 -0.00) (-128.00 144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(128.00 144.00 -0.00) (128.00 128.00 -0.00) (128.00 128.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[0.00 1.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(128.00 128.00 -0.00) (-128.00 128.00 -0.00) (-128.00 128.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 144.00 -0.00) (128.00 144.00 -0.00) (128.00 144.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 0.00 -1.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 128.00 0.00) (128.00 128.00 0.00) (128.00 144.00 0.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        side
+        {
+            "id" "0"
+            "plane" "(-128.00 144.00 128.00) (128.00 144.00 128.00) (128.00 128.00 128.00)"
+            "material" "GRID"
+            "uaxis" "[1.00 0.00 0.00 0.00] 1.00"
+            "vaxis" "[0.00 -1.00 0.00 0.00] 1.00"
+            "rotation" "0"
+            "lightmapscale" "0"
+            "smoothing_groups" ""
+        }
+        editor
+        {
+            "color" "255 255 255"
+        }
+    }
+}
+entity
+{
+    "id" "8"
+    "classname" "info_player_start"
+    "origin" "0 0 48"
+    editor
+    {
+        "color" "255 255 255"
+    }
+}
+entity
+{
+    "id" "9"
+    "classname" "light"
+    "origin" "0 0 96"
+    "_light" "255 240 210 250"
+    editor
+    {
+        "color" "255 255 255"
+    }
+}
+cameras
+{
+    "activecamera" "-1"
+}

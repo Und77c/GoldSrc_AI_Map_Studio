@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="82" failures="0" disabled="0" errors="0" time="20.021" timestamp="2026-11-26T00:29:56.002" name="AllTests">
+  <testsuite name="DesktopDependency" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-26T00:29:56.002">
+    <testcase name="Qt6" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bootstrap.cpp" line="3" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.002" classname="DesktopDependency" />
+  </testsuite>
+  <testsuite name="Adapter" tests="5" failures="0" disabled="0" skipped="0" errors="0" time="0.688" timestamp="2026-11-26T00:29:56.002">
+    <testcase name="MissingAndUnrecognized" file="F:\GoldSrc_AI_Map_Studio\tests\unit\adapter.cpp" line="6" status="run" result="completed" time="0.046" timestamp="2026-11-26T00:29:56.002" classname="Adapter" />
+    <testcase name="FamilyVersionAndStageCapabilities" file="F:\GoldSrc_AI_Map_Studio\tests\unit\adapter.cpp" line="15" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.049" classname="Adapter" />
+    <testcase name="ProbeEachMockStage" file="F:\GoldSrc_AI_Map_Studio\tests\unit\adapter.cpp" line="34" status="run" result="completed" time="0.498" timestamp="2026-11-26T00:29:56.049" classname="Adapter" />
+    <testcase name="RejectSwitchAdvertisedButNotAccepted" file="F:\GoldSrc_AI_Map_Studio\tests\unit\adapter.cpp" line="55" status="run" result="completed" time="0.142" timestamp="2026-11-26T00:29:56.548" classname="Adapter" />
+    <testcase name="DiagnosticSeverityComesFromPrefix" file="F:\GoldSrc_AI_Map_Studio\tests\unit\adapter.cpp" line="67" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Adapter" />
+  </testsuite>
+  <testsuite name="Bsp" tests="12" failures="0" disabled="0" skipped="0" errors="0" time="0.003" timestamp="2026-11-26T00:29:56.691">
+    <testcase name="ValidAllLumps" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="5" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="EmptyAndShortHeader" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="15" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="TruncatedLastRecord" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="19" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="WrongVersion" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="20" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="NegativeFieldsAndOverflow" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="25" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="OverlapAndSharedEmptyRanges" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="33" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="IncompleteRecord" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="41" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="CorruptMipDirectoryAndPixels" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="46" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="CorruptEntityAndSignedEdge" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="54" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="EmbeddedMipChainPaletteAndSharedTextureSlot" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="63" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="AllReferenceBearingLumps" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="88" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+    <testcase name="CompiledSyntheticSdkRoom" file="F:\GoldSrc_AI_Map_Studio\tests\unit\bsp.cpp" line="100" status="run" result="completed" time="0.003" timestamp="2026-11-26T00:29:56.691" classname="Bsp" />
+  </testsuite>
+  <testsuite name="Project" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0.024" timestamp="2026-11-26T00:29:56.695">
+    <testcase name="RoundtripNoClobberAndIsolation" file="F:\GoldSrc_AI_Map_Studio\tests\unit\project.cpp" line="8" status="run" result="completed" time="0.02" timestamp="2026-11-26T00:29:56.695" classname="Project" />
+    <testcase name="RejectMalformedProject" file="F:\GoldSrc_AI_Map_Studio\tests\unit\project.cpp" line="30" status="run" result="completed" time="0.003" timestamp="2026-11-26T00:29:56.716" classname="Project" />
+  </testsuite>
+  <testsuite name="MapInfo" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.009" timestamp="2026-11-26T00:29:56.719">
+    <testcase name="ReliableWorldspawnKeys" file="F:\GoldSrc_AI_Map_Studio\tests\unit\project.cpp" line="36" status="run" result="completed" time="0.009" timestamp="2026-11-26T00:29:56.719" classname="MapInfo" />
+  </testsuite>
+  <testsuite name="Qa" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0.006" timestamp="2026-11-26T00:29:56.729">
+    <testcase name="JsonContractAndHtmlEscaping" file="F:\GoldSrc_AI_Map_Studio\tests\unit\qa.cpp" line="9" status="run" result="completed" time="0.006" timestamp="2026-11-26T00:29:56.729" classname="Qa" />
+    <testcase name="InvalidAndEmptyWorld" file="F:\GoldSrc_AI_Map_Studio\tests\unit\qa.cpp" line="29" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:56.736" classname="Qa" />
+  </testsuite>
+  <testsuite name="P15" tests="10" failures="0" disabled="0" skipped="0" errors="0" time="1.13" timestamp="2026-11-26T00:29:56.736">
+    <testcase name="VersionAndStageIdentity" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="19" status="run" result="completed" time="0.001" timestamp="2026-11-26T00:29:56.736" classname="P15" />
+    <testcase name="UnifiedCliStagePrefixesAndVersion" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="38" status="run" result="completed" time="0.814" timestamp="2026-11-26T00:29:56.738" classname="P15" />
+    <testcase name="ValveVis13RejectsAdvertisedLevelAndPreservesDefaultCommand" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="54" status="run" result="completed" time="0.146" timestamp="2026-11-26T00:29:57.552" classname="P15" />
+    <testcase name="RejectActualThreadValueBeforeBuild" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="74" status="run" result="completed" time="0.163" timestamp="2026-11-26T00:29:57.698" classname="P15" />
+    <testcase name="InlineModelAndForwardEntityReferences" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="84" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.861" classname="P15" />
+    <testcase name="ClipnodeCycleAndLegalSharedLeaf" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="97" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.861" classname="P15" />
+    <testcase name="RejectLightSpanStyleGapsAndNonfiniteProjection" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="107" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.862" classname="P15" />
+    <testcase name="EmptyLightSpanValidatesCursorWithoutReadingSamples" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="131" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.862" classname="P15" />
+    <testcase name="FaceTexinfoAndCrossLumpAddress" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="149" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.862" classname="P15" />
+    <testcase name="RealSdkBspTextureAndLightingStatistics" file="F:\GoldSrc_AI_Map_Studio\tests\unit\p15.cpp" line="170" status="run" result="completed" time="0.004" timestamp="2026-11-26T00:29:57.862" classname="P15" />
+  </testsuite>
+  <testsuite name="EntityQA" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="0.067" timestamp="2026-11-26T00:29:57.866">
+    <testcase name="OrderedFieldsUnknownClassAndByteIdentity" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_qa.cpp" line="12" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.866" classname="EntityQA" />
+    <testcase name="ForwardBackwardFanoutDuplicateDefinitionsAndDynamicNames" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_qa.cpp" line="33" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.866" classname="EntityQA" />
+    <testcase name="RejectsMalformedDataAndPreservesFatalCodes" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_qa.cpp" line="61" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.866" classname="EntityQA" />
+    <testcase name="LargeSharedFanoutStaysLinearInReport" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_qa.cpp" line="84" status="run" result="completed" time="0.027" timestamp="2026-11-26T00:29:57.867" classname="EntityQA" />
+    <testcase name="ResourceBudgetsAtAndBeyondBoundaries" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_qa.cpp" line="97" status="run" result="completed" time="0.027" timestamp="2026-11-26T00:29:57.894" classname="EntityQA" />
+    <testcase name="ExportJsonAndEscapedHtml" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_qa.cpp" line="118" status="run" result="completed" time="0.012" timestamp="2026-11-26T00:29:57.921" classname="EntityQA" />
+  </testsuite>
+  <testsuite name="MapDocument" tests="9" failures="0" disabled="0" skipped="0" errors="0" time="0.031" timestamp="2026-11-26T00:29:57.934">
+    <testcase name="ReadsEntireSyntheticRoomAndProjectsAxes" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="18" status="run" result="completed" time="0.003" timestamp="2026-11-26T00:29:57.934" classname="MapDocument" />
+    <testcase name="ByteOffsetsAndOrderSurviveLossyDisplayCases" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="47" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.937" classname="MapDocument" />
+    <testcase name="ClassicAndValveFacesWithMaskedAndAnimatedTextures" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="67" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.937" classname="MapDocument" />
+    <testcase name="UnknownExtensionsAndFaceTailsPreserveSiblings" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="88" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.937" classname="MapDocument" />
+    <testcase name="DamageHasRangesAndAnUnclosedQuoteNeverResynchronizes" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="115" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.937" classname="MapDocument" />
+    <testcase name="OwnsInputAndReturnsBoundedViews" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="141" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.937" classname="MapDocument" />
+    <testcase name="BlockCommentsShieldStructuralCharacters" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="157" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.937" classname="MapDocument" />
+    <testcase name="ReopensExactBytesAfterWritingSeparateTestCopy" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="175" status="run" result="completed" time="0.005" timestamp="2026-11-26T00:29:57.937" classname="MapDocument" />
+    <testcase name="MissingFileAndOversizedStructureAreErrors" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_document.cpp" line="193" status="run" result="completed" time="0.022" timestamp="2026-11-26T00:29:57.943" classname="MapDocument" />
+  </testsuite>
+  <testsuite name="MapDraft" tests="4" failures="0" disabled="0" skipped="0" errors="0" time="0.005" timestamp="2026-11-26T00:29:57.965">
+    <testcase name="ExactBytesAcrossRepeatedFieldsOpaqueSyntaxAndLegacyEncoding" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="29" status="run" result="completed" time="0.005" timestamp="2026-11-26T00:29:57.965" classname="MapDraft">
+      <properties>
+        <property name="source_sha256_before" value="79f748e1beede6329f9e7b420500eb3d12a2d431c1bc50779d991fe954c800e9"/>
+        <property name="source_sha256_after" value="79f748e1beede6329f9e7b420500eb3d12a2d431c1bc50779d991fe954c800e9"/>
+      </properties>
+    </testcase>
+    <testcase name="BatchIsAtomicAndStaleOrDamagedFieldsCannotChangeDraft" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="61" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.970" classname="MapDraft" />
+    <testcase name="TemplateAssignsNewIdsAndOnlyExplicitValuesBecomePairs" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="88" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.970" classname="MapDraft" />
+    <testcase name="BrushAndOpaqueSiblingsRemainByteIdenticalAfterBatch" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="105" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.971" classname="MapDraft" />
+  </testsuite>
+  <testsuite name="Fgd" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="0.007" timestamp="2026-11-26T00:29:57.971">
+    <testcase name="ClassesInheritanceOptionsFlagsAndHints" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="121" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.971" classname="Fgd" />
+    <testcase name="CyclesDuplicateFieldsAndDiamond" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="145" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.971" classname="Fgd" />
+    <testcase name="RelativeIncludeCycleAndMalformedInput" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="166" status="run" result="completed" time="0.007" timestamp="2026-11-26T00:29:57.971" classname="Fgd" />
+  </testsuite>
+  <testsuite name="EntityIndex" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0.063" timestamp="2026-11-26T00:29:57.979">
+    <testcase name="ForwardDuplicateDynamicAndFgdRolesTrackDraftChanges" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="179" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:57.979" classname="EntityIndex" />
+    <testcase name="TenThousandEntitiesAndAtomicBatch" file="F:\GoldSrc_AI_Map_Studio\tests\unit\entity_studio.cpp" line="199" status="run" result="completed" time="0.063" timestamp="2026-11-26T00:29:57.979" classname="EntityIndex">
+      <properties>
+        <property name="entity_count" value="10000"/>
+        <property name="parse_index_batch_ms" value="53"/>
+      </properties>
+    </testcase>
+  </testsuite>
+  <testsuite name="DraftHistory" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-26T00:29:58.043">
+    <testcase name="AtomicTeleportRelinkUndoRedoAndNewBranch" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="20" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:58.043" classname="DraftHistory" />
+    <testcase name="AbandonedTemplateIdsNeverCollideWithNewBranch" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="49" status="run" result="completed" time="0." timestamp="2026-11-26T00:29:58.043" classname="DraftHistory" />
+  </testsuite>
+  <testsuite name="MapCopy" tests="7" failures="0" disabled="0" skipped="0" errors="0" time="0.203" timestamp="2026-11-26T00:29:58.043">
+    <testcase name="NoEditAndLocalEditRoundTripAreByteExact" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="73" status="run" result="completed" time="0.035" timestamp="2026-11-26T00:29:58.043" classname="MapCopy">
+      <properties>
+        <property name="source_sha256_before" value="7b4a4a2ff26a33da646fabd5a07d4500a31c4d17ae1e9380c2956cfa0570f8f9"/>
+        <property name="source_sha256_after" value="7b4a4a2ff26a33da646fabd5a07d4500a31c4d17ae1e9380c2956cfa0570f8f9"/>
+        <property name="edited_copy_sha256" value="c1cb6dfd7a4caf493f390f31bd7386790bd87351721715aadbd99bcb10810442"/>
+      </properties>
+    </testcase>
+    <testcase name="ExportPinsRevisionAndRejectsOtherSessionsAndStaleReview" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="105" status="run" result="completed" time="0.016" timestamp="2026-11-26T00:29:58.078" classname="MapCopy" />
+    <testcase name="RefusesExistingSourceAliasesAndGameTree" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="130" status="run" result="completed" time="0.015" timestamp="2026-11-26T00:29:58.095" classname="MapCopy" />
+    <testcase name="ChangedOrMissingSourceNeedsCurrentReviewAndNeverBecomesOutput" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="152" status="run" result="completed" time="0.049" timestamp="2026-11-26T00:29:58.111" classname="MapCopy" />
+    <testcase name="VerificationFailureLeavesHistoryAndLastSavedMarkerIntactForRetry" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="180" status="run" result="completed" time="0.038" timestamp="2026-11-26T00:29:58.160" classname="MapCopy" />
+    <testcase name="ActiveSourceWriterBlocksPublicationUntilReleased" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="220" status="run" result="completed" time="0.018" timestamp="2026-11-26T00:29:58.199" classname="MapCopy" />
+    <testcase name="ConcurrentPublishHasExactlyOneCompleteWinner" file="F:\GoldSrc_AI_Map_Studio\tests\unit\map_copy.cpp" line="238" status="run" result="completed" time="0.028" timestamp="2026-11-26T00:29:58.218" classname="MapCopy" />
+  </testsuite>
+  <testsuite name="CompilerBuild" tests="9" failures="0" disabled="0" skipped="0" errors="0" time="8.863" timestamp="2026-11-26T00:29:58.246">
+    <testcase name="FullPipelineAndProvenance" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="39" status="run" result="completed" time="0.901" timestamp="2026-11-26T00:29:58.246" classname="CompilerBuild" />
+    <testcase name="IsolatedSingleStages" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="64" status="run" result="completed" time="1.013" timestamp="2026-11-26T00:29:59.148" classname="CompilerBuild" />
+    <testcase name="SeedTampering" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="72" status="run" result="completed" time="0.292" timestamp="2026-11-26T00:30:00.163" classname="CompilerBuild" />
+    <testcase name="Timeout" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="82" status="run" result="completed" time="1.015" timestamp="2026-11-26T00:30:00.455" classname="CompilerBuild" />
+    <testcase name="CancelRunningProcess" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="89" status="run" result="completed" time="0.797" timestamp="2026-11-26T00:30:01.470" classname="CompilerBuild" />
+    <testcase name="ChangeOriginalDuringBuild" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="98" status="run" result="completed" time="0.893" timestamp="2026-11-26T00:30:02.268" classname="CompilerBuild" />
+    <testcase name="CrashNonzeroAndDiagnostics" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="110" status="run" result="completed" time="2.187" timestamp="2026-11-26T00:30:03.161" classname="CompilerBuild" />
+    <testcase name="MissingCompilerAndUnresolvedWad" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="123" status="run" result="completed" time="0.1" timestamp="2026-11-26T00:30:05.348" classname="CompilerBuild" />
+    <testcase name="P15LateCrashAndCancelKeepIndependentEvidence" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="130" status="run" result="completed" time="1.661" timestamp="2026-11-26T00:30:05.448" classname="CompilerBuild" />
+  </testsuite>
+  <testsuite name="CompilerFixture" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.839" timestamp="2026-11-26T00:30:07.110">
+    <testcase name="SealedRoomEndToEnd" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build.cpp" line="159" status="run" result="completed" time="0.839" timestamp="2026-11-26T00:30:07.110" classname="CompilerFixture" />
+  </testsuite>
+  <testsuite name="SnapshotBuild" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="8.073" timestamp="2026-11-26T00:30:07.950">
+    <testcase name="BuildingRevisionDoesNotFollowFurtherDraftEdits" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build_snapshot.cpp" line="48" status="run" result="completed" time="1.696" timestamp="2026-11-26T00:30:07.950" classname="SnapshotBuild">
+      <properties>
+        <property name="first_snapshot" value="30a2c7a94c6e8a18705338d427caaebdc4f711411458436d37210c214da41417"/>
+        <property name="second_snapshot" value="afbc0f3bfc9337813066fd832efb11845a24afd37d28292c49db15482633d614"/>
+      </properties>
+    </testcase>
+    <testcase name="ResourcesAndOptionsHaveSeparateIdentitiesAndVerifiedReplay" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build_snapshot.cpp" line="99" status="run" result="completed" time="3.469" timestamp="2026-11-26T00:30:09.646" classname="SnapshotBuild" />
+    <testcase name="SeedMustMatchSnapshotAndPrerequisiteSettings" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build_snapshot.cpp" line="134" status="run" result="completed" time="0.619" timestamp="2026-11-26T00:30:13.115" classname="SnapshotBuild" />
+    <testcase name="ResourceFailureLeavesNoPartialSnapshotOrCompilerOutput" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build_snapshot.cpp" line="151" status="run" result="completed" time="0.035" timestamp="2026-11-26T00:30:13.735" classname="SnapshotBuild" />
+    <testcase name="InvalidDraftProjectBindingAndLegacySeed" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build_snapshot.cpp" line="162" status="run" result="completed" time="0.739" timestamp="2026-11-26T00:30:13.771" classname="SnapshotBuild" />
+    <testcase name="FailedAndCancelledDraftJobsRetainFrozenInputs" file="F:\GoldSrc_AI_Map_Studio\tests\integration\build_snapshot.cpp" line="188" status="run" result="completed" time="1.513" timestamp="2026-11-26T00:30:14.510" classname="SnapshotBuild" />
+  </testsuite>
+</testsuites>

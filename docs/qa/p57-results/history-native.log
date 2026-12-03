@@ -1,0 +1,35 @@
+Note: Google Test filter = RepairHistoryDesktop.*:BatchRepairDesktop.*:RepairDesktop.*
+[==========] Running 10 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 3 tests from RepairDesktop
+[ RUN      ] RepairDesktop.ManualRetryReviewWarningsCancelStaleCommitAndUndo
+[       OK ] RepairDesktop.ManualRetryReviewWarningsCancelStaleCommitAndUndo (125 ms)
+[ RUN      ] RepairDesktop.ModelSharingIsSeparateFromRepairApprovalAndPreviewIsExact
+[       OK ] RepairDesktop.ModelSharingIsSeparateFromRepairApprovalAndPreviewIsExact (111 ms)
+[ RUN      ] RepairDesktop.InspectorExplanationRepairReturnsToUpdatedStudioAndUndoRestoresSource
+[       OK ] RepairDesktop.InspectorExplanationRepairReturnsToUpdatedStudioAndUndoRestoresSource (209 ms)
+[----------] 3 tests from RepairDesktop (446 ms total)
+
+[----------] 4 tests from BatchRepairDesktop
+[ RUN      ] BatchRepairDesktop.ManualBatchCancelAtomicReviewPostCheckCloseAndUndo
+[       OK ] BatchRepairDesktop.ManualBatchCancelAtomicReviewPostCheckCloseAndUndo (91 ms)
+[ RUN      ] BatchRepairDesktop.ModelAuthorizationPreviewAndAppliedWindowCloseAreIndependent
+[       OK ] BatchRepairDesktop.ModelAuthorizationPreviewAndAppliedWindowCloseAreIndependent (115 ms)
+[ RUN      ] BatchRepairDesktop.MultipleDiagnosticsOnSameFieldProduceOneEditorAndOneOperation
+[       OK ] BatchRepairDesktop.MultipleDiagnosticsOnSameFieldProduceOneEditorAndOneOperation (38 ms)
+[ RUN      ] BatchRepairDesktop.InspectorMultiSelectionAppliesRechecksReturnsAndUndoesWholeBatch
+[       OK ] BatchRepairDesktop.InspectorMultiSelectionAppliesRechecksReturnsAndUndoesWholeBatch (208 ms)
+[----------] 4 tests from BatchRepairDesktop (454 ms total)
+
+[----------] 3 tests from RepairHistoryDesktop
+[ RUN      ] RepairHistoryDesktop.SingleRepairReceiptPreviewExactExportAndChangedDraftRequiresReview
+[       OK ] RepairHistoryDesktop.SingleRepairReceiptPreviewExactExportAndChangedDraftRequiresReview (112 ms)
+[ RUN      ] RepairHistoryDesktop.FailedAndCancelledRepairsNeverAppearAsApplied
+[       OK ] RepairHistoryDesktop.FailedAndCancelledRepairsNeverAppearAsApplied (55 ms)
+[ RUN      ] RepairHistoryDesktop.CancelledFilePickerAndExistingDestinationLeaveFilesAndDraftUntouched
+[       OK ] RepairHistoryDesktop.CancelledFilePickerAndExistingDestinationLeaveFilesAndDraftUntouched (116 ms)
+[----------] 3 tests from RepairHistoryDesktop (284 ms total)
+
+[----------] Global test environment tear-down
+[==========] 10 tests from 3 test suites ran. (1185 ms total)
+[  PASSED  ] 10 tests.

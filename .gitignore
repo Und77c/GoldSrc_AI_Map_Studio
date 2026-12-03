@@ -1,0 +1,6 @@
+/out/
+/.deps/
+build_qa/
+build_release/
+/CMakeUserPresets.json
+*.user

@@ -1,0 +1,189 @@
+#include "map_editor.h"
+#include "entity_studio.h"
+#include "ui_language.h"
+#include "core/map_core/source.h"
+#include <QComboBox>
+#include <QCryptographicHash>
+#include <QFormLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QVBoxLayout>
+#include <algorithm>
+
+namespace gams {
+namespace {
+QByteArray sourceHash(const MapDraft& draft, QPair<int,int> key) {
+    const int row = draft.rowOfEntity(key.first);
+    if (row < 0) return {};
+    const auto& entity = draft.document().entities()[row];
+    if (key.second < 0 || key.second >= entity.brushes.size()) return {};
+    return QCryptographicHash::hash(draft.document().view(entity.brushes[key.second].span), QCryptographicHash::Sha256);
+}
+}
+void MapEditor::createCurveControls(QVBoxLayout* props) {
+    curveButton = new QPushButton;
+    curveButton->setObjectName("selectedCurveButton");
+    props->addWidget(curveButton);
+    curveButton->hide();
+    curveControls = new QWidget;
+    auto* form = new QFormLayout(curveControls);
+    form->setContentsMargins(0,0,0,0);
+    curveRoute = new QComboBox;
+    curveRoute->setObjectName("selectedCurveRoute");
+    curveRoute->addItem(uiText("就近直连"),int(CurveRoute::Direct));
+    curveRoute->addItem(uiText("S 弯"),int(CurveRoute::SBend));
+    curveRoute->addItem(uiText("圆弧绕接"),int(CurveRoute::Arc));
+    form->addRow(uiText("连接走向"),curveRoute);
+    curveSwing = new QSpinBox;
+    curveSwing->setObjectName("selectedCurveSwing");
+    curveSwing->setRange(-1,32768);
+    curveSwing->setSpecialValueText(uiText("自动"));
+    form->addRow(uiText("S 弯幅度（地图单位）"),curveSwing);
+    curveDirection = new QComboBox;
+    curveDirection->setObjectName("selectedCurveDirection");
+    curveDirection->addItem(uiText("左转"),false);
+    curveDirection->addItem(uiText("右转"),true);
+    form->addRow(uiText("转弯方向"),curveDirection);
+    curveRadius = new QSpinBox;
+    curveRadius->setObjectName("selectedCurveRadius");
+    curveRadius->setRange(1,32768);
+    curveRadiusLabel = new QLabel(uiText("内半径（地图单位）"));
+    form->addRow(curveRadiusLabel,curveRadius);
+    curveSegments = new QSpinBox;
+    curveSegments->setObjectName("selectedCurveSegments");
+    curveSegments->setRange(3,128);
+    form->addRow(uiText("弯道分段数"),curveSegments);
+    props->addWidget(curveControls);
+    curveControls->hide();
+    curveStatus = new QLabel;
+    curveStatus->setWordWrap(true);
+    curveStatus->setObjectName("selectedCurveStatus");
+    props->addWidget(curveStatus);
+    curveStatus->hide();
+    clearCurvesButton = new QPushButton(uiText("清除全部弯道预览"));
+    clearCurvesButton->setObjectName("clearSelectionCurves");
+    props->addWidget(clearCurvesButton);
+    clearCurvesButton->hide();
+    connect(clearCurvesButton,&QPushButton::clicked,this,[this] {
+        curves.clear();
+        curveControlsFor.clear();
+        curveStatus->clear();
+        updateBrushActions();
+        updateViews();
+    });
+    connect(curveButton,&QPushButton::clicked,this,[this] {
+        if (curveControlsFor != solids) {
+            const QSignalBlocker r(curveRadius), s(curveSegments), d(curveDirection);
+            const QSignalBlocker route(curveRoute), swing(curveSwing);
+            curveRoute->setCurrentIndex(curveRoute->findData(int(CurveRoute::SBend)));
+            curveSwing->setValue(-1);
+            curveRadius->setValue(128);
+            curveSegments->setValue(8);
+            curveDirection->setCurrentIndex(solids.size()==2 ? 1 : 0);
+        }
+        curveControlsFor = solids;
+        previewSelectionCurve();
+    });
+    connect(curveRoute,&QComboBox::currentIndexChanged,this,&MapEditor::previewSelectionCurve);
+    connect(curveSwing,&QSpinBox::valueChanged,this,&MapEditor::previewSelectionCurve);
+    connect(curveSegments,&QSpinBox::valueChanged,this,&MapEditor::previewSelectionCurve);
+    connect(curveRadius,&QSpinBox::valueChanged,this,&MapEditor::previewSelectionCurve);
+    connect(curveDirection,&QComboBox::currentIndexChanged,this,&MapEditor::previewSelectionCurve);
+}
+void MapEditor::syncCurveControls(bool editing) {
+    const bool eligible = editing && (solids.size()==1 || solids.size()==2);
+    if (solids != curveControlsFor) {
+        curveControlsFor.clear();
+        curveStatus->clear();
+        for (const auto& curve : curves) {
+            if (curve.sources.size()!=solids.size() || !std::all_of(solids.begin(),solids.end(),
+                [&](const auto& key){return curve.sources.contains(key);})) continue;
+            const QSignalBlocker r(curveRadius), s(curveSegments), d(curveDirection);
+            const QSignalBlocker route(curveRoute), swing(curveSwing);
+            curveRoute->setCurrentIndex(curveRoute->findData(int(curve.route)));
+            curveSwing->setValue(curve.swing);
+            curveRadius->setValue(curve.radius);
+            curveSegments->setValue(curve.segments);
+            curveDirection->setCurrentIndex(curve.right ? 1 : 0);
+            curveControlsFor = solids;
+            break;
+        }
+    }
+    curveButton->setVisible(eligible);
+    curveButton->setText(solids.size()==2 ? uiText("弯道连接") : uiText("生成 360° 环形"));
+    curveControls->setVisible(eligible && !curveControlsFor.isEmpty());
+    auto* form = static_cast<QFormLayout*>(curveControls->layout());
+    const bool pair = solids.size()==2;
+    const auto route = CurveRoute(curveRoute->currentData().toInt());
+    form->setRowVisible(curveRoute,pair);
+    form->setRowVisible(curveSwing,pair && route==CurveRoute::SBend);
+    form->setRowVisible(curveRadius,!pair);
+    form->setRowVisible(curveDirection,!pair || route!=CurveRoute::Direct);
+    form->setRowVisible(curveSegments,!pair || route!=CurveRoute::Direct);
+    clearCurvesButton->setVisible(!curves.isEmpty());
+    if (curveStatus->text().isEmpty() && !curves.isEmpty())
+        curveStatus->setText(uiText("待 F9 编译的弯道：%1").arg(curves.size()));
+    curveStatus->setVisible(!curveStatus->text().isEmpty());
+}
+void MapEditor::previewSelectionCurve() {
+    auto* draft=studio.activeDraft();
+    if (!draft || curveControlsFor.isEmpty() || curveControlsFor!=solids) return;
+    QList<const SceneBrush*> picked;
+    QMap<QPair<int,int>,QByteArray> sources;
+    // Scene order is stable when a selection is rebuilt or the document refreshed.
+    for (const auto& solid : scene.brushes) {
+        const auto key=qMakePair(solid.entity,solid.index);
+        if (!solids.contains(key)) continue;
+        picked.append(&solid);
+        sources.insert(key,sourceHash(*draft,key));
+    }
+    if (picked.size()!=solids.size() || picked.size()>2) return;
+    const int radius=curveRadius->value(), segments=curveSegments->value();
+    const bool right=curveDirection->currentData().toBool();
+    const auto route = picked.size()==2 ? CurveRoute(curveRoute->currentData().toInt()) : CurveRoute::Arc;
+    const int swing = curveSwing->value();
+    auto result=makeSelectionCurve(*draft,*picked.first(),picked.value(1,nullptr),radius,segments,right,route,swing);
+    curves.removeIf([&](const CurvePreview& old){ return old.sources==sources; });
+    if (result) {
+        if (route==CurveRoute::SBend && swing<0) {
+            const QSignalBlocker block(curveSwing);
+            curveSwing->setValue(result.value().swing);
+        }
+        curves.append({sources,result.value(),radius,segments,right,route,curveSwing->value()});
+        curveStatus->setText(uiText("待 F9 编译的弯道：%1").arg(curves.size()));
+    } else {
+        curveStatus->setText(result.error().message);
+    }
+    updateBrushActions();
+    updateViews();
+}
+void MapEditor::pruneCurves(const MapDraft& draft) {
+    curves.removeIf([&](const CurvePreview& curve) {
+        for (auto it=curve.sources.cbegin();it!=curve.sources.cend();++it)
+            if (sourceHash(draft,it.key())!=it.value()) return true;
+        return false;
+    });
+    curveStatus->clear();
+    curveControlsFor.clear();
+}
+bool MapEditor::curveVisible(const CurvePreview& curve) const {
+    for (const auto& key : curve.sources.keys()) {
+        if (std::none_of(scene.brushes.cbegin(),scene.brushes.cend(),[&](const auto& b) {
+            return b.entity==key.first && b.index==key.second && !(b.displayGroups & hiddenGroups);
+        })) return false;
+    }
+    return true;
+}
+Result<MapDocument> MapEditor::withSelectionCurves(const MapDocument& input, bool visibleOnly) const {
+    QByteArray fragment;
+    for (const auto& curve : curves) {
+        if (visibleOnly && !curveVisible(curve)) continue;
+        if (fragment.size()+curve.geometry.brushes.size()+input.originalBytes().size()+1>maxMapBytes)
+            return Error{"curve.size",uiText("生成后超过 MAP 大小限制。"),"MAP"};
+        fragment.append(curve.geometry.brushes);
+    }
+    return appendCurveBrushes(input,fragment);
+}
+}

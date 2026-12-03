@@ -1,0 +1,136 @@
+{
+    "artifacts": {
+        "level.bsp": "52d3d381e734dad6d45d1f936202f2d3655a8b8f618751e119828a549ed62d7a",
+        "level.ext": "e120ebdf7b9792efd6bf1cb96253195ee522fb39b7086309007ca957148ccedc",
+        "level.prt": "a714acf0208a1a2e55902965ae577dcc30aa50e1fb1ba16a525e7f5cca653428",
+        "level.wa_": "a39e8ea1d0035d17c073368e929de11cdf4949263ce3ecd3d05ea0f95a1d4ae1"
+    },
+    "build_id": "8fd88b65-33f3-457e-8cb2-0a431fcd3cad",
+    "family": "SDHLT",
+    "finished_utc": "2026-11-25T13:24:58.607Z",
+    "inputs": [
+        {
+            "sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.map",
+            "staged": "level.map"
+        },
+        {
+            "sha256": "a39e8ea1d0035d17c073368e929de11cdf4949263ce3ecd3d05ea0f95a1d4ae1",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/grid.wad",
+            "staged": "grid.wad"
+        },
+        {
+            "sha256": "e8db2b2f1d309a33013fbe79e015297ffd140fa4f55d86634a34bd1f233d8dea",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.rad",
+            "staged": "input.rad"
+        }
+    ],
+    "inputs_after": [
+        {
+            "sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.map"
+        },
+        {
+            "sha256": "a39e8ea1d0035d17c073368e929de11cdf4949263ce3ecd3d05ea0f95a1d4ae1",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/grid.wad"
+        },
+        {
+            "sha256": "e8db2b2f1d309a33013fbe79e015297ffd140fa4f55d86634a34bd1f233d8dea",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.rad"
+        }
+    ],
+    "map_info": {
+        "bytes": 3267,
+        "encoding": "UTF-8 compatible",
+        "modified_utc": "2026-11-25T12:57:46.311Z"
+    },
+    "release": false,
+    "schema_version": 1,
+    "seed": "",
+    "staged_map_sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+    "stages": [
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/Download/sdhlt_v120/tools/sdhlcsg_x64.exe",
+            "rejected_options": [
+            ],
+            "stage": "CSG",
+            "version": "sdHLCSG v1.2.0 64-bit (Jul 11 2024)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/Download/sdhlt_v120/tools/sdhlbsp_x64.exe",
+            "rejected_options": [
+            ],
+            "stage": "BSP",
+            "version": "sdHLBSP v1.2.0 64-bit (Jul 11 2024)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "-full",
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-full"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/Download/sdhlt_v120/tools/sdhlvis_x64.exe",
+            "rejected_options": [
+            ],
+            "stage": "VIS",
+            "version": "sdHLVIS v1.2.0 64-bit (Jul 11 2024)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "-extra",
+                "-lights",
+                "input.rad",
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-extra",
+                "-lights"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/Download/sdhlt_v120/tools/sdhlrad_x64.exe",
+            "rejected_options": [
+            ],
+            "stage": "RAD",
+            "version": "sdHLRAD v1.2.0 64-bit (Jul 11 2024)"
+        }
+    ],
+    "started_utc": "2026-11-25T13:24:57.792Z",
+    "status": "succeeded",
+    "timeout_ms": 3600000,
+    "working_directory": "F:/GoldSrc_AI_Map_Studio/out/p15/matrix/SDHLT/build_qa/8fd88b65-33f3-457e-8cb2-0a431fcd3cad"
+}

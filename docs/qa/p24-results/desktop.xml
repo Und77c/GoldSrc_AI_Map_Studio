@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="10" failures="0" disabled="0" errors="0" time="5.397" timestamp="2026-11-26T00:29:56.034" name="AllTests">
+  <testsuite name="Desktop" tests="3" failures="0" disabled="0" skipped="0" errors="0" time="2.467" timestamp="2026-11-26T00:29:56.035">
+    <testcase name="ProjectProbeBuildInspectHistoryAndDiagnosticNavigation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="22" status="run" result="completed" time="2.313" timestamp="2026-11-26T00:29:56.035" classname="Desktop" />
+    <testcase name="EntityWarningDoubleClickPropertiesAndSnapshotIdentity" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="82" status="run" result="completed" time="0.113" timestamp="2026-11-26T00:29:58.348" classname="Desktop" />
+    <testcase name="OpensArchivedV1ReportAndNewEntityHistory" file="F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp" line="141" status="run" result="completed" time="0.04" timestamp="2026-11-26T00:29:58.461" classname="Desktop" />
+  </testsuite>
+  <testsuite name="StudioDesktop" tests="4" failures="0" disabled="0" skipped="0" errors="0" time="0.165" timestamp="2026-11-26T00:29:58.502">
+    <testcase name="ProjectEntryDoubleClickReferencesAndAtomicBatch" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="19" status="run" result="completed" time="0.033" timestamp="2026-11-26T00:29:58.502" classname="StudioDesktop" />
+    <testcase name="FgdVirtualDefaultsTemplateCaptureAndReplacementCancellation" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="113" status="run" result="completed" time="0.025" timestamp="2026-11-26T00:29:58.535" classname="StudioDesktop" />
+    <testcase name="TenThousandEntriesSearchLastId" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="169" status="run" result="completed" time="0.094" timestamp="2026-11-26T00:29:58.561" classname="StudioDesktop">
+      <properties>
+        <property name="load_filter_ms" value="81"/>
+      </properties>
+    </testcase>
+    <testcase name="LongRawValueSurvivesRenameAndMixedValuesCanBeCleared" file="F:\GoldSrc_AI_Map_Studio\tests\integration\entity_studio.cpp" line="190" status="run" result="completed" time="0.012" timestamp="2026-11-26T00:29:58.655" classname="StudioDesktop" />
+  </testsuite>
+  <testsuite name="CopyDesktop" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="0.136" timestamp="2026-11-26T00:29:58.667">
+    <testcase name="ReviewUndoRedoAndSaveThroughFileChooser" file="F:\GoldSrc_AI_Map_Studio\tests\integration\map_copy.cpp" line="19" status="run" result="completed" time="0.078" timestamp="2026-11-26T00:29:58.667" classname="CopyDesktop" />
+    <testcase name="ExternalChangeRequiresReviewAndCancelKeepsTheDraft" file="F:\GoldSrc_AI_Map_Studio\tests\integration\map_copy.cpp" line="101" status="run" result="completed" time="0.058" timestamp="2026-11-26T00:29:58.746" classname="CopyDesktop" />
+  </testsuite>
+  <testsuite name="SnapshotDesktop" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="2.627" timestamp="2026-11-26T00:29:58.804">
+    <testcase name="BuildSelectedDraftThenCompareViewAndReplayHistory" file="F:\GoldSrc_AI_Map_Studio\tests\integration\snapshot_desktop.cpp" line="18" status="run" result="completed" time="2.627" timestamp="2026-11-26T00:29:58.804" classname="SnapshotDesktop" />
+  </testsuite>
+</testsuites>

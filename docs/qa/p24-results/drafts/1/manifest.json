@@ -1,0 +1,145 @@
+{
+    "artifacts": {
+        "level.bsp": "1f61c4a8ec58017d731e694a2cf98e04ffd5b66a6866d18a4d83433351acc3d3",
+        "level.p0": "d30ca7a7a32bf5772dc5eb2a2e7bd35737eff795ad74f2479b359716b59abdfa",
+        "level.prt": "d0960501f8971be812f2e5494426e08cdbb2cbc3b3190ba60075f14b8da7178a"
+    },
+    "build_id": "0afe743b-4b98-4b97-a20a-f6f1cfbf0f30",
+    "family": "GAMS synthetic compiler",
+    "finished_utc": "2026-11-25T16:30:08.787Z",
+    "input_kind": "draft",
+    "inputs": [
+        {
+            "sha256": "67df804ce6c45ed854b1b492093dd361ac35910021ac0a2d996bc8c035568056",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/base.map",
+            "staged": "level.map"
+        },
+        {
+            "sha256": "be5d6c0c9d335c00b35058deccf534394ad121261b1883c020a932547633f0c5",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/brick.wad",
+            "staged": "brick.wad"
+        },
+        {
+            "sha256": "99a7026172d42714d0293e5598ec1c8e8260d7d0c4b8582ad002c1883494e216",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/lights.rad",
+            "staged": "input.rad"
+        }
+    ],
+    "inputs_after": [
+        {
+            "kind": "draft",
+            "sha256": "67df804ce6c45ed854b1b492093dd361ac35910021ac0a2d996bc8c035568056",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/base.map"
+        },
+        {
+            "sha256": "be5d6c0c9d335c00b35058deccf534394ad121261b1883c020a932547633f0c5",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/brick.wad"
+        },
+        {
+            "sha256": "99a7026172d42714d0293e5598ec1c8e8260d7d0c4b8582ad002c1883494e216",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/lights.rad"
+        }
+    ],
+    "map_info": {
+        "bytes": 142,
+        "encoding": "UTF-8 compatible"
+    },
+    "map_revision": {
+        "base_sha256": "ec1f7e808157bf717f8c8f02e3e29372b586e81e008b5306f2d786f5aceaab88",
+        "document_id": "8a00494f-3cf2-4136-a1bc-79b0b1346621",
+        "kind": "draft",
+        "map_sha256": "67df804ce6c45ed854b1b492093dd361ac35910021ac0a2d996bc8c035568056",
+        "parent_revision": "0",
+        "reason": "edit_fields",
+        "revision": "1"
+    },
+    "options": {
+        "extra_rad": false,
+        "full_vis": false,
+        "threads": 0
+    },
+    "release": false,
+    "schema_version": 1,
+    "seed": "",
+    "snapshot_id": "30a2c7a94c6e8a18705338d427caaebdc4f711411458436d37210c214da41417",
+    "staged_map_sha256": "011c6d88ef6f382a3fe823a9fe85b88fa0c213df9075a64387e152308fa31982",
+    "stages": [
+        {
+            "argv": [
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/GoldSrc_AI_Map_Studio/build_qa/p24/Release/gams_mock_csg.exe",
+            "program_sha256": "008753af851950221af748c2378328c3d0cd8bbe42a757f29d4cc895f272a02b",
+            "rejected_options": [
+            ],
+            "stage": "CSG",
+            "version": "GAMS-MOCK csg v1.0"
+        },
+        {
+            "argv": [
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/GoldSrc_AI_Map_Studio/build_qa/p24/Release/gams_mock_bsp.exe",
+            "program_sha256": "008753af851950221af748c2378328c3d0cd8bbe42a757f29d4cc895f272a02b",
+            "rejected_options": [
+            ],
+            "stage": "BSP",
+            "version": "GAMS-MOCK bsp v1.0"
+        },
+        {
+            "argv": [
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-full"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/GoldSrc_AI_Map_Studio/build_qa/p24/Release/gams_mock_vis.exe",
+            "program_sha256": "008753af851950221af748c2378328c3d0cd8bbe42a757f29d4cc895f272a02b",
+            "rejected_options": [
+            ],
+            "stage": "VIS",
+            "version": "GAMS-MOCK vis v1.0"
+        },
+        {
+            "argv": [
+                "-lights",
+                "input.rad",
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-extra",
+                "-lights"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/GoldSrc_AI_Map_Studio/build_qa/p24/Release/gams_mock_rad.exe",
+            "program_sha256": "008753af851950221af748c2378328c3d0cd8bbe42a757f29d4cc895f272a02b",
+            "rejected_options": [
+            ],
+            "stage": "RAD",
+            "version": "GAMS-MOCK rad v1.0"
+        }
+    ],
+    "started_utc": "2026-11-25T16:30:07.964Z",
+    "status": "succeeded",
+    "timeout_ms": 600000,
+    "working_directory": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/build_qa/0afe743b-4b98-4b97-a20a-f6f1cfbf0f30"
+}

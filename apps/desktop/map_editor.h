@@ -1,0 +1,346 @@
+#pragma once
+#include "brush_clipboard.h"
+#include "selection_curve.h"
+#include "core/map_core/freehand.h"
+#include "brush_selection.h"
+#include "map_models.h"
+#include "editor_sky.h"
+#include "view_renderer.h"
+#include "walk_controls.h"
+#include "core/map_core/entity_link.h"
+#include <QHash>
+#include <QElapsedTimer>
+#include <QTimer>
+#include <QFutureWatcher>
+#include <QImage>
+#include <QPointer>
+#include <QWidget>
+#include <functional>
+
+class QMenu;
+class QToolBar;
+class QActionGroup;
+class QSettings;
+class QMainWindow;
+class QLabel;
+class QComboBox;
+class QCheckBox;
+class QLineEdit;
+class QSpinBox;
+class QDoubleSpinBox;
+class QFormLayout;
+class QVBoxLayout;
+class QDockWidget;
+class QScrollArea;
+class QPushButton;
+
+namespace gams {
+struct AssistantBuildContext;
+class EntityStudio;
+class EditorMaterials;
+class MapViewport;
+class ViewportLayout;
+class SurfacePanel;
+class MapEditor final : public QWidget {
+  public:
+    explicit MapEditor(EntityStudio& studio, QWidget* parent = nullptr);
+    int selectedEntity() const;
+    void populateCommandBar(QToolBar*, QMenu* windows, QAction* build);
+    void addBrushActions(QMenu*);
+    void installLayoutMenu(QMenu*, QSettings&, QMainWindow*);
+    void saveSessionLayout();
+    void restoreConfiguration(const QSettings&);
+    void refreshPointClasses();
+    void refreshFgd();
+    void refreshLanguageLabels();
+    void centerSelection(bool perspective);
+    void refresh();
+    Result<MapDocument> visibleCompileMap() const;
+    Result<MapDocument> withSelectionCurves(const MapDocument& input, bool visibleOnly) const;
+    std::function<void()> requestWads;
+    std::function<Result<bool>(const QString&)> useMaterialSource;
+    QStringList setWads(const QStringList& paths);
+    bool hasMaterial(const QString& name) const;
+    void selectMaterial(const QString& name);
+    void setPreviewRadPath(const QString& path) { previewRadPath = path; }
+    void frame();
+    void setModelRoots(const QStringList& roots, const QStringList& installedRoots);
+    void rememberPickedAsset(int entity, const QString& reference, const QString& path);
+    void locateEntity(int id, bool centerViews);
+    void setEntityHidden(int id, bool hidden);
+    QString visibilityGroupText(int entity) const;
+    bool isEntityHidden(int id) const { return hiddenEntities.contains(id); }
+    std::function<void(const QString&)> operationCompleted;
+    void preview();
+    void setGpuPreviewEnabled(bool enabled);
+    void setViewRenderer(ViewRenderer renderer);
+    void setStaticBrushCacheEnabled(bool enabled);
+    std::function<void(const QString&)> reportWalkRenderer;
+    void showModelLoad();
+    void showFgdAssetReport();
+    void stopPreview();
+    std::optional<QVector3D> walkingPosition() const;
+    std::function<void(QString)> selectionChanged;
+    std::function<void()> previewChanged;
+    void suggest();
+    AssistantBuildContext assistantBuildContext() const;
+    void undo(bool forward);
+    void erase();
+    std::function<void()> properties;
+
+  private:
+    friend class MapViewport;
+    friend class SurfacePanel;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    EntityStudio& studio;
+    BrushScene scene;
+    QElapsedTimer editNavigationClock;
+    bool lastNavigationInCamera{};
+    QString previewRadPath;
+    ViewRenderer viewRenderer{ViewRenderer::Automatic};
+    bool staticBrushCacheEnabled{};
+    MapModels models;
+    QFutureWatcher<FgdAssetCache> fgdPreload;
+    QList<ScenePoint> modelPoints;
+    void refreshModels(const MapDraft&);
+    QAction* modelWarning{};
+    EditorSky sky;
+    void loadSky();
+    bool gridModels{}, animateModels{}, preciseModels{}, dragScaleModels{};
+    int modelDistance{500};
+    QSet<int> hiddenEntities;
+    BrushKeys hiddenBrushes;
+    QHash<QPair<int,int>,QByteArray> hiddenBrushIdentity;
+    bool visibilityRefresh{};
+    QSettings* barSettings{};
+    bool textureMoveLock{true}, textureScaleLock{true}, vertexUvLock{}, faceAxes{};
+    bool strictVertices{true}, weldVertices{true}, mergeCoplanar{true}, maskedTextures{true};
+    bool gridSnap{true};
+    bool grid3d{}, uvGrid{}, ignoreGroups{}, drawLinks{}, selectOnHover{};
+    bool cordonEnabled{}, cordonViews{true}, dynamicSky{}, entityOpacity{};
+    QVector3D cordonLow{-256,-256,-256}, cordonHigh{256,256,256};
+    QList<QPair<QVector3D,QVector3D>> entityLinks;
+    void configureViewTimers();
+    void rebuildVisibility();
+    void hideSelection(bool others);
+    void editCordon();
+    void mergeBrushes();
+    void refreshBarFlags();
+    QList<QAction*> alignCommands, flipCommands;
+    QAction *mergeCommand{}, *hideCommand{}, *isolateCommand{};
+    QHash<QString,QAction*> displayCommands;
+    QSet<QUuid> hiddenMemberGroups;
+    void rebuildScene(const MapDraft&);
+
+    QUuid document;
+    quint64 revision{};
+    int entity{-1}, brush{-1};
+    BrushKeys solids;
+    QVector3D selectionDelta;
+    std::optional<QMatrix4x4> modelRotationPreview;
+    std::optional<float> scalePreview;
+    QAction *groupAction{}, *ungroupAction{};
+    QAction* linkAction{};
+    std::optional<DoorConnection> doorLink;
+    void connectSelectedEntities();
+    void setSelection(BrushKeys keys, int point = -1, std::optional<DoorConnection> link = {});
+    BrushKeys expandGroups(BrushKeys keys) const;
+    void selectHit(int owner, int index, bool toggle, bool keepMembers);
+    void groupSelection(bool ungroup);
+    void finishSelectionEdit(const Result<bool>& result);
+    void transformSelection(QVector3D delta, int quarterTurns);
+    QVector3D center;
+    QPointer<QWidget> lastCameraView;
+    MapViewport* trackedCamera() const;
+    QComboBox *tool, *grid, *pointClass, *primitive, *brushClass;
+    QActionGroup* toolActions{};
+    QSpinBox* sides;
+    QPushButton* rerollShape{};
+    quint32 primitiveSeed{};
+    void renewPrimitiveSeed();
+    QPushButton *toWorld, *toEntity;
+    bool showGrid{true}, showEntityNames{true};
+    bool dashedGrid{}, hideSmallGrid{true}, drawDimensions{true}, invertMouseY{};
+    int highlightEvery{};
+    float mouseTurn{0.35f};
+    WalkControls walkControls;
+    bool walkMouseLook{true};
+    bool crosshair{}, drawVertices{}, drawCamera{true}, groupColors{}, centerOnly{}, followCamera{};
+    int worldSize{262144}, flySpeed{1000}, flyAcceleration{500}, rotationStep{15};
+    double defaultTextureScale{1.};
+    bool restoreCut{}, fractionalPrimitives{true};
+    struct CutSource { BrushKeys brushes; int point; };
+    std::optional<CutSource> pendingCut;
+    Result<PastedSelection> pasteClipboard(const BrushClipboard&, const PasteSeries&);
+    bool rotatePointAngles{true}, preserveMissingAngles{}, relinkClones{};
+    bool viewScrollbars{}, tabletPen{}, fixedRotation{}, autoConfirmSelection{true};
+    bool snapSelection{true}, escapeClears{}, arrowNudge{}, resizeAfterCreate{}, mouseNavigation{true};
+    bool textureAnimation{}, powerSaving{}, supersample{}, dragSelection{true};
+    int historyLevels{64}, maxFps{};
+    int hiddenGroups{};
+    struct Bounds {
+        QVector3D low, high;
+    };
+    std::optional<Bounds> boundsPreview;
+    enum class HandleMode { Scale, Rotate, Shear };
+    HandleMode handleMode{HandleMode::Scale};
+    void setHandleMode(HandleMode mode);
+    std::optional<Bounds> selectionBounds;
+    std::optional<ComponentTransform> handlePreview;
+    std::optional<int> pendingPrimitiveAxis;
+    QList<QPair<QVector3D, QVector3D>> previewEdges, visibleCurveEdges;
+    QSpinBox* segmentInput{};
+    QFormLayout* creationForm{};
+    std::optional<PrimitiveParameters> selectedPrimitive;
+    std::optional<BrushReshape> segmentPreview;
+    bool editingSegments() const;
+    void previewSelectedSegments();
+    void applySelectedSegments();
+    void confirmPrimitive();
+    void createPattern(QVector3D anchor, int axis);
+    void createBrushes(const std::function<Result<bool>(MapDraft&, const QString&)>& generate);
+    const char* creationInstructions() const;
+    std::optional<FreehandStroke> stroke;
+    std::optional<StrokeExtension> strokeExtension;
+    double extensionPickDistance{};
+    bool extensionSelected() const;
+    std::optional<StoredRidge> editingRidge;
+    bool reopenRidge(int owner, int brush);
+    void syncStrokeControls();
+    bool strokeFinished{};
+    struct StrokePreviewStep {
+        FreehandStroke stroke;
+        int selectedPoint;
+    };
+    QList<StrokePreviewStep> strokeHistory;
+    qsizetype strokeHistoryIndex = -1;
+    bool deferStrokeHistory = false;
+    void recordStrokeStep();
+    void stepStrokeHistory(bool forward);
+    QTimer strokePreviewTimer;
+    QList<QPair<QVector3D,QVector3D>> strokeEdges;
+    QList<QPair<QVector3D,QVector3D>> strokeSeams;
+    QList<QList<QVector3D>> strokeSurfaces;
+    QList<PrimitivePoint> strokeCrests;
+    QDoubleSpinBox* strokeWidth{};
+    QDoubleSpinBox* strokePointHeight{};
+    int selectedStrokePoint = -1;
+    QComboBox* strokeMode{};
+    QSpinBox* strokeSmoothing{};
+    QCheckBox* showStrokeSeams{};
+    void showStrokeControls(bool visible);
+    void refreshStroke();
+    bool freehandSelected() const;
+    QList<QVector3D> pathNodes;
+    QList<std::pair<QVector3D, QVector3D>> pathLinks;
+    void finishPath();
+    void convertSelection(bool world);
+    EditorMaterials* materials;
+    QPushButton* materialButton;
+    QPushButton* surfacePropertiesButton{};
+    QPushButton* materialPreview{};
+    QLabel* materialSwatch{};
+    Result<bool> attachMaterial(const QString& name);
+    void browseMaterial();
+    QList<FaceKey> textureFaces;
+    SurfacePreview surfacePreview;
+    void repaintSurfaceViews();
+    bool hideFaceMask{};
+    SurfacePanel* surfacePanel{};
+    QDockWidget* propertiesDock{};
+    QScrollArea* textureToolScroll{};
+    QWidget* createSurfacePanel(QWidget* parent);
+    void syncSurfaceProperties();
+    bool finishSurfaceEdits();
+    bool hasSurfacePreviewStep(bool forward) const;
+    void stepSurfacePreview(bool forward);
+    void updateSurfaceTextureHistory(const QUuid&, const QHash<QString, int>&);
+    void recordTextureUse(const QString& texture);
+    void openSurfaceProperties(FaceKey picked);
+    void clickSurface(FaceKey picked, const BrushSurface&, const EditorCamera&);
+    bool surfaceModeKey(QEvent*);
+    bool event(QEvent*) override;
+    void refreshMaterialImages();
+    void updateMaterialButton();
+    QLineEdit* material;
+    QDoubleSpinBox* thickness;
+    QLabel *selection, *hint, *filename;
+    QLabel *cursorStatus{}, *selectionStatus{}, *gridStatus{};
+    QPushButton *walkButton, *deleteButton, *hollowButton;
+    QPushButton *sizeButton, *entityPropertiesButton;
+    struct CurvePreview {
+        QMap<QPair<int,int>, QByteArray> sources;
+        SelectionCurve geometry;
+        int radius, segments;
+        bool right;
+        CurveRoute route;
+        int swing;
+    };
+    QList<CurvePreview> curves;
+    BrushKeys curveControlsFor;
+    QPushButton *curveButton{}, *clearCurvesButton{}, *extendStrokeButton{};
+    QWidget* curveControls{};
+    QSpinBox *curveRadius{}, *curveSegments{}, *curveSwing{};
+    QComboBox *curveDirection{}, *curveRoute{};
+    QLabel *curveRadiusLabel{}, *curveStatus{};
+    bool curveVisible(const CurvePreview&) const;
+    void createCurveControls(QVBoxLayout*);
+    void syncCurveControls(bool editing);
+    void previewSelectionCurve();
+    void pruneCurves(const MapDraft&);
+    QMenu* selectionMenu{};
+    void openSelectionMenu(const QPoint& globalPosition);
+    void openSelectionProperties();
+    void goToBrush();
+    QList<MapViewport*> views;
+    void interruptHeldGestures();
+    ViewportLayout* workspace{};
+    void focusPlane(int plane);
+    struct CutLine {
+        int view;
+        QVector3D start, end, extrusion;
+    };
+    std::optional<CutLine> cutLine;
+    QList<QVector3D> handles, selectedVertices;
+    QVector3D handleDelta;
+    std::optional<BrushReshape> pendingShape;
+    std::optional<BrushScene> shapePreview, rockPreview;
+    QComboBox* clipSide;
+    std::optional<BrushStamp> pasteStamp;
+    std::optional<BrushClipboard> pasteSolids;
+    bool batchSelection() const;
+    void placeSolids(BrushClipboard, QVector3D delta);
+    std::optional<PointStamp> pastePointStamp;
+    bool placing() const { return bool(pasteStamp) || bool(pastePointStamp) || bool(pasteSolids); }
+    void placePoint(const PointStamp&, const std::array<double, 3>& destination);
+    Result<PointStamp> selectedPointStamp() const;
+    std::optional<QVector3D> pasteOffset;
+    QAction *copyAction{}, *pasteAction{}, *duplicateAction{}, *clockwiseAction{}, *counterClockwiseAction{};
+    int activePlaneH{0}, activePlaneV{1};
+    void updateBrushActions();
+    bool copySelection();
+    QAction *cutAction{}, *propertiesAction{};
+    QAction* specialPasteAction{};
+    void specialPaste();
+    QAction *bindAction{}, *detachAction{}, *componentAction{};
+    void transformComponents();
+    void editTriggerSetting();
+    void beginPaste();
+    void previewPaste(QVector3D offset);
+    void duplicateBrush();
+    void duplicateSolids(QVector3D delta);
+    QAction* carveAction{};
+    void carveBrush();
+    QAction* hollowAction{};
+    void hollowBrush();
+    void rotateBrush(bool clockwise);
+    const SceneBrush* selectedSolid() const;
+    void showShape(const Result<BrushReshape>&);
+    void updateCut();
+    void clearShape();
+    bool commitShape();
+    void choose(int id, int index);
+    void changed(const Result<bool>& result);
+    void updateViews();
+};
+} // namespace gams

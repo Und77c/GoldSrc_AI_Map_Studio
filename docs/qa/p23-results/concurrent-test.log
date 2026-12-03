@@ -1,0 +1,243 @@
+Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+
+Repeating all tests (iteration 1) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (34 ms)
+[----------] 1 test from MapCopy (34 ms total)
+
+[==========] 1 test from 1 test suite ran. (34 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 2) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (35 ms)
+[----------] 1 test from MapCopy (35 ms total)
+
+[==========] 1 test from 1 test suite ran. (35 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 3) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (31 ms)
+[----------] 1 test from MapCopy (31 ms total)
+
+[==========] 1 test from 1 test suite ran. (31 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 4) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (29 ms)
+[----------] 1 test from MapCopy (29 ms total)
+
+[==========] 1 test from 1 test suite ran. (29 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 5) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (29 ms)
+[----------] 1 test from MapCopy (29 ms total)
+
+[==========] 1 test from 1 test suite ran. (29 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 6) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (31 ms)
+[----------] 1 test from MapCopy (31 ms total)
+
+[==========] 1 test from 1 test suite ran. (31 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 7) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (34 ms)
+[----------] 1 test from MapCopy (34 ms total)
+
+[==========] 1 test from 1 test suite ran. (34 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 8) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (31 ms)
+[----------] 1 test from MapCopy (31 ms total)
+
+[==========] 1 test from 1 test suite ran. (31 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 9) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (41 ms)
+[----------] 1 test from MapCopy (41 ms total)
+
+[==========] 1 test from 1 test suite ran. (41 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 10) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (29 ms)
+[----------] 1 test from MapCopy (29 ms total)
+
+[==========] 1 test from 1 test suite ran. (29 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 11) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (31 ms)
+[----------] 1 test from MapCopy (31 ms total)
+
+[==========] 1 test from 1 test suite ran. (31 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 12) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (32 ms)
+[----------] 1 test from MapCopy (32 ms total)
+
+[==========] 1 test from 1 test suite ran. (32 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 13) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (34 ms)
+[----------] 1 test from MapCopy (35 ms total)
+
+[==========] 1 test from 1 test suite ran. (35 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 14) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (36 ms)
+[----------] 1 test from MapCopy (36 ms total)
+
+[==========] 1 test from 1 test suite ran. (36 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 15) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (60 ms)
+[----------] 1 test from MapCopy (60 ms total)
+
+[==========] 1 test from 1 test suite ran. (60 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 16) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (44 ms)
+[----------] 1 test from MapCopy (44 ms total)
+
+[==========] 1 test from 1 test suite ran. (44 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 17) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (50 ms)
+[----------] 1 test from MapCopy (50 ms total)
+
+[==========] 1 test from 1 test suite ran. (50 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 18) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (45 ms)
+[----------] 1 test from MapCopy (45 ms total)
+
+[==========] 1 test from 1 test suite ran. (45 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 19) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (34 ms)
+[----------] 1 test from MapCopy (34 ms total)
+
+[==========] 1 test from 1 test suite ran. (34 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 20) . . .
+
+Note: Google Test filter = MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from MapCopy
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (32 ms)
+[----------] 1 test from MapCopy (32 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (32 ms total)
+[  PASSED  ] 1 test.

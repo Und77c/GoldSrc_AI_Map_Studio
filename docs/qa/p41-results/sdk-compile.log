@@ -1,0 +1,13 @@
+entering reference.qc
+grabbing ./triangle.smd
+grabbing ./slide.smd
+BMP tile.bmp [16 16] (100%)    1024 bytes
+---------------------
+writing sdk_triangle.mdl:
+bones        356 bytes (1)
+sequences    304 bytes (3 frames) [0:00]
+vertices      56 bytes (3 vertices, 1 normals)
+mesh          48 bytes (1 tris, 1 strips)
+models       292 bytes
+textures    1108 bytes
+total       2060

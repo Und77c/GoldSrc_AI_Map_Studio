@@ -1,0 +1,10 @@
+[Unit]
+Description=Check upstream GoldSrc compiler releases for GAMS
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /var/lib/gams-updates/publish.py refresh-compilers
+PrivateTmp=true
+NoNewPrivileges=true

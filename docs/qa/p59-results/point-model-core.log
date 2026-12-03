@@ -1,0 +1,48 @@
+Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+Note: Google Test filter = PointModel.*:PointPlan.*:PointBatch.*
+[==========] Running 16 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from PointBatch
+[ RUN      ] PointBatch.PreviewAndCommitUseStableIdsAndOneUndoWithOriginalBytesPreserved
+[       OK ] PointBatch.PreviewAndCommitUseStableIdsAndOneUndoWithOriginalBytesPreserved (0 ms)
+[ RUN      ] PointBatch.InvalidLaterPointRejectsWholeBatchWithoutConsumingIdsOrNotifications
+[       OK ] PointBatch.InvalidLaterPointRejectsWholeBatchWithoutConsumingIdsOrNotifications (0 ms)
+[ RUN      ] PointBatch.LimitsDamagedBoundaryAndEncodingFailBeforePublishing
+[       OK ] PointBatch.LimitsDamagedBoundaryAndEncodingFailBeforePublishing (0 ms)
+[ RUN      ] PointBatch.AbandonedIdsAreNotReusedAndStaleBatchCannotCommit
+[       OK ] PointBatch.AbandonedIdsAreNotReusedAndStaleBatchCannotCommit (0 ms)
+[----------] 4 tests from PointBatch (0 ms total)
+
+[----------] 6 tests from PointPlan
+[ RUN      ] PointPlan.LocalLinksHostNamesExactReviewAndRealPostCommitCheck
+[       OK ] PointPlan.LocalLinksHostNamesExactReviewAndRealPostCommitCheck (0 ms)
+[ RUN      ] PointPlan.ExistingDefinitionsAndUnresolvedReferencesReserveNamesCaseInsensitively
+[       OK ] PointPlan.ExistingDefinitionsAndUnresolvedReferencesReserveNamesCaseInsensitively (0 ms)
+[ RUN      ] PointPlan.RejectsUnknownSolidClassesInvalidCoordinatesAndRawReferences
+[       OK ] PointPlan.RejectsUnknownSolidClassesInvalidCoordinatesAndRawReferences (0 ms)
+[ RUN      ] PointPlan.FgdTypesAndFrozenAssetEvidenceDoNotImplyResourceOrGameplayValidation
+[       OK ] PointPlan.FgdTypesAndFrozenAssetEvidenceDoNotImplyResourceOrGameplayValidation (0 ms)
+[ RUN      ] PointPlan.ExpiryRevocationAndConcurrentEditsPreventStaleCreation
+[       OK ] PointPlan.ExpiryRevocationAndConcurrentEditsPreventStaleCreation (0 ms)
+[ RUN      ] PointPlan.ExactPayloadAndEntityBudgetsRejectPartialOrAmbiguousPlans
+[       OK ] PointPlan.ExactPayloadAndEntityBudgetsRejectPartialOrAmbiguousPlans (0 ms)
+[----------] 6 tests from PointPlan (2 ms total)
+
+[----------] 6 tests from PointModel
+[ RUN      ] PointModel.ContextIsDeterministicMinimalAndBoundToHostPrefix
+[       OK ] PointModel.ContextIsDeterministicMinimalAndBoundToHostPrefix (0 ms)
+[ RUN      ] PointModel.AuthorizedProposalNeedsExactHumanReviewAndCommitsOnce
+[       OK ] PointModel.AuthorizedProposalNeedsExactHumanReviewAndCommitsOnce (0 ms)
+[ RUN      ] PointModel.ForgedContextExtraFieldsAndInvalidLaterEntitiesRejectWholeBatch
+[       OK ] PointModel.ForgedContextExtraFieldsAndInvalidLaterEntitiesRejectWholeBatch (0 ms)
+[ RUN      ] PointModel.ContextBudgetDoesNotRemoveManualCreation
+[       OK ] PointModel.ContextBudgetDoesNotRemoveManualCreation (0 ms)
+[ RUN      ] PointModel.DraftChangesAndRevocationInvalidateFrozenModelContext
+[       OK ] PointModel.DraftChangesAndRevocationInvalidateFrozenModelContext (0 ms)
+[ RUN      ] PointModel.PureRequestPreviewRequiresDedicatedModeAndLiteralLoopback
+[       OK ] PointModel.PureRequestPreviewRequiresDedicatedModeAndLiteralLoopback (0 ms)
+[----------] 6 tests from PointModel (2 ms total)
+
+[----------] Global test environment tear-down
+[==========] 16 tests from 3 test suites ran. (6 ms total)
+[  PASSED  ] 16 tests.

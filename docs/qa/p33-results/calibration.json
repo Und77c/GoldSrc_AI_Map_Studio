@@ -1,0 +1,207 @@
+{
+  "tick_ms": 10,
+  "ticks_per_case": 190,
+  "cases": [
+    {
+      "case": 0,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 9.5367431640625e-07,
+        "position_rms_u": 1.01318668972844e-07,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 1.19209289550781e-07
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 9.5367431640625e-07,
+        "position_rms_u": 1.01318668972844e-07,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 1.19209289550781e-07
+      }
+    },
+    {
+      "case": 1,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 7.62939453125e-06,
+        "position_rms_u": 2.01781519528989e-06,
+        "stamina_max_ms": 1.00000011116208e-06,
+        "state_mismatches": 0,
+        "velocity_max": 3.0517578125e-05
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 61.118537902832,
+        "position_rms_u": 18.4249701961354,
+        "stamina_max_ms": 1315.78943,
+        "state_mismatches": 8,
+        "velocity_max": 325.336059570313
+      }
+    },
+    {
+      "case": 2,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 9.5367431640625e-07,
+        "position_rms_u": 1.02988932320537e-07,
+        "stamina_max_ms": 1.00000011116208e-06,
+        "state_mismatches": 0,
+        "velocity_max": 3.05771245621145e-05
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 61.2390327453613,
+        "position_rms_u": 18.4651011470521,
+        "stamina_max_ms": 1315.78943,
+        "state_mismatches": 8,
+        "velocity_max": 325.485778808594
+      }
+    },
+    {
+      "case": 3,
+      "cs_reference": {
+        "eye_max_u": 8.99999999859347e-07,
+        "position_max_u": 9.5367431640625e-07,
+        "position_rms_u": 1.01318668972844e-07,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 1.52587890625e-05
+      },
+      "legacy": {
+        "eye_max_u": 17.95759392,
+        "position_max_u": 18.0000038146973,
+        "position_rms_u": 8.35519963094002,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 40,
+        "velocity_max": 21.75
+      }
+    },
+    {
+      "case": 4,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 0.0001220703125,
+        "position_rms_u": 6.77128031951472e-05,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 0.0001373291015625
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 20.5708312988281,
+        "position_rms_u": 13.8266338613677,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 0.0001373291015625
+      }
+    },
+    {
+      "case": 5,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 9.5367431640625e-07,
+        "position_rms_u": 1.01318668972844e-07,
+        "stamina_max_ms": 1.00000011116208e-06,
+        "state_mismatches": 0,
+        "velocity_max": 3.0517578125e-05
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 57.9467468261719,
+        "position_rms_u": 17.2122022344306,
+        "stamina_max_ms": 1315.78943,
+        "state_mismatches": 8,
+        "velocity_max": 324.150177001953
+      }
+    },
+    {
+      "case": 6,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 9.5367431640625e-07,
+        "position_rms_u": 1.01318668972844e-07,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 1.19209289550781e-07
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 9.5367431640625e-07,
+        "position_rms_u": 1.01318668972844e-07,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 1.19209289550781e-07
+      }
+    },
+    {
+      "case": 7,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 1.52587890625e-05,
+        "position_rms_u": 8.46291948450247e-06,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 1.19209289550781e-07
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 0.025970458984375,
+        "position_rms_u": 0.00755129593962795,
+        "stamina_max_ms": 0.0,
+        "state_mismatches": 0,
+        "velocity_max": 1.19209289550781e-07
+      }
+    },
+    {
+      "case": 8,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 1.53775363287423e-05,
+        "position_rms_u": 8.93532290818102e-06,
+        "stamina_max_ms": 1.00000011116208e-06,
+        "state_mismatches": 0,
+        "velocity_max": 3.59877813025378e-05
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 33.6309585571289,
+        "position_rms_u": 14.2810705161562,
+        "stamina_max_ms": 1315.78943,
+        "state_mismatches": 0,
+        "velocity_max": 119.247886657715
+      }
+    },
+    {
+      "case": 9,
+      "cs_reference": {
+        "eye_max_u": 0.0,
+        "position_max_u": 4.76837158203125e-07,
+        "position_rms_u": 3.45934033446318e-08,
+        "stamina_max_ms": 1.00000011116208e-06,
+        "state_mismatches": 0,
+        "velocity_max": 3.0517578125e-05
+      },
+      "legacy": {
+        "eye_max_u": 11.0,
+        "position_max_u": 272.858551025391,
+        "position_rms_u": 215.83114978506,
+        "stamina_max_ms": 1315.78943,
+        "state_mismatches": 0,
+        "velocity_max": 303.7734375
+      }
+    }
+  ],
+  "maxima": {
+    "eye_max_u": 8.99999999859347e-07,
+    "position_max_u": 0.0001220703125,
+    "position_rms_u": 6.77128031951472e-05,
+    "stamina_max_ms": 1.00000011116208e-06,
+    "state_mismatches": 0,
+    "velocity_max": 0.0001373291015625
+  },
+  "reference_dll_sha256": "f0ccf7e62c9cacdb6df82f4fdc67a05ae3b43378a42153e3b35f07a5ae11b321",
+  "capture_source_sha256": "8f64d9b7bd08efb15ccb157d227ef04103649ce9919981d06dab4f4295d18ef2",
+  "csv_sha256": "bdb51fc8d2428d4b1b543cea6cfd75195ec9326a97c713712ae17370c366bd8d"
+}

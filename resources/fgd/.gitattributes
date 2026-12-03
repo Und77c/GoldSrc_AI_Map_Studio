@@ -1,0 +1,4 @@
+*.fgd -text
+*.mdl binary
+*.spr binary
+LICENSE -text

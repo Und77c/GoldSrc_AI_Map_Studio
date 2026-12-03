@@ -1,0 +1,9 @@
+sprgen.exe v 1.1 (Dec 28 1998)
+----- Sprite Gen ----
+entering signal.qc
+grabbing from signal0.bmp...
+grabbing from signal1.bmp...
+saving in sdk_signal.spr
+spritegen: successful
+2 frame(s)
+2 ungrouped frame(s), including group headers

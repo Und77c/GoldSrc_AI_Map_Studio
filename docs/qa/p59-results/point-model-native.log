@@ -1,0 +1,35 @@
+Note: Google Test filter = LocalPointPlan.*:PointModelDesktop.*:PointPlanDesktop.*
+[==========] Running 10 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from LocalPointPlan
+[ RUN      ] LocalPointPlan.ExactPreviewProvenanceAndHumanCommitWithoutSharingMapValues
+[       OK ] LocalPointPlan.ExactPreviewProvenanceAndHumanCommitWithoutSharingMapValues (77 ms)
+[ RUN      ] LocalPointPlan.InvalidModelOutputsAreRevokedAndNeverPartiallyApplied
+[       OK ] LocalPointPlan.InvalidModelOutputsAreRevokedAndNeverPartiallyApplied (451 ms)
+[ RUN      ] LocalPointPlan.ConsentTimeoutCancellationAndStaleDraftCannotCreateEntities
+[       OK ] LocalPointPlan.ConsentTimeoutCancellationAndStaleDraftCannotCreateEntities (281 ms)
+[ RUN      ] LocalPointPlan.RedirectOversizeServerFailureAndToolRepliesCannotEscapeReview
+[       OK ] LocalPointPlan.RedirectOversizeServerFailureAndToolRepliesCannotEscapeReview (238 ms)
+[----------] 4 tests from LocalPointPlan (1048 ms total)
+
+[----------] 3 tests from PointModelDesktop
+[ RUN      ] PointModelDesktop.ExplicitSharingExactPreviewImmutableReviewAndUndo
+[       OK ] PointModelDesktop.ExplicitSharingExactPreviewImmutableReviewAndUndo (263 ms)
+[ RUN      ] PointModelDesktop.CancelOrFailureLeavesDraftUntouchedAndManualModeStillWorks
+[       OK ] PointModelDesktop.CancelOrFailureLeavesDraftUntouchedAndManualModeStillWorks (138 ms)
+[ RUN      ] PointModelDesktop.EditorAppliesModelGroupSelectsNewEntitiesAndPreservesSource
+[       OK ] PointModelDesktop.EditorAppliesModelGroupSelectsNewEntitiesAndPreservesSource (181 ms)
+[----------] 3 tests from PointModelDesktop (583 ms total)
+
+[----------] 3 tests from PointPlanDesktop
+[ RUN      ] PointPlanDesktop.PreviewCancelOrApplyIsAtomicAndAppliedCloseReturnsAccepted
+[       OK ] PointPlanDesktop.PreviewCancelOrApplyIsAtomicAndAppliedCloseReturnsAccepted (52 ms)
+[ RUN      ] PointPlanDesktop.InvalidLinksCanBeCorrectedBeforeImmutableReviewAndRowsAreBounded
+[       OK ] PointPlanDesktop.InvalidLinksCanBeCorrectedBeforeImmutableReviewAndRowsAreBounded (22 ms)
+[ RUN      ] PointPlanDesktop.EditorCreatesSelectsAndUndoesGroupWithoutChangingSourceMap
+[       OK ] PointPlanDesktop.EditorCreatesSelectsAndUndoesGroupWithoutChangingSourceMap (64 ms)
+[----------] 3 tests from PointPlanDesktop (139 ms total)
+
+[----------] Global test environment tear-down
+[==========] 10 tests from 3 test suites ran. (1772 ms total)
+[  PASSED  ] 10 tests.

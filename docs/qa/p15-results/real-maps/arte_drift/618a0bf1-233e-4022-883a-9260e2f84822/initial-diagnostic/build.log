@@ -1,0 +1,446 @@
+CSG F:/Download/sdhlt_v120/tools/sdhlcsg_x64.exe ["-threads","1","level"]
+CSG stdout | sdHLCSG v1.2.0 64-bit (Jul 11 2024)
+CSG stdout | seedee's Half-Life Compilation Tools
+CSG stdout | Based on code modifications by Sean 'Zoner' Cavanaugh and Vluzacn
+CSG stdout | Based on Valve's version, modified with permission.
+CSG stdout | Submit detailed bug reports to (github.com/seedee/SDHLT/issues)
+CSG stdout | -----  BEGIN  sdHLCSG -----
+CSG stdout | Command line: F:\Download\sdhlt_v120\tools\sdhlcsg_x64.exe -threads 1 level 
+CSG stdout | Arguments: -threads 1 level -low 
+CSG stdout | Entering level.map
+CSG stdout | Warning: Entity 529: 'zhlt_usemodel' requires the entity to have an origin brush.
+CSG stdout | 
+CSG stdout | Current sdHLCSG Settings
+CSG stdout | Name                 |  Setting  |  Default
+CSG stdout | ---------------------|-----------|-------------------------
+CSG stdout | threads               [       1 ] [  Varies ]
+CSG stdout | verbose               [     off ] [     off ]
+CSG stdout | log                   [      on ] [      on ]
+CSG stdout | reset logfile         [      on ] [      on ]
+CSG stdout | developer             [       0 ] [       0 ]
+CSG stdout | chart                 [      on ] [      on ]
+CSG stdout | estimate              [     off ] [     off ]
+CSG stdout | max texture memory    [ 33554432 ] [ 33554432 ]
+CSG stdout | max lighting memory   [ 50331648 ] [ 50331648 ]
+CSG stdout | priority              [     Low ] [  Normal ]
+CSG stdout | 
+CSG stdout | noclip                [     off ] [     off ]
+CSG stdout | null texture stripping[      on ] [      on ]
+CSG stdout | clipnode economy mode [     off ] [     off ]
+CSG stdout | clip hull type        [  simple ] [  simple ]
+CSG stdout | onlyents              [     off ] [     off ]
+CSG stdout | wadtextures           [      on ] [      on ]
+CSG stdout | skyclip               [      on ] [      on ]
+CSG stdout | hullfile              [    None ] [    None ]
+CSG stdout | wad.cfg file          [    None ] [    None ]
+CSG stdout | wad.cfg config name   [    None ] [    None ]
+CSG stdout | nullfile              [    None ] [    None ]
+CSG stdout | nullify trigger       [      on ] [      on ]
+CSG stdout | min surface area      [   0.000 ] [   0.000 ]
+CSG stdout | brush union threshold [   0.000 ] [   0.000 ]
+CSG stdout | map scaling           [    None ] [    None ]
+CSG stdout | light name optimize   [      on ] [      on ]
+CSG stdout | convert game_text     [      on ] [      on ]
+CSG stdout | world extent          [   65536 ] [   65536 ]
+CSG stdout | 
+CSG stdout | Loading mapfile wad configuration by default
+CSG stdout | Wadinclude list
+CSG stdout | ---------------
+CSG stdout | sdhlt.wad
+CSG stdout | ---------------
+CSG stdout | 
+CSG stdout | 
+CSG stdout | CreateBrush:
+CSG stdout |  (1.59 seconds)
+CSG stdout | CSGBrush:
+CSG stdout |  (1.09 seconds)
+CSG stdout | 
+CSG stdout | Wad files used by map
+CSG stdout | ---------------------
+CSG stdout | [arte_drift.wad] 61/63 textures (78.21%)
+CSG stdout |  - arte_drift.wad
+CSG stdout | [colors.wad] 12/12 textures (15.38%)
+CSG stdout |  - colors.wad
+CSG stdout | ---------------------
+CSG stdout | 
+CSG stdout | Additional wad files included
+CSG stdout | -----------------------------
+CSG stdout | [sdhlt.wad] 5/27 textures (6.41%)
+CSG stdout |  - sdhlt.wad
+CSG stdout | -----------------------------
+CSG stdout | 
+CSG stdout | Texture usage: 10.37/32.00 MB)
+CSG stdout | 
+CSG stdout | Object names  Objects/Maxobjs  Memory / Maxmem  Fullness
+CSG stdout | ------------  ---------------  ---------------  --------
+CSG stdout | models              0/512            0/32768    ( 0.0%)
+CSG stdout | planes          23492/32768     469840/655360   (71.7%)
+CSG stdout | vertexes            0/65535          0/786420   ( 0.0%)
+CSG stdout | nodes               0/32767          0/786408   ( 0.0%)
+CSG stdout | texinfos         6100/32767     244000/1310680  (18.6%)
+CSG stdout | faces               0/65535          0/1310700  ( 0.0%)
+CSG stdout | * worldfaces        0/32768          0/0        ( 0.0%)
+CSG stdout | clipnodes           0/32767          0/262136   ( 0.0%)
+CSG stdout | leaves              0/32760          0/917280   ( 0.0%)
+CSG stdout | * worldleaves       0/8192           0/0        ( 0.0%)
+CSG stdout | marksurfaces        0/65535          0/131070   ( 0.0%)
+CSG stdout | surfedges           0/512000         0/2048000  ( 0.0%)
+CSG stdout | edges               0/256000         0/1024000  ( 0.0%)
+CSG stdout | texdata          [variable]      18176/33554432 ( 0.1%)
+CSG stdout | lightdata        [variable]          0/50331648 ( 0.0%)
+CSG stdout | visdata          [variable]          0/8388608  ( 0.0%)
+CSG stdout | entdata          [variable]     114311/2097152  ( 5.5%)
+CSG stdout | * AllocBlock        0/64             0/0        ( 0.0%)
+CSG stdout | 78 textures referenced
+CSG stdout | === Total BSP file data space used: 846327 bytes ===
+CSG stdout | 
+CSG stdout | Wad files required to run the map
+CSG stdout | ---------------------------------
+CSG stdout | arte_drift.wad
+CSG stdout | colors.wad
+CSG stdout | ---------------------------------
+CSG stdout | 
+CSG stdout | 2.95 seconds elapsed
+CSG stdout | 
+CSG stdout | -----   END   sdHLCSG -----
+CSG stdout | 
+CSG stdout | 
+CSG stdout | 
+BSP F:/Download/sdhlt_v120/tools/sdhlbsp_x64.exe ["-threads","1","level"]
+BSP stdout | sdHLBSP v1.2.0 64-bit (Jul 11 2024)
+BSP stdout | seedee's Half-Life Compilation Tools
+BSP stdout | Based on code modifications by Sean 'Zoner' Cavanaugh and Vluzacn
+BSP stdout | Based on Valve's version, modified with permission.
+BSP stdout | Submit detailed bug reports to (github.com/seedee/SDHLT/issues)
+BSP stdout | -----  BEGIN  sdHLBSP -----
+BSP stdout | Command line: F:\Download\sdhlt_v120\tools\sdhlbsp_x64.exe -threads 1 level 
+BSP stdout | Arguments: -threads 1 level -low 
+BSP stdout | 
+BSP stdout | Current sdHLBSP Settings
+BSP stdout | Name               |  Setting  |  Default
+BSP stdout | -------------------|-----------|-------------------------
+BSP stdout | threads             [      12 ] [  Varies ]
+BSP stdout | verbose             [     off ] [     off ]
+BSP stdout | log                 [      on ] [      on ]
+BSP stdout | developer           [       0 ] [       0 ]
+BSP stdout | chart               [      on ] [      on ]
+BSP stdout | estimate            [     off ] [     off ]
+BSP stdout | max texture memory  [ 33554432 ] [ 33554432 ]
+BSP stdout | priority            [     Low ] [  Normal ]
+BSP stdout | 
+BSP stdout | noclip              [     off ] [     off ]
+BSP stdout | nofill              [     off ] [     off ]
+BSP stdout | noinsidefill        [     off ] [     off ]
+BSP stdout | noopt               [     off ] [     off ]
+BSP stdout | no clipnode merging [     off ] [     off ]
+BSP stdout | null tex. stripping [      on ] [      on ]
+BSP stdout | notjunc             [     off ] [     off ]
+BSP stdout | nobrink             [     off ] [     off ]
+BSP stdout | subdivide size      [     240 ] [     240 ] (Min 64) (Max 512)
+BSP stdout | max node size       [    1024 ] [    1024 ] (Min 64) (Max 65536)
+BSP stdout | remove hull 2       [     off ] [     off ]
+BSP stdout | 
+BSP stdout | 
+BSP stdout | SolidBSP [hull 0] 500...1000...1500...2000...2500...3000...3500...4000...4500...5000...5500...6000...6500...7000...7500...7614 (0.31 seconds)
+BSP stdout | BSP generation successful, writing portal file 'level.prt'
+BSP stdout | SolidBSP [hull 1] 500...1000...1500...2000...2500...3000...3500...4000...4500...5000...5251 (0.21 seconds)
+BSP stdout | SolidBSP [hull 2] 500...1000...1500...2000...2500...3000...3500...4000...4500...5000...5005 (0.20 seconds)
+BSP stdout | SolidBSP [hull 3] 500...1000...1500...2000...2500...3000...3500...4000...4500...5000...5500...5640 (0.23 seconds)
+BSP stdout | Warning: No visible brushes in solid entity: model 29 (entity: classname "remec_slip_ramp", origin "", targetname "", range (1408,1696,-976) - (1472,1920,-716))
+BSP stdout | Warning: No visible brushes in solid entity: model 30 (entity: classname "remec_slip_ramp", origin "", targetname "", range (1024,1984,-992) - (1344,2112,-728))
+BSP stdout | Warning: No visible brushes in solid entity: model 32 (entity: classname "remec_slip_ramp", origin "", targetname "", range (1104,1568,-968) - (1360,1632,-752))
+BSP stdout | Warning: No visible brushes in solid entity: model 34 (entity: classname "remec_slip_ramp", origin "", targetname "", range (976,1216,-968) - (1040,1472,-784))
+BSP stdout | Warning: No visible brushes in solid entity: model 36 (entity: classname "remec_slip_ramp", origin "", targetname "", range (1056,864,-964) - (1120,1152,-816))
+BSP stdout | Warning: No visible brushes in solid entity: model 58 (entity: classname "func_conveyor", origin "", targetname "", range (64,3072,-416) - (192,3200,-384))
+BSP stdout | Warning: No visible brushes in solid entity: model 61 (entity: classname "func_conveyor", origin "", targetname "", range (-1840,2304,-614) - (-1712,2432,-582))
+BSP stdout | Warning: Empty solid entity: model 200 (entity: classname "func_wall", origin "-1708 -588 -1484", targetname "")
+BSP stdout | Warning: Empty solid entity: model 201 (entity: classname "func_wall", origin "-228 -1316 -964", targetname "")
+BSP stdout | Reduced 25255 clipnodes to 23490
+BSP stdout | Reduced 6100 texinfos to 4670
+BSP stdout | Reduced 78 texdatas to 75 (18176 bytes to 7568)
+BSP stdout | Reduced 23492 planes to 7010
+BSP stdout | FixBrinks:
+BSP stdout | Increased 23490 clipnodes to 23668.
+BSP stdout | 
+BSP stdout | Object names  Objects/Maxobjs  Memory / Maxmem  Fullness
+BSP stdout | ------------  ---------------  ---------------  --------
+BSP stdout | models            292/512        18688/32768    (57.0%)
+BSP stdout | planes           7010/32768     140200/655360   (21.4%)
+BSP stdout | vertexes        23881/65535     286572/786420   (36.4%)
+BSP stdout | nodes           11200/32767     268800/786408   (34.2%)
+BSP stdout | texinfos         4670/32767     186800/1310680  (14.3%)
+BSP stdout | faces           17163/65535     343260/1310700  (26.2%)
+BSP stdout | * worldfaces    12419/32768          0/0        (37.9%)
+BSP stdout | clipnodes       23668/32767     189344/262136   (72.2%)
+BSP stdout | leaves           7949/32760     222572/917280   (24.3%)
+BSP stdout | * worldleaves    4889/8192           0/0        (59.7%)
+BSP stdout | marksurfaces    23631/65535      47262/131070   (36.1%)
+BSP stdout | surfedges       79912/512000    319648/2048000  (15.6%)
+BSP stdout | edges           41829/256000    167316/1024000  (16.3%)
+BSP stdout | texdata          [variable]       7568/33554432 ( 0.0%)
+BSP stdout | lightdata        [variable]          0/50331648 ( 0.0%)
+BSP stdout | visdata          [variable]          0/8388608  ( 0.0%)
+BSP stdout | entdata          [variable]     114311/2097152  ( 5.5%)
+BSP stdout | * AllocBlock       23/64             0/0        (35.9%)
+BSP stdout | 75 textures referenced
+BSP stdout | === Total BSP file data space used: 2312341 bytes ===
+BSP stdout | 
+BSP stdout | Wad files required to run the map
+BSP stdout | ---------------------------------
+BSP stdout | arte_drift.wad
+BSP stdout | colors.wad
+BSP stdout | ---------------------------------
+BSP stdout | 
+BSP stdout | 3.26 seconds elapsed
+BSP stdout | 
+BSP stdout | -----   END   sdHLBSP -----
+BSP stdout | 
+BSP stdout | 
+BSP stdout | 
+VIS F:/Download/sdhlt_v120/tools/sdhlvis_x64.exe ["-threads","1","-full","level"]
+VIS stdout | sdHLVIS v1.2.0 64-bit (Jul 11 2024)
+VIS stdout | seedee's Half-Life Compilation Tools
+VIS stdout | Based on code modifications by Sean 'Zoner' Cavanaugh and Vluzacn
+VIS stdout | Based on Valve's version, modified with permission.
+VIS stdout | Submit detailed bug reports to (github.com/seedee/SDHLT/issues)
+VIS stdout | -----  BEGIN  sdHLVIS -----
+VIS stdout | Command line: F:\Download\sdhlt_v120\tools\sdhlvis_x64.exe -threads 1 -full level 
+VIS stdout | Arguments: -threads 1 -full level -low 
+VIS stdout | 2802 portalleafs
+VIS stdout | 7829 numportals
+VIS stdout | 
+VIS stdout | -= Current sdHLVIS Settings =-
+VIS stdout | Name               |  Setting  |  Default
+VIS stdout | -------------------|-----------|-------------------------
+VIS stdout | threads             [       1 ] [  Varies ]
+VIS stdout | verbose             [     off ] [     off ]
+VIS stdout | log                 [      on ] [      on ]
+VIS stdout | developer           [       0 ] [       0 ]
+VIS stdout | chart               [      on ] [      on ]
+VIS stdout | estimate            [     off ] [     off ]
+VIS stdout | max texture memory  [ 33554432 ] [ 33554432 ]
+VIS stdout | max vis distance    [       0 ] [       0 ]
+VIS stdout | priority            [     Low ] [  Normal ]
+VIS stdout | 
+VIS stdout | fast vis            [     off ] [     off ]
+VIS stdout | full vis            [      on ] [     off ]
+VIS stdout | nofixprt            [     off ] [     off ]
+VIS stdout | 
+VIS stdout | 
+VIS stdout | BasePortalVis:
+VIS stdout |  (1.54 seconds)
+VIS stdout | LeafThread:
+VIS stdout |  (110.17 seconds)
+VIS stdout | average leafs visible: 233
+VIS stdout | g_visdatasize:348632  compressed from 983502
+VIS stdout | 
+VIS stdout | Reading portal file 'level.prt'
+VIS stdout | Reduced 10633 lines to 7831
+VIS stdout | Optimization for J.A.C.K. map editor successful, writing portal file 'level.prt'
+VIS stdout | 
+VIS stdout | Object names  Objects/Maxobjs  Memory / Maxmem  Fullness
+VIS stdout | ------------  ---------------  ---------------  --------
+VIS stdout | models            292/512        18688/32768    (57.0%)
+VIS stdout | planes           7010/32768     140200/655360   (21.4%)
+VIS stdout | vertexes        23881/65535     286572/786420   (36.4%)
+VIS stdout | nodes           11200/32767     268800/786408   (34.2%)
+VIS stdout | texinfos         4670/32767     186800/1310680  (14.3%)
+VIS stdout | faces           17163/65535     343260/1310700  (26.2%)
+VIS stdout | * worldfaces    12419/32768          0/0        (37.9%)
+VIS stdout | clipnodes       23668/32767     189344/262136   (72.2%)
+VIS stdout | leaves           7949/32760     222572/917280   (24.3%)
+VIS stdout | * worldleaves    4889/8192           0/0        (59.7%)
+VIS stdout | marksurfaces    23631/65535      47262/131070   (36.1%)
+VIS stdout | surfedges       79912/512000    319648/2048000  (15.6%)
+VIS stdout | edges           41829/256000    167316/1024000  (16.3%)
+VIS stdout | texdata          [variable]       7568/33554432 ( 0.0%)
+VIS stdout | lightdata        [variable]          0/50331648 ( 0.0%)
+VIS stdout | visdata          [variable]     348632/8388608  ( 4.2%)
+VIS stdout | entdata          [variable]     114311/2097152  ( 5.5%)
+VIS stdout | * AllocBlock       23/64             0/0        (35.9%)
+VIS stdout | 75 textures referenced
+VIS stdout | === Total BSP file data space used: 2660973 bytes ===
+VIS stdout | 
+VIS stdout | Wad files required to run the map
+VIS stdout | ---------------------------------
+VIS stdout | arte_drift.wad
+VIS stdout | colors.wad
+VIS stdout | ---------------------------------
+VIS stdout | 
+VIS stdout | 111.80 seconds elapsed [1m 51s]
+VIS stdout | 
+VIS stdout | -----   END   sdHLVIS -----
+VIS stdout | 
+VIS stdout | 
+VIS stdout | 
+RAD F:/Download/sdhlt_v120/tools/sdhlrad_x64.exe ["-threads","1","-extra","level"]
+RAD stdout | sdHLRAD v1.2.0 64-bit (Jul 11 2024)
+RAD stdout | seedee's Half-Life Compilation Tools
+RAD stdout | Based on code modifications by Sean 'Zoner' Cavanaugh and Vluzacn
+RAD stdout | Based on Valve's version, modified with permission.
+RAD stdout | Submit detailed bug reports to (github.com/seedee/SDHLT/issues)
+RAD stdout | -----  BEGIN  sdHLRAD -----
+RAD stdout | Command line: F:\Download\sdhlt_v120\tools\sdhlrad_x64.exe -threads 1 -extra level 
+RAD stdout | Arguments: -threads 1 -extra level -low 
+RAD stdout | 
+RAD stdout | -= Current sdHLRAD Settings =-
+RAD stdout | Name                | Setting             | Default
+RAD stdout | --------------------|---------------------|-------------------------
+RAD stdout | threads              [                 1 ] [            Varies ]
+RAD stdout | verbose              [               off ] [               off ]
+RAD stdout | log                  [                on ] [                on ]
+RAD stdout | developer            [                 0 ] [                 0 ]
+RAD stdout | chart                [                on ] [                on ]
+RAD stdout | estimate             [               off ] [               off ]
+RAD stdout | max texture memory   [          33554432 ] [          33554432 ]
+RAD stdout | max lighting memory  [          50331648 ] [          50331648 ]
+RAD stdout | priority             [               Low ] [            Normal ]
+RAD stdout | 
+RAD stdout | fast rad             [               off ] [               off ]
+RAD stdout | vismatrix algorithm  [            Sparse ] [            Sparse ]
+RAD stdout | pre-25th anniversary [               off ] [               off ]
+RAD stdout | oversampling (-extra)[                on ] [               off ]
+RAD stdout | bounces              [                12 ] [                 8 ]
+RAD stdout | ambient light        [ 0.000 0.000 0.000 ] [ 0.000 0.000 0.000 ]
+RAD stdout | light limit threshold[           255.000 ] [           255.000 ]
+RAD stdout | circus mode          [               off ] [               off ]
+RAD stdout | 
+RAD stdout | smoothing threshold  [            50.000 ] [            50.000 ]
+RAD stdout | smoothing threshold 2[             0.000 ] [         no change ]
+RAD stdout | direct threshold     [            10.000 ] [            10.000 ]
+RAD stdout | direct light scale   [             1.000 ] [             1.000 ]
+RAD stdout | coring threshold     [             0.010 ] [             0.010 ]
+RAD stdout | patch interpolation  [                on ] [                on ]
+RAD stdout | 
+RAD stdout | texscale             [                on ] [                on ]
+RAD stdout | patch subdividing    [                on ] [                on ]
+RAD stdout | chop value           [            64.000 ] [            64.000 ]
+RAD stdout | texchop value        [            32.000 ] [            32.000 ]
+RAD stdout | 
+RAD stdout | global fade          [             1.000 ] [             1.000 ]
+RAD stdout | global texlight gap  [             0.000 ] [             0.000 ]
+RAD stdout | global light scale   [ 2.000 2.000 2.000 ] [ 2.000 2.000 2.000 ]
+RAD stdout | global gamma         [ 0.550 0.550 0.550 ] [ 0.550 0.550 0.550 ]
+RAD stdout | global light scale   [             2.000 ] [             2.000 ]
+RAD stdout | global sky diffusion [             1.000 ] [             1.000 ]
+RAD stdout | 
+RAD stdout | spread angles        [                on ] [                on ]
+RAD stdout | opaque brush models  [                on ] [                on ]
+RAD stdout | opaque studio models [                on ] [                on ]
+RAD stdout | sky lighting fix     [                on ] [                on ]
+RAD stdout | incremental          [               off ] [               off ]
+RAD stdout | dump                 [               off ] [               off ]
+RAD stdout | 
+RAD stdout | colour jitter        [       0.0 0.0 0.0 ] [       0.0 0.0 0.0 ]
+RAD stdout | monochromatic jitter [       0.0 0.0 0.0 ] [       0.0 0.0 0.0 ]
+RAD stdout | 
+RAD stdout | custom shadows with bounce light
+RAD stdout |                      [               off ] [               off ]
+RAD stdout | rgb transfers        [               off ] [               off ]
+RAD stdout | minimum final light  [                 0 ] [                 0 ]
+RAD stdout | size of transfer     [         1 (16bit) ] [         1 (16bit) ]
+RAD stdout | size of rgbtransfer  [         2 (32bit) ] [         2 (32bit) ]
+RAD stdout | soft sky             [                on ] [                on ]
+RAD stdout | translucent depth    [             2.000 ] [             2.000 ]
+RAD stdout | block opaque         [                on ] [                on ]
+RAD stdout | ignore textures      [               off ] [               off ]
+RAD stdout | reflectivity gamma   [             1.760 ] [             1.760 ]
+RAD stdout | reflectivity scale   [             0.700 ] [             0.700 ]
+RAD stdout | blur size            [             1.500 ] [             1.500 ]
+RAD stdout | no emitter range     [               off ] [               off ]
+RAD stdout | wall bleeding fix    [                on ] [                on ]
+RAD stdout | 
+RAD stdout | 
+RAD stdout | Load Textures:
+RAD stdout | Using Wadfile: level.wa_
+RAD stdout | 75 textures referenced
+RAD stdout | Reading texlights from 'F:\Download\sdhlt_v120\tools\lights.rad'
+RAD stdout | 0 texlights parsed (F:\Download\sdhlt_v120\tools\lights.rad)
+RAD stdout | 0 opaque models
+RAD stdout | 0 opaque faces
+RAD stdout | 17163 faces
+RAD stdout | Create Patches : 31156 base patches
+RAD stdout | 1777487 square feet [255958224.00 square inches]
+RAD stdout | 1371 direct lights and 16386 fast direct lights
+RAD stdout | 1 light styles
+RAD stdout | 0 opaque studio models
+RAD stdout | 
+RAD stdout | FindFacePositions:
+RAD stdout |  (3.59 seconds)
+RAD stdout | BuildFacelights:
+RAD stdout |  (183.97 seconds)
+RAD stdout | BuildVisLeafs:
+RAD stdout |  (11.36 seconds)
+RAD stdout | visibility matrix   :   7.7 megs
+RAD stdout | MakeScales:
+RAD stdout |  (19.47 seconds)
+RAD stdout | Transfer Lists :    15190583 :    15.19M transfers
+RAD stdout |        Indices :    15138540 :    14.44M bytes
+RAD stdout |           Data :    30469276 :    29.06M bytes
+RAD stdout | Bounce 1 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 2 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 3 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 4 GatherLight:
+RAD stdout |  (0.22 seconds)
+RAD stdout | Bounce 5 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 6 GatherLight:
+RAD stdout |  (0.22 seconds)
+RAD stdout | Bounce 7 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 8 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 9 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 10 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 11 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | Bounce 12 GatherLight:
+RAD stdout |  (0.23 seconds)
+RAD stdout | CreateTriangulations:
+RAD stdout |  (0.16 seconds)
+RAD stdout | AddPatchLights:
+RAD stdout |  (5.66 seconds)
+RAD stdout | FinalLightFace:
+RAD stdout |  (0.03 seconds)
+RAD stdout | 
+RAD stdout | Object names  Objects/Maxobjs  Memory / Maxmem  Fullness
+RAD stdout | ------------  ---------------  ---------------  --------
+RAD stdout | models            292/512        18688/32768    (57.0%)
+RAD stdout | planes           7010/32768     140200/655360   (21.4%)
+RAD stdout | vertexes        23881/65535     286572/786420   (36.4%)
+RAD stdout | nodes           11200/32767     268800/786408   (34.2%)
+RAD stdout | texinfos         4670/32767     186800/1310680  (14.3%)
+RAD stdout | faces           17163/65535     343260/1310700  (26.2%)
+RAD stdout | * worldfaces    12419/32768          0/0        (37.9%)
+RAD stdout | clipnodes       23668/32767     189344/262136   (72.2%)
+RAD stdout | leaves           7949/32760     222572/917280   (24.3%)
+RAD stdout | * worldleaves    4889/8192           0/0        (59.7%)
+RAD stdout | marksurfaces    23631/65535      47262/131070   (36.1%)
+RAD stdout | surfedges       79912/512000    319648/2048000  (15.6%)
+RAD stdout | edges           41829/256000    167316/1024000  (16.3%)
+RAD stdout | texdata          [variable]       7568/33554432 ( 0.0%)
+RAD stdout | lightdata        [variable]     989958/50331648 ( 2.0%)
+RAD stdout | visdata          [variable]     348632/8388608  ( 4.2%)
+RAD stdout | entdata          [variable]     114311/2097152  ( 5.5%)
+RAD stdout | * AllocBlock       23/64             0/0        (35.9%)
+RAD stdout | 75 textures referenced
+RAD stdout | === Total BSP file data space used: 3650931 bytes ===
+RAD stdout | 
+RAD stdout | Wad files required to run the map
+RAD stdout | ---------------------------------
+RAD stdout | arte_drift.wad
+RAD stdout | colors.wad
+RAD stdout | ---------------------------------
+RAD stdout | 
+RAD stdout | 227.67 seconds elapsed [3m 47s]
+RAD stdout | 
+RAD stdout | -----   END   sdHLRAD -----
+RAD stdout | 
+RAD stdout | 
+RAD stdout | 
+Build failed

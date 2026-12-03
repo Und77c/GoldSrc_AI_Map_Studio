@@ -1,0 +1,84 @@
+Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+Note: Google Test filter = PointBatch.*:PointPlan.*:MapDraft.*:DraftHistory.*:MapCopy.*:Fgd.*:EntityIndex.*
+[==========] Running 28 tests from 7 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from MapDraft
+[ RUN      ] MapDraft.ExactBytesAcrossRepeatedFieldsOpaqueSyntaxAndLegacyEncoding
+[       OK ] MapDraft.ExactBytesAcrossRepeatedFieldsOpaqueSyntaxAndLegacyEncoding (6 ms)
+[ RUN      ] MapDraft.BatchIsAtomicAndStaleOrDamagedFieldsCannotChangeDraft
+[       OK ] MapDraft.BatchIsAtomicAndStaleOrDamagedFieldsCannotChangeDraft (0 ms)
+[ RUN      ] MapDraft.TemplateAssignsNewIdsAndOnlyExplicitValuesBecomePairs
+[       OK ] MapDraft.TemplateAssignsNewIdsAndOnlyExplicitValuesBecomePairs (0 ms)
+[ RUN      ] MapDraft.BrushAndOpaqueSiblingsRemainByteIdenticalAfterBatch
+[       OK ] MapDraft.BrushAndOpaqueSiblingsRemainByteIdenticalAfterBatch (0 ms)
+[----------] 4 tests from MapDraft (6 ms total)
+
+[----------] 3 tests from Fgd
+[ RUN      ] Fgd.ClassesInheritanceOptionsFlagsAndHints
+[       OK ] Fgd.ClassesInheritanceOptionsFlagsAndHints (0 ms)
+[ RUN      ] Fgd.CyclesDuplicateFieldsAndDiamond
+[       OK ] Fgd.CyclesDuplicateFieldsAndDiamond (0 ms)
+[ RUN      ] Fgd.RelativeIncludeCycleAndMalformedInput
+[       OK ] Fgd.RelativeIncludeCycleAndMalformedInput (7 ms)
+[----------] 3 tests from Fgd (8 ms total)
+
+[----------] 2 tests from EntityIndex
+[ RUN      ] EntityIndex.ForwardDuplicateDynamicAndFgdRolesTrackDraftChanges
+[       OK ] EntityIndex.ForwardDuplicateDynamicAndFgdRolesTrackDraftChanges (0 ms)
+[ RUN      ] EntityIndex.TenThousandEntitiesAndAtomicBatch
+[       OK ] EntityIndex.TenThousandEntitiesAndAtomicBatch (62 ms)
+[----------] 2 tests from EntityIndex (62 ms total)
+
+[----------] 2 tests from DraftHistory
+[ RUN      ] DraftHistory.AtomicTeleportRelinkUndoRedoAndNewBranch
+[       OK ] DraftHistory.AtomicTeleportRelinkUndoRedoAndNewBranch (0 ms)
+[ RUN      ] DraftHistory.AbandonedTemplateIdsNeverCollideWithNewBranch
+[       OK ] DraftHistory.AbandonedTemplateIdsNeverCollideWithNewBranch (0 ms)
+[----------] 2 tests from DraftHistory (0 ms total)
+
+[----------] 7 tests from MapCopy
+[ RUN      ] MapCopy.NoEditAndLocalEditRoundTripAreByteExact
+[       OK ] MapCopy.NoEditAndLocalEditRoundTripAreByteExact (33 ms)
+[ RUN      ] MapCopy.ExportPinsRevisionAndRejectsOtherSessionsAndStaleReview
+[       OK ] MapCopy.ExportPinsRevisionAndRejectsOtherSessionsAndStaleReview (15 ms)
+[ RUN      ] MapCopy.RefusesExistingSourceAliasesAndGameTree
+[       OK ] MapCopy.RefusesExistingSourceAliasesAndGameTree (13 ms)
+[ RUN      ] MapCopy.ChangedOrMissingSourceNeedsCurrentReviewAndNeverBecomesOutput
+[       OK ] MapCopy.ChangedOrMissingSourceNeedsCurrentReviewAndNeverBecomesOutput (46 ms)
+[ RUN      ] MapCopy.VerificationFailureLeavesHistoryAndLastSavedMarkerIntactForRetry
+[       OK ] MapCopy.VerificationFailureLeavesHistoryAndLastSavedMarkerIntactForRetry (43 ms)
+[ RUN      ] MapCopy.ActiveSourceWriterBlocksPublicationUntilReleased
+[       OK ] MapCopy.ActiveSourceWriterBlocksPublicationUntilReleased (18 ms)
+[ RUN      ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner
+[       OK ] MapCopy.ConcurrentPublishHasExactlyOneCompleteWinner (26 ms)
+[----------] 7 tests from MapCopy (197 ms total)
+
+[----------] 4 tests from PointBatch
+[ RUN      ] PointBatch.PreviewAndCommitUseStableIdsAndOneUndoWithOriginalBytesPreserved
+[       OK ] PointBatch.PreviewAndCommitUseStableIdsAndOneUndoWithOriginalBytesPreserved (0 ms)
+[ RUN      ] PointBatch.InvalidLaterPointRejectsWholeBatchWithoutConsumingIdsOrNotifications
+[       OK ] PointBatch.InvalidLaterPointRejectsWholeBatchWithoutConsumingIdsOrNotifications (0 ms)
+[ RUN      ] PointBatch.LimitsDamagedBoundaryAndEncodingFailBeforePublishing
+[       OK ] PointBatch.LimitsDamagedBoundaryAndEncodingFailBeforePublishing (0 ms)
+[ RUN      ] PointBatch.AbandonedIdsAreNotReusedAndStaleBatchCannotCommit
+[       OK ] PointBatch.AbandonedIdsAreNotReusedAndStaleBatchCannotCommit (0 ms)
+[----------] 4 tests from PointBatch (0 ms total)
+
+[----------] 6 tests from PointPlan
+[ RUN      ] PointPlan.LocalLinksHostNamesExactReviewAndRealPostCommitCheck
+[       OK ] PointPlan.LocalLinksHostNamesExactReviewAndRealPostCommitCheck (0 ms)
+[ RUN      ] PointPlan.ExistingDefinitionsAndUnresolvedReferencesReserveNamesCaseInsensitively
+[       OK ] PointPlan.ExistingDefinitionsAndUnresolvedReferencesReserveNamesCaseInsensitively (0 ms)
+[ RUN      ] PointPlan.RejectsUnknownSolidClassesInvalidCoordinatesAndRawReferences
+[       OK ] PointPlan.RejectsUnknownSolidClassesInvalidCoordinatesAndRawReferences (0 ms)
+[ RUN      ] PointPlan.FgdTypesAndFrozenAssetEvidenceDoNotImplyResourceOrGameplayValidation
+[       OK ] PointPlan.FgdTypesAndFrozenAssetEvidenceDoNotImplyResourceOrGameplayValidation (0 ms)
+[ RUN      ] PointPlan.ExpiryRevocationAndConcurrentEditsPreventStaleCreation
+[       OK ] PointPlan.ExpiryRevocationAndConcurrentEditsPreventStaleCreation (0 ms)
+[ RUN      ] PointPlan.ExactPayloadAndEntityBudgetsRejectPartialOrAmbiguousPlans
+[       OK ] PointPlan.ExactPayloadAndEntityBudgetsRejectPartialOrAmbiguousPlans (0 ms)
+[----------] 6 tests from PointPlan (2 ms total)
+
+[----------] Global test environment tear-down
+[==========] 28 tests from 7 test suites ran. (277 ms total)
+[  PASSED  ] 28 tests.

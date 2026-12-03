@@ -1,0 +1,134 @@
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  1>Checking Build System
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  model.cpp
+  project.cpp
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  archive.cpp
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  sprite.cpp
+  mock.cpp
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/.deps/googletest-1.15.2/googletest/CMakeLists.txt
+  gtest-all.cc
+  gams_spr.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_spr.lib
+  gams_wad.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_wad.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  bsp.cpp
+  gams_project.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_project.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  source.cpp
+  gams_mock_csg.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_mock_csg.exe
+  gams_mdl.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_mdl.lib
+  scene.cpp
+  gtest.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\lib\Release\gtest.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/.deps/googletest-1.15.2/googletest/CMakeLists.txt
+  document.cpp
+  gtest_main.cc
+  gtest_main.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\lib\Release\gtest_main.lib
+  draft.cpp
+  正在生成代码...
+  gams_bsp.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_bsp.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  qa.cpp
+  preview.cpp
+  entity_index.cpp
+  map_copy.cpp
+  gams_qa.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_qa.lib
+  gams_preview.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_preview.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  preview.cpp
+  catalog.cpp
+  正在生成代码...
+  gams_preview_tests.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_preview_tests.exe
+  gams_map.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_map.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  index.cpp
+  adapter.cpp
+  build.cpp
+  gams_assets.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_assets.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  inspector.cpp
+  snapshot.cpp
+  gams_inspector.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_inspector.lib
+  正在生成代码...
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  broker.cpp
+  gams_compiler.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_compiler.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  compat.cpp
+  offline_run.cpp
+  gams_compat.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_compat.exe
+  local_run.cpp
+  explanation.cpp
+  repair.cpp
+  repair_history.cpp
+  正在生成代码...
+  gams_ai.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_ai.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  bootstrap.cpp
+  window.cpp
+  adapter.cpp
+  bsp.cpp
+  model_browser.cpp
+  project.cpp
+  wad_browser.cpp
+  qa.cpp
+  entity_browser.cpp
+  p15.cpp
+  entity_studio.cpp
+  entity_qa.cpp
+  map_review.cpp
+  map_document.cpp
+  sprite_browser.cpp
+  entity_studio.cpp
+  asset_manager.cpp
+  map_copy.cpp
+  ai_proposal.cpp
+  build.cpp
+  build_snapshot.cpp
+  inspector_view.cpp
+  explanation_view.cpp
+  preview.cpp
+  wad.cpp
+  repair_view.cpp
+  assets_spr.cpp
+  repair_history_view.cpp
+  ai_broker.cpp
+  正在生成代码...
+  inspector.cpp
+  explanation.cpp
+  gams_ui.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_ui.lib
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  main.cpp
+  desktop.cpp
+  repair.cpp
+  gams.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams.exe
+  entity_studio.cpp
+  batch_repair.cpp
+  正在生成代码...
+  map_copy.cpp
+  snapshot_desktop.cpp
+  正在编译...
+  repair_history.cpp
+  mdl.cpp
+  正在生成代码...
+  gams_tests.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_tests.exe
+F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp(110,25): warning C4310: 类型强制转换截断常量值 [F:\GoldSrc_AI_Map_Studio\build_qa\p57\gams_ui_tests.vcxproj]
+  wad_browser.cpp
+  asset_browser.cpp
+  ai_proposal.cpp
+  inspector.cpp
+  local_provider.cpp
+  repair_history.cpp
+  正在生成代码...
+  gams_ui_tests.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_ui_tests.exe
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt

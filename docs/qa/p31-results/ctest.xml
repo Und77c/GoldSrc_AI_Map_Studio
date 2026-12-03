@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Win32-MSBuild"
+	tests="5"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname="DESKTOP-75JIKMS"
+	time="18"
+	timestamp="2026-11-26T00:52:45"
+	>
+	<testcase name="core_and_pipeline" classname="core_and_pipeline" time="18.5834" status="run">
+		<properties/>
+		<system-out>Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+[==========] Running 86 tests from 18 test suites.
+[----------] Global test environment set-up.
+[----------] 1 test from DesktopDependency
+[ RUN      ] DesktopDependency.Qt6
+[       OK ] DesktopDependency.Qt6 (0 ms)
+[----------] 1 test from DesktopDependency (0 ms total)
+
+[----------] 5 tests from Adapter
+[ RUN      ] Adapter.MissingAndUnrecognized
+[       OK ] Adapter.MissingAndUnrecognized (40 ms)
+[ RUN      ] Adapter.FamilyVersionAndStageCapabilities
+[       OK ] Adapter.FamilyVersionAndStageCapabilities (0 ms)
+[ RUN      ] Adapter.ProbeEachMockStage
+[       OK ] Adapter.ProbeEachMockStage (595 ms)
+[ RUN      ] Adapter.RejectSwitchAdvertisedButNotAccepted
+[       OK ] Adapter.RejectSwitchAdvertisedButNotAccepted (134 ms)
+[ RUN      ] Adapter.DiagnosticSeverityComesFromPrefix
+[       OK ] Adapter.DiagnosticSeverityComesFromPrefix (0 ms)
+[----------] 5 tests from Adapter (771 ms total)
+
+[----------] 12 tests fro...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="godot_protocol_frames" classname="godot_protocol_frames" time="0.677817" status="run">
+		<properties/>
+		<system-out>Fragmented welcome, coalesced requests, hash failure, retained scene, expired IDs, duplicate/conflict, path confinement and oversized frame passed.
+</system-out>
+	</testcase>
+	<testcase name="godot_preview_ipc" classname="godot_preview_ipc" time="1.15187" status="run">
+		<properties/>
+		<system-out>[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from PreviewIPC
+[ RUN      ] PreviewIPC.NativeLifecycleReloadLateEventCrashAndReconnect
+[       OK ] PreviewIPC.NativeLifecycleReloadLateEventCrashAndReconnect (1133 ms)
+[----------] 1 test from PreviewIPC (1133 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (1133 ms total)
+[  PASSED  ] 1 test.
+</system-out>
+	</testcase>
+	<testcase name="desktop_start" classname="desktop_start" time="0.127218" status="run">
+		<properties/>
+		<system-out></system-out>
+	</testcase>
+	<testcase name="desktop_workflow" classname="desktop_workflow" time="8.16904" status="run">
+		<properties/>
+		<system-out>[==========] Running 11 tests from 4 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from Desktop
+[ RUN      ] Desktop.ProjectProbeBuildInspectHistoryAndDiagnosticNavigation
+[       OK ] Desktop.ProjectProbeBuildInspectHistoryAndDiagnosticNavigation (2364 ms)
+[ RUN      ] Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity
+[       OK ] Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity (102 ms)
+[ RUN      ] Desktop.OpensArchivedV1ReportAndNewEntityHistory
+[       OK ] Desktop.OpensArchivedV1ReportAndNewEntityHistory (29 ms)
+[ RUN      ] Desktop.InspectAndOpenGodotWindowWithoutProject
+[       OK ] Desktop.InspectAndOpenGodotWindowWithoutProject (2976 ms)
+[----------] 4 tests from Desktop (5472 ms total)
+
+[----------] 4 tests from StudioDesktop
+[ RUN      ] StudioDesktop.ProjectEntryDoubleClickReferencesAndAtomicBatch
+[       OK ] StudioDesktop.ProjectEntryDoubleClickReferencesAndAtomicBatch (30 ms)
+[ RUN      ] StudioDesktop.FgdVirtualDefaultsTemplateCaptureA...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+</testsuite>

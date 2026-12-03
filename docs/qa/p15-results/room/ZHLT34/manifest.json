@@ -1,0 +1,138 @@
+{
+    "artifacts": {
+        "level.bsp": "87c52db288c319681f0bb2b4b11e47fcf23e265518f5c70c386631f2fe899908",
+        "level.p0": "f5bc3dcd72ec1ab55a6fc08cc9a08f49bd3be3dacfcd3e371609f3e563399716",
+        "level.p1": "ce18231da42a38cfdbed381082d8582a1fda319897b1d0ead8c9b2508444786e",
+        "level.p2": "faf4df367d2698f4e0360e098ca9be6c1684cc50b6f3c0cc7f6b2b817984f0ea",
+        "level.p3": "8ea51cc470e624011687c5bf279dd764a104823953878e9538512e6212a913f2",
+        "level.prt": "5d90ef7fc0d040fd56a1e48697cfa99e0dfaf4fd803aefefc3b5053ec1d36aea"
+    },
+    "build_id": "cc9fcec7-4cb0-47e6-bef9-355ab7844f62",
+    "family": "ZHLT",
+    "finished_utc": "2026-11-25T13:24:54.783Z",
+    "inputs": [
+        {
+            "sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.map",
+            "staged": "level.map"
+        },
+        {
+            "sha256": "a39e8ea1d0035d17c073368e929de11cdf4949263ce3ecd3d05ea0f95a1d4ae1",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/grid.wad",
+            "staged": "grid.wad"
+        },
+        {
+            "sha256": "e8db2b2f1d309a33013fbe79e015297ffd140fa4f55d86634a34bd1f233d8dea",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.rad",
+            "staged": "input.rad"
+        }
+    ],
+    "inputs_after": [
+        {
+            "sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.map"
+        },
+        {
+            "sha256": "a39e8ea1d0035d17c073368e929de11cdf4949263ce3ecd3d05ea0f95a1d4ae1",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/grid.wad"
+        },
+        {
+            "sha256": "e8db2b2f1d309a33013fbe79e015297ffd140fa4f55d86634a34bd1f233d8dea",
+            "source": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/room/room.rad"
+        }
+    ],
+    "map_info": {
+        "bytes": 3267,
+        "encoding": "UTF-8 compatible",
+        "modified_utc": "2026-11-25T12:57:46.311Z"
+    },
+    "release": false,
+    "schema_version": 1,
+    "seed": "",
+    "staged_map_sha256": "93627f0ecc9ed58262a309c3af902b4b5cff93ed34c7b1ceb2b1e13f51c918ca",
+    "stages": [
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "H:/G/DOWNLOAD/zhlt34_final_sse2_v2/hlcsg.exe",
+            "rejected_options": [
+            ],
+            "stage": "CSG",
+            "version": "hlcsg 3.4 SSE 2 V2.0 (Oct 31 2009)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "H:/G/DOWNLOAD/zhlt34_final_sse2_v2/hlbsp.exe",
+            "rejected_options": [
+            ],
+            "stage": "BSP",
+            "version": "hlbsp 3.4 SSE 2 V2.0 (Oct 31 2009)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "-full",
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-full"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "H:/G/DOWNLOAD/zhlt34_final_sse2_v2/hlvis.exe",
+            "rejected_options": [
+            ],
+            "stage": "VIS",
+            "version": "hlvis 3.4 SSE 2 V2.0 (Oct 31 2009)"
+        },
+        {
+            "argv": [
+                "-threads",
+                "1",
+                "-extra",
+                "-lights",
+                "input.rad",
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-extra",
+                "-lights"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "H:/G/DOWNLOAD/zhlt34_final_sse2_v2/hlrad.exe",
+            "rejected_options": [
+            ],
+            "stage": "RAD",
+            "version": "hlrad 3.4 SSE 2 V2.0 (Oct 31 2009)"
+        }
+    ],
+    "started_utc": "2026-11-25T13:24:53.096Z",
+    "status": "succeeded",
+    "timeout_ms": 3600000,
+    "working_directory": "F:/GoldSrc_AI_Map_Studio/out/p15/matrix/ZHLT34/build_qa/cc9fcec7-4cb0-47e6-bef9-355ab7844f62"
+}

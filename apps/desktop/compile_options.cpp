@@ -1,0 +1,575 @@
+#include "ui_language.h"
+#include "compile_options.h"
+#include "compile_file_copies.h"
+#include "compile_profiles.h"
+#include "compiler_parameters.h"
+#include "services/compiler/build.h"
+#include <QDialogButtonBox>
+#include <QButtonGroup>
+#include <QCheckBox>
+#include <QFileDialog>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
+#include <QRadioButton>
+#include <QStackedWidget>
+#include <QHBoxLayout>
+#include <QJsonArray>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMenu>
+#include <QPushButton>
+#include <QSignalBlocker>
+
+namespace gams {
+namespace {
+const QList<QPair<QString, QStringList>> builtInProfiles{
+    {"只看结构", {"off", "off"}}, {"快速检查", {"fast", "normal"}}, {"标准编译", {"normal", "normal"}}};
+}
+
+std::optional<RecordedBuildQuality> RecordedBuildQuality::fromManifest(const QJsonObject& manifest) {
+    const bool legacy = !manifest.contains("planned_stages");
+    QJsonArray plan = manifest.value("planned_stages").toArray();
+    if (legacy) {
+        // Before optional stages, only a completed four-stage chain established the whole plan.
+        if (manifest.value("status") != "succeeded")
+            return {};
+        for (const auto entry : manifest.value("stages").toArray()) {
+            const auto row = entry.toObject();
+            if (!row.value("completed").toBool())
+                return {};
+            plan.append(row.value("stage"));
+        }
+        if (plan.size() != 4)
+            return {};
+    }
+    const bool hasVis = plan.contains("VIS");
+    const bool hasRad = plan.contains("RAD");
+    QJsonArray expected{"CSG", "BSP"};
+    if (hasVis) expected.append("VIS");
+    if (hasRad) expected.append("RAD");
+    if (plan != expected && (legacy || plan != QJsonArray{"CSG", "BSP", "RAD", "VIS"}))
+        return {};
+    const auto options = manifest.value("options").toObject();
+    auto name = manifest.value("editor_profile").toString();
+    RecordedBuildQuality quality{"off", "off", name.isEmpty() ? QStringLiteral("自定义") : name};
+    if (hasVis) {
+        const auto full = options.value("full_vis");
+        // Old full-chain builds predate fast VIS.
+        const auto fast = legacy && !options.contains("fast_vis") ? QJsonValue(false) : options.value("fast_vis");
+        if (!full.isBool() || !fast.isBool() || (fast.toBool() && full.toBool()))
+            return {};
+        quality.vis = full.toBool() ? "full" : fast.toBool() ? "fast" : "normal";
+    }
+    if (hasRad) {
+        const auto extra = options.value("extra_rad");
+        if (!extra.isBool())
+            return {};
+        quality.rad = extra.toBool() ? "extra" : "normal";
+    }
+    return quality;
+}
+
+QString CompileOptions::selectedProfileName(const QSettings& settings, const QString& visMode, const QString& radMode) {
+    const auto name = settings.value("editor/build/qualityProfile").toString();
+    if (name.isEmpty() || name == "自定义")
+        return {};
+    const QStringList current{visMode, radMode};
+    for (const auto& [title, modes] : builtInProfiles)
+        if (name == title)
+            return modes == current ? name : QString();
+    const auto saved = settings.value("editor/build/qualityProfiles").toMap();
+    return saved.value(name).toStringList() == current ? name : QString();
+}
+
+QString CompileOptions::seedDirectory() const { return seed->text().trimmed(); }
+
+CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, const QString& currentRad,
+                               QWidget* parent, const QString& historicalProfile, CompileAction action,
+                               const QString& seedPath, std::function<bool()> prepareBuild,
+                               std::function<void()> configureTools,
+                               std::function<QMap<Stage, Family>()> stageFamilies) : QDialog(parent) {
+    const bool history = !historicalProfile.isNull();
+    const auto dialogTitle = history ? uiText("将历史设置用于下一次 F9") : uiText("运行地图 (Run Map)");
+    setWindowTitle(dialogTitle);
+    auto* layout = new QVBoxLayout(this);
+    auto* pages = new QStackedWidget;
+    auto* normal = new QWidget;
+    auto* stages = new QGridLayout(normal);
+    stages->setContentsMargins(0, 0, 0, 0);
+    auto* expert = new QWidget;
+    auto* form = new QFormLayout(expert);
+    form->setContentsMargins(0, 0, 0, 0);
+    pages->addWidget(normal);
+    pages->addWidget(expert);
+    layout->addWidget(pages);
+    csg.setObjectName("editorCsgMode");
+    bsp.setObjectName("editorBspMode");
+    for (auto* combo : {&csg, &bsp}) {
+        combo->addItem(uiText("跳过"), "off");
+        combo->addItem(uiText("正常"), "normal");
+    }
+    csg.addItem(uiText("仅更新实体"), "entities");
+    auto loadMode = [&](QComboBox& combo, const QString& key) {
+        const int index = combo.findData(settings.value(key, "normal"));
+        combo.setCurrentIndex(index >= 0 ? index : combo.findData("normal"));
+    };
+    loadMode(csg, "editor/build/csgMode");
+    loadMode(bsp, "editor/build/bspMode");
+    auto* profiles = new QComboBox;
+    profiles->setObjectName("compileProfiles");
+    profiles->addItem(uiText("自定义"));
+    profiles->setItemData(0, QStringLiteral("自定义"), profileKeyRole);
+    for (const auto& [title, modes] : builtInProfiles) {
+        profiles->addItem(uiText(title.toUtf8().constData()), modes);
+        profiles->setItemData(profiles->count() - 1, title, profileKeyRole);
+    }
+    const int firstUserProfile = profiles->count();
+    // A single settings value keeps names (including slashes) out of QSettings key paths.
+    const auto saved = settings.value("editor/build/qualityProfiles").toMap();
+    vis.setObjectName("editorVisMode");
+    rad.setObjectName("editorRadMode");
+    vis.addItem(uiText("正常"), "normal");
+    vis.addItem(uiText("快速"), "fast");
+    vis.addItem(uiText("完整"), "full");
+    vis.addItem(uiText("跳过"), "off");
+    rad.addItem(uiText("正常"), "normal");
+    rad.addItem(uiText("额外采样"), "extra");
+    rad.addItem(uiText("跳过"), "off");
+    for (auto it = saved.cbegin(); it != saved.cend(); ++it) {
+        const auto modes = it.value().toStringList();
+        if (!it.key().trimmed().isEmpty() && profiles->findData(it.key(), profileKeyRole) < 0 && modes.size() == 2 &&
+            vis.findData(modes[0]) >= 0 && rad.findData(modes[1]) >= 0)
+            profiles->addItem(it.key(), modes);
+    }
+    vis.setCurrentIndex(qMax(0, vis.findData(currentVis)));
+    rad.setCurrentIndex(qMax(0, rad.findData(currentRad)));
+    const QString profile = historicalProfile.isNull() ? settings.value("editor/build/qualityProfile").toString()
+                                                       : historicalProfile;
+    int index = profiles->findData(profile, profileKeyRole);
+    if (index < 0) {
+        for (int i = firstUserProfile; i < profiles->count(); ++i)
+            if (profiles->itemText(i) == profile) { index = i; break; }
+    }
+    if (index > 0 && profiles->itemData(index).toStringList() == QStringList{currentVis, currentRad})
+        profiles->setCurrentIndex(index);
+    auto* remove = new QPushButton(uiText("移除方案"));
+    remove->setObjectName("removeCompileProfile");
+    auto* profileRow = new QHBoxLayout;
+    profileRow->addWidget(profiles, 1);
+    auto* edit = new QPushButton(uiText("编辑方案…"));
+    edit->setObjectName("editCompileProfiles");
+    edit->setAutoDefault(false);
+    if (history) edit->hide();
+    profileRow->addWidget(edit);
+    profileRow->addWidget(remove);
+    form->addRow(uiText("编译方案"), profileRow);
+    const auto savedCommands = settings.value("editor/build/commandProfiles").toMap();
+    for (int i = firstUserProfile; i < profiles->count(); ++i)
+        profiles->setItemData(i, savedCommands.value(profiles->itemText(i)), Qt::UserRole + 1);
+    const QList<QComboBox*> modes{&csg, &bsp, &vis, &rad};
+    const QStringList names{"CSG", "BSP", "VIS", "LIGHT（RAD）"};
+    auto* commands = new QListWidget;
+    commands->setObjectName("compileCommands");
+    commands->setMaximumHeight(commands->fontMetrics().height() * 7);
+    auto* params = new QStackedWidget;
+    auto* arguments = new QStackedWidget;
+    auto* checks = new QStackedWidget;
+    QList<QLineEdit*> outputs, argumentFields;
+    QList<QComboBox*> outputModes;
+    const auto savedArguments = settings.value("editor/build/stageArguments").toMap();
+    const auto savedOutputs = settings.value("editor/build/expectedOutputs").toMap();
+    const auto savedUpdated = settings.value("editor/build/requireUpdatedOutputs").toStringList();
+    for (int stage = 0; stage < modes.size(); ++stage) {
+        auto* extra = new QLineEdit(savedArguments.value(stageNames[stage]).toString());
+        extra->setObjectName("stageArguments" + stageNames[stage]);
+        extra->setPlaceholderText(uiText("例如 -verbose，含空格的值用双引号括起"));
+        arguments->addWidget(extra);
+        argumentFields << extra;
+        auto* field = new QLineEdit(savedOutputs.value(stageNames[stage]).toString());
+        field->setObjectName("expectedOutput" + stageNames[stage]);
+        field->setPlaceholderText(stage == int(Stage::CSG) ? uiText("例如 level.p0，留空跳过检查")
+                                                          : uiText("例如 level.bsp，留空跳过检查"));
+        auto* checkPage = new QWidget;
+        auto* checkLayout = new QHBoxLayout(checkPage);
+        checkLayout->setContentsMargins(0, 0, 0, 0);
+        auto* mode = new QComboBox;
+        mode->setObjectName("outputCheckMode" + stageNames[stage]);
+        mode->addItems({uiText("文件存在"), uiText("本阶段新建或更新")});
+        mode->setToolTip(uiText("本阶段新建或更新：阶段开始时没有该文件，或结束时文件内容已改变。"));
+        mode->setCurrentIndex(savedUpdated.contains(stageNames[stage]) ? 1 : 0);
+        outputModes.append(mode);
+        checkLayout->addWidget(mode);
+        checkLayout->addWidget(field, 1);
+        checks->addWidget(checkPage);
+        outputs.append(field);
+        auto* item = new QListWidgetItem(names.at(stage), commands);
+        item->setData(Qt::UserRole, stage);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        params->addWidget(modes[stage]);
+    }
+    auto* arrows = new QVBoxLayout;
+    auto* up = new QPushButton(uiText("上移"));
+    auto* down = new QPushButton(uiText("下移"));
+    up->setObjectName("compileCommandUp");
+    down->setObjectName("compileCommandDown");
+    arrows->addWidget(up);
+    arrows->addWidget(down);
+    arrows->addStretch();
+    auto* order = new QHBoxLayout;
+    order->addWidget(commands, 1);
+    order->addLayout(arrows);
+    form->addRow(uiText("编译命令"), order);
+    params->setMaximumHeight(vis.sizeHint().height());
+    form->setFormAlignment(Qt::AlignTop);
+    form->addRow(uiText("所选命令的参数"), params);
+    auto* guide = new CompilerParameters(arguments, [modes](Stage stage, const QString& mode) {
+        auto* setting = modes[int(stage)];
+        setting->setCurrentIndex(setting->findData(mode));
+    });
+    auto* normalParameters = new QVBoxLayout;
+    stages->addLayout(normalParameters, 2, 0, 1, 2);
+    normalParameters->addWidget(guide);
+    auto* expertParameters = new QVBoxLayout;
+    form->addRow(expertParameters);
+    auto syncParameters = [=] {
+        const auto* item = commands->currentItem();
+        std::optional<Stage> selected;
+        if (pages->currentWidget() == expert && item)
+            selected = Stage(item->data(Qt::UserRole).toInt());
+        guide->setContext(stageFamilies ? stageFamilies() : QMap<Stage, Family>{}, selected);
+    };
+    checks->setMaximumHeight(checks->sizeHint().height());
+    auto* outputRow = new QHBoxLayout;
+    outputRow->addWidget(checks, 1);
+    auto* files = new QPushButton(uiText("文件…"));
+    files->setObjectName("compileOutputFiles");
+    files->setAutoDefault(false);
+    auto* choices = new QMenu(files);
+    for (const QString& pattern : QStringList{"$file.p0", "$file.prt", "$file.bsp", "$file.$ext"}) {
+        auto* choice = choices->addAction(pattern);
+        connect(choice, &QAction::triggered, this, [checks, outputs, pattern] {
+            outputs[checks->currentIndex()]->setText(pattern);
+        });
+    }
+    files->setMenu(choices);
+    outputRow->addWidget(files);
+    form->addRow(uiText("完成后检查文件"), outputRow);
+    copyPlans = settings.value("editor/build/fileCopies").toMap();
+    auto* copies = new QPushButton;
+    copies->setObjectName("editStageFileCopies");
+    copies->setAutoDefault(false);
+    form->addRow(uiText("阶段完成后"), copies);
+    auto syncCopies = [=, this] {
+        const auto count = copyPlans.value(stageNames[checks->currentIndex()]).toList().size();
+        copies->setText(count ? uiText("复制文件…（%1 条命令）").arg(count) : uiText("复制文件…"));
+    };
+    auto fieldValues = [](const QList<QLineEdit*>& fields) {
+        QVariantMap result;
+        for (int i = 0; i < fields.size(); ++i) {
+            const auto value = fields[i]->text().trimmed();
+            if (!value.isEmpty()) result.insert(stageNames[i], value);
+        }
+        return result;
+    };
+    auto updatedOutputs = [outputModes] {
+        QStringList result;
+        for (int i = 0; i < outputModes.size(); ++i)
+            if (outputModes[i]->currentIndex() == 1) result.append(stageNames[i]);
+        return result;
+    };
+    if (settings.value("editor/build/lightFirst", false).toBool())
+        commands->insertItem(2, commands->takeItem(3));
+    connect(commands, &QListWidget::currentRowChanged, this, [=](int row) {
+        if (row >= 0) {
+            const auto stage = commands->item(row)->data(Qt::UserRole).toInt();
+            params->setCurrentIndex(stage);
+            syncParameters();
+            checks->setCurrentIndex(stage);
+            syncCopies();
+        }
+        up->setEnabled(row == 3);
+        down->setEnabled(row == 2);
+    });
+    commands->setCurrentRow(0);
+    auto* summary = new QLabel;
+    summary->setTextFormat(Qt::PlainText);
+    summary->setWordWrap(true);
+    summary->setObjectName("editorBuildPlan");
+    auto stageBox = [&](QString title, QComboBox& mode, QStringList order, int row, int column) {
+        auto* box = new QGroupBox(title);
+        auto* choices = new QVBoxLayout(box);
+        auto* group = new QButtonGroup(box);
+        for (const auto& value : order) {
+            const int index = mode.findData(value);
+            auto* radio = new QRadioButton(mode.itemText(index));
+            radio->setObjectName(mode.objectName() + "_" + value);
+            choices->addWidget(radio);
+            group->addButton(radio, index);
+        }
+        choices->addStretch();
+        group->button(mode.currentIndex())->setChecked(true);
+        connect(group, &QButtonGroup::idClicked, &mode, &QComboBox::setCurrentIndex);
+        stages->addWidget(box, row, column);
+        return group;
+    };
+    auto* gc = stageBox(uiText("运行 CSG"), csg, {"off", "normal", "entities"}, 0, 0);
+    auto* gb = stageBox(uiText("运行 BSP"), bsp, {"off", "normal"}, 0, 1);
+    auto* gv = stageBox(uiText("运行 VIS"), vis, {"off", "normal", "fast", "full"}, 1, 0);
+    auto* gr = stageBox(uiText("运行 LIGHT（RAD）"), rad, {"off", "normal", "extra"}, 1, 1);
+    auto* visible = new QCheckBox(uiText("仅编译可见对象"));
+    visible->setObjectName("compileVisibleOnly");
+    visible->setChecked(settings.value("editor/build/visibleOnly", false).toBool());
+    auto* embed = new QCheckBox(uiText("自动嵌入纹理并打包地图资源"));
+    embed->setToolTip(uiText("生成 package.zip，按游戏相对路径保存 BSP 和引用的声音、模型、精灵、天空贴图及所需 WAD。"));
+    embed->setObjectName("embedMapTextures");
+    embed->setChecked(settings.value("editor/build/embedTextures", true).toBool());
+    layout->addWidget(embed);
+    const bool useMap2Prop = settings.value("editor/build/useMap2Prop").toBool();
+    auto* noGame = new QCheckBox(uiText("编译完成后不启动游戏"));
+    noGame->setChecked(true);
+    noGame->setEnabled(false);
+    layout->addWidget(noGame);
+    layout->addWidget(visible);
+    auto* seedBox = new QGroupBox(uiText("复用此前成功的编译目录"));
+    auto* seedRow = new QHBoxLayout(seedBox);
+    seed = new QLineEdit(seedPath);
+    seed->setObjectName("compileSeedDirectory");
+    seed->setPlaceholderText(uiText("选择含 manifest.json 的目录"));
+    auto* browse = new QPushButton(uiText("浏览…"));
+    seedRow->addWidget(seed, 1);
+    seedRow->addWidget(browse);
+    connect(browse, &QPushButton::clicked, this, [this] {
+        const auto path = QFileDialog::getExistingDirectory(this, uiText("选择同一工程的编译结果"), seedDirectory());
+        if (!path.isEmpty()) seed->setText(path);
+    });
+    layout->addWidget(seedBox);
+    layout->addWidget(summary);
+    const auto confirm = action == CompileAction::StartBuild ? QDialogButtonBox::Ok : QDialogButtonBox::Save;
+    auto* buttons = new QDialogButtonBox(confirm | QDialogButtonBox::Cancel, this);
+    auto* switchMode = new QPushButton(uiText("专家模式(&E)…"));
+    switchMode->setObjectName("compileModeSwitch");
+    switchMode->setAutoDefault(false);
+    auto showAdvanced = [=, this](bool advanced) {
+        auto* position = advanced ? expertParameters : normalParameters;
+        if (position->indexOf(guide) < 0) position->addWidget(guide);
+        pages->setCurrentIndex(advanced ? 1 : 0);
+        syncParameters();
+        switchMode->setText(advanced ? uiText("普通模式(&N)") : uiText("专家模式(&E)…"));
+        setWindowTitle(advanced ? dialogTitle + uiText(" [专家]") : dialogTitle);
+    };
+    showAdvanced(settings.value("editor/build/expertView", false).toBool());
+    connect(switchMode, &QPushButton::clicked, this, [pages, showAdvanced, &settings] {
+        const bool advanced = pages->currentIndex() == 0;
+        showAdvanced(advanced);
+        settings.setValue("editor/build/expertView", advanced);
+    });
+    auto* footer = new QHBoxLayout;
+    footer->addWidget(switchMode);
+    if (configureTools) {
+        auto* tools = new QPushButton(uiText("编译器设置…"));
+        tools->setObjectName("runMapConfigureTools");
+        tools->setAutoDefault(false);
+        connect(tools, &QPushButton::clicked, this, [configureTools, syncParameters] {
+            configureTools();
+            syncParameters();
+        });
+        footer->addWidget(tools);
+    }
+    footer->addStretch();
+    footer->addWidget(buttons);
+    auto* name = new QLineEdit;
+    name->setObjectName("compileProfileName");
+    name->setPlaceholderText(uiText("输入新方案名称"));
+    auto* add = new QPushButton(uiText("添加方案"));
+    add->setObjectName("addCompileProfile");
+    auto* nameRow = new QHBoxLayout;
+    nameRow->addWidget(name);
+    nameRow->addWidget(add);
+    form->addRow(uiText("保存当前组合"), nameRow);
+
+    auto refresh = [=, this] {
+        const bool entities = csg.currentData() == "entities";
+        if (entities && bsp.currentData() != "off")
+            bsp.setCurrentIndex(bsp.findData("off"));
+        bsp.setEnabled(!entities);
+        gb->button(bsp.findData("normal"))->setEnabled(!entities);
+        for (auto [mode, group] : {std::pair{&csg, gc}, {&bsp, gb}, {&vis, gv}, {&rad, gr}})
+            group->button(mode->currentIndex())->setChecked(true);
+        QStringList stages;
+        if (csg.currentData() != "off") stages << (entities ? uiText("CSG（仅实体）") : "CSG");
+        if (bsp.currentData() != "off") stages << "BSP";
+        const QSignalBlocker commandBlock(commands);
+        QString error;
+        QStringList customised;
+        int copyCount = 0;
+        for (int i = 0; i < commands->count(); ++i) {
+            auto* item = commands->item(i);
+            const int stage = item->data(Qt::UserRole).toInt();
+            const bool run = modes[stage]->currentData() != "off";
+            if (run) {
+                const auto rows = stageFileCopies(copyPlans.value(stageNames[stage]).toList());
+                const auto issue = fileCopyError(rows);
+                if (!issue.isEmpty()) error = names[stage] + " · " + issue;
+                for (const auto& copy : rows) if (copy.enabled) ++copyCount;
+            }
+            item->setCheckState(run ? Qt::Checked : Qt::Unchecked);
+            if (run && !validStageOutputPath(outputs[stage]->text()))
+                error = names[stage] + uiText(" 的检查文件须填写构建目录内的相对文件名。");
+            if (run && !argumentFields[stage]->text().trimmed().isEmpty()) {
+                customised << names[stage];
+                const auto parsed = parseStageArguments(argumentFields[stage]->text(), Stage(stage));
+                if (!parsed) error = names[stage] + " · " + parsed.error().message;
+            }
+            if (run && stage >= 2) stages << (stage == 2 ? "VIS" : "RAD");
+        }
+        const bool needsSeed = entities || csg.currentData() == "off" ||
+            (bsp.currentData() == "off" && (visMode() != "off" || radMode() != "off"));
+        seedBox->setVisible(needsSeed && !stages.isEmpty());
+        if (useMap2Prop && !stages.isEmpty() && !needsSeed)
+            stages.prepend("Map2Prop");
+        QString description = stages.isEmpty() ? uiText("请选择至少一个编译阶段。") : stages.join(" → ");
+        if (!customised.isEmpty()) description += uiText("  ·  附加参数：") + customised.join("、");
+        if (copyCount) description += uiText("  ·  复制 %1 个文件").arg(copyCount);
+        summary->setText(error.isEmpty() ? description : error + uiText(" 请在专家模式中修改。"));
+        buttons->button(confirm)->setEnabled(error.isEmpty() && !stages.isEmpty() &&
+            (action != CompileAction::StartBuild || !needsSeed || !seedDirectory().isEmpty()));
+        remove->setEnabled(profiles->currentIndex() >= firstUserProfile);
+        const auto candidate = name->text().trimmed();
+        validProfilePlan = error.isEmpty() && !stages.isEmpty();
+        add->setEnabled(validProfilePlan && !candidate.isEmpty() &&
+                        profiles->findText(candidate) < 0 && profiles->findData(candidate, profileKeyRole) < 0);
+    };
+    connect(commands, &QListWidget::itemChanged, this, [=](QListWidgetItem* item) {
+        auto* mode = modes[item->data(Qt::UserRole).toInt()];
+        if ((mode->currentData() != "off") != (item->checkState() == Qt::Checked))
+            mode->setCurrentIndex(mode->findData(item->checkState() == Qt::Checked ? "normal" : "off"));
+    });
+    auto moveCommand = [commands, profiles, refresh](int direction) {
+        const int row = commands->currentRow();
+        if (row < 2 || row + direction < 2 || row + direction >= commands->count()) return;
+        auto* item = commands->takeItem(row);
+        commands->insertItem(row + direction, item);
+        commands->setCurrentItem(item);
+        profiles->setCurrentIndex(0);
+        refresh();
+    };
+    connect(up, &QPushButton::clicked, this, [moveCommand] { moveCommand(-1); });
+    connect(down, &QPushButton::clicked, this, [moveCommand] { moveCommand(1); });
+    connect(profiles, &QComboBox::currentIndexChanged, this, [=, this](int index) {
+        if (index > 0) {
+            const auto modes = profiles->itemData(index).toStringList();
+            const QSignalBlocker blockVis(vis), blockRad(rad);
+            vis.setCurrentIndex(vis.findData(modes[0]));
+            rad.setCurrentIndex(rad.findData(modes[1]));
+            const auto plan = profiles->itemData(index, Qt::UserRole + 1).toMap();
+            if (!history && (index < firstUserProfile || !plan.isEmpty())) {
+                const QSignalBlocker blockCsg(csg), blockBsp(bsp), blockVisible(visible), blockEmbed(embed);
+                auto select = [](QComboBox& box, const QVariant& value) {
+                    const int at = box.findData(value);
+                    box.setCurrentIndex(at < 0 ? box.findData("normal") : at);
+                };
+                select(csg, plan.value("csg", "normal"));
+                select(bsp, plan.value("bsp", "normal"));
+                visible->setChecked(plan.value("visibleOnly").toBool());
+                embed->setChecked(plan.value("embedTextures", true).toBool());
+                const auto expected = plan.value("outputs").toMap();
+                const auto updated = plan.value("requireUpdatedOutputs").toStringList();
+                const auto extra = plan.value("arguments").toMap();
+                copyPlans = plan.value("fileCopies").toMap();
+                syncCopies();
+                for (int i = 0; i < outputs.size(); ++i) {
+                    const QSignalBlocker block(outputs[i]), blockArgs(argumentFields[i]), blockMode(outputModes[i]);
+                    outputs[i]->setText(expected.value(stageNames[i]).toString());
+                    outputModes[i]->setCurrentIndex(updated.contains(stageNames[i]) ? 1 : 0);
+                    argumentFields[i]->setText(extra.value(stageNames[i]).toString());
+                }
+                if ((commands->item(2)->data(Qt::UserRole).toInt() == 3) != plan.value("lightFirst").toBool())
+                    commands->insertItem(2, commands->takeItem(3));
+            }
+        }
+        refresh();
+    });
+    auto edited = [profiles, refresh] {
+        profiles->setCurrentIndex(0);
+        refresh();
+    };
+    connect(copies, &QPushButton::clicked, this, [=, this] {
+        const int stage = checks->currentIndex();
+        const auto name = stageNames[stage];
+        const auto before = copyPlans.value(name).toList();
+        const auto defaultSource = stage == int(Stage::CSG) && csg.currentData() != "entities" ? "$file.p0" : "$file.bsp";
+        const auto rows = editStageFileCopies(this, Stage(stage), before, defaultSource);
+        if (!rows || *rows == before) return;
+        if (rows->isEmpty()) copyPlans.remove(name);
+        else copyPlans.insert(name, *rows);
+        syncCopies();
+        edited();
+    });
+    for (auto* field : outputs) connect(field, &QLineEdit::textChanged, this, edited);
+    for (auto* mode : outputModes) connect(mode, &QComboBox::currentIndexChanged, this, edited);
+    for (auto* field : argumentFields) connect(field, &QLineEdit::textChanged, this, edited);
+    connect(&vis, &QComboBox::currentIndexChanged, this, edited);
+    connect(&rad, &QComboBox::currentIndexChanged, this, edited);
+    connect(name, &QLineEdit::textChanged, this, refresh);
+    auto currentPlan = [=, this] {
+        return QVariantMap{{"csg", csg.currentData()}, {"bsp", bsp.currentData()},
+            {"outputs", fieldValues(outputs)}, {"arguments", fieldValues(argumentFields)},
+            {"requireUpdatedOutputs", updatedOutputs()},
+            {"fileCopies", copyPlans}, {"embedTextures", embed->isChecked()},
+            {"visibleOnly", visible->isChecked()}, {"lightFirst", commands->item(2)->data(Qt::UserRole).toInt() == 3}};
+    };
+    connect(edit, &QPushButton::clicked, this, [=, this] {
+        editCompileProfiles(this, *profiles, firstUserProfile, {visMode(), radMode()}, currentPlan(), validProfilePlan);
+    });
+    connect(add, &QPushButton::clicked, this, [=, this] {
+        profiles->addItem(name->text().trimmed(), QStringList{visMode(), radMode()});
+        const int last = profiles->count() - 1;
+        profiles->setItemData(last, currentPlan(), Qt::UserRole + 1);
+        profiles->setCurrentIndex(last);
+        name->clear();
+    });
+    connect(remove, &QPushButton::clicked, this, [profiles, refresh] {
+        const int index = profiles->currentIndex();
+        profiles->setCurrentIndex(0);
+        profiles->removeItem(index);
+        refresh();
+    });
+    connect(&csg, &QComboBox::currentIndexChanged, this, edited);
+    connect(&bsp, &QComboBox::currentIndexChanged, this, edited);
+    connect(visible, &QCheckBox::toggled, this, edited);
+    connect(embed, &QCheckBox::toggled, this, edited);
+    connect(seed, &QLineEdit::textChanged, this, refresh);
+    refresh();
+    buttons->button(confirm)->setText(action == CompileAction::StartBuild ? uiText("开始编译") : uiText("保存选项"));
+    buttons->button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
+    layout->addLayout(footer);
+    buttons->button(confirm)->setDefault(true);
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, prepareBuild] {
+        if (!prepareBuild || prepareBuild()) accept();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+    connect(this, &QDialog::accepted, this, [this, profiles, firstUserProfile, visible, embed, commands, fieldValues, outputs, updatedOutputs, argumentFields, &settings] {
+        settings.setValue("editor/build/embedTextures", embed->isChecked());
+        settings.setValue("editor/build/expectedOutputs", fieldValues(outputs));
+        settings.setValue("editor/build/requireUpdatedOutputs", updatedOutputs());
+        settings.setValue("editor/build/stageArguments", fieldValues(argumentFields));
+        settings.setValue("editor/build/fileCopies", copyPlans);
+        settings.setValue("editor/build/lightFirst", commands->item(2)->data(Qt::UserRole).toInt() == 3);
+        settings.setValue("editor/build/csgMode", csg.currentData());
+        settings.setValue("editor/build/bspMode", bsp.currentData());
+        settings.setValue("editor/build/visibleOnly", visible->isChecked());
+        QVariantMap userProfiles, commandProfiles;
+        for (int i = firstUserProfile; i < profiles->count(); ++i) {
+            userProfiles.insert(profiles->itemText(i), profiles->itemData(i));
+            const auto plan = profiles->itemData(i, Qt::UserRole + 1);
+            if (plan.isValid()) commandProfiles.insert(profiles->itemText(i), plan);
+        }
+        settings.setValue("editor/build/commandProfiles", commandProfiles);
+        settings.setValue("editor/build/qualityProfiles", userProfiles);
+        const auto profileKey = profiles->currentData(profileKeyRole);
+        settings.setValue("editor/build/qualityProfile", profileKey.isValid() ? profileKey : QVariant(profiles->currentText()));
+    });
+}
+} // namespace gams

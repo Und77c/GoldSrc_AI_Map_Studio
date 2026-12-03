@@ -1,0 +1,13 @@
+Note: Google Test filter = AiDesktop.*
+[==========] Running 2 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 2 tests from AiDesktop
+[ RUN      ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched
+[       OK ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched (318 ms)
+[ RUN      ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash
+[       OK ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash (241 ms)
+[----------] 2 tests from AiDesktop (560 ms total)
+
+[----------] Global test environment tear-down
+[==========] 2 tests from 1 test suite ran. (560 ms total)
+[  PASSED  ] 2 tests.

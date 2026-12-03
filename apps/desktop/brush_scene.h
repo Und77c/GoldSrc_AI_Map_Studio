@@ -1,0 +1,77 @@
+#pragma once
+#include "core/map_core/draft.h"
+#include "core/map_core/brush_mesh.h"
+#include <QHash>
+#include <QPointF>
+#include <QSet>
+#include <QVector3D>
+#include <map>
+#include <optional>
+
+namespace gams {
+struct BrushSurface {
+    QVector3D inward;
+    float distance{};
+    QList<QVector3D> vertices;
+    QString texture;
+    QVector3D u, v;
+    QPointF shift;
+    void setTextureMapping(const MapFace& face);
+};
+using SurfacePreview = std::map<FaceKey, BrushSurface>;
+enum BrushDisplayGroup { NoDrawGroup = 1, HintGroup = 2, ClipGroup = 4, TriggerGroup = 8 };
+int textureDisplayGroup(const QString& name);
+struct WalkerHull {
+    bool crouched{};
+    float halfHeight() const { return crouched ? 18.f : 36.f; }
+    QVector3D extents() const { return {16, 16, halfHeight()}; }
+};
+struct WalkerState {
+    WalkerHull hull;
+    bool jumpHeld{}, duckHeld{}, duckTransition{}, grounded{};
+    float staminaMs{}, duckMs{}, viewOffset{17};
+};
+struct BrushPlane {
+    QVector3D inward;
+    float distance;
+};
+struct SceneBrush {
+    void rebuildBevels();
+    bool overlapsWalker(QVector3D origin, WalkerHull hull = {}) const;
+    static bool mesh(const MapDocument&, const MapBrush&, SceneBrush&, const QString& classname = {});
+    int entity, index;
+    QList<BrushSurface> faces;
+    QVector3D low, high;
+    QString sourceDigest;
+    int displayGroups{};
+    QUuid group;
+    int renderMode{}, renderAmount{255}, renderEffect{};
+    bool hasAnimatedOpacity() const { return renderMode && renderEffect >= 1 && renderEffect <= 13; }
+    QList<BrushPlane> bevels;
+    bool axisAlignedBox{};
+};
+struct ScenePoint {
+    int entity;
+    QVector3D position;
+    QString classname;
+    int renderMode{}, renderAmount{255}, renderEffect{};
+};
+struct WalkerStep {
+    std::optional<float> takeoffSpeed;
+    std::optional<QPointF> groundContact;
+};
+struct BrushScene {
+    QList<SceneBrush> brushes;
+    QList<ScenePoint> points;
+    int omitted{};
+    QHash<int, QString> entityLabels;
+    static BrushScene build(const MapDraft& draft);
+    bool blocksCamera(QVector3D origin, WalkerHull hull = {}) const;
+    std::optional<float> standingOrigin(const SceneBrush&, QVector3D position, WalkerHull hull = {}) const;
+    static constexpr int defaultWalkSpeed = 250;
+    static constexpr int defaultAirAcceleration = 10;
+    WalkerStep advanceWalker(WalkerState& state, QVector3D& origin, QVector3D& velocity, QVector3D direction, bool jump, float dt,
+                       bool slow = false, int maxSpeed = defaultWalkSpeed, int airAcceleration = defaultAirAcceleration,
+                       bool duck = false) const;
+};
+} // namespace gams

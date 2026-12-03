@@ -1,0 +1,55 @@
+# GAMS 更新服务
+
+客户端在启动约 2.5 秒后检查一次，随后每 6 小时检查，也可以从「帮助 → 检查更新…」立即查看。软件按发布序号和已安装序号比较。编译器栏展示上游发布动态，每个家族单独记忆已提醒的序号，并链接到该版本的官方说明。离线时仍可正常编辑。首次安装和从 beta.1 升级需要手动取得 beta.2 或更新的便携包。
+
+公开目录为 `/usr/share/nginx/html/gams/updates/`。入口是[签名清单](http://114.55.10.104/gams/updates/latest.json)。外层 JSON 的 `payload` 和 `signature` 都是 Base64。Windows 客户端用内置的 RSA-3072 公钥验证原始 payload 的 PKCS#1 v1.5 / SHA-256 签名，随后解释其中的软件版本、发布序号、长度、摘要以及编译器发布条目。程序内下载写入临时文件，校验通过才提交到用户选择的 ZIP 路径。首次通过 HTTP 直接下载时，可用独立渠道获得的 SHA-256 核对文件。
+
+## 发布后续软件版本
+
+2026-12-03 已发布 Windows x64 便携版 0.1.0-beta.6，软件发布序号为 6。已实测完整解压启动、合成 RMF 导入及 MCP 初始化。公网回读的签名清单和完整 ZIP 校验通过，包大小为 104,645,242 字节，SHA-256 为 `7a8f1f8b8cf9d994c1b8822e5c583c99257cfe1228e4db0eba0ec65b3ade6d82`。[下载 beta.6](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.6-win-x64.zip)
+
+1. 在根 CMakeLists.txt 提高 `GAMS_RELEASE_REVISION`（跨版本保持递增），确认 `GAMS_RELEASE_VERSION` 与准备发布的 ZIP 版本相同。构建 Windows x64 便携包，验证完整解压后能启动。
+2. 在本机以 `Get-FileHash -Algorithm SHA256` 取得 ZIP 摘要。通过 SSH/SFTP 将 ZIP 上传到服务器私有目录 `/var/lib/gams-updates/`，例如 `incoming.zip`。使用现有 SSH 登录方式，凭据保存在发布环境。
+3. 在服务器执行以下命令，将示例中的版本、序号和摘要替换为本次实值。程序会核对上传内容，在发布新清单前就位版本化 ZIP，并拒绝同名异内容的文件。相同参数可重试。
+
+```sh
+cd /var/lib/gams-updates
+python3 publish.py app --zip incoming.zip --version 0.1.0-beta.3 --revision 3 --sha256 "$sha256"
+```
+
+发布成功后可删除本次私有暂存 ZIP，通过公网回读清单和 ZIP 核对摘要。已安装客户端下次检查时会提示。源文件的未发布修改不会触发通知。
+
+本机发布公钥现可通过受限 SSH 命令上传软件 ZIP 并调用同一个签名发布器。服务端接收程序见 [receive_app.py](receive_app.py)。公钥在服务器的 authorized_keys 中使用 `restrict` 并固定执行此程序。`gams-release-check` 检查授权，`gams-release VERSION REVISION SHA256 BYTES` 从标准输入接收 ZIP 原始字节。在 Windows 上可用 Python 以二进制文件句柄连接 SSH 的标准输入。示例中的版本和序号仅适用于本次发布。
+
+```python
+import hashlib
+from pathlib import Path
+import subprocess
+
+version, revision = '0.1.0-beta.5', '5'
+package = Path(f'GAMS-{version}-win-x64.zip')
+with package.open('rb') as stream:
+    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+    stream.seek(0)
+    subprocess.run(['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                    'root@114.55.10.104', 'gams-release', version, revision, digest,
+                    str(package.stat().st_size)], stdin=stream, check=True)
+```
+
+## 编译器发布监控
+
+beta.3 的发布器从 GitHub Release 资产元数据中选取官方 SDHLT ZIP 或 HLTools Windows x64 ZIP，把 HTTPS 下载地址、长度和 SHA-256 加入签名清单。缺少可校验的 Windows 包时仅提供公告。客户端在 `gams.exe` 旁的 `compiler-toolsets` 目录准备新副本，检测通过后保存当前配置、目录和发布序号。旧版装在 AppData 的工具可通过「安装并使用」重新安装同版本。自动更新仅跟踪此配置当前启用的托管工具组，用户可在更新窗口关闭。源码变更、Linux 包和未签名的下载地址不会触发安装。
+
+`gams-compiler-releases.timer` 按服务器时间每日 00:15、06:15、12:15、18:15 运行。服务只查询 SDHLT 与 HLTools 官方 GitHub Releases 的最新稳定版本。新标签会更新对应家族的序号。查询某个上游失败时保留该家族此前的记录，下一轮重试。可用 `systemctl list-timers gams-compiler-releases.timer` 查看下一次运行，用 `journalctl -u gams-compiler-releases.service` 查看结果。
+
+其他编译器家族可由维护者在核对官方发布说明后手动发布。例如将 `tag` 和 `release_url` 设为对应版本及官方 HTTPS 公告地址，执行 `python3 publish.py compiler --name VHLT --version "$tag" --url "$release_url"`。相同公告可重试，自动检查会保留手动发布的记录。
+
+私有目录中的 `publish.py` 对软件发布和编译器刷新共用文件锁。备份服务器时应一并保管私有目录的 `signing.pem` 与 `state.json`。生产私钥仅供发布服务签名，客户端内置公钥位于 feed.cpp。更换密钥需要先安排现有客户端的信任迁移。
+
+## 2026-12-01 编译器自动安装验证
+
+beta.3 的 8 项更新模块测试、9 项适配器测试、5 项桌面回归和 4 项 Linux 发布器测试通过。合成包复现 SDHLT 的 Win32/Win64 并列目录及共享资源，另一个合成包复现 HLTools 在全局帮助中报告版本的行为。测试覆盖摘要不符、缺少阶段、版本不符、取消安装、配置变化、重开后保留指定的 VIS。桌面程序从公网清单显示了两款编译器的安装按钮。第三方发行包的实际安装与地图编译未验证。
+
+## 2026-12-01 发布验证
+
+实测 beta.2 公网 ZIP 为 103,958,746 字节，SHA-256 为 `ef90275f5ea3a12b604d7b44c015c5bc6578548068001ef5ad2952717c24bf67`。从 ZIP 解压后验证了桌面启动、合成 RMF 导入和 MCP 初始化。4 项 Windows 签名与提醒测试和 3 项 Linux 发布器测试通过。用同一套客户端代码模拟较低的软件发布序号，实测自动提示软件、SDHLT、HLTools，下载结果与发布摘要一致，重复自动检查保持安静，手动检查可重新查看。服务器计时器已启用并手动执行过一次。后续定时轮次与未来第三方版本的实际兼容性待发布后验证。

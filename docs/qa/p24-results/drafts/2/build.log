@@ -1,0 +1,9 @@
+CSG F:/GoldSrc_AI_Map_Studio/build_qa/p24/Release/gams_mock_csg.exe ["level"]
+CSG stdout | Starting csg
+BSP F:/GoldSrc_AI_Map_Studio/build_qa/p24/Release/gams_mock_bsp.exe ["level"]
+BSP stdout | Starting bsp
+VIS F:/GoldSrc_AI_Map_Studio/build_qa/p24/Release/gams_mock_vis.exe ["level"]
+VIS stdout | Starting vis
+RAD F:/GoldSrc_AI_Map_Studio/build_qa/p24/Release/gams_mock_rad.exe ["-lights","input.rad","level"]
+RAD stdout | Starting rad
+Build succeeded

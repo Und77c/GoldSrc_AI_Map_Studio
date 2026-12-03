@@ -1,0 +1,7 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+ERROR: Failed to read the root certificate store.
+   at: get_system_ca_certificates (platform/windows/os_windows.cpp:2582)
+Measured synthetic jump {"ducked":false,"grounded":true,"jumps":1,"last_jump":{"apex_z":81.022819519043,"begin_tick":50,"distance_u":171.938461303711,"end_tick":117,"jump_pressed":true,"landing":[263.632110595703,-80.3312454223633,36.03125],"peak_speed":267.958923339844,"pre_speed":250.0,"takeoff":[111.613288879395,0.0,36.03125]},"position":[370.727752685547,-114.607780456543,36.03125],"profile_hash":"4b66a38240fca1ca3b0678654ea32417d6649cff0c841f05aac6254fcebfac89","tick_ms":10,"ticks":160,"trajectory_sha256":"4092faf3a5e44d4fd43852aa2572cbfdacc00ff567df9549754707324d9e02e4","velocity":[250.0,-29.8444232940674,0.0]}
+KZ checks: 37 failures: 0
+KZ_TESTS_PASSED

@@ -1,0 +1,144 @@
+{
+    "items": [
+        {
+            "description": "Validated BSP30 header, record ranges and references.",
+            "location": "header",
+            "rule_id": "bsp.structure",
+            "severity": "INFO",
+            "suggestion": "See the 15 lump statistics."
+        },
+        {
+            "description": "Texture dimensions are an estimate of potential risk. Runtime AllocBlock usage is unmeasured.",
+            "location": "Textures",
+            "rule_id": "bsp.texture_estimate",
+            "severity": "INFO",
+            "suggestion": "Calibrate in an engine session."
+        }
+    ],
+    "schema_version": 1,
+    "statistics": {
+        "bytes": 6740,
+        "entities": 3,
+        "lighting_bytes": 4350,
+        "lightmap_summary": {
+            "largest_face_rgb_samples": 225,
+            "largest_rectangle_axis": 15,
+            "lit_faces": 16,
+            "referenced_rgb_samples": 1296,
+            "runtime_allocblock_measured": false,
+            "surface_luxels_before_packing": 1296
+        },
+        "lumps": [
+            {
+                "bytes": 232,
+                "name": "Entities",
+                "offset": 6460
+            },
+            {
+                "bytes": 400,
+                "name": "Planes",
+                "offset": 124,
+                "records": 20
+            },
+            {
+                "bytes": 48,
+                "name": "Textures",
+                "offset": 6692
+            },
+            {
+                "bytes": 264,
+                "name": "Vertices",
+                "offset": 580,
+                "records": 22
+            },
+            {
+                "bytes": 1,
+                "name": "Visibility",
+                "offset": 6456
+            },
+            {
+                "bytes": 144,
+                "name": "Nodes",
+                "offset": 844,
+                "records": 6
+            },
+            {
+                "bytes": 120,
+                "name": "Texinfo",
+                "offset": 988,
+                "records": 3
+            },
+            {
+                "bytes": 320,
+                "name": "Faces",
+                "offset": 1108,
+                "records": 16
+            },
+            {
+                "bytes": 4350,
+                "name": "Lighting",
+                "offset": 2104
+            },
+            {
+                "bytes": 144,
+                "name": "Clipnodes",
+                "offset": 1428,
+                "records": 18
+            },
+            {
+                "bytes": 56,
+                "name": "Leaves",
+                "offset": 524,
+                "records": 2
+            },
+            {
+                "bytes": 32,
+                "name": "Marksurfaces",
+                "offset": 1572,
+                "records": 16
+            },
+            {
+                "bytes": 148,
+                "name": "Edges",
+                "offset": 1892,
+                "records": 37
+            },
+            {
+                "bytes": 288,
+                "name": "Surfedges",
+                "offset": 1604,
+                "records": 72
+            },
+            {
+                "bytes": 64,
+                "name": "Models",
+                "offset": 2040,
+                "records": 1
+            }
+        ],
+        "texture_risk_estimate": {
+            "largest_texture_texels": 256,
+            "runtime_measured": false,
+            "textures_over_512_per_axis": 0
+        },
+        "texture_slots": 1,
+        "texture_summary": {
+            "dimensions": {
+                "16x16": 1
+            },
+            "embedded": 0,
+            "empty_slots": 0,
+            "external": 1,
+            "unique_headers": 1
+        },
+        "textures": [
+            {
+                "embedded": false,
+                "height": 16,
+                "name": "GRID",
+                "width": 16
+            }
+        ],
+        "version": 30
+    }
+}

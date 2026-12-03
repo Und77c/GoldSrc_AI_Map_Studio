@@ -1,0 +1,563 @@
+#include "ui_language.h"
+#include "game_fgd_profiles.h"
+#include "map_editor.h"
+#include "window.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFileDialog>
+#include <QHeaderView>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QScreen>
+#include <QStyledItemDelegate>
+#include <QtMath>
+#include <cmath>
+
+namespace gams {
+namespace {
+QString assetReference(const QFileInfo& file, const QStringList& roots, const QString& folder) {
+    const auto path = file.canonicalFilePath();
+    if (path.isEmpty() || !file.isFile())
+        return {};
+    QString conventional;
+    auto dir = QFileInfo(path).dir();
+    do {
+        if (roots.contains(dir.path(), Qt::CaseInsensitive) || dir.exists("liblist.gam"))
+            return dir.relativeFilePath(path);
+        if (dir.dirName().compare(folder, Qt::CaseInsensitive) == 0)
+            conventional = dir.dirName() + "/" + dir.relativeFilePath(path);
+    } while (dir.cdUp());
+    return conventional;
+}
+
+constexpr int implicitDefaultRole = Qt::UserRole + 2;
+
+QString propertyDefault(const FgdField& field) {
+    if (field.defaultValue) return *field.defaultValue;
+    if (field.type == "flags") {
+        quint32 bits = 0;
+        for (const auto& option : field.options)
+            if (option.checked) bits |= option.value.toUInt();
+        return QString::number(bits);
+    }
+    if (field.key.compare("angles", Qt::CaseInsensitive) == 0) return "0 0 0";
+    return {};
+}
+
+// Keep editable MAP keys intact even when the view displays FGD field labels.
+class PropertyDisplay final : public QStyledItemDelegate {
+  public:
+    PropertyDisplay(const FgdCatalog& schema, const QComboBox& classes) : schema(schema), classes(classes) {}
+    bool smart{true};
+    void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
+        QStyledItemDelegate::initStyleOption(option, index);
+        if (index.column() == 0) {
+            const auto label = index.data(Qt::UserRole + 1).toString();
+            if (smart && !label.isEmpty()) option->text = label;
+            return;
+        }
+        const auto key = index.siblingAtColumn(0);
+        const auto implicit = key.data(implicitDefaultRole);
+        if (implicit.isValid() && implicit.toString() == option->text)
+            option->font.setItalic(true);
+        if (!smart) return;
+        const auto* field = schema.field(classes.currentText(), key.data().toString());
+        if (field && field->type == "choices") {
+            for (const auto& choice : field->options) {
+                if (choice.value == option->text && !choice.label.isEmpty()) {
+                    option->text = choice.label;
+                    break;
+                }
+            }
+        }
+    }
+  private:
+    const FgdCatalog& schema;
+    const QComboBox& classes;
+};
+
+class YawCompass final : public QWidget {
+  public:
+    explicit YawCompass(QDoubleSpinBox& value) : yaw(value) {
+        setFixedSize(50, 50);
+        setCursor(Qt::CrossCursor);
+        connect(&yaw, &QDoubleSpinBox::valueChanged, this, [this] { update(); });
+    }
+
+  private:
+    QDoubleSpinBox& yaw;
+    void paintEvent(QPaintEvent*) override {
+        QPainter pen(this);
+        pen.setRenderHint(QPainter::Antialiasing);
+        pen.translate(width() / 2., height() / 2.);
+        pen.setBrush(Qt::black);
+        pen.setPen(QPen(palette().mid().color(), 2));
+        pen.drawEllipse(QPointF(), 22., 22.);
+        pen.rotate(-yaw.value());
+        pen.setPen(QPen(Qt::white, 2));
+        pen.drawLine(0, 0, 19, 0);
+    }
+    void point(QPointF at) {
+        const auto delta = at - QRectF(rect()).center();
+        if (!delta.isNull())
+            yaw.setValue((qRound(qRadiansToDegrees(std::atan2(-delta.y(), delta.x()))) + 360) % 360);
+    }
+    void mousePressEvent(QMouseEvent* ev) override {
+        if (ev->button() == Qt::LeftButton)
+            point(ev->position());
+    }
+    void mouseMoveEvent(QMouseEvent* ev) override {
+        if (ev->buttons() & Qt::LeftButton)
+            point(ev->position());
+    }
+};
+} // namespace
+void Window::showMapProperties(int id) {
+    auto* draft = studio.activeDraft();
+    if (!draft || draft->rowOfEntity(id) < 0 || editor->walkingPosition())
+        return;
+    const bool chineseFgd = studio.gameFgdPaths().contains(csFgdChinese);
+    const auto document = draft->documentId();
+    const auto revision = draft->revision();
+    const auto classname = draft->firstValue(id, "classname");
+    QDialog dialog(this);
+    auto bindings = std::make_unique<QObject>();
+    const bool world = classname.compare("worldspawn", Qt::CaseInsensitive) == 0;
+    dialog.setWindowTitle(world ? uiText("地图属性 · worldspawn") : uiText("对象属性"));
+    dialog.setObjectName("objectProperties");
+    QVBoxLayout layout(&dialog);
+    QTabWidget pages;
+    layout.addWidget(&pages);
+    QWidget info, flags, groups;
+    pages.addTab(&info, uiText("类信息"));
+    pages.addTab(&flags, uiText("标志"));
+    pages.addTab(&groups, uiText("可见组"));
+    QVBoxLayout fields(&info);
+    QHBoxLayout heading;
+    fields.addLayout(&heading);
+    QLabel classLabel(uiText("类"));
+    QComboBox classes;
+    classes.setObjectName("objectClass");
+    QStringList choices{classname};
+    if (!world) {
+        const bool point = draft->document().entities()[draft->rowOfEntity(id)].brushes.isEmpty();
+        choices += point ? QStringList{"info_player_start", "info_player_deathmatch", "info_target", "light"} +
+                               pointTriggerClasses()
+                         : bindableBrushClasses();
+        for (const auto& cls : studio.catalog().classes())
+            if (cls.kind == (point ? "pointclass" : "solidclass") &&
+                cls.name.compare("worldspawn", Qt::CaseInsensitive))
+                choices << cls.name;
+    }
+    choices.removeDuplicates();
+    classes.addItems(choices);
+    for (int row = 0; row < classes.count(); ++row) {
+        const auto found = studio.catalog().classes().constFind(classes.itemText(row).toLower());
+        if (found != studio.catalog().classes().cend())
+            classes.setItemData(row, found->description, Qt::ToolTipRole);
+    }
+    classes.setEnabled(!world);
+    QPushButton smart(uiText("智能")), help(uiText("帮助"));
+    QPushButton browseAsset;
+    browseAsset.setObjectName("browseEntityAsset");
+    smart.setObjectName("objectSmart");
+    smart.setCheckable(true);
+    smart.setChecked(!world);
+    heading.addWidget(&classLabel);
+    heading.addWidget(&classes, 1);
+    heading.addWidget(&browseAsset);
+    heading.addWidget(&smart);
+    heading.addWidget(&help);
+    QHBoxLayout body;
+    fields.addLayout(&body, 1);
+    QVBoxLayout propertyList;
+    body.addLayout(&propertyList, 1);
+    QHBoxLayout tools;
+    propertyList.addLayout(&tools);
+    QLabel caption(uiText("属性"));
+    QPushButton clear(uiText("清除")), copy(uiText("复制")), paste(uiText("粘贴"));
+    tools.addWidget(&caption, 1);
+    for (auto* button : {&clear, &copy, &paste})
+        tools.addWidget(button);
+    QTableWidget table;
+    table.setColumnCount(2);
+    table.setHorizontalHeaderLabels({uiText("属性"), uiText("值")});
+    table.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table.verticalHeader()->hide();
+    table.setSelectionBehavior(QAbstractItemView::SelectRows);
+    table.setSelectionMode(QAbstractItemView::SingleSelection);
+    PropertyDisplay labels(studio.catalog(), classes);
+    table.setItemDelegate(&labels);
+    table.setObjectName("mapFields");
+    const auto& pairs = draft->document().entities()[draft->rowOfEntity(id)].pairs;
+    QMap<PairId, QString> original;
+    auto append = [&](const QString& key, const QString& value, PairId pair) {
+        const int row = table.rowCount();
+        table.insertRow(row);
+        auto* name = new QTableWidgetItem(key);
+        name->setData(Qt::UserRole, QVariant::fromValue(pair));
+        if (pair)
+            name->setFlags(name->flags() & ~Qt::ItemIsEditable);
+        table.setItem(row, 0, name);
+        auto* item = new QTableWidgetItem(value);
+        if (key == "classname")
+            item->setFlags(item->flags() & ~Qt::ItemIsEditable);
+        table.setItem(row, 1, item);
+    };
+    for (int i = 0; i < pairs.size(); ++i) {
+        const auto pair = draft->pairId(id, i);
+        const auto value = draft->display(pairs[i].value);
+        original.insert(pair, value);
+        append(draft->display(pairs[i].key), value, pair);
+    }
+    propertyList.addWidget(&table);
+    auto rowFor = [&](QString key) {
+        for (int row = 0; row < table.rowCount(); ++row)
+            if (table.item(row, 0)->text().compare(key, Qt::CaseInsensitive) == 0)
+                return row;
+        return -1;
+    };
+    auto addImplicit = [&](const QString& key, const QString& value) {
+        append(key, value, 0);
+        auto* name = table.item(table.rowCount() - 1, 0);
+        name->setFlags(name->flags() & ~Qt::ItemIsEditable);
+        name->setData(implicitDefaultRole, value);
+    };
+    QVBoxLayout direction;
+    body.addLayout(&direction);
+    QDoubleSpinBox yaw;
+    yaw.setDecimals(0);
+    yaw.setRange(-36000, 36000);
+    yaw.setSuffix("°");
+    yaw.setObjectName("objectYaw");
+    QLabel yawLabel("Yaw");
+    YawCompass compass(yaw);
+    for (auto* widget : QList<QWidget*>{&yawLabel, &compass, &yaw}) {
+        direction.addWidget(widget, 0, Qt::AlignHCenter);
+        widget->setVisible(!world);
+    }
+    direction.addStretch();
+    auto angleRow = [&] {
+        const int row = rowFor("angles");
+        return row >= 0 ? row : rowFor("angle");
+    };
+    auto syncYaw = [&] {
+        const int row = angleRow();
+        const auto parts = row < 0 ? QStringList{} : table.item(row, 1)->text().simplified().split(' ');
+        const bool triple = row >= 0 && table.item(row, 0)->text().compare("angles", Qt::CaseInsensitive) == 0;
+        bool ok = false;
+        const auto value = parts.value(triple ? 1 : 0).toDouble(&ok);
+        const bool valid = ok && parts.size() == (triple ? 3 : 1);
+        const QSignalBlocker block(yaw);
+        yaw.setEnabled(valid);
+        compass.setEnabled(valid);
+        yaw.setValue(valid ? value : 0);
+    };
+    connect(&yaw, &QDoubleSpinBox::valueChanged, bindings.get(), [&](double value) {
+        const int row = angleRow();
+        if (row < 0)
+            return;
+        auto* item = table.item(row, 1);
+        auto parts = item->text().simplified().split(' ');
+        const int component = table.item(row, 0)->text().compare("angles", Qt::CaseInsensitive) == 0 ? 1 : 0;
+        if (component < parts.size()) {
+            parts[component] = QString::number(value, 'g', 12);
+            item->setText(parts.join(' '));
+        }
+    });
+    connect(&table, &QTableWidget::itemChanged, bindings.get(), [&](QTableWidgetItem* item) {
+        if (item->column() == 1)
+            syncYaw();
+    });
+    auto selectedValue = [&]() { return table.item(table.currentRow(), 1); };
+    connect(&clear, &QPushButton::clicked, bindings.get(), [&] {
+        if (auto* value = selectedValue(); value && (value->flags() & Qt::ItemIsEditable))
+            value->setText({});
+    });
+    connect(&copy, &QPushButton::clicked, bindings.get(), [&] {
+        if (auto* value = selectedValue())
+            QApplication::clipboard()->setText(value->text());
+    });
+    connect(&paste, &QPushButton::clicked, bindings.get(), [&] {
+        if (auto* value = selectedValue(); value && (value->flags() & Qt::ItemIsEditable))
+            value->setText(QApplication::clipboard()->text());
+    });
+    QHBoxLayout actions;
+    fields.addLayout(&actions);
+    QPushButton add(uiText("添加属性")), remove(uiText("移除所选属性"));
+    QComboBox schema;
+    schema.setEditable(true);
+    schema.setPlaceholderText(uiText("输入属性名或从 FGD 选择"));
+    auto completeFields = [&] {
+        const QSignalBlocker block(table);
+        const auto cls = studio.catalog().classes().constFind(classes.currentText().toLower());
+        if (cls != studio.catalog().classes().cend()) {
+            for (const auto& field : cls->fields)
+                if (rowFor(field.key) < 0)
+                    addImplicit(field.key, propertyDefault(field));
+        }
+        if (!world && rowFor("angles") < 0 && rowFor("angle") < 0)
+            addImplicit("angles", "0 0 0");
+    };
+    auto refreshLabels = [&] {
+        const bool model = classes.currentText().compare("cycler", Qt::CaseInsensitive) == 0;
+        const bool sprite = classes.currentText().compare("env_sprite", Qt::CaseInsensitive) == 0;
+        browseAsset.setVisible(model || sprite);
+        browseAsset.setText(model ? uiText("选择模型…") : uiText("选择精灵…"));
+        classes.setToolTip(classes.currentData(Qt::ToolTipRole).toString());
+        labels.smart = smart.isChecked();
+        table.horizontalHeader()->setVisible(!labels.smart);
+        const QSignalBlocker block(table);
+        schema.clear();
+        const auto cls = studio.catalog().classes().constFind(classes.currentText().toLower());
+        if (cls != studio.catalog().classes().cend())
+            schema.addItems(cls->fields.keys());
+        schema.setCurrentIndex(-1);
+        for (int row = 0; row < table.rowCount(); ++row) {
+            auto* item = table.item(row, 0);
+            const auto key = item->text();
+            const auto* field = studio.catalog().field(classes.currentText(), key);
+            QString label = field ? field->label : QString{};
+            if (chineseFgd && label.isEmpty()) {
+                static const QMap<QString, QString> builtins{{"classname", "实体类名"}, {"origin", "原点坐标"},
+                    {"angles", "俯仰、偏航、翻滚角（Y Z X）"}, {"spawnflags", "标志位"}};
+                label = builtins.value(key.toLower());
+            } else if (!field && key == "angles") {
+                label = "Pitch Yaw Roll (Y Z X)";
+            }
+            item->setData(Qt::UserRole + 1, label);
+            const auto description = field ? field->description(chineseFgd) : QString{};
+            const auto tip = description.isEmpty() ? key : key + "\n" + description;
+            item->setToolTip(tip);
+            table.item(row, 1)->setToolTip(tip);
+        }
+        table.viewport()->update();
+        syncYaw();
+    };
+    connect(&smart, &QPushButton::toggled, bindings.get(), refreshLabels);
+    connect(&classes, &QComboBox::currentTextChanged, bindings.get(), [&](const QString& value) {
+        // Keep MAP keys and staged edits. Rebuild untouched defaults for the new class.
+        for (int row = table.rowCount() - 1; row >= 0; --row) {
+            auto* key = table.item(row, 0);
+            const auto implicit = key->data(implicitDefaultRole);
+            if (!implicit.isValid()) continue;
+            if (table.item(row, 1)->text() == implicit.toString())
+                table.removeRow(row);
+            else
+                key->setData(implicitDefaultRole, {});
+        }
+        if (const int row = rowFor("classname"); row >= 0)
+            table.item(row, 1)->setText(value);
+        completeFields();
+        refreshLabels();
+    });
+    completeFields();
+    refreshLabels();
+    actions.addWidget(&schema, 1);
+    actions.addWidget(&add);
+    actions.addWidget(&remove);
+    connect(&add, &QPushButton::clicked, bindings.get(), [&] {
+        const auto key = schema.currentText().trimmed();
+        const auto* field = studio.catalog().field(classes.currentText(), key);
+        int row = field ? rowFor(key) : -1;
+        if (row < 0) {
+            append(key, {}, 0);
+            row = table.rowCount() - 1;
+        } else {
+            // Explicitly adding a suggested property also accepts its current default.
+            table.item(row, 0)->setData(implicitDefaultRole, {});
+        }
+        table.setCurrentCell(row, key.isEmpty() ? 0 : 1);
+        table.editItem(table.currentItem());
+    });
+    connect(&remove, &QPushButton::clicked, bindings.get(), [&] {
+        const int row = table.currentRow();
+        if (row >= 0 && table.item(row, 0)->text() != "classname")
+            table.removeRow(row);
+        completeFields();
+        refreshLabels();
+    });
+    QVBoxLayout flagLayout(&flags);
+    QLineEdit mask;
+    mask.setObjectName("objectSpawnflags");
+    flagLayout.addWidget(new QLabel(uiText("spawnflags（十进制）")));
+    flagLayout.addWidget(&mask);
+    QWidget options;
+    QVBoxLayout checks(&options);
+    flagLayout.addWidget(&options);
+    flagLayout.addStretch();
+    auto syncChecks = [&] {
+        bool ok = false;
+        const auto bits = mask.text().toUInt(&ok);
+        for (auto* check : options.findChildren<QCheckBox*>()) {
+            const QSignalBlocker block(check);
+            const auto bit = check->property("mask").toUInt();
+            check->setEnabled(ok);
+            check->setChecked(ok && (bits & bit) == bit);
+        }
+    };
+    auto refreshFlags = [&] {
+        const QSignalBlocker block(mask);
+        const int row = rowFor("spawnflags");
+        mask.setText(row < 0 ? "0" : table.item(row, 1)->text());
+        qDeleteAll(options.findChildren<QCheckBox*>());
+        const auto* field = studio.catalog().field(classes.currentText(), "spawnflags");
+        if (field)
+            for (const auto& option : field->options) {
+                bool ok = false;
+                const auto bit = option.value.toUInt(&ok);
+                if (!ok || !bit)
+                    continue;
+                auto* check = new QCheckBox(option.label, &options);
+                check->setProperty("mask", bit);
+                checks.addWidget(check);
+                connect(check, &QCheckBox::toggled, bindings.get(), [&, bit](bool on) {
+                    const auto bits = mask.text().toUInt();
+                    mask.setText(QString::number(on ? bits | bit : bits & ~bit));
+                });
+            }
+        syncChecks();
+    };
+    connect(&pages, &QTabWidget::currentChanged, bindings.get(), [&](int index) {
+        if (index == 1)
+            refreshFlags();
+        if (index == 0)
+            refreshLabels();
+    });
+    connect(&mask, &QLineEdit::textChanged, bindings.get(), [&](const QString& text) {
+        const int row = rowFor("spawnflags");
+        if (row < 0)
+            append("spawnflags", text, 0);
+        else
+            table.item(row, 1)->setText(text);
+        syncChecks();
+    });
+    QVBoxLayout groupLayout(&groups);
+    groupLayout.addWidget(new QLabel(editor->visibilityGroupText(id)));
+    QCheckBox visible(uiText("在编辑器中显示此实体"));
+    visible.setChecked(!editor->isEntityHidden(id));
+    visible.setEnabled(!world);
+    groupLayout.addWidget(&visible);
+    groupLayout.addStretch();
+    QLabel message;
+    message.setTextFormat(Qt::PlainText);
+    QString pickedPath, pickedReference;
+    connect(&browseAsset, &QPushButton::clicked, bindings.get(), [&] {
+        const bool model = classes.currentText().compare("cycler", Qt::CaseInsensitive) == 0;
+        const QString ext = model ? "mdl" : "spr";
+        const QString folder = model ? "models" : "sprites";
+        QStringList roots;
+        auto directories = editorAssetRoots;
+        directories.prepend(QFileInfo(studio.openedPath()).absolutePath());
+        if (editorAssetRoots.isEmpty()) directories << editorAssetProject().root;
+        for (const auto& directory : directories) {
+            const QFileInfo info(directory);
+            if (info.isDir()) roots << info.canonicalFilePath();
+        }
+        int row = rowFor("model");
+        const auto current = row < 0 ? QString{} : QDir::fromNativeSeparators(table.item(row, 1)->text());
+        const bool hasReference = !current.isEmpty() && QDir::isRelativePath(current) &&
+                                  !current.contains(':') && !current.split('/').contains("..");
+        QString start;
+        for (const auto& root : roots) {
+            const QDir dir(root);
+            if (hasReference && QFileInfo(dir.filePath(current)).isFile()) {
+                start = dir.filePath(current);
+                break;
+            }
+            if (start.isEmpty() && QFileInfo(dir.filePath(folder)).isDir())
+                start = dir.filePath(folder);
+        }
+        const auto path = QFileDialog::getOpenFileName(&dialog, browseAsset.text(),
+            start.isEmpty() ? roots.value(0) : start, model ? uiText("GoldSrc 模型 (*.mdl)") : uiText("GoldSrc 精灵 (*.spr)"));
+        if (path.isEmpty()) return;
+        const QFileInfo file(path);
+        if (file.suffix().compare(ext, Qt::CaseInsensitive) != 0) {
+            message.setText(uiText("请选择 .") + ext + uiText(" 文件。"));
+            return;
+        }
+        const auto relative = assetReference(file, roots, folder);
+        if (relative.isEmpty()) {
+            message.setText(uiText("无法生成游戏相对路径。请选择游戏或工程资源目录中的文件，或从 ") + folder + uiText(" 文件夹选择。"));
+            return;
+        }
+        if (row < 0) {
+            append("model", relative, 0);
+            row = table.rowCount() - 1;
+        } else {
+            table.item(row, 1)->setText(relative);
+        }
+        table.setCurrentCell(row, 1);
+        pickedPath = file.canonicalFilePath();
+        pickedReference = relative;
+        refreshLabels();
+        message.clear();
+    });
+    connect(&help, &QPushButton::clicked, bindings.get(), [&] {
+        const auto* key = table.item(table.currentRow(), 0);
+        const auto* field = key ? studio.catalog().field(classes.currentText(), key->text()) : nullptr;
+        message.setText(
+            field ? field->description(chineseFgd)
+                  : uiText("双击属性值进行编辑。智能按钮切换字段名称，标志页编辑 spawnflags，Yaw 调整水平方向。"));
+    });
+    message.setWordWrap(true);
+    layout.addWidget(&message);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons.button(QDialogButtonBox::Ok)->setText(uiText("确定"));
+    buttons.button(QDialogButtonBox::Ok)->setDefault(true);
+    buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
+    layout.addWidget(&buttons);
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(&buttons, &QDialogButtonBox::accepted, bindings.get(), [&] {
+        auto* current = studio.activeDraft();
+        if (!current || current->documentId() != document || current->revision() != revision) {
+            message.setText(uiText("地图已变更，请重新打开属性。"));
+            return;
+        }
+        QList<PairEdit> edits;
+        auto removed = original;
+        for (int row = 0; row < table.rowCount(); ++row) {
+            const auto* name = table.item(row, 0);
+            const auto pair = name->data(Qt::UserRole).value<PairId>();
+            const auto value = table.item(row, 1)->text();
+            removed.remove(pair);
+            if (!pair && name->data(implicitDefaultRole).isValid() &&
+                name->data(implicitDefaultRole).toString() == value)
+                continue;
+            if (name->text() == "spawnflags" && (!pair || original.value(pair) != value)) {
+                bool valid = false;
+                value.toUInt(&valid);
+                if (!valid) {
+                    message.setText(uiText("spawnflags 需要填写无符号十进制整数。"));
+                    return;
+                }
+            }
+            if (!pair || original.value(pair) != value)
+                edits.append({pair ? PairAction::Set : PairAction::Append, id, pair, name->text(), value});
+        }
+        for (auto pair : removed.keys())
+            edits.append({PairAction::Remove, id, pair, {}, {}});
+        if (!edits.isEmpty()) {
+            auto saved = current->apply(revision, edits);
+            if (!saved) {
+                message.setText(saved.error().message);
+                return;
+            }
+        }
+        if (!pickedPath.isEmpty() && current->firstValue(id, "model") == pickedReference)
+            editor->rememberPickedAsset(id, pickedReference, pickedPath);
+        if (!edits.isEmpty()) studio.refreshDraft();
+        if (!world)
+            editor->setEntityHidden(id, !visible.isChecked());
+        dialog.accept();
+    });
+    const int extraRows = qBound(0, table.rowCount() - 5, 10);
+    const QSize preferred(560, 390 + extraRows * table.verticalHeader()->defaultSectionSize());
+    dialog.resize(preferred.boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
+    dialog.exec();
+    bindings.reset();
+}
+
+} // namespace gams

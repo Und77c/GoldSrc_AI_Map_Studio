@@ -1,0 +1,127 @@
+{
+    "artifacts": {
+        "level.bsp": "1f61c4a8ec58017d731e694a2cf98e04ffd5b66a6866d18a4d83433351acc3d3",
+        "level.p0": "d30ca7a7a32bf5772dc5eb2a2e7bd35737eff795ad74f2479b359716b59abdfa",
+        "level.prt": "d0960501f8971be812f2e5494426e08cdbb2cbc3b3190ba60075f14b8da7178a"
+    },
+    "build_id": "ff76e360-63f2-47ff-b741-9be122680837",
+    "family": "GAMS synthetic compiler",
+    "finished_utc": "2026-11-25T13:06:58.874Z",
+    "inputs": [
+        {
+            "sha256": "1bb27da59d0657159d4de040a516bdefc98f6b3c3daf5937e60a65a80194422e",
+            "source": "F:/GoldSrc_AI_Map_Studio/out/temp/qt_temp-WABQUg/source.map",
+            "staged": "level.map"
+        },
+        {
+            "sha256": "be5d6c0c9d335c00b35058deccf534394ad121261b1883c020a932547633f0c5",
+            "source": "F:/GoldSrc_AI_Map_Studio/out/temp/qt_temp-WABQUg/brick.wad",
+            "staged": "brick.wad"
+        },
+        {
+            "sha256": "99a7026172d42714d0293e5598ec1c8e8260d7d0c4b8582ad002c1883494e216",
+            "source": "F:/GoldSrc_AI_Map_Studio/out/temp/qt_temp-WABQUg/lights.rad",
+            "staged": "input.rad"
+        }
+    ],
+    "inputs_after": [
+        {
+            "sha256": "1bb27da59d0657159d4de040a516bdefc98f6b3c3daf5937e60a65a80194422e",
+            "source": "F:/GoldSrc_AI_Map_Studio/out/temp/qt_temp-WABQUg/source.map"
+        },
+        {
+            "sha256": "be5d6c0c9d335c00b35058deccf534394ad121261b1883c020a932547633f0c5",
+            "source": "F:/GoldSrc_AI_Map_Studio/out/temp/qt_temp-WABQUg/brick.wad"
+        },
+        {
+            "sha256": "99a7026172d42714d0293e5598ec1c8e8260d7d0c4b8582ad002c1883494e216",
+            "source": "F:/GoldSrc_AI_Map_Studio/out/temp/qt_temp-WABQUg/lights.rad"
+        }
+    ],
+    "map_info": {
+        "bytes": 60,
+        "encoding": "UTF-8 compatible",
+        "modified_utc": "2026-11-25T13:06:58.271Z"
+    },
+    "release": false,
+    "schema_version": 1,
+    "seed": "",
+    "staged_map_sha256": "71bfdae6c2ae683e716d29f16615905cf757077b894070a4c11b08f70fae2459",
+    "stages": [
+        {
+            "argv": [
+                "-threads",
+                "2",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/GoldSrc_AI_Map_Studio/out/msvc2022/Release/gams_mock_csg.exe",
+            "stage": "CSG",
+            "version": "GAMS-MOCK csg v1.0"
+        },
+        {
+            "argv": [
+                "-threads",
+                "2",
+                "level"
+            ],
+            "capabilities": [
+                "-threads"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/GoldSrc_AI_Map_Studio/out/msvc2022/Release/gams_mock_bsp.exe",
+            "stage": "BSP",
+            "version": "GAMS-MOCK bsp v1.0"
+        },
+        {
+            "argv": [
+                "-threads",
+                "2",
+                "-full",
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-full"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/GoldSrc_AI_Map_Studio/out/msvc2022/Release/gams_mock_vis.exe",
+            "stage": "VIS",
+            "version": "GAMS-MOCK vis v1.0"
+        },
+        {
+            "argv": [
+                "-threads",
+                "2",
+                "-extra",
+                "-lights",
+                "input.rad",
+                "level"
+            ],
+            "capabilities": [
+                "-threads",
+                "-extra",
+                "-lights"
+            ],
+            "completed": true,
+            "crashed": false,
+            "exit_code": 0,
+            "program": "F:/GoldSrc_AI_Map_Studio/out/msvc2022/Release/gams_mock_rad.exe",
+            "stage": "RAD",
+            "version": "GAMS-MOCK rad v1.0"
+        }
+    ],
+    "started_utc": "2026-11-25T13:06:58.276Z",
+    "status": "succeeded",
+    "timeout_ms": 600000,
+    "working_directory": "F:/GoldSrc_AI_Map_Studio/out/temp/qt_temp-WABQUg/build_qa/ff76e360-63f2-47ff-b741-9be122680837"
+}

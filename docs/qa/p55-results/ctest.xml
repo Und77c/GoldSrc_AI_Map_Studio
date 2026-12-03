@@ -1,0 +1,79 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Win32-MSBuild"
+	tests="4"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname="DESKTOP-75JIKMS"
+	time="34"
+	timestamp="2026-11-26T17:48:35"
+	>
+	<testcase name="core_and_pipeline" classname="core_and_pipeline" time="19.8472" status="run">
+		<properties/>
+		<system-out>Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+[==========] Running 130 tests from 26 test suites.
+[----------] Global test environment set-up.
+[----------] 1 test from DesktopDependency
+[ RUN      ] DesktopDependency.Qt6
+[       OK ] DesktopDependency.Qt6 (0 ms)
+[----------] 1 test from DesktopDependency (0 ms total)
+
+[----------] 5 tests from Adapter
+[ RUN      ] Adapter.MissingAndUnrecognized
+[       OK ] Adapter.MissingAndUnrecognized (40 ms)
+[ RUN      ] Adapter.FamilyVersionAndStageCapabilities
+[       OK ] Adapter.FamilyVersionAndStageCapabilities (0 ms)
+[ RUN      ] Adapter.ProbeEachMockStage
+[       OK ] Adapter.ProbeEachMockStage (531 ms)
+[ RUN      ] Adapter.RejectSwitchAdvertisedButNotAccepted
+[       OK ] Adapter.RejectSwitchAdvertisedButNotAccepted (148 ms)
+[ RUN      ] Adapter.DiagnosticSeverityComesFromPrefix
+[       OK ] Adapter.DiagnosticSeverityComesFromPrefix (0 ms)
+[----------] 5 tests from Adapter (721 ms total)
+
+[----------] 12 tests fr...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="offline_provider_audit" classname="offline_provider_audit" time="0.0993645" status="run">
+		<properties/>
+		<system-out>test_ambiguous_origin_has_no_network_or_process_fallback (__main__.OfflineAudit.test_ambiguous_origin_has_no_network_or_process_fallback) ... ok
+test_decimal_z_and_unchanged_xy_spelling (__main__.OfflineAudit.test_decimal_z_and_unchanged_xy_spelling) ... ok
+test_local_failure_has_no_network_or_process_fallback (__main__.OfflineAudit.test_local_failure_has_no_network_or_process_fallback) ... ok
+test_selected_origin_only_and_zero_network_attempts (__main__.OfflineAudit.test_selected_origin_only_and_zero_network_attempts) ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 0.008s
+
+OK
+</system-out>
+	</testcase>
+	<testcase name="desktop_start" classname="desktop_start" time="0.134554" status="run">
+		<properties/>
+		<system-out></system-out>
+	</testcase>
+	<testcase name="desktop_workflow" classname="desktop_workflow" time="14.6882" status="run">
+		<properties/>
+		<system-out>[==========] Running 62 tests from 18 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from Desktop
+[ RUN      ] Desktop.ProjectProbeBuildInspectHistoryAndDiagnosticNavigation
+[       OK ] Desktop.ProjectProbeBuildInspectHistoryAndDiagnosticNavigation (2250 ms)
+[ RUN      ] Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity
+[       OK ] Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity (97 ms)
+[ RUN      ] Desktop.OpensArchivedV1ReportAndNewEntityHistory
+[       OK ] Desktop.OpensArchivedV1ReportAndNewEntityHistory (42 ms)
+[ RUN      ] Desktop.InspectAndOpenGodotWindowWithoutProject
+F:\GoldSrc_AI_Map_Studio\tests\integration\desktop.cpp(177): Skipped
+Godot executable not configured
+
+[  SKIPPED ] Desktop.InspectAndOpenGodotWindowWithoutProject (0 ms)
+[----------] 4 tests from Desktop (2391 ms total)
+
+[----------] 4 tests from StudioDesktop
+[ RUN      ] StudioDesktop.ProjectEntryDoubleClickReferencesAndAtomicBatch
+[       OK ] StudioDesktop.ProjectEntryDouble...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+</testsuite>

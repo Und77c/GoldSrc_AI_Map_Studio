@@ -1,0 +1,57 @@
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  main.cpp
+  gams.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p58\Release\gams.exe
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  build.cpp
+  build_snapshot.cpp
+  adapter.cpp
+  ai_broker.cpp
+  assets_spr.cpp
+  batch_repair.cpp
+  bootstrap.cpp
+  bsp.cpp
+  entity_qa.cpp
+  entity_studio.cpp
+  explanation.cpp
+  inspector.cpp
+  map_copy.cpp
+  map_document.cpp
+  p15.cpp
+  point_plan.cpp
+  preview.cpp
+  project.cpp
+  qa.cpp
+  repair.cpp
+  正在生成代码...
+  正在编译...
+  repair_history.cpp
+  wad.cpp
+  正在生成代码...
+  gams_tests.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p58\Release\gams_tests.exe
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  ai_proposal.cpp
+  asset_browser.cpp
+  desktop.cpp
+  entity_studio.cpp
+  inspector.cpp
+  local_provider.cpp
+  map_copy.cpp
+  mdl.cpp
+F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp(110,25): warning C4310: 类型强制转换截断常量值 [F:\GoldSrc_AI_Map_Studio\build_qa\p58\gams_ui_tests.vcxproj]
+  point_plan.cpp
+  repair_history.cpp
+  snapshot_desktop.cpp
+  wad_browser.cpp
+  正在生成代码...
+  gams_ui_tests.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p58\Release\gams_ui_tests.exe
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  compat.cpp
+  gams_compat.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p58\Release\gams_compat.exe

@@ -1,0 +1,22 @@
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  main.cpp
+  gams.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams.exe
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  ai_proposal.cpp
+  asset_browser.cpp
+  desktop.cpp
+  entity_studio.cpp
+  inspector.cpp
+  local_provider.cpp
+  map_copy.cpp
+  mdl.cpp
+F:\GoldSrc_AI_Map_Studio\tests\integration\mdl.cpp(110,25): warning C4310: 类型强制转换截断常量值 [F:\GoldSrc_AI_Map_Studio\build_qa\p57\gams_ui_tests.vcxproj]
+  repair_history.cpp
+  snapshot_desktop.cpp
+  wad_browser.cpp
+  正在生成代码...
+  gams_ui_tests.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p57\Release\gams_ui_tests.exe

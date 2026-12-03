@@ -1,0 +1,25 @@
+Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+Note: Google Test filter = AssetIndex.*:Sprite.*
+[==========] Running 6 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 3 tests from Sprite
+[ RUN      ] Sprite.ReadsSdkAndMixedFrameGroups
+[       OK ] Sprite.ReadsSdkAndMixedFrameGroups (0 ms)
+[ RUN      ] Sprite.PaletteModesAndTransparency
+[       OK ] Sprite.PaletteModesAndTransparency (0 ms)
+[ RUN      ] Sprite.RejectsTruncatedAndInconsistentRecords
+[       OK ] Sprite.RejectsTruncatedAndInconsistentRecords (0 ms)
+[----------] 3 tests from Sprite (1 ms total)
+
+[----------] 3 tests from AssetIndex
+[ RUN      ] AssetIndex.MapWadPriorityLocationsAndBuildBsp
+[       OK ] AssetIndex.MapWadPriorityLocationsAndBuildBsp (23 ms)
+[ RUN      ] AssetIndex.RootPrioritySidecarsTraversalAndRescan
+[       OK ] AssetIndex.RootPrioritySidecarsTraversalAndRescan (35 ms)
+[ RUN      ] AssetIndex.BspEmbeddedExternalAndUnusedSlot
+[       OK ] AssetIndex.BspEmbeddedExternalAndUnusedSlot (9 ms)
+[----------] 3 tests from AssetIndex (68 ms total)
+
+[----------] Global test environment tear-down
+[==========] 6 tests from 2 test suites ran. (69 ms total)
+[  PASSED  ] 6 tests.

@@ -1,0 +1,28 @@
+Note: Google Test filter = LocalExplanation.*:ExplanationDesktop.*
+[==========] Running 8 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 3 tests from LocalExplanation
+[ RUN      ] LocalExplanation.ExactSelectedEvidenceAndAnchoredResponseNeverProduceAnEdit
+[       OK ] LocalExplanation.ExactSelectedEvidenceAndAnchoredResponseNeverProduceAnEdit (75 ms)
+[ RUN      ] LocalExplanation.ForgedEvidenceOmissionsUnknownCitationsAndProposalPayloadAreRejected
+[       OK ] LocalExplanation.ForgedEvidenceOmissionsUnknownCitationsAndProposalPayloadAreRejected (361 ms)
+[ RUN      ] LocalExplanation.ConsentTimeoutCancelAndChangedDraftPreventSuccessfulExplanation
+[       OK ] LocalExplanation.ConsentTimeoutCancelAndChangedDraftPreventSuccessfulExplanation (293 ms)
+[----------] 3 tests from LocalExplanation (730 ms total)
+
+[----------] 5 tests from ExplanationDesktop
+[ RUN      ] ExplanationDesktop.OfflineGuideAndEmptySelectionNeverClaimFullValidation
+[       OK ] ExplanationDesktop.OfflineGuideAndEmptySelectionNeverClaimFullValidation (146 ms)
+[ RUN      ] ExplanationDesktop.FindingSelectionAndConfigurationChangesInvalidateSharing
+[       OK ] ExplanationDesktop.FindingSelectionAndConfigurationChangesInvalidateSharing (59 ms)
+[ RUN      ] ExplanationDesktop.UnverifiedPlainTextAndExactPreviewKeepDraftAndOriginalSeverityUnchanged
+[       OK ] ExplanationDesktop.UnverifiedPlainTextAndExactPreviewKeepDraftAndOriginalSeverityUnchanged (142 ms)
+[ RUN      ] ExplanationDesktop.FailureKeepsRuleGuideAndChangedDraftCannotBeNavigatedAsCurrent
+[       OK ] ExplanationDesktop.FailureKeepsRuleGuideAndChangedDraftCannotBeNavigatedAsCurrent (93 ms)
+[ RUN      ] ExplanationDesktop.InspectorEntryLocatesExactDuplicateFieldWithoutChangingSource
+[       OK ] ExplanationDesktop.InspectorEntryLocatesExactDuplicateFieldWithoutChangingSource (172 ms)
+[----------] 5 tests from ExplanationDesktop (613 ms total)
+
+[----------] Global test environment tear-down
+[==========] 8 tests from 2 test suites ran. (1343 ms total)
+[  PASSED  ] 8 tests.

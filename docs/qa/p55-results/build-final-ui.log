@@ -1,0 +1,17 @@
+适用于 .NET Framework MSBuild 版本 17.14.51+25f168cee
+
+  Building Custom Rule F:/GoldSrc_AI_Map_Studio/CMakeLists.txt
+  ai_proposal.cpp
+  asset_manager.cpp
+  entity_browser.cpp
+  entity_studio.cpp
+  explanation_view.cpp
+  inspector_view.cpp
+  map_review.cpp
+  model_browser.cpp
+  repair_view.cpp
+  sprite_browser.cpp
+  wad_browser.cpp
+  window.cpp
+  正在生成代码...
+  gams_ui.vcxproj -> F:\GoldSrc_AI_Map_Studio\build_qa\p55\Release\gams_ui.lib

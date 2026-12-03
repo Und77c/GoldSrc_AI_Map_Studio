@@ -1,0 +1,682 @@
+[
+  {
+    "path": "apps\\desktop\\ai_proposal.cpp",
+    "sha256": "09B13FDF95AE697207D24AC8DD7DA2454DB2DDC0CCF4CB644BB95D8CC9D07679"
+  },
+  {
+    "path": "apps\\desktop\\ai_proposal.h",
+    "sha256": "7172A1160D2EFD7B681DF54AAC68E7E33FC2155F01735D2024B4D33801D0FDB0"
+  },
+  {
+    "path": "apps\\desktop\\asset_manager.cpp",
+    "sha256": "C784095F0897DC62AC614C517797CC816185C475A8CE77579DEDB0675FE805C6"
+  },
+  {
+    "path": "apps\\desktop\\asset_manager.h",
+    "sha256": "FA7E2DCF2091742B32ADDE8BDE05A5A1EC55E9A4FA50FB9191D5444B06E3314B"
+  },
+  {
+    "path": "apps\\desktop\\entity_browser.cpp",
+    "sha256": "87CC0BC2400DFE62690B06DE97182ABC4CFFDE28FA95FAAB2C80FF361D2ED727"
+  },
+  {
+    "path": "apps\\desktop\\entity_browser.h",
+    "sha256": "8E119F6B8CE5DA37DACD2BD47AEC922D4D26468971C03C0DA81FA3F29C826AF5"
+  },
+  {
+    "path": "apps\\desktop\\entity_studio.cpp",
+    "sha256": "1EB13E9573003D22DDA41F7B7EFD875409248F08CFF47C0FB3889A7E6DAF7137"
+  },
+  {
+    "path": "apps\\desktop\\entity_studio.h",
+    "sha256": "69FE048CE45D6FF14BB1241CD2B18970632C9D4789CF740751764EB6834BAE93"
+  },
+  {
+    "path": "apps\\desktop\\explanation_view.cpp",
+    "sha256": "E750C198A2098663931570E2C8154308D7A80238591FB24448AC04B025B05B1F"
+  },
+  {
+    "path": "apps\\desktop\\explanation_view.h",
+    "sha256": "D66A02E2EF338FFA4884709162A81A0913DFFF9B070CC8AA82B878F8658617E8"
+  },
+  {
+    "path": "apps\\desktop\\inspector_view.cpp",
+    "sha256": "7FB8A57E67F8BAD25DA816418DDC1FA354975BA4ECDDCD45E3CE605B038BD836"
+  },
+  {
+    "path": "apps\\desktop\\inspector_view.h",
+    "sha256": "38ED37D8FF51FAD510AC411A0FB3A154929EF21EF6071D908B47DF28DC8165EE"
+  },
+  {
+    "path": "apps\\desktop\\main.cpp",
+    "sha256": "BEB8965D09034900E3513A50656E26AD1A67462870C0F239AAC67C524CBFEEFB"
+  },
+  {
+    "path": "apps\\desktop\\map_review.cpp",
+    "sha256": "646482A59C9690397DB158196AAEE7AB763DE4FF0592D7F62BC165EDA0460DB6"
+  },
+  {
+    "path": "apps\\desktop\\map_review.h",
+    "sha256": "767E2D1ED885BEF121198BDBD1482A1C41FA967D11E503FBF142A3CD90A893E3"
+  },
+  {
+    "path": "apps\\desktop\\model_browser.cpp",
+    "sha256": "37609CBCE581F3F86921A967B3F0CBF36C6F01A95EEF6E61DC0B1DA9DC1F531E"
+  },
+  {
+    "path": "apps\\desktop\\model_browser.h",
+    "sha256": "A4E9771CB1B31550659D6D28C3BE9FBF7D01A3DE0D9878E2E229D6F1A3FCE705"
+  },
+  {
+    "path": "apps\\desktop\\repair_view.cpp",
+    "sha256": "D2C7954BD6CA3BEBC66F2FBE0DDFFB19513AE265C8BE8C031410F5115C8AA8BA"
+  },
+  {
+    "path": "apps\\desktop\\repair_view.h",
+    "sha256": "E0748A7587F9B09013E9D1A4996B3FCAF78C23C8E5A840E86839C0540A9005BE"
+  },
+  {
+    "path": "apps\\desktop\\sprite_browser.cpp",
+    "sha256": "486500B320212548607499CFDE4169B5A31F5F01D2395F04D867FFB3882042A1"
+  },
+  {
+    "path": "apps\\desktop\\sprite_browser.h",
+    "sha256": "A35BA46AC32AC11DF3C8A49711E5EC79B215BD26E6DC2178E718BA464CF9C65E"
+  },
+  {
+    "path": "apps\\desktop\\wad_browser.cpp",
+    "sha256": "122FBF8CD0C2DFA94B4F0AD43697A3CBB0C1EB39F275B2A4827510B660FCA52C"
+  },
+  {
+    "path": "apps\\desktop\\wad_browser.h",
+    "sha256": "01690C1FE5A600970A2BD7D43235EE3FDDF7C19E9BAA08980C5EE5CD1E43EC9D"
+  },
+  {
+    "path": "apps\\desktop\\window.cpp",
+    "sha256": "7EAB7894ACBF1117D83D8665A33342D97209CEBD824E8BBC839D14E39826BD29"
+  },
+  {
+    "path": "apps\\desktop\\window.h",
+    "sha256": "63248F8F382E0E45F0B698A19B6F958C3DDE73415A151D9AA32B338F8D7C343C"
+  },
+  {
+    "path": "apps\\godot_preview\\collision_view.gd",
+    "sha256": "72611A912F5F1B5A9FC316E0349731D658BB1F9DE5F2FEA34786D0E9AA85A410"
+  },
+  {
+    "path": "apps\\godot_preview\\hull_shell.gd",
+    "sha256": "5550962AF762FE04BCDD731602FD1E81585DEE7BBA0BF4A0D14B41D4A22DC672"
+  },
+  {
+    "path": "apps\\godot_preview\\hull_trace.gd",
+    "sha256": "0D545F639C31875E69CEEA19BC2A4C113B215D90728738EE8EE0C38188B70FB0"
+  },
+  {
+    "path": "apps\\godot_preview\\kz_motion.gd",
+    "sha256": "1BC9501C1F4FCC11783E499FC0D7BE8B27E1ACAF98409F6A09349AA650539D21"
+  },
+  {
+    "path": "apps\\godot_preview\\kz_player.gd",
+    "sha256": "D120FE206F64AC18E3B5102A19A147E7516304ECC77C8F816A43AE6C496BFF66"
+  },
+  {
+    "path": "apps\\godot_preview\\kz_run.gd",
+    "sha256": "31012D8879F2A79885B009EF877DE658EB0EAC225F6117054532E0254D216975"
+  },
+  {
+    "path": "apps\\godot_preview\\project.godot",
+    "sha256": "3A898E09867B7824149023CAAD1B8119BAFF1949369684A91D5E399D52894536"
+  },
+  {
+    "path": "apps\\godot_preview\\README.md",
+    "sha256": "433F3749BC09E104C4EDC20F8294E1DD22A35ACF56EF0F85842113EE43667ECB"
+  },
+  {
+    "path": "apps\\godot_preview\\scene_data.gd",
+    "sha256": "C564ABAA751985DE7E01D7C55C48AC309F5DAF9381A2C57E3FBAC8AFC7330194"
+  },
+  {
+    "path": "apps\\godot_preview\\surface.gdshader",
+    "sha256": "CABB75BC23D4007B4C338E4130D295F8E42202FB55853673F72CC816B0C284F4"
+  },
+  {
+    "path": "apps\\godot_preview\\viewer.gd",
+    "sha256": "4F0593959CD011AE44C12338E3524688E310C345661E0875BF0D13123AC16416"
+  },
+  {
+    "path": "apps\\godot_preview\\viewer.tscn",
+    "sha256": "9150190EB53B3E5C9DD85D6000C3EEB465AD0AF20ED428AED39406E72D570CAA"
+  },
+  {
+    "path": "CMakeLists.txt",
+    "sha256": "60266293FE0F1D09A1D6DE06321748193904CA9A5A3DA4FD40CAA33C1D5A8DFF"
+  },
+  {
+    "path": "CMakePresets.json",
+    "sha256": "32CF1D3100AA968D42AAE2D01BE43575ECBAB79F4B9150315B4574A7131F12E6"
+  },
+  {
+    "path": "core\\assets\\index.cpp",
+    "sha256": "F64E60348C645543ADF97A9B17E1D88F45C715F90AA593DB633DC65ED44F5493"
+  },
+  {
+    "path": "core\\assets\\index.h",
+    "sha256": "9EFFA51ECC965668C8616890196E0DC684745B6636C603A68D94DB871BC93A11"
+  },
+  {
+    "path": "core\\assets\\README.md",
+    "sha256": "3AE3ACE802BC42D5BAE7D5735ED28490D3D05DA54596A04DB0034DC5D63D3AF3"
+  },
+  {
+    "path": "core\\bsp_core\\bsp.cpp",
+    "sha256": "2CA4934A7C2E6A8AC6B6CA9EAAA41E7999F4CBAC80712B6888A968402012B7BC"
+  },
+  {
+    "path": "core\\bsp_core\\bsp.h",
+    "sha256": "06AF130F9FF934FDF85BA3BFB49715884F9FD6A7C35A97C8021387F48247A7CD"
+  },
+  {
+    "path": "core\\bsp_core\\README.md",
+    "sha256": "3378B1E958989A93A38D4F88D86522D1DC34F2AB08BF4FF4173D02AA178D7B8D"
+  },
+  {
+    "path": "core\\bsp_core\\scene.cpp",
+    "sha256": "19D34AD1DBB3F8D8A0C23D13F76CEBD98DF948A734C0776FD7C01281BBE2D66C"
+  },
+  {
+    "path": "core\\bsp_core\\scene.h",
+    "sha256": "21B8005A1B611A43E497059317E3B13C34ACE0F7D0F733EECCE70466A81ABEC7"
+  },
+  {
+    "path": "core\\fgd\\catalog.cpp",
+    "sha256": "16F8CD774D79C4F29CD4DA236002CDE1A117724F32BF371BBA73B351941C5971"
+  },
+  {
+    "path": "core\\fgd\\catalog.h",
+    "sha256": "453F70A6976622F2F6A4432A08EFF99779FE3DAFEFE8CA629683DD8C8061276E"
+  },
+  {
+    "path": "core\\fgd\\README.md",
+    "sha256": "EE2F5D43503C68ED410A4B5BF74F63115D70D9E39D6849D5C6A2CB146C3C9F0D"
+  },
+  {
+    "path": "core\\map_core\\document.cpp",
+    "sha256": "3C3BEA5A4FF66D54EF6B61039D00853F78F818C2F4CD871C28B2F361C3552BA4"
+  },
+  {
+    "path": "core\\map_core\\document.h",
+    "sha256": "1550CA309564F252CF891F731D8829D9F7366F85F5E93C36893FDF215E754E47"
+  },
+  {
+    "path": "core\\map_core\\draft.cpp",
+    "sha256": "EA547270F2344285BDF3D2B803CA0473458A191DC68E731D8093EF9192A5F823"
+  },
+  {
+    "path": "core\\map_core\\draft.h",
+    "sha256": "A16793E96F95E6A540F5FA9545F54F3542A7550A6036EC7D14B499518C3A7FDB"
+  },
+  {
+    "path": "core\\map_core\\entity_index.cpp",
+    "sha256": "412216E611BADD9777105195E703360C836EC0FA28E722FBC70F6D050E3AE80E"
+  },
+  {
+    "path": "core\\map_core\\entity_index.h",
+    "sha256": "555CB11EFEFB2EB95D998BE21C6508C562BF46710E0B2E3993B20114FE9D7DA7"
+  },
+  {
+    "path": "core\\map_core\\map_copy.cpp",
+    "sha256": "BB040E59CD1B40B007A738ADB7967440F9E346726974414871616905B85765BF"
+  },
+  {
+    "path": "core\\map_core\\map_copy.h",
+    "sha256": "E344191BD3E3C3AEA8D03F271DE32DA228E31C29592D27F3F9F15E032D2BC8E0"
+  },
+  {
+    "path": "core\\map_core\\README.md",
+    "sha256": "8C83AF2AD5BFF0C01DF70048A36744A1C6D4F211F8432AAED9B1606E1CFD6AD5"
+  },
+  {
+    "path": "core\\map_core\\source.cpp",
+    "sha256": "51007ED13B2D86D824300134FB4EF63E6344980143996221579790C72153A8D9"
+  },
+  {
+    "path": "core\\map_core\\source.h",
+    "sha256": "DFF124A286396070968B091BE2336068CB9DB867AA1961FD9F468758086369AF"
+  },
+  {
+    "path": "core\\mdl_core\\model.cpp",
+    "sha256": "2ACFE1C7D5D65B3C7DD6E65613ED5E2FC6C2470A264BE3D5D575D0B0B2115FDF"
+  },
+  {
+    "path": "core\\mdl_core\\model.h",
+    "sha256": "26941B38831FFFED6194878BA9DA28168F899896288DB60D0F3DC19BAB07073F"
+  },
+  {
+    "path": "core\\mdl_core\\README.md",
+    "sha256": "A7DAAD0D39B1F93EE2980B23377D07C2FF9516EA79D2FB470B9D607474B43FD1"
+  },
+  {
+    "path": "core\\project\\project.cpp",
+    "sha256": "4D2E598F2AAC7DC598456D364C062AB5D97FB2B53B528267B032E0E9263033B7"
+  },
+  {
+    "path": "core\\project\\project.h",
+    "sha256": "48559EB5CCABE7966367AFE9C27884D8BA286D8A0840D30411C3D1DC4E5E074B"
+  },
+  {
+    "path": "core\\project\\result.h",
+    "sha256": "D8BECC28D80AE45BFACC1296CE750794CD2B8F6B57A9DED66A5DEE23F4F1CF31"
+  },
+  {
+    "path": "core\\spr_core\\README.md",
+    "sha256": "DEB7E36FBA8160AA13175FAC65129583011A5A65077B5F3B32690725828330CD"
+  },
+  {
+    "path": "core\\spr_core\\sprite.cpp",
+    "sha256": "B16A1DED9B981A106C6508A652D0B3C2A016645986333A4E992467156D3BA430"
+  },
+  {
+    "path": "core\\spr_core\\sprite.h",
+    "sha256": "513EDB06493C5EB3FBB8D802BD15941DD1C4FB3C2DC1B485502D23F6A38A8F56"
+  },
+  {
+    "path": "core\\wad_core\\archive.cpp",
+    "sha256": "94788835DAB597FDBEEC45168F942A1CD2A6DFF39D45C4A7EBF92BE12215BF0A"
+  },
+  {
+    "path": "core\\wad_core\\archive.h",
+    "sha256": "12744C0942FD4815DB62444282D29AD2C83C12B6A281CC0B78CA95C1F2D07564"
+  },
+  {
+    "path": "core\\wad_core\\README.md",
+    "sha256": "A666BEA55F7C17DD15AD78499CF113C3016C7F40C217767EC6C511500B034C93"
+  },
+  {
+    "path": "resources\\project.schema.json",
+    "sha256": "DD16947C1CC41BB7D5ADAE38EEF1E994325E6344FD84B2164C77602285116222"
+  },
+  {
+    "path": "resources\\qa.schema.json",
+    "sha256": "BE7ACC6E45E84D9060CB90E6F6DB7E7ADAD450124A0EB9EBF8572FEBE21FC109"
+  },
+  {
+    "path": "services\\ai\\broker.cpp",
+    "sha256": "55D7C5610C33B629722AA9F3ECB1A5697EEE4822237FA6CAF079FA8BDB0D8B46"
+  },
+  {
+    "path": "services\\ai\\broker.h",
+    "sha256": "59A41DD69E05424DE41846D21BC4302B776E551B8D6C5893E4980142AAC99BDE"
+  },
+  {
+    "path": "services\\ai\\explanation.cpp",
+    "sha256": "FA8320DCCEE867657C298272678F508BA819543AC80BB0D995B55C55F2A9B08E"
+  },
+  {
+    "path": "services\\ai\\explanation.h",
+    "sha256": "4FF4EB23F2B2EB1CFBC83BD2E2B096693EB2D2D1F6A70D2D4D6210F6121CB61B"
+  },
+  {
+    "path": "services\\ai\\explanation.md",
+    "sha256": "7AD26096D3EF4BE5FFF4CD9AFB15BCC03B6EF7CD5D617EE96253C20EEAD3FA38"
+  },
+  {
+    "path": "services\\ai\\local_provider.md",
+    "sha256": "0D8E1A6E2524B29CC43BA61E85E1CC97E2E57D0F6B4DDB4F186ABC7313A73A0F"
+  },
+  {
+    "path": "services\\ai\\local_run.cpp",
+    "sha256": "C9DE8304A0CBE0CF0F8D5F0DACFDE022604666DC5E835C25E0F542137C705C95"
+  },
+  {
+    "path": "services\\ai\\local_run.h",
+    "sha256": "58F95166577CA38D6C718EFC19D0DEAEE782A3004CD5171F94E2B15FD237AF4F"
+  },
+  {
+    "path": "services\\ai\\offline_provider.py",
+    "sha256": "ED53C3A94EC1F2E19E2D2E31A9519E29D237A2AE67C941883A24B58C54F3E462"
+  },
+  {
+    "path": "services\\ai\\offline_run.cpp",
+    "sha256": "E255ADD2AEEF762DE3B5A8717FDA26498BE9A1D3F8DBCC861DA96DF6F0AC4C4D"
+  },
+  {
+    "path": "services\\ai\\offline_run.h",
+    "sha256": "73716C0710E063EB80586CA43553C636ED2A50E56151A4656F861D9443BB680A"
+  },
+  {
+    "path": "services\\ai\\README.md",
+    "sha256": "1D9251240158A676CBBD3E97C8953019B5C3FEEB287993A858D41BCDD9581FA9"
+  },
+  {
+    "path": "services\\ai\\repair.cpp",
+    "sha256": "24236B10B9970D2D2BCC465902E86CF7021E278029F32AF9F915CDFBD920EE61"
+  },
+  {
+    "path": "services\\ai\\repair.h",
+    "sha256": "4A7D7284571330B8B0221B76B6B9E8C87D29E8B4CDF4BCC70BEB671D56404562"
+  },
+  {
+    "path": "services\\ai\\repair.md",
+    "sha256": "A0DB4D2DB266B599AB3935B5004B16E6FCB6BC60A32574E5AA2EF1431E8229C1"
+  },
+  {
+    "path": "services\\compiler\\adapter.cpp",
+    "sha256": "BE1E9C6756F704883C0F62F0E4C384E0B670CB266D1961E3A3925AB956979897"
+  },
+  {
+    "path": "services\\compiler\\adapter.h",
+    "sha256": "13DAB363438C2241A96B311AD2E98B84DCC24036278FFFED75E33C65C9C712AE"
+  },
+  {
+    "path": "services\\compiler\\build.cpp",
+    "sha256": "5983163853E65A9ADD5189D146F93182F2C5759A6D5068D2C636D140434462D5"
+  },
+  {
+    "path": "services\\compiler\\build.h",
+    "sha256": "02A272CFD0F40A475E1143BB4E7BA1A9D9DC89021E7FA07C1EB63003F60EAACD"
+  },
+  {
+    "path": "services\\compiler\\README.md",
+    "sha256": "494E02D1749180BA9AB24C179ADA7A1EEA1D12E325D32C527ED0809FA64B39AF"
+  },
+  {
+    "path": "services\\compiler\\snapshot.cpp",
+    "sha256": "5A4CBC051063D343E9DF69B922E95DEE686BF5820678FDFA2094B1CCFCB5183C"
+  },
+  {
+    "path": "services\\compiler\\snapshot.h",
+    "sha256": "5D5E0CB35E0D5ECA43D451070645384CF7EEED0CA6D4D2D7F879BF393238F800"
+  },
+  {
+    "path": "services\\inspector\\inspector.cpp",
+    "sha256": "0FCC136E341D33081FC79AC90EF457FBE0BEC5CFD4B98A9C29B159950DE51EED"
+  },
+  {
+    "path": "services\\inspector\\inspector.h",
+    "sha256": "A23BBDD92B5CF7ED1E22197A18332C58656CC49FA61EB0D0CC42038FF8C480E5"
+  },
+  {
+    "path": "services\\inspector\\README.md",
+    "sha256": "8963CC628428993417A2D56216F4350BADD988487D7253A93D1FD98CE0DE5DCC"
+  },
+  {
+    "path": "services\\ipc\\preview.cpp",
+    "sha256": "717B71153CA1DAE91C1EF7895B0313C8110970A8B040199591BF9AD575846889"
+  },
+  {
+    "path": "services\\ipc\\preview.h",
+    "sha256": "C77EC6B2B7223F4717032D5CB52820FB3F56B602625FEF22D217A08CEEC52D18"
+  },
+  {
+    "path": "services\\ipc\\README.md",
+    "sha256": "5A0E06734AD366AE45CDBE2A12632DA79C5E353C77175E7243146AB43E8D2253"
+  },
+  {
+    "path": "services\\qa\\qa.cpp",
+    "sha256": "6615D58BADD3ACB4B583C8D8E46FFC9583F2DCEABDFDD42646D7912ED939874D"
+  },
+  {
+    "path": "services\\qa\\qa.h",
+    "sha256": "956A036A813031374F8561D089771A436EED1FC1A0DF063C10B9A3E986C36DEC"
+  },
+  {
+    "path": "tests\\fixtures\\ai\\inspector.fgd",
+    "sha256": "87796B7006839510D48C4670A1B35026FF820AB49CED1F6BDF740A59FD877C0F"
+  },
+  {
+    "path": "tests\\fixtures\\ai\\inspector.map",
+    "sha256": "422F4BD6A61BBCC44B0128F67C4810C91B3A9A4C890F735AA05993B761B2B179"
+  },
+  {
+    "path": "tests\\fixtures\\ai\\proposal.map",
+    "sha256": "F18CCFD5CAC4739B726DDA65D9CA5035F401D19FDBA6A09D97876FB68FF67EFB"
+  },
+  {
+    "path": "tests\\fixtures\\compiled\\room.bsp",
+    "sha256": "9FB9D795CE92F26A91153CD34602133B860E006BCB0B14385DD60A97958C88EA"
+  },
+  {
+    "path": "tests\\fixtures\\mdl\\make_fan.py",
+    "sha256": "EEF1DD2DA7878C81CE3E68285317CD810D5EFEE11825B84A55A5681A73B0AFE3"
+  },
+  {
+    "path": "tests\\fixtures\\mdl\\make_sdk_sample.py",
+    "sha256": "107CE920BD5D8F320A7059BA2CC257272904A732E84A1C0288261F28AB32CF0D"
+  },
+  {
+    "path": "tests\\fixtures\\mdl\\sdk_triangle.mdl",
+    "sha256": "017E8D98D6A924E21F69F1A3B76D4D7F8BFF387B21428AD20157BB60369B4098"
+  },
+  {
+    "path": "tests\\fixtures\\mdl\\workshop_fan.mdl",
+    "sha256": "0C9F11F9F1FF9F411CB908C9FCB6318A4B28653238BAD0479FE09AA7567E6B7E"
+  },
+  {
+    "path": "tests\\fixtures\\mock.cpp",
+    "sha256": "9F7DED1CA44F3EA6947CD451A9D882C410550CC31E1B1DD48B9AFBF89B6075DA"
+  },
+  {
+    "path": "tests\\fixtures\\preview.h",
+    "sha256": "5D278B981F56CF2225FF7F58E7BD411512C83993732286989253292AFD466448"
+  },
+  {
+    "path": "tests\\fixtures\\room\\grid.wad",
+    "sha256": "A39E8EA1D0035D17C073368E929DE11CDF4949263CE3ECD3D05EA0F95A1D4AE1"
+  },
+  {
+    "path": "tests\\fixtures\\room\\project.gams",
+    "sha256": "C127D9E30C13F1F3EA5D5CC94402C7EA99CA54D8F411C47F5113D1F898FB1449"
+  },
+  {
+    "path": "tests\\fixtures\\room\\room.map",
+    "sha256": "93627F0ECC9ED58262A309C3AF902B4B5CFF93ED34C7B1CEB2B1E13F51C918CA"
+  },
+  {
+    "path": "tests\\fixtures\\room\\room.rad",
+    "sha256": "E8DB2B2F1D309A33013FBE79E015297FFD140FA4F55D86634A34BD1F233D8DEA"
+  },
+  {
+    "path": "tests\\fixtures\\spr\\beacon.map",
+    "sha256": "4761FE79D464EA4FDB4BA97DE114F60C5C79EF204AF5CA51BF6826295C01D9C5"
+  },
+  {
+    "path": "tests\\fixtures\\spr\\beacon.spr",
+    "sha256": "4C635E896881C5CD75A9F47695475BC9A4A7624A6B81ED6D2614E5E4AD3BBDA7"
+  },
+  {
+    "path": "tests\\fixtures\\spr\\make_samples.py",
+    "sha256": "B2EBF5B21918E039683131A1FD617F476EF38F1D82401BCE5BBA1F7C9689D5CA"
+  },
+  {
+    "path": "tests\\fixtures\\spr\\project.gams",
+    "sha256": "B74298F5FA9D1410606B9252C4DC62A93D170F32BA1DE9DFB3AA16438CA07B42"
+  },
+  {
+    "path": "tests\\fixtures\\spr\\sdk_signal.spr",
+    "sha256": "28264C0CEC047F303CAFAFBED0A0EDF1F02101D13E381538149D2D239400048A"
+  },
+  {
+    "path": "tests\\fixtures\\synthetic.h",
+    "sha256": "D316E9AE3E890E191B5A7B40D9A0F27DC0269EE8E5788229B7CABB241FB89769"
+  },
+  {
+    "path": "tests\\fixtures\\wad\\alternate.wad",
+    "sha256": "FA2D3A69EA2C0DAAF04480004AF7ECF5187DECDE2A1DCEBEE9D4190F066509E0"
+  },
+  {
+    "path": "tests\\fixtures\\wad\\make_samples.py",
+    "sha256": "674551491764A31B4631D707BDBACDC8CBAD4B0E6D90AAEE86C7D19DEA09B8A7"
+  },
+  {
+    "path": "tests\\fixtures\\wad\\sdk_tile.wad",
+    "sha256": "7F8E2296D2DDAE01A1738A2EB1E1DF5F10ECBB7F55087E36EB706A98A1061F37"
+  },
+  {
+    "path": "tests\\fixtures\\wad\\workshop.wad",
+    "sha256": "E963072053C5F0C5BF25AEE415DA8CEBE024E60CCF75664F3706B8C9A53978B9"
+  },
+  {
+    "path": "tests\\integration\\ai_proposal.cpp",
+    "sha256": "01D600B843008A49CEE0FA27F0B4FD2FBBC734CBB6DE832FE264DC1F0B1E7C09"
+  },
+  {
+    "path": "tests\\integration\\asset_browser.cpp",
+    "sha256": "395FEF82621313763A02C66878A1B50EF39C577DA99030E2550A6C6C51A1C81C"
+  },
+  {
+    "path": "tests\\integration\\build_snapshot.cpp",
+    "sha256": "8D6F0C4AED7FC7C8CA9A50BF93AB09E578A45D85F5BFD7C0B17813E5E313CF93"
+  },
+  {
+    "path": "tests\\integration\\build.cpp",
+    "sha256": "39C3B7ABD34ECDFCD8C08E269E7F2D33B069C506FF1087B428179B7D3C1AA256"
+  },
+  {
+    "path": "tests\\integration\\calibration.gd",
+    "sha256": "12F480083D314759CEB2D103DF80CEAC8D761D575E66FF0607013F732B2C8885"
+  },
+  {
+    "path": "tests\\integration\\compat.cpp",
+    "sha256": "05C4C64FB5E254D1F8EC515597FDA9FD834298293AC15D3B1C83D9FF7B112834"
+  },
+  {
+    "path": "tests\\integration\\desktop.cpp",
+    "sha256": "A0AE08739854ACDFFE220A1DA46EC77534C613F8AD266AA9035044F01AF0B94C"
+  },
+  {
+    "path": "tests\\integration\\entity_studio.cpp",
+    "sha256": "E459BF85B0B2F38D8EB0B0D357C491D5821B66762545B31FD0249B859E515F1D"
+  },
+  {
+    "path": "tests\\integration\\hull_shell.gd",
+    "sha256": "0B7D742FEEBF4D9D8D4B869DD0E07884E6AF08FF1A22490D8FA94D7F07E8CDDD"
+  },
+  {
+    "path": "tests\\integration\\inspector.cpp",
+    "sha256": "27555ABB1E7D96CA706FB97D6696D0AF479FAB3A16493814B279EEEEC9AF3B04"
+  },
+  {
+    "path": "tests\\integration\\kz_motion.gd",
+    "sha256": "604B446700259EED11CB1477205C2232C641953790CE54A66278E3CBB61C17B9"
+  },
+  {
+    "path": "tests\\integration\\local_provider.cpp",
+    "sha256": "6F0A35EEC6F60352C952C68AF83C020CB6584324965730895BBEA712A4CEF008"
+  },
+  {
+    "path": "tests\\integration\\map_copy.cpp",
+    "sha256": "F72057CCD163E97A1B28218DB1B682CFB85B32FE8916D9C8E61DEEDCE1D44806"
+  },
+  {
+    "path": "tests\\integration\\mdl.cpp",
+    "sha256": "BEDE23CA58302497A714BEEF68B9936B6884CA6E114E66D62694340887DA8DF7"
+  },
+  {
+    "path": "tests\\integration\\offline_audit.py",
+    "sha256": "883DBC7521BFF15DE80EBB0112DE858042255FA38926FC3150FE27CEBF09AD33"
+  },
+  {
+    "path": "tests\\integration\\preview_protocol.py",
+    "sha256": "F5B45D2DC27C811CE3AAF7A9F4BBE11DF9F6BF02CB2FB8019AFA8F34348AC276"
+  },
+  {
+    "path": "tests\\integration\\preview_render.gd",
+    "sha256": "1E9FD2037083222D9C8E397EF05E3C2582148E87EA6AEB341FAD81CFB91ABC8F"
+  },
+  {
+    "path": "tests\\integration\\preview.cpp",
+    "sha256": "80636D7CFA246D4CFC8889C07B35D1583C7B450BC15B0D4CF2C3279160A499BE"
+  },
+  {
+    "path": "tests\\integration\\snapshot_desktop.cpp",
+    "sha256": "E2977C95073BA67A187077660F632402FD65F416FA156E0373E9F40DABBB8223"
+  },
+  {
+    "path": "tests\\integration\\wad_browser.cpp",
+    "sha256": "9718642582875BF66B553F68D04E05E865C55EE2B078B381A5FF64BB101AF0E1"
+  },
+  {
+    "path": "tests\\reference\\CMakeLists.txt",
+    "sha256": "9C88825EFFF2AFEBF061E12977C5C78EA77A8783BB091642359D2CCD4A8CBD74"
+  },
+  {
+    "path": "tests\\reference\\cs_pm_capture.cpp",
+    "sha256": "8F64D9B7BD08EFB15CCB157D227EF04103649CE9919981D06DAB4F4295D18EF2"
+  },
+  {
+    "path": "tests\\reference\\cs-pm-100hz.csv",
+    "sha256": "BDB51FC8D2428D4B1B543CEA6CFD75195EC9326A97C713712AE17370C366BD8D"
+  },
+  {
+    "path": "tests\\reference\\README.md",
+    "sha256": "FA93258C4CAAB94BD1AEAC85EF2334962778663B8F335670E7C23C044832C8A9"
+  },
+  {
+    "path": "tests\\unit\\adapter.cpp",
+    "sha256": "694982F61346F12888502025B44B4FE2491B77FFDDBCB7560C0ECB1DAA402D1F"
+  },
+  {
+    "path": "tests\\unit\\ai_broker.cpp",
+    "sha256": "01D7BE00257E5AFBAB6451AFB5DA7086F45A89922508D17E1A9310FB6C977435"
+  },
+  {
+    "path": "tests\\unit\\assets_spr.cpp",
+    "sha256": "E639C8BCDB42549060A6A6183E6CB7170233FA34BC27AF4862F1BDC9CAE58B87"
+  },
+  {
+    "path": "tests\\unit\\bootstrap.cpp",
+    "sha256": "FAC4D33C1521978E171466442AB8AFF217B92F9E3CFD2C4D76E5BDC2016305F6"
+  },
+  {
+    "path": "tests\\unit\\bsp.cpp",
+    "sha256": "79D985C09851035C41261F548EAD7B2941A22BD5A5479D8FAD8247DAD4DEC017"
+  },
+  {
+    "path": "tests\\unit\\entity_qa.cpp",
+    "sha256": "BF33D87711933E6FA9E4B777392F4C948D71E5C97C5BD84E222217EE253B8098"
+  },
+  {
+    "path": "tests\\unit\\entity_studio.cpp",
+    "sha256": "B1495054AC14189ED5B934B7E48A14EA3B15CD6B576D5816955CDE61AF295042"
+  },
+  {
+    "path": "tests\\unit\\explanation.cpp",
+    "sha256": "C1F64211AE4C54AA7F31D1612C7D8DD7B5446E18D3F63FA5D1280CE082BD3B9C"
+  },
+  {
+    "path": "tests\\unit\\inspector.cpp",
+    "sha256": "8C4EF7498A4F765BD71EF098663D6F4936194FABCE28FC1E6EA1B39DBCD8B515"
+  },
+  {
+    "path": "tests\\unit\\map_copy.cpp",
+    "sha256": "3EA217ED9540321352BD3B9E04E50D06E33BA2B24FF689135C2D7FA72D834387"
+  },
+  {
+    "path": "tests\\unit\\map_document.cpp",
+    "sha256": "69EBFD13DACA2B6203D349BB794EE9BB4725BDDEC851BC4E9A83048E7C402A99"
+  },
+  {
+    "path": "tests\\unit\\p15.cpp",
+    "sha256": "58BE9831F4B08E466045F4CF569BDF14C9A3D9677CDB0C7E93F9D0605BEFE683"
+  },
+  {
+    "path": "tests\\unit\\preview.cpp",
+    "sha256": "4442799659737D933EF6AE62507FA14F5A362741FFCD0F1DA229B4E8A76C7208"
+  },
+  {
+    "path": "tests\\unit\\project.cpp",
+    "sha256": "799F37CED1A254026FB44680B255D31C2BD97EBF606459082D19A253A22C8F60"
+  },
+  {
+    "path": "tests\\unit\\qa.cpp",
+    "sha256": "9F5EA7141EE2B4DEC2917DFDC9EFD5A0C14AE525B314F8B61F1646DCA1EF9828"
+  },
+  {
+    "path": "tests\\unit\\repair.cpp",
+    "sha256": "F5A151B5052B1B28BBDFD840392D24AB5CB3E0BF9DD2FD849269DDBA79C6F470"
+  },
+  {
+    "path": "tests\\unit\\wad.cpp",
+    "sha256": "AD952A4175A59CD690AD12D351178F445B34D91F8F0DF8BA4F47FF8FC6EC4A8F"
+  }
+]

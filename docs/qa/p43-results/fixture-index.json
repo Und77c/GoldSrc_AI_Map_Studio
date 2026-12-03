@@ -1,0 +1,270 @@
+{
+    "bsp": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/compiled/room.bsp",
+    "bsp_sha256": "9fb9d795ce92f26a91153cd34602133b860e006bcb0b14385dd60a97958c88ea",
+    "build_id": "fixture-build",
+    "disk_bytes": 86768,
+    "files": [
+        {
+            "bytes": 15490,
+            "issue": "",
+            "name": "beacon.spr",
+            "path": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/spr/beacon.spr",
+            "sha256": "4c635e896881c5cd75a9f47695475bc9a4a7624a6b81ed6d2614e5e4ad3bbda7",
+            "type": "SPR"
+        },
+        {
+            "bytes": 2898,
+            "issue": "",
+            "name": "sdk_signal.spr",
+            "path": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/spr/sdk_signal.spr",
+            "sha256": "28264c0cec047f303cafafbed0a0edf1f02101d13e381538149d2d239400048a",
+            "type": "SPR"
+        },
+        {
+            "bytes": 2060,
+            "issue": "",
+            "name": "sdk_triangle.mdl",
+            "path": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/mdl/sdk_triangle.mdl",
+            "sha256": "017e8d98d6a924e21f69f1a3b76d4d7f8bff387b21428ad20157bb60369b4098",
+            "type": "MDL"
+        },
+        {
+            "bytes": 33662,
+            "issue": "",
+            "name": "workshop_fan.mdl",
+            "path": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/mdl/workshop_fan.mdl",
+            "sha256": "0c9f11f9f1ff9f411cb908c9fcb6318a4b28653238bad0479fe09aa7567e6b7e",
+            "type": "MDL"
+        },
+        {
+            "bytes": 1588,
+            "issue": "",
+            "name": "alternate.wad",
+            "path": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/wad/alternate.wad",
+            "sha256": "fa2d3a69ea2c0daaf04480004af7ecf5187decde2a1dcebee9d4190f066509e0",
+            "type": "WAD"
+        },
+        {
+            "bytes": 1196,
+            "issue": "",
+            "name": "sdk_tile.wad",
+            "path": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/wad/sdk_tile.wad",
+            "sha256": "7f8e2296d2ddae01a1738a2eb1e1df5f10ecbb7f55087e36eb706a98a1061f37",
+            "type": "WAD"
+        },
+        {
+            "bytes": 36028,
+            "issue": "",
+            "name": "workshop.wad",
+            "path": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/wad/workshop.wad",
+            "sha256": "e963072053c5f0c5bf25aee415da8cebe024e60ccf75664f3706b8c9a53978b9",
+            "type": "WAD"
+        }
+    ],
+    "map": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/spr/beacon.map",
+    "map_sha256": "4761fe79d464ea4fdb4ba97de114f60c5c79ef204af5ca51bf6826295c01d9c5",
+    "reference_count": 30,
+    "references": [
+        {
+            "candidates": [
+                {
+                    "file": 6,
+                    "issue": "",
+                    "member": -1,
+                    "sha256": "e963072053c5f0c5bf25aee415da8cebe024e60ccf75664f3706b8c9a53978b9"
+                }
+            ],
+            "locations": [
+                "project.wads"
+            ],
+            "name": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/wad/workshop.wad",
+            "normalized_name": "f:/goldsrc_ai_map_studio/tests/fixtures/wad/workshop.wad",
+            "stage": "Compile",
+            "status": "Resolved",
+            "type": "WAD"
+        },
+        {
+            "candidates": [
+                {
+                    "file": 4,
+                    "issue": "",
+                    "member": -1,
+                    "sha256": "fa2d3a69ea2c0daaf04480004af7ecf5187decde2a1dcebee9d4190f066509e0"
+                }
+            ],
+            "locations": [
+                "project.wads"
+            ],
+            "name": "F:/GoldSrc_AI_Map_Studio/tests/fixtures/wad/alternate.wad",
+            "normalized_name": "f:/goldsrc_ai_map_studio/tests/fixtures/wad/alternate.wad",
+            "stage": "Compile",
+            "status": "Resolved",
+            "type": "WAD"
+        },
+        {
+            "candidates": [
+                {
+                    "file": 6,
+                    "issue": "",
+                    "member": -1,
+                    "sha256": "e963072053c5f0c5bf25aee415da8cebe024e60ccf75664f3706b8c9a53978b9"
+                }
+            ],
+            "locations": [
+                "entity 0 (worldspawn) · pair 1 · byte 34"
+            ],
+            "name": "workshop.wad",
+            "normalized_name": "workshop.wad",
+            "stage": "MAP",
+            "status": "Resolved",
+            "type": "Declared WAD"
+        },
+        {
+            "candidates": [
+                {
+                    "file": 4,
+                    "issue": "",
+                    "member": -1,
+                    "sha256": "fa2d3a69ea2c0daaf04480004af7ecf5187decde2a1dcebee9d4190f066509e0"
+                }
+            ],
+            "locations": [
+                "entity 0 (worldspawn) · pair 1 · byte 34"
+            ],
+            "name": "alternate.wad",
+            "normalized_name": "alternate.wad",
+            "stage": "MAP",
+            "status": "Resolved",
+            "type": "Declared WAD"
+        },
+        {
+            "candidates": [
+                {
+                    "file": 0,
+                    "issue": "",
+                    "member": -1,
+                    "sha256": "4c635e896881c5cd75a9f47695475bc9a4a7624a6b81ed6d2614e5e4ad3bbda7"
+                }
+            ],
+            "locations": [
+                "entity 1 (env_sprite) · pair 1 · byte 506"
+            ],
+            "name": "beacon.spr",
+            "normalized_name": "beacon.spr",
+            "stage": "MAP",
+            "status": "Resolved",
+            "type": "SPR"
+        },
+        {
+            "candidates": [
+                {
+                    "file": 3,
+                    "issue": "",
+                    "member": -1,
+                    "sha256": "0c9f11f9f1ff9f411cb908c9fcb6318a4b28653238bad0479fe09aa7567e6b7e"
+                }
+            ],
+            "locations": [
+                "entity 2 (cycler) · pair 1 · byte 570"
+            ],
+            "name": "workshop_fan.mdl",
+            "normalized_name": "workshop_fan.mdl",
+            "stage": "MAP",
+            "status": "Resolved",
+            "type": "MDL"
+        },
+        {
+            "candidates": [
+            ],
+            "locations": [
+                "entity 3 (env_laser) · pair 1 · byte 646"
+            ],
+            "name": "missing_glow.spr",
+            "normalized_name": "missing_glow.spr",
+            "stage": "MAP",
+            "status": "Missing",
+            "type": "SPR"
+        },
+        {
+            "candidates": [
+                {
+                    "file": 6,
+                    "issue": "",
+                    "member": 0,
+                    "sha256": "fdfa037ff963c66f5c3e55637b1d44c8575f094c884b89524dbcf163809cdfa6"
+                },
+                {
+                    "file": 4,
+                    "issue": "",
+                    "member": 0,
+                    "sha256": "70413b755f7639fbdd4023fa62032e26b400f2065e1998fe195a79a3e2834e56"
+                }
+            ],
+            "locations": [
+                "entity 0 · brush 0 · face 0 · byte 112",
+                "entity 0 · brush 0 · face 1 · byte 178",
+                "entity 0 · brush 0 · face 2 · byte 247",
+                "entity 0 · brush 0 · face 3 · byte 313",
+                "entity 0 · brush 0 · face 4 · byte 382",
+                "entity 0 · brush 0 · face 5 · byte 445"
+            ],
+            "name": "GAMS_RELAY",
+            "normalized_name": "gams_relay",
+            "stage": "MAP",
+            "status": "Conflict",
+            "type": "Texture"
+        },
+        {
+            "candidates": [
+            ],
+            "locations": [
+                "entity 0 · pair 0"
+            ],
+            "name": "grid.wad",
+            "normalized_name": "grid.wad",
+            "stage": "BSP",
+            "status": "Missing",
+            "type": "Declared WAD"
+        },
+        {
+            "candidates": [
+            ],
+            "locations": [
+                "face 0 · texture slot 0",
+                "face 1 · texture slot 0",
+                "face 2 · texture slot 0",
+                "face 3 · texture slot 0",
+                "face 4 · texture slot 0",
+                "face 5 · texture slot 0",
+                "face 6 · texture slot 0",
+                "face 7 · texture slot 0",
+                "face 8 · texture slot 0",
+                "face 9 · texture slot 0",
+                "face 10 · texture slot 0",
+                "face 11 · texture slot 0",
+                "face 12 · texture slot 0",
+                "face 13 · texture slot 0",
+                "face 14 · texture slot 0",
+                "face 15 · texture slot 0"
+            ],
+            "name": "GRID",
+            "normalized_name": "grid",
+            "stage": "BSP",
+            "status": "Missing",
+            "type": "Texture"
+        }
+    ],
+    "roots": [
+        "F:/GoldSrc_AI_Map_Studio/tests/fixtures/spr",
+        "F:/GoldSrc_AI_Map_Studio/tests/fixtures/mdl",
+        "F:/GoldSrc_AI_Map_Studio/tests/fixtures/wad"
+    ],
+    "runtime_coverage": "static references only; plugin and scripted loads unknown",
+    "schema": 1,
+    "selected_files": 4,
+    "unique_bytes": 86768,
+    "unique_contents": 4,
+    "unresolved": 3,
+    "warnings": [
+    ]
+}

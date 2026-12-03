@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="40" failures="0" disabled="0" errors="0" time="0.148" timestamp="2026-11-26T18:49:30.911" name="AllTests">
+  <testsuite name="AiBroker" tests="8" failures="0" disabled="0" skipped="0" errors="0" time="0.126" timestamp="2026-11-26T18:49:30.911">
+    <testcase name="SelectionIsTheEntireReadScopeAndPaginationIsBounded" file="F:\GoldSrc_AI_Map_Studio\tests\unit\ai_broker.cpp" line="29" status="run" result="completed" time="0.001" timestamp="2026-11-26T18:49:30.911" classname="AiBroker" />
+    <testcase name="HostDiffExactDuplicateFieldCommitAndUndo" file="F:\GoldSrc_AI_Map_Studio\tests\unit\ai_broker.cpp" line="51" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:30.912" classname="AiBroker" />
+    <testcase name="AtomicValidationRejectsBadLaterOperationAndDuplicateIdentity" file="F:\GoldSrc_AI_Map_Studio\tests\unit\ai_broker.cpp" line="73" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:30.913" classname="AiBroker" />
+    <testcase name="CredentialsVersionAndCommitMethodAreChecked" file="F:\GoldSrc_AI_Map_Studio\tests\unit\ai_broker.cpp" line="90" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:30.913" classname="AiBroker" />
+    <testcase name="RequestReplayIsIdempotentAndPayloadReuseIsRejected" file="F:\GoldSrc_AI_Map_Studio\tests\unit\ai_broker.cpp" line="109" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:30.914" classname="AiBroker" />
+    <testcase name="ChangedDraftUndoRevocationAndExpiryInvalidateProposals" file="F:\GoldSrc_AI_Map_Studio\tests\unit\ai_broker.cpp" line="126" status="run" result="completed" time="0.119" timestamp="2026-11-26T18:49:30.914" classname="AiBroker" />
+    <testcase name="PreviewPreservesStableIdsAfterHistoryAndLegacyBytes" file="F:\GoldSrc_AI_Map_Studio\tests\unit\ai_broker.cpp" line="152" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.034" classname="AiBroker" />
+    <testcase name="BoundedRequestsProposalsAndNoOp" file="F:\GoldSrc_AI_Map_Studio\tests\unit\ai_broker.cpp" line="175" status="run" result="completed" time="0.003" timestamp="2026-11-26T18:49:31.034" classname="AiBroker" />
+  </testsuite>
+  <testsuite name="Inspector" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="0.003" timestamp="2026-11-26T18:49:31.038">
+    <testcase name="ReferencesScopeMultiplicityDynamicAndMissing" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="51" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.038" classname="Inspector" />
+    <testcase name="TypedRulesEvidenceIdentityAndRevisions" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="75" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.038" classname="Inspector" />
+    <testcase name="AssetEvidenceIsSanitizedFrozenAndVersionBound" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="97" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.039" classname="Inspector" />
+    <testcase name="CandidateNewAssetNameIsNotLookedUpBeyondSelection" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="123" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.040" classname="Inspector" />
+    <testcase name="EvidenceFingerprintChangesWithSchemaAndAssetSnapshot" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="136" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.040" classname="Inspector" />
+    <testcase name="BudgetsTruncatedMatchesAndInvalidPathsAreExplicit" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="156" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.040" classname="Inspector" />
+  </testsuite>
+  <testsuite name="InspectorTools" tests="5" failures="0" disabled="0" skipped="0" errors="0" time="0.002" timestamp="2026-11-26T18:49:31.041">
+    <testcase name="ReadMethodsPaginateAndDenyScopeExpansion" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="178" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.041" classname="InspectorTools" />
+    <testcase name="NewTypedErrorsRejectAtomicallyAndFixesRemainPossible" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="217" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.041" classname="InspectorTools" />
+    <testcase name="BrokenReferenceRequiresAcknowledgementAndUndo" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="237" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.042" classname="InspectorTools" />
+    <testcase name="UnselectedIncomingReferencesProduceRedactedImpactWarning" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="254" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.043" classname="InspectorTools" />
+    <testcase name="FrozenInputsAndStaleQueriesCannotBeReinterpreted" file="F:\GoldSrc_AI_Map_Studio\tests\unit\inspector.cpp" line="266" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.043" classname="InspectorTools" />
+  </testsuite>
+  <testsuite name="Explanation" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="0.001" timestamp="2026-11-26T18:49:31.043">
+    <testcase name="RuleGuidePreservesOriginalFindingsAndDoesNotEquateUnknownWithMissing" file="F:\GoldSrc_AI_Map_Studio\tests\unit\explanation.cpp" line="28" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.043" classname="Explanation" />
+    <testcase name="ContextIncludesOnlyRequestedDiagnosticsAndExactFieldsInStableOrder" file="F:\GoldSrc_AI_Map_Studio\tests\unit\explanation.cpp" line="60" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.043" classname="Explanation" />
+    <testcase name="SelectionLimitsDuplicatesUnknownIdsAndMissingLocationsReject" file="F:\GoldSrc_AI_Map_Studio\tests\unit\explanation.cpp" line="79" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.044" classname="Explanation" />
+    <testcase name="WrongHashOmissionsDuplicatesForgedCitationsAndWritePropertiesReject" file="F:\GoldSrc_AI_Map_Studio\tests\unit\explanation.cpp" line="92" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.044" classname="Explanation" />
+    <testcase name="ValidNotesRetainHostSeverityLocationAndAreAlwaysHypotheses" file="F:\GoldSrc_AI_Map_Studio\tests\unit\explanation.cpp" line="129" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.044" classname="Explanation" />
+    <testcase name="EvidenceHashChangesWithDraftSchemaAndAssetFingerprint" file="F:\GoldSrc_AI_Map_Studio\tests\unit\explanation.cpp" line="156" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.045" classname="Explanation" />
+  </testsuite>
+  <testsuite name="Repair" tests="7" failures="0" disabled="0" skipped="0" errors="0" time="0.005" timestamp="2026-11-26T18:49:31.045">
+    <testcase name="ManualProposalBindsOriginalFindingPreservesDuplicateFieldsAndUndoesExactly" file="F:\GoldSrc_AI_Map_Studio\tests\unit\repair.cpp" line="30" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.045" classname="Repair" />
+    <testcase name="BoundTargetCannotBeBypassedWithAnotherFieldBatchOrNewTarget" file="F:\GoldSrc_AI_Map_Studio\tests\unit\repair.cpp" line="52" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.045" classname="Repair" />
+    <testcase name="NoOpInvalidValuesAndUnresolvedRuleDoNotProduceSuccessfulRepairs" file="F:\GoldSrc_AI_Map_Studio\tests\unit\repair.cpp" line="81" status="run" result="completed" time="0.001" timestamp="2026-11-26T18:49:31.046" classname="Repair" />
+    <testcase name="UnverifiedAssetCannotBeDeclaredResolvedByChangingItsUnknownName" file="F:\GoldSrc_AI_Map_Studio\tests\unit\repair.cpp" line="95" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.047" classname="Repair" />
+    <testcase name="ForgedIdentityContextAndUnexpectedOutputPropertiesReject" file="F:\GoldSrc_AI_Map_Studio\tests\unit\repair.cpp" line="102" status="run" result="completed" time="0.001" timestamp="2026-11-26T18:49:31.048" classname="Repair" />
+    <testcase name="RemainingWarningsRequireSeparateAcknowledgementAndStaleCommitFails" file="F:\GoldSrc_AI_Map_Studio\tests\unit\repair.cpp" line="129" status="run" result="completed" time="0.001" timestamp="2026-11-26T18:49:31.049" classname="Repair" />
+    <testcase name="StaleOrRevokedSessionCannotBuildANewRepairProposal" file="F:\GoldSrc_AI_Map_Studio\tests\unit\repair.cpp" line="153" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.050" classname="Repair" />
+  </testsuite>
+  <testsuite name="BatchRepair" tests="8" failures="0" disabled="0" skipped="0" errors="0" time="0.008" timestamp="2026-11-26T18:49:31.050">
+    <testcase name="AtomicMultiEntityCommitRechecksNewRevisionAndSingleUndoRestoresBytes" file="F:\GoldSrc_AI_Map_Studio\tests\unit\batch_repair.cpp" line="29" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.050" classname="BatchRepair" />
+    <testcase name="OneBadValueOrUnresolvedTargetRejectsTheWholeBatch" file="F:\GoldSrc_AI_Map_Studio\tests\unit\batch_repair.cpp" line="57" status="run" result="completed" time="0.001" timestamp="2026-11-26T18:49:31.051" classname="BatchRepair" />
+    <testcase name="DuplicateFindingsOnOneFieldHaveOneReplacementAndBothRulesAreChecked" file="F:\GoldSrc_AI_Map_Studio\tests\unit\batch_repair.cpp" line="74" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.053" classname="BatchRepair" />
+    <testcase name="ExactCoverageRejectsMissingExtraDuplicateForgedAndOversizedValues" file="F:\GoldSrc_AI_Map_Studio\tests\unit\batch_repair.cpp" line="89" status="run" result="completed" time="0.001" timestamp="2026-11-26T18:49:31.053" classname="BatchRepair" />
+    <testcase name="DirectToolCannotOmitRepeatOrEscapeBoundFieldsOrSwitchRepairMode" file="F:\GoldSrc_AI_Map_Studio\tests\unit\batch_repair.cpp" line="122" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.055" classname="BatchRepair" />
+    <testcase name="StableSelectionHashAndBudgetsDoNotShareOtherFields" file="F:\GoldSrc_AI_Map_Studio\tests\unit\batch_repair.cpp" line="155" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.056" classname="BatchRepair" />
+    <testcase name="WarningsStaleRevisionAndRevocationPreventUnreviewedCommit" file="F:\GoldSrc_AI_Map_Studio\tests\unit\batch_repair.cpp" line="169" status="run" result="completed" time="0.002" timestamp="2026-11-26T18:49:31.056" classname="BatchRepair" />
+    <testcase name="PostCommitRecheckExposesStaleAssetsAndReappearingTargetRules" file="F:\GoldSrc_AI_Map_Studio\tests\unit\batch_repair.cpp" line="194" status="run" result="completed" time="0." timestamp="2026-11-26T18:49:31.058" classname="BatchRepair" />
+  </testsuite>
+</testsuites>

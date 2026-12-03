@@ -1,0 +1,248 @@
+// GoldSrc AI Map Studio 简体中文版。仅翻译显示文字；原作者信息、键名和数据值保留。
+
+// light_shadow
+// It creates toggleable shadow for func_door, func_breakable, ...
+@PointClass color(255 255 0) = light_shadow : "动态阴影控制"
+[
+	// Control the shadow of this solid entity.
+	// The solid entity must have 'Opaque' set in its lightflags.
+	target(target_destination) : "目标笔刷实体"
+	// Switch the light_shadow on/off will cause shadow to disappear/appear.
+	targetname(target_source) : "名称"
+	style(choices) : "灯光样式（仅未命名时生效）" : "" =
+	[
+		"" : "正常"
+		10: "荧光灯闪烁"
+		2 : "缓慢强脉动"
+		11: "慢速脉动，不全暗"
+		5 : "轻柔脉动"
+		1 : "闪烁 A"
+		6 : "闪烁 B"
+		3 : "烛光 A"
+		7 : "烛光 B"
+		8 : "烛光 C"
+		4 : "快速频闪"
+		9 : "慢速频闪"
+		12 : "水下变化"
+	]
+	pattern(string) : "自定义灯光样式"
+	convertto(choices) : "游戏中的实体类名" : "light" =
+	[
+		"light" : "点光源（light）"
+		"light_spot" : "聚光灯（light_spot）"
+	]
+	spawnflags(flags) =
+	[
+		1 : "初始熄灭" : 0
+		2048 : "死亡竞赛中禁用" : 0
+	]
+]
+
+// light_bounce
+// Use as complement for light_shadow.
+@PointClass color(255 255 0) = light_bounce : "反射光控制"
+[
+	// Control the light bounced from this solid entity.
+	target(target_destination) : "目标笔刷实体"
+	// When the targeted entity disappear, switch on the light_shadow and switch off the light_bounce at the same time.
+	targetname(target_source) : "名称"
+	style(choices) : "灯光样式（仅未命名时生效）" : "" =
+	[
+		"" : "正常"
+		10: "荧光灯闪烁"
+		2 : "缓慢强脉动"
+		11: "慢速脉动，不全暗"
+		5 : "轻柔脉动"
+		1 : "闪烁 A"
+		6 : "闪烁 B"
+		3 : "烛光 A"
+		7 : "烛光 B"
+		8 : "烛光 C"
+		4 : "快速频闪"
+		9 : "慢速频闪"
+		12 : "水下变化"
+	]
+	pattern(string) : "自定义灯光样式"
+	convertto(choices) : "游戏中的实体类名" : "light" =
+	[
+		"light" : "点光源（light）"
+		"light_spot" : "聚光灯（light_spot）"
+	]
+	spawnflags(flags) =
+	[
+		1 : "初始熄灭" : 0
+		2048 : "死亡竞赛中禁用" : 0
+	]
+]
+
+// info_overview_point
+// It makes all entities visible from this place. This is useful for overview mode (dev_overview 1).
+// If "Reversed" is selected, this place will become visible from the entire map. This is useful for large skybox model.
+@PointClass color(255 0 0) = info_overview_point : "为俯视图禁用此处的可见性裁切"
+[
+	reverse(choices) : "反向" : "" =
+	[
+		"": "否"
+		1: "是"
+	]
+]
+
+// info_sunlight
+// It generates a fake light_environment which defines sv_skycolor and sv_skyvec in game.
+// If you are using multiple light_environments, you will probably need this entity.
+@PointClass color(255 255 0) = info_sunlight : "影响模型亮度的天空光参数"
+[
+	target(target_destination) : "目标"
+	angles(string) : "俯仰、偏航、翻滚角（Y Z X）" : "0 0 0"
+	pitch(integer) : "俯仰角" : -90
+	_light(color255) : "亮度" : "0 0 0 100"
+]
+
+// func_group
+// It is not a real entity. Brushes in this entity are still world brushes.
+@SolidClass = func_group : "世界笔刷分组"
+[
+	zhlt_coplanarpriority(integer) : "共面重叠时的优先级" : 0
+	zhlt_noclip(choices) : "可穿过" : "" =
+	[
+		"": "否"
+		1: "是"
+	]
+]
+
+// info_texlights
+// It defines texture lights.
+// Add any texture name as a key and their brightness as the value.
+// Don't need to set colors because hlrad knows texture colors.
+@PointClass color(255 0 0) = info_texlights : "纹理名 → 亮度"
+[
+]
+
+// info_smoothvalue
+// It specifies smoothing threshold angle for each texture.
+@PointClass color(255 0 0) = info_smoothvalue : "纹理名 → 平滑阈值角"
+[
+]
+
+// info_translucent
+// It defines translucent effect for textures.
+// 0.0 = normal (only receive light from front), 1.0 = receive 100% light from back and 0% from front.
+// Can be used to simulate materials like fabric, coarse glass, plastic.
+// The thickness of brush with translucent textures can not exceed 2 units.
+@PointClass color(255 0 0) = info_translucent : "纹理名 → 透光比例（0.0–1.0）"
+[
+]
+
+// info_angularfade
+// It gives textures metal like look.
+// 1.0 = normal; higher value = brightness decrease more quickly when the angle increases
+// Do not use this effect too much, because it looks unnatural and exaggerated.
+@PointClass color(255 0 0) = info_angularfade : "纹理名 → 光线接近平行时的衰减速度（默认 1.0）"
+[
+]
+
+// light_surface
+// It defines texture lights.
+// It is recommended to replace lights.rad and info_texlights with this entity.
+@PointClass color(255 255 0) = light_surface : "高级纹理光源"
+[
+	_tex(string) : "纹理名" : "" // texture name (not case sensitive)
+	_frange(string) : "筛选：最大距离" : "" // max distance from face center to this entity
+	_fdist(string) : "筛选：到平面的最大距离" : "" // max distance from face plane to this entity
+	_fclass(string) : "筛选：实体类名" : ""
+	_fname(string) : "筛选：实体名称" : ""
+	_light(color255) : "纹理亮度" : "255 255 255 80" // value >= 80 will ensure full brightness. Colored brightness is not recommended.
+	_texcolor(color255) : "发光颜色（替代纹理颜色）" : "" // emit light as if the texture is in this color
+	//  Note:
+	//    If you want to set cone angle or any other value to 0,
+	//      '0.0' should be used instead of '0'.
+	//    This is a bug in Hammer.
+	_cone(string) : "内锥角（亮区，默认 90 度）" : "" // should be 90 for conventional texlights
+	_cone2(string) : "外锥角（衰减区，默认 90 度）" : "" // should be 90 for conventional texlights
+	_scale(string) : "发光倍率（默认 1.0）" : "" // 0.0 = no emitting
+	_chop(string) : "采样网格大小" : "" // in inch; not affected by texture scale
+	_texlightgap(choices) : "光源前方的暗带" : "" = // in texture pixels; size of dark area near the light source
+	[
+		"": "默认（无暗带）"
+		"0.0": "0.0：无暗带"
+		"3.0": "3.0：小暗带"
+		"12.0": "12.0：大暗带"
+	]
+	_fast(choices) : "快速模式" : "" =
+	[
+		"": "自动"
+		1: "是"
+		2: "否"
+	]
+	// 'light_surface' will not be recognized by the game if we don't change its classname.
+	convertto(choices) : "游戏中的实体类名" : "light" =
+	[
+		"light" : "点光源（light）"
+		"light_spot" : "聚光灯（light_spot）"
+	]
+	targetname(target_source) : "名称" : "" // create a new light style with this name
+	style(choices) : "灯光样式（仅未命名时生效）" : "" = // use predefined light styles which have predefined patterns
+	[
+		"" : "正常"
+		10: "荧光灯闪烁"
+		2 : "缓慢强脉动"
+		11: "慢速脉动，不全暗"
+		5 : "轻柔脉动"
+		1 : "闪烁 A"
+		6 : "闪烁 B"
+		3 : "烛光 A"
+		7 : "烛光 B"
+		8 : "烛光 C"
+		4 : "快速频闪"
+		9 : "慢速频闪"
+		12 : "水下变化"
+	]
+	//  Light of the same style share the same pattern.
+	pattern(string) : "自定义灯光样式" : "" // pattern defined by a sequence of letters
+	spawnflags(flags) =
+	[
+		1 : "初始熄灭" : 0
+		2048 : "死亡竞赛中禁用" : 0
+	]
+]
+
+// func_detail
+// Similar in function to the func_detail in Source, though it is still subject to the bsp file format.
+@SolidClass = func_detail : "细节笔刷"
+[
+	// You can leave the detail level to 1. For tiny objects, you might set to 2, so that they won't chop faces of other func_details.
+	zhlt_detaillevel(integer) : "细节级别" : 1
+	// For large shapes such as terrain and walls, set this to no less than their detail level, so that they can chop the faces of adjacent world brushes.
+	zhlt_chopdown(integer) : "降低自身级别以切分其他笔刷" : 0
+	// Usually you don't have to use this.
+	zhlt_chopup(integer) : "提高自身级别以被其他笔刷切分" : 0
+	// For brushes in the same detail level and have overlapping faces (which are on the same plane), this priority determines which one will appear.
+	zhlt_coplanarpriority(integer) : "共面重叠时的优先级" : 0
+	// Setting this to 0 will reduce clipnode count, but will lose the benefit of func_detail's better content deciding method which is designed to prevent "Ambiguous leafnode contents" problem.
+	zhlt_clipnodedetaillevel(integer) : "碰撞外壳的细节级别" : 1
+	// Very useful option which can reduce clipnode count.
+	zhlt_noclip(choices) : "可穿过" : "" =
+	[
+		"": "否"
+		1: "是"
+	]
+]
+
+// info_hullshape
+// It replaces the default cuboid shape of the player when generating collision hulls for certain brushes.
+@SolidClass = info_hullshape : "碰撞外壳形状定义"
+[
+	targetname(target_source) : "名称"
+	defaulthulls(choices) : "设为默认外壳形状" : "" =
+	[
+		"": "否"
+		2: "用于外壳 1"
+		4: "用于外壳 2"
+		8: "用于外壳 3"
+	]
+	disabled(choices) : "停用此实体" : "" =
+	[
+		"": "否"
+		1: "是"
+	]
+]

@@ -1,0 +1,32 @@
+# Getting started with GAMS
+
+A GoldSrc map starts as a MAP file containing geometry and entities. The compiler turns it into a BSP for the game. If you already have a BSP, open Tools → Build and Inspection → BSP Inspector.
+
+## Find a command
+
+Press **F2 → General → Appearance → Language** on the map page. Choose 简体中文, English, Русский, 日本語 or 한국어. Open pages and this manual switch immediately and keep the current chapter. Text wraps to the window width. Choose **Apply** or **OK** to save, or **Cancel** to return to the last saved language.
+
+Press F1 to open this offline manual. Use Ctrl+F to search for a menu item, tool name or shortcut. Click a result or press Enter to jump to the matching paragraph or table row. Clear the search field to hide the results.
+
+| Menu | Chapter | Common tasks |
+| --- | --- | --- |
+| File | [Projects and tools](projects.md) | Open a map or project, save a copy, repeat an export |
+| Edit | [Editing objects](objects.md) | Select, copy, transform, group and undo |
+| Map | [Editing objects](objects.md) | Find entities, inspect model load, change map properties |
+| View | [Views and windows](views.md) · [Textures and assets](materials.md) | Center the selection, walk through a draft, load textures |
+| Build | [Compiler guide](compiler.md) | Compile, set options, cancel a build or export messages |
+| Tools | [Projects and tools](projects.md) · [Textures and assets](materials.md) | Configure GAMS, inspect builds and browse assets |
+| Extensions | [Projects and tools](projects.md) | Show the map assistant |
+| Window | [Views and windows](views.md) | Arrange views, restore panels and save layouts |
+| Help | [Projects and tools](projects.md) | Read the manual and view operation counts |
+
+For help with an icon, see [Toolbars](toolbars.md). For keyboard commands, see [Keyboard shortcuts](shortcuts.md).
+
+## Try the sample room
+
+1. Launch `Start-GAMS.cmd`. Choose File → Open Project and load `tests/fixtures/room/project.gams`. The MAP describes the room and the WAD contains its textures.
+2. On the map page, press F2. Under Game Configuration → Compilers, open the advanced toolchain settings. Select the synthetic test compiler and the folder containing the four mock programs, including `gams_mock_csg.exe`. Confirm the settings.
+3. Press F9. In normal mode set CSG, BSP, VIS and LIGHT to Normal, clear the option to compile only visible objects and start the build. The message panel shows each stage.
+4. Open Tools → Build and Inspection → Build History. Select the new entry. A successful build contains `level.bsp`. If a stage failed, open its log and look for the first error.
+
+Use Project Explorer to check source files and Compiler Detection to check installed tools. The Build Workbench can use a file on disk, the current draft or an archived snapshot. In Build History, Ctrl-click two entries to compare them, or double-click one to open its report. On a tool page, press F2 or click Back to Map to return.

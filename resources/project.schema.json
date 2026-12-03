@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GAMS project",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "map": {
+      "type": "string"
+    },
+    "wads": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "rad": {
+      "type": "string"
+    },
+    "bsp": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schema_version",
+    "map",
+    "wads",
+    "rad",
+    "bsp"
+  ]
+}

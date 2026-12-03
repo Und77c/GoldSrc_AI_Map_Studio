@@ -1,0 +1,5 @@
+Launching Godot
+Preview ready
+Active · 17163 faces · BSP 5b8df3eae475de9af68717889d354a6fa3c7d67d1f4a63d002c360015163322b
+{"atlases":4,"entities":468,"event":"scene_ready","event_seq":1,"faces":17163,"models":292,"omissions":["1264 faces without static light samples","110 brush entities with angle fields shown in compiled orientation","2 sky, liquid or animated texture slots shown as static textures","3220 zero-area fan triangles skipped"],"protocol_version":"1.0","request_id":"q1","session_id":"1ac27068-52e9-4faa-afe6-7ff28e18daba","snapshot_id":"8a39e556-071a-4342-99f5-db27521f04fa","source_sha256":"5b8df3eae475de9af68717889d354a6fa3c7d67d1f4a63d002c360015163322b","surfaces":144,"textures":75,"type":"event"}
+Preview closed

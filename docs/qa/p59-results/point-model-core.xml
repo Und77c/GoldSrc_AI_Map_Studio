@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="16" failures="0" disabled="0" errors="0" time="0.006" timestamp="2026-11-26T21:04:31.105" name="AllTests">
+  <testsuite name="PointBatch" tests="4" failures="0" disabled="0" skipped="0" errors="0" time="0." timestamp="2026-11-26T21:04:31.105">
+    <testcase name="PreviewAndCommitUseStableIdsAndOneUndoWithOriginalBytesPreserved" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="25" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.105" classname="PointBatch" />
+    <testcase name="InvalidLaterPointRejectsWholeBatchWithoutConsumingIdsOrNotifications" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="50" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.105" classname="PointBatch" />
+    <testcase name="LimitsDamagedBoundaryAndEncodingFailBeforePublishing" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="63" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.105" classname="PointBatch" />
+    <testcase name="AbandonedIdsAreNotReusedAndStaleBatchCannotCommit" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="86" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.105" classname="PointBatch" />
+  </testsuite>
+  <testsuite name="PointPlan" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="0.002" timestamp="2026-11-26T21:04:31.105">
+    <testcase name="LocalLinksHostNamesExactReviewAndRealPostCommitCheck" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="107" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.105" classname="PointPlan" />
+    <testcase name="ExistingDefinitionsAndUnresolvedReferencesReserveNamesCaseInsensitively" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="139" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.106" classname="PointPlan" />
+    <testcase name="RejectsUnknownSolidClassesInvalidCoordinatesAndRawReferences" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="150" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.106" classname="PointPlan" />
+    <testcase name="FgdTypesAndFrozenAssetEvidenceDoNotImplyResourceOrGameplayValidation" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="183" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.107" classname="PointPlan" />
+    <testcase name="ExpiryRevocationAndConcurrentEditsPreventStaleCreation" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="210" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.107" classname="PointPlan" />
+    <testcase name="ExactPayloadAndEntityBudgetsRejectPartialOrAmbiguousPlans" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_plan.cpp" line="230" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.108" classname="PointPlan" />
+  </testsuite>
+  <testsuite name="PointModel" tests="6" failures="0" disabled="0" skipped="0" errors="0" time="0.002" timestamp="2026-11-26T21:04:31.108">
+    <testcase name="ContextIsDeterministicMinimalAndBoundToHostPrefix" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_model.cpp" line="18" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.108" classname="PointModel" />
+    <testcase name="AuthorizedProposalNeedsExactHumanReviewAndCommitsOnce" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_model.cpp" line="38" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.108" classname="PointModel" />
+    <testcase name="ForgedContextExtraFieldsAndInvalidLaterEntitiesRejectWholeBatch" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_model.cpp" line="65" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.109" classname="PointModel" />
+    <testcase name="ContextBudgetDoesNotRemoveManualCreation" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_model.cpp" line="97" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.110" classname="PointModel" />
+    <testcase name="DraftChangesAndRevocationInvalidateFrozenModelContext" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_model.cpp" line="115" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.111" classname="PointModel" />
+    <testcase name="PureRequestPreviewRequiresDedicatedModeAndLiteralLoopback" file="F:\GoldSrc_AI_Map_Studio\tests\unit\point_model.cpp" line="134" status="run" result="completed" time="0." timestamp="2026-11-26T21:04:31.111" classname="PointModel" />
+  </testsuite>
+</testsuites>

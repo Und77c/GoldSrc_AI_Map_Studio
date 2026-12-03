@@ -1,0 +1,36 @@
+{
+    "files": [
+        {
+            "bytes": 142,
+            "name": "level.map",
+            "role": "map",
+            "sha256": "2d62367912df7f5ca3bbfe452d4908c6db840565932de34fa2562a63a2b9d2dc",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/base.map"
+        },
+        {
+            "bytes": 4,
+            "name": "brick.wad",
+            "role": "wad",
+            "sha256": "be5d6c0c9d335c00b35058deccf534394ad121261b1883c020a932547633f0c5",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/brick.wad"
+        },
+        {
+            "bytes": 5,
+            "name": "input.rad",
+            "role": "rad",
+            "sha256": "99a7026172d42714d0293e5598ec1c8e8260d7d0c4b8582ad002c1883494e216",
+            "source": "C:/Users/ADMINI~1/AppData/Local/Temp/qt_temp-zbDKST/lights.rad"
+        }
+    ],
+    "revision": {
+        "base_sha256": "ec1f7e808157bf717f8c8f02e3e29372b586e81e008b5306f2d786f5aceaab88",
+        "document_id": "8a00494f-3cf2-4136-a1bc-79b0b1346621",
+        "kind": "draft",
+        "map_sha256": "2d62367912df7f5ca3bbfe452d4908c6db840565932de34fa2562a63a2b9d2dc",
+        "parent_revision": "1",
+        "reason": "edit_fields",
+        "revision": "2"
+    },
+    "schema": 1,
+    "snapshot_id": "afbc0f3bfc9337813066fd832efb11845a24afd37d28292c49db15482633d614"
+}

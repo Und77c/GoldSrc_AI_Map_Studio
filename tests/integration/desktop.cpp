@@ -1,0 +1,2028 @@
+#include "apps/desktop/window.h"
+#include "apps/desktop/game_fgd_profiles.h"
+#include "apps/desktop/map_editor.h"
+#include "core/map_core/source.h"
+#include "tests/fixtures/synthetic.h"
+#include <QApplication>
+#include <QDialogButtonBox>
+#include <QDockWidget>
+#include <QFileDialog>
+#include <QElapsedTimer>
+#include <QGroupBox>
+#include <QJsonDocument>
+#include <QMenu>
+#include <QProcess>
+#include <QRadioButton>
+#include <QScopeGuard>
+#include <QScrollBar>
+#include <QStatusBar>
+#include <QStyleHints>
+#include <QScrollArea>
+#include <QDirIterator>
+#include <QTemporaryDir>
+#include <QThread>
+#include <QToolBar>
+#include <gtest/gtest.h>
+#include <QCryptographicHash>
+#include <QTest>
+#include <QtEndian>
+using namespace gams;
+namespace {
+bool wait(Window& w) {
+    QElapsedTimer clock;
+    clock.start();
+    while (w.busy() && clock.elapsed() < 15000) {
+        QApplication::processEvents();
+        QThread::msleep(5);
+    }
+    return !w.busy();
+}
+} // namespace
+TEST(Desktop, ToolsMenuOpensLocalizedPagesAndReturnsToMap) {
+    Window window;
+    window.resize(860, 620);
+    window.show();
+    QApplication::processEvents();
+    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
+    auto* menu = window.findChild<QMenu*>("studioToolsMenu");
+    auto* navigation = window.findChild<QToolBar*>("toolPageNavigation");
+    auto* title = window.findChild<QLabel*>("activeToolPage");
+    auto* back = window.findChild<QAction*>("toolReturnToMap");
+    auto* mapToolbar = window.findChild<QToolBar*>("mapFileBar");
+    ASSERT_TRUE(tabs && menu && navigation && title && back && mapToolbar);
+    const auto screenshots = qEnvironmentVariable("GAMS_TOOL_PAGE_SCREENSHOTS");
+    auto capture = [&](const QString& name) {
+        if (!screenshots.isEmpty()) {
+            QApplication::processEvents();
+            EXPECT_TRUE(window.grab().save(QDir(screenshots).filePath(name + ".png")));
+        }
+    };
+    auto* map = tabs->currentWidget();
+    EXPECT_TRUE(navigation->isHidden());
+    EXPECT_TRUE(mapToolbar->isVisible());
+    const QList<QStringList> groups{{"编译与检查", "编译工作台", "编译历史", "编译日志", "BSP 检查器", "检查报告"},
+                                    {"资源与预览", "资源管理器", "模型浏览器", "WAD 浏览器", "精灵浏览器"}};
+    for (const auto& expected : groups) {
+        auto* submenuAction = [&]() -> QAction* {
+            for (auto* action : menu->actions())
+                if (action->text() == expected.first()) return action;
+            return nullptr;
+        }();
+        ASSERT_TRUE(submenuAction && submenuAction->menu());
+        QStringList entries;
+        for (auto* action : submenuAction->menu()->actions()) {
+            entries.append(action->text());
+            action->trigger();
+            EXPECT_EQ(title->text(), action->text());
+            EXPECT_TRUE(navigation->isVisible());
+            EXPECT_TRUE(mapToolbar->isHidden());
+            EXPECT_NE(tabs->currentWidget(), map);
+        }
+        EXPECT_EQ(entries, expected.mid(1));
+    }
+    auto* detection = window.findChild<QAction*>("open_toolDetection");
+    ASSERT_TRUE(detection);
+    detection->trigger();
+    EXPECT_EQ(title->text(), "编译工具检测");
+    auto* results = window.findChild<QPlainTextEdit*>("toolInfo");
+    ASSERT_TRUE(results);
+    EXPECT_TRUE(results->isVisible());
+    EXPECT_GT(results->viewport()->height(), 60);
+    capture("tool-detection");
+    auto* compiler = window.findChild<QAction*>("open_compilerStudio");
+    ASSERT_TRUE(compiler);
+    compiler->trigger();
+    auto* diagnostics = window.findChild<QListWidget*>("issues");
+    ASSERT_TRUE(diagnostics);
+    EXPECT_TRUE(diagnostics->isVisible());
+    EXPECT_GT(diagnostics->viewport()->height(), 60);
+    capture("compiler-studio");
+    for (const auto& [id, name] : QList<QPair<QString, QString>>{{"open_projectExplorer", "工程浏览器"},
+                                                                 {"open_mapStudio", "实体工作台"}}) {
+        auto* action = window.findChild<QAction*>(id);
+        ASSERT_TRUE(action);
+        action->trigger();
+        EXPECT_EQ(title->text(), name);
+    }
+    capture("entity-studio");
+    EXPECT_EQ(back->text(), "返回地图");
+    back->trigger();
+    EXPECT_EQ(tabs->currentWidget(), map);
+    EXPECT_TRUE(navigation->isHidden());
+    EXPECT_TRUE(mapToolbar->isVisible());
+}
+TEST(Desktop, AutosaveAndViewportPreferencesApplyAndCancel) {
+    QTemporaryDir dir;
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/project.gams")));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    const auto snapshot = prefs.allKeys();
+    QVariantMap saved;
+    for (const auto& key : snapshot) saved.insert(key, prefs.value(key));
+    const auto restore = qScopeGuard([&] {
+        prefs.clear();
+        for (auto it = saved.cbegin(); it != saved.cend(); ++it) prefs.setValue(it.key(), it.value());
+    });
+    auto* timer = w.findChild<QTimer*>("mapAutosaveTimer");
+    ASSERT_TRUE(timer);
+    QTimer::singleShot(0, &w, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
+        auto* enabled = d->findChild<QCheckBox*>("editor/backup/enabled");
+        auto* beside = d->findChild<QCheckBox*>("editor/backup/beside");
+        auto* folder = d->findChild<QLineEdit*>("autosaveDirectory");
+        auto* bars = d->findChild<QCheckBox*>("editor/grid/scrollbars");
+        auto* buttons = d->findChild<QDialogButtonBox*>();
+        ASSERT_TRUE(enabled && beside && folder && bars && buttons);
+        enabled->setChecked(true);
+        beside->setChecked(false);
+        folder->setText(dir.path());
+        bars->setChecked(true);
+        buttons->button(QDialogButtonBox::Apply)->click();
+        EXPECT_TRUE(timer->isActive());
+        const auto runningTimer = timer->timerId();
+        buttons->button(QDialogButtonBox::Apply)->click();
+        EXPECT_EQ(timer->timerId(), runningTimer);
+        enabled->setChecked(false);
+        bars->setChecked(false);
+        buttons->button(QDialogButtonBox::Cancel)->click();
+    });
+    w.findChild<QAction*>("configureStudio")->trigger();
+    EXPECT_TRUE(timer->isActive());
+    auto* top = w.findChild<QWidget*>("topView");
+    ASSERT_TRUE(top);
+    top->grab();
+    auto* bar = top->findChild<QScrollBar*>();
+    ASSERT_TRUE(bar);
+    EXPECT_FALSE(bar->isHidden());
+    auto recoveries = [&] {
+        QStringList files;
+        QDirIterator it(dir.path(), {"*.map"}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) files << it.next();
+        return files;
+    };
+    auto tick = [&] { EXPECT_TRUE(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection)); };
+    tick();
+    EXPECT_TRUE(recoveries().isEmpty());
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft);
+    ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname","info_target"}}));
+    tick();
+    auto files = recoveries();
+    ASSERT_EQ(files.size(), 1);
+    ASSERT_TRUE(MapDocument::read(files.first()));
+    EXPECT_EQ(MapDocument::read(files.first()).value().sha256(), draft->document().sha256());
+    tick();
+    EXPECT_EQ(recoveries(), files);
+    ASSERT_TRUE(QFile::remove(files.first()));
+    tick();
+    ASSERT_EQ(recoveries().size(), 1);
+    EXPECT_TRUE(draft->dirty());
+}
+TEST(Desktop, DetectedSteamModelDirectoryFollowsProfileWithoutSavingPaths) {
+    QTemporaryDir steam;
+    ASSERT_TRUE(steam.isValid());
+    const auto previous = qgetenv("GAMS_STEAM_ROOT");
+    const auto restore = qScopeGuard([&] { qputenv("GAMS_STEAM_ROOT", previous); });
+    qputenv("GAMS_STEAM_ROOT", steam.path().toUtf8());
+    const auto mod = steam.filePath("steamapps/common/Half-Life/cstrike");
+    ASSERT_TRUE(QDir().mkpath(mod + "/models"));
+    ASSERT_TRUE(writeFile(steam.filePath("steamapps/appmanifest_10.acf"), "\"installdir\" \"Half-Life\""));
+    Window window;
+    window.show();
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        auto* label = dialog->findChild<QLabel*>("detectedModelDirectories");
+        auto* games = dialog->findChild<QComboBox*>("gameProfiles");
+        ASSERT_TRUE(label && games);
+        EXPECT_TRUE(label->text().contains(mod));
+        games->setCurrentText("Half-Life");
+        EXPECT_FALSE(label->text().contains(mod));
+        games->setCurrentText("Counter-Strike");
+        EXPECT_TRUE(label->text().contains(mod));
+        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    window.findChild<QAction*>("configureStudio")->trigger();
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    const auto resources = prefs.value("editor/game/resources").toMap();
+    EXPECT_TRUE(resources.value("modDir").toString().isEmpty());
+    EXPECT_TRUE(resources.value("baseDir").toString().isEmpty());
+}
+
+TEST(Desktop, FgdAssetReportUsesCompletedPreloadResultsAndFiltersMissingFiles) {
+    QTemporaryDir dir;
+    const auto custom = dir.filePath("report.fgd");
+    ASSERT_TRUE(writeFile(custom, R"fgd(
+        @PointClass iconsprite("report.spr") = report_icon []
+        @PointClass studio("lost.mdl") = report_missing []
+        @PointClass studio("broken.mdl") = report_failed []
+    )fgd"));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/sdk_signal.spr"), dir.filePath("report.spr")));
+    ASSERT_TRUE(writeFile(dir.filePath("broken.mdl"), "broken"));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    auto paths = bundledGameFgds("Counter-Strike");
+    paths << custom;
+    prefs.setValue("editor/game/fgds", paths);
+    Window window;
+    window.show();
+    auto* action = window.findChild<QAction*>("fgdAssetReport");
+    ASSERT_TRUE(action);
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    const auto revision = studio->activeDraft()->revision();
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { dialog->reject(); });
+        auto* table = dialog->findChild<QTableWidget*>("fgdAssetTable");
+        auto* filter = dialog->findChild<QComboBox*>("fgdAssetFilter");
+        auto* summary = dialog->findChild<QLabel*>("fgdAssetSummary");
+        ASSERT_TRUE(table && filter && summary);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return table->rowCount() > 0; }, 5000));
+        auto rowFor = [&](const QString& ref) {
+            auto cells = table->findItems(ref, Qt::MatchExactly);
+            return cells.isEmpty() ? -1 : cells.first()->row();
+        };
+        const int local = rowFor("report.spr"), missing = rowFor("lost.mdl"), failed = rowFor("broken.mdl");
+        const int bundled = rowFor("sprites/CS/AmbientGeneric.spr");
+        ASSERT_TRUE(local >= 0 && missing >= 0 && failed >= 0 && bundled >= 0);
+        EXPECT_EQ(table->item(local, 0)->text(), "已预加载");
+        EXPECT_EQ(QDir::fromNativeSeparators(table->item(local, 2)->text()), dir.filePath("report.spr"));
+        EXPECT_EQ(table->item(local, 3)->text(), "report_icon");
+        EXPECT_EQ(table->item(missing, 0)->text(), "未找到");
+        EXPECT_EQ(table->item(failed, 0)->text(), "加载失败");
+        EXPECT_TRUE(table->item(failed, 2)->text().endsWith("broken.mdl"));
+        EXPECT_FALSE(table->item(failed, 0)->toolTip().isEmpty());
+        EXPECT_EQ(table->item(bundled, 0)->text(), "已预加载");
+        EXPECT_TRUE(table->item(bundled, 2)->text().contains(":/fgd/Counter-Strike/sprites/CS/AmbientGeneric.spr"));
+        filter->setCurrentText("未找到");
+        EXPECT_FALSE(table->isRowHidden(missing));
+        EXPECT_TRUE(table->isRowHidden(local) && table->isRowHidden(bundled) && table->isRowHidden(failed));
+        studio->clearFgd();
+        ASSERT_TRUE(QTest::qWaitFor([&] { return table->rowCount() == 0 && summary->text().contains("没有"); }, 5000));
+    });
+    action->trigger();
+    EXPECT_EQ(studio->activeDraft()->revision(), revision);
+}
+TEST(Desktop, BundledGameDefinitionsLoadOnStartupAndSwitch) {
+    Window window;
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* picker = window.findChild<QComboBox*>("editorPointClass");
+    ASSERT_TRUE(picker);
+    EXPECT_GE(picker->findText("hostage_entity"), 0);
+    EXPECT_TRUE(studio->catalog().classes().contains("func_buyzone"));
+    QTimer::singleShot(0, &window, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
+        auto* games = d->findChild<QComboBox*>("gameProfiles");
+        auto* files = d->findChild<QListWidget*>("configurationFgdFiles");
+        auto* buttons = d->findChild<QDialogButtonBox*>();
+        ASSERT_TRUE(games && files && buttons);
+        ASSERT_EQ(games->count(), 14);
+        for (int i = 0; i < games->count(); ++i) {
+            games->setCurrentIndex(i);
+            SCOPED_TRACE(games->currentText().toStdString());
+            ASSERT_EQ(files->count(), 1);
+            const auto parsed = FgdCatalog::read(files->item(0)->text());
+            ASSERT_TRUE(parsed) << parsed.error().location.toStdString() << " " << parsed.error().message.toStdString();
+            EXPECT_TRUE(parsed.value().classes().contains("worldspawn"));
+        }
+        games->setCurrentText("Half-Life");
+        buttons->button(QDialogButtonBox::Ok)->click();
+    });
+    window.findChild<QAction*>("configureStudio")->trigger();
+    EXPECT_GE(picker->findText("monster_scientist"), 0);
+    EXPECT_EQ(picker->findText("hostage_entity"), -1);
+    Window reopened;
+    EXPECT_EQ(reopened.findChild<QComboBox*>("editorPointClass")->findText("hostage_entity"), -1);
+    auto* restored = static_cast<EntityStudio*>(static_cast<QTabWidget*>(reopened.centralWidget())->widget(1));
+    const auto gameFgds = bundledGameFgds("Half-Life");
+    EXPECT_EQ(restored->gameFgdPaths(), gameFgds);
+    EXPECT_EQ(restored->fgdPaths(), gameFgds + compilerResources(Family::ZHLT, {}).fgds);
+}
+
+TEST(Desktop, ClearedOrLegacyFgdSettingsTakePriorityAndBundledFileCanBeRestored) {
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/game/fgd", "legacy.fgd");
+    EXPECT_EQ(activeGameFgds(prefs), QStringList{"legacy.fgd"});
+    prefs.setValue("editor/game/fgds", QStringList{});
+    Window window;
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    EXPECT_TRUE(studio->fgdPaths().isEmpty());
+    QTimer::singleShot(0, &window, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
+        auto* restore = d->findChild<QPushButton*>("useBundledFgd");
+        ASSERT_TRUE(restore && restore->isEnabled());
+        restore->click();
+        EXPECT_TRUE(studio->fgdPaths().isEmpty());
+        d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    window.findChild<QAction*>("configureStudio")->trigger();
+    EXPECT_TRUE(studio->catalog().classes().contains("hostage_entity"));
+    EXPECT_EQ(activeGameFgds(prefs), bundledGameFgds("Counter-Strike"));
+}
+
+TEST(Desktop, ObjectPickerTracksActivePointDefinitions) {
+    QTemporaryDir dir;
+    const auto main = dir.filePath("main.fgd");
+    const auto extra = dir.filePath("extra.fgd");
+    ASSERT_TRUE(writeFile(dir.filePath("base.fgd"),
+        "@BaseClass = Light [brightness(integer)]\n@PointClass base(Light) = light []"));
+    ASSERT_TRUE(writeFile(main, "@include \"base.fgd\"\n@PointClass = env_sprite []\n@SolidClass = wall []"));
+    ASSERT_TRUE(writeFile(extra, "@PointClass = ambient_generic []\n@PointClass = ENV_SPRITE []"));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    const auto priorFiles = prefs.value("editor/game/fgds");
+    const auto priorPoint = prefs.value("editor/defaultPointClass");
+    const auto restore = qScopeGuard([&] {
+        if (priorFiles.isValid()) prefs.setValue("editor/game/fgds", priorFiles);
+        else prefs.remove("editor/game/fgds");
+        if (priorPoint.isValid()) prefs.setValue("editor/defaultPointClass", priorPoint);
+        else prefs.remove("editor/defaultPointClass");
+    });
+    prefs.setValue("editor/game/fgds", QStringList{main, extra});
+    prefs.setValue("editor/defaultPointClass", "env_sprite");
+    Window window;
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* picker = window.findChild<QComboBox*>("editorPointClass");
+    ASSERT_TRUE(picker && studio->activeDraft());
+    const auto revision = studio->activeDraft()->revision();
+    ASSERT_EQ(picker->count(), 3);
+    EXPECT_EQ(picker->itemText(0), "ambient_generic");
+    EXPECT_EQ(picker->itemText(1), "env_sprite");
+    EXPECT_EQ(picker->itemText(2), "light");
+    EXPECT_EQ(picker->currentText(), "env_sprite");
+    ASSERT_TRUE(studio->importFgd(main));
+    EXPECT_EQ(picker->currentText(), "env_sprite");
+    EXPECT_EQ(picker->count(), 2);
+    EXPECT_FALSE(studio->importFgd(dir.filePath("missing.fgd")));
+    EXPECT_EQ(picker->currentText(), "env_sprite");
+    EXPECT_EQ(picker->count(), 2);
+    ASSERT_TRUE(writeFile(extra, "@SolidClass = wall []"));
+    ASSERT_TRUE(studio->importFgd(extra));
+    EXPECT_EQ(picker->count(), 0);
+    EXPECT_FALSE(picker->isEnabled());
+    studio->clearFgd();
+    EXPECT_TRUE(picker->isEnabled());
+    EXPECT_EQ(picker->currentText(), "info_player_start");
+    EXPECT_EQ(picker->findText("env_sprite"), -1);
+    EXPECT_EQ(studio->activeDraft()->revision(), revision);
+}
+TEST(Desktop, MissingFgdSurvivesApplyAndCanBeRestored) {
+    QTemporaryDir fixture;
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    const auto old = prefs.value("editor/game/fgds");
+    const auto cleanup = qScopeGuard([&] {
+        if (old.isValid()) prefs.setValue("editor/game/fgds",old); else prefs.remove("editor/game/fgds");
+    });
+    const QStringList files{fixture.filePath("unavailable.fgd")};
+    prefs.setValue("editor/game/fgds", files);
+    Window w;
+    w.show();
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    ASSERT_TRUE(studio->fgdPaths().isEmpty());
+    QTimer::singleShot(0,&w,[&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
+        auto* list = d->findChild<QListWidget*>("configurationFgdFiles");
+        ASSERT_EQ(list->count(),1);
+        EXPECT_EQ(list->item(0)->text(),files.first());
+        auto* buttons = d->findChild<QDialogButtonBox*>();
+        buttons->button(QDialogButtonBox::Apply)->click();
+        EXPECT_EQ(prefs.value("editor/game/fgds").toStringList(),files);
+        ASSERT_TRUE(writeFile(files.first(),"@PointClass = repaired_fixture : \"Restored\" []\n"));
+        buttons->button(QDialogButtonBox::Ok)->click();
+    });
+    w.findChild<QAction*>("configureStudio")->trigger();
+    EXPECT_TRUE(studio->catalog().classes().contains("repaired_fixture"));
+}
+TEST(Desktop, PackedWadInProjectRootLoadsOnFirstOpen) {
+    QTemporaryDir dir;
+    Project project;
+    project.root = dir.path();
+    project.map = dir.filePath("test.map");
+    ASSERT_TRUE(QDir(dir.path()).mkdir("assets"));
+    project.assetRoots << dir.filePath("assets");
+    ASSERT_TRUE(writeFile(project.map,"{\"classname\" \"worldspawn\" \"wad\" \"brick.wad\"}"));
+    ASSERT_TRUE(project.create());
+    QFile wad(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/wad/workshop.wad"));
+    ASSERT_TRUE(wad.open(QIODevice::ReadOnly));
+    const auto bytes = wad.readAll();
+    QByteArray header(12,0), entry(64,0);
+    header.replace(0,4,"PACK");
+    qToLittleEndian<quint32>(12 + bytes.size(),header.data()+4);
+    qToLittleEndian<quint32>(64,header.data()+8);
+    entry.replace(0,9,"brick.wad");
+    qToLittleEndian<quint32>(12,entry.data()+56);
+    qToLittleEndian<quint32>(bytes.size(),entry.data()+60);
+    ASSERT_TRUE(writeFile(dir.filePath("assets/pak0.pak"),header+bytes+entry));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    const auto old = prefs.value("editor/textures/pak");
+    const auto cleanup = qScopeGuard([&] {
+        if (old.isValid()) prefs.setValue("editor/textures/pak",old); else prefs.remove("editor/textures/pak");
+    });
+    prefs.setValue("editor/textures/pak",true);
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.openProject(dir.filePath("project.gams")));
+    QTimer::singleShot(0,&w,[&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto close = qScopeGuard([&] { d->reject(); });
+        auto* list = d->findChild<QListWidget*>("loadedMapWads");
+        ASSERT_TRUE(list);
+        ASSERT_EQ(list->count(),1);
+        QFile loaded(list->item(0)->text());
+        ASSERT_TRUE(loaded.open(QIODevice::ReadOnly));
+        EXPECT_EQ(loaded.readAll(),bytes);
+        auto* packed = d->findChild<QCheckBox*>("editor/textures/pak");
+        auto* buttons = d->findChild<QDialogButtonBox*>();
+        ASSERT_TRUE(packed && buttons && buttons->button(QDialogButtonBox::Apply));
+        packed->setChecked(false);
+        buttons->button(QDialogButtonBox::Apply)->click();
+        EXPECT_EQ(list->count(),0);
+    });
+    w.findChild<QAction*>("configureStudio")->trigger();
+}
+TEST(Desktop, SwitchProfileLoadsItsToolsAndOnlyCommitsOnApply) {
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    QVariantMap original;
+    for (const auto& key : prefs.allKeys()) original.insert(key,prefs.value(key));
+    const auto restore = qScopeGuard([&] {
+        prefs.clear();
+        for (auto it=original.cbegin(); it!=original.cend(); ++it) prefs.setValue(it.key(),it.value());
+    });
+    prefs.setValue("editor/game/profile","Primary");
+    prefs.setValue("family", int(Family::SDHLT));
+    prefs.setValue("editor/compiler/BSP/family", 1 + int(Family::VHLT));
+    prefs.setValue("editor/game/profiles", QVariantMap{{"Primary", QVariantMap{}},
+                   {"Secondary", QVariantMap{{"tools", "secondary-tools"},{"enabled",false},
+                                             {"programs", QVariantMap{{"CSG", "secondary-csg.exe"}}}}}});
+    Window w;
+    w.show();
+    const QString originalDir = w.findChild<QLineEdit*>("toolDir")->text();
+    auto visit = [&](bool apply) {
+        QTimer::singleShot(0, &w, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* profile = dialog->findChild<QComboBox*>("gameProfiles");
+            auto* path = dialog->findChild<QLineEdit*>("configurationToolDirectory");
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            ASSERT_TRUE(profile && path && buttons);
+            profile->setCurrentText("Secondary");
+            EXPECT_EQ(path->text(),"secondary-tools");
+            EXPECT_EQ(dialog->findChild<QLineEdit*>("programPathCSG")->text(), "secondary-csg.exe");
+            EXPECT_EQ(w.findChild<QLineEdit*>("toolDir")->text(),originalDir);
+            EXPECT_EQ(dialog->findChild<QComboBox*>("configurationMainFamily")->currentData(), "ZHLT");
+            for (const auto& stage : stageNames)
+                EXPECT_EQ(dialog->findChild<QComboBox*>("configurationFamily" + stage)->currentData(), "inherit");
+            buttons->button(apply ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        });
+        w.findChild<QAction*>("configureStudio")->trigger();
+    };
+    visit(false);
+    EXPECT_EQ(prefs.value("editor/game/profile").toString(),"Primary");
+    visit(true);
+    EXPECT_EQ(prefs.value("editor/game/profile").toString(),"Secondary");
+    EXPECT_FALSE(prefs.value("editor/game/enabled").toBool());
+    EXPECT_EQ(w.findChild<QLineEdit*>("toolDir")->text(),"secondary-tools");
+}
+TEST(Desktop, LocalCompilerUpdateValidatesAllStagesAndCommitsOnApply) {
+    QTemporaryDir incomplete;
+    ASSERT_TRUE(incomplete.isValid());
+    MockAdapter mock;
+    for (auto stage : {Stage::CSG, Stage::BSP, Stage::VIS}) {
+        const auto filename = mock.candidates(stage).first();
+        ASSERT_TRUE(QFile::copy(QDir(MOCK_DIR).filePath(filename), incomplete.filePath(filename)));
+    }
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("toolDir", "previous-tools");
+    prefs.setValue("editor/compiler/VIS/family", 1 + int(Family::VHLT));
+    prefs.setValue("editor/compiler/VIS/directory", "previous-vis");
+    prefs.setValue("editor/compiler/programs", QVariantMap{{"CSG", "previous-csg.exe"}});
+    Window window;
+    window.show();
+    auto visit = [&](bool save) {
+        QTimer::singleShot(0, &window, [&] {
+            auto* settings = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(settings);
+            const auto close = qScopeGuard([&] { settings->reject(); });
+            auto* update = settings->findChild<QPushButton*>("updateCompiler");
+            ASSERT_TRUE(update);
+            auto probe = [&](bool accept) {
+                QTimer::singleShot(0, settings, [&, accept] {
+                    auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    ASSERT_TRUE(dialog && dialog != settings);
+                    const auto dismiss = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+                    auto* directory = dialog->findChild<QLineEdit*>();
+                    auto* family = dialog->findChild<QComboBox*>();
+                    auto* check = dialog->findChild<QPushButton*>("probeCompilerUpdate");
+                    auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                    auto* report = dialog->findChild<QPlainTextEdit*>();
+                    ASSERT_TRUE(directory && family && check && buttons && report);
+                    auto* use = buttons->button(QDialogButtonBox::Ok);
+                    EXPECT_FALSE(use->isEnabled());
+                    family->setCurrentIndex(int(Family::Mock));
+                    directory->setText(MOCK_DIR);
+                    check->click();
+                    ASSERT_TRUE(QTest::qWaitFor([&] { return check->isEnabled(); }, 15000));
+                    ASSERT_TRUE(use->isEnabled()) << report->toPlainText().toStdString();
+                    for (const auto& stage : stageNames)
+                        EXPECT_TRUE(report->toPlainText().contains("GAMS-MOCK " + stage.toLower() + " v1.0"));
+                    if (accept) {
+                        use->click();
+                    } else {
+                        directory->setText(incomplete.path());
+                        EXPECT_FALSE(use->isEnabled());
+                        check->click();
+                        ASSERT_TRUE(QTest::qWaitFor([&] { return check->isEnabled(); }, 15000));
+                        EXPECT_TRUE(report->toPlainText().contains("RAD"));
+                        EXPECT_FALSE(use->isEnabled());
+                    }
+                });
+                update->click();
+            };
+            if (!save) {
+                probe(false);
+                EXPECT_EQ(settings->findChild<QLineEdit*>("configurationToolDirectory")->text(), "previous-tools");
+                EXPECT_EQ(settings->findChild<QLineEdit*>("programPathCSG")->text(), "previous-csg.exe");
+            }
+            probe(true);
+            EXPECT_EQ(settings->findChild<QComboBox*>("configurationMainFamily")->currentIndex(), int(Family::Mock));
+            for (const auto& stage : stageNames) {
+                EXPECT_EQ(settings->findChild<QComboBox*>("configurationFamily" + stage)->currentIndex(), 0);
+                EXPECT_TRUE(settings->findChild<QLineEdit*>("configurationDirectory" + stage)->text().isEmpty());
+                EXPECT_TRUE(settings->findChild<QLineEdit*>("programPath" + stage)->text().isEmpty());
+            }
+            settings->findChild<QDialogButtonBox*>()->button(save ? QDialogButtonBox::Apply : QDialogButtonBox::Cancel)->click();
+        });
+        window.findChild<QAction*>("configureCompiler")->trigger();
+    };
+    visit(false);
+    EXPECT_EQ(prefs.value("toolDir").toString(), "previous-tools");
+    EXPECT_EQ(prefs.value("editor/compiler/VIS/directory").toString(), "previous-vis");
+    EXPECT_EQ(prefs.value("editor/compiler/programs").toMap().value("CSG").toString(), "previous-csg.exe");
+    visit(true);
+    Window reopened;
+    EXPECT_EQ(reopened.findChild<QLineEdit*>("toolDir")->text(), QFileInfo(MOCK_DIR).absoluteFilePath());
+    EXPECT_EQ(reopened.findChild<QComboBox*>("family")->currentIndex(), int(Family::Mock));
+    EXPECT_EQ(reopened.findChild<QComboBox*>("VISFamily")->currentIndex(), 0);
+    EXPECT_TRUE(prefs.value("editor/compiler/programs").toMap().isEmpty());
+}
+TEST(Desktop, PublishedCompilerInstallActions) {
+    if (!qEnvironmentVariableIsSet("GAMS_LIVE_COMPILER_UPDATE_UI")) GTEST_SKIP() << "Live feed check is opt-in";
+    Window window;
+    window.show();
+    auto* action = window.findChild<QAction*>("checkReleaseUpdates");
+    ASSERT_TRUE(action);
+    action->trigger();
+    QDialog* updates{};
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        for (auto* panel : window.findChildren<QDialog*>())
+            if (panel->isVisible() && panel->windowTitle() == "软件和编译器更新") { updates = panel; return true; }
+        return false;
+    }, 45000));
+    for (const auto* name : {"HLTools", "SDHLT"}) {
+        bool found = false;
+        for (auto* button : updates->findChildren<QPushButton*>())
+            found |= button->isEnabled() && button->text().startsWith(QString("安装并使用 %1 ").arg(name));
+        EXPECT_TRUE(found) << name;
+    }
+    ASSERT_TRUE(updates->findChild<QCheckBox*>());
+    EXPECT_TRUE(updates->findChild<QCheckBox*>()->isChecked());
+    updates->close();
+}
+TEST(Desktop, HltoolsX64SelectionSurvivesRestartAndProbesAllStages) {
+#ifndef Q_OS_WIN
+    GTEST_SKIP() << "This test runs a Windows x64 fixture.";
+#endif
+    QTemporaryDir package;
+    ASSERT_TRUE(QDir(package.path()).mkpath("Win64"));
+    const auto name = UnifiedHLToolsAdapter().candidates(Stage::CSG).first();
+    const auto program = package.filePath("Win64/" + name);
+    ASSERT_TRUE(writeFile(package.filePath(name), "wrong machine"));
+    ASSERT_TRUE(QFile::copy(QDir(MOCK_DIR).filePath(MockAdapter().candidates(Stage::CSG).first()), program));
+    Window window;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto dismiss = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        dialog->findChild<QComboBox*>("configurationMainFamily")->setCurrentIndex(int(Family::UnifiedHLTools));
+        dialog->findChild<QLineEdit*>("configurationToolDirectory")->setText(package.path());
+        auto* architecture = dialog->findChild<QComboBox*>("compilerArchitecture");
+        ASSERT_TRUE(architecture && !architecture->isHidden());
+        EXPECT_EQ(architecture->findText("x86"), -1);
+        architecture->setCurrentText("x64");
+        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    window.findChild<QAction*>("configureCompiler")->trigger();
+    Window restored;
+    restored.probe();
+    ASSERT_TRUE(wait(restored));
+    const auto report = restored.findChild<QPlainTextEdit*>("toolInfo")->toPlainText();
+    EXPECT_EQ(report.count(QFileInfo(program).canonicalFilePath()), 4) << report.toStdString();
+}
+TEST(Desktop, ChineseFgdEditionPreservesGameSchema) {
+    const auto original = FgdCatalog::read(csFgdOriginal);
+    const auto chinese = FgdCatalog::read(csFgdChinese);
+    ASSERT_TRUE(original && chinese);
+    EXPECT_EQ(chinese.value().classes().keys(), original.value().classes().keys());
+    for (const auto& cls : original.value().classes()) {
+        SCOPED_TRACE(cls.name.toStdString());
+        const auto localized = chinese.value().classes().value(cls.name.toLower());
+        EXPECT_EQ(localized.kind, cls.kind);
+        EXPECT_EQ(localized.bases, cls.bases);
+        EXPECT_EQ(localized.fields.keys(), cls.fields.keys());
+        for (const auto& field : cls.fields) {
+            const auto other = localized.fields.value(field.key.toLower());
+            EXPECT_EQ(other.key, field.key);
+            EXPECT_EQ(other.type, field.type);
+            EXPECT_EQ(other.defaultValue, field.defaultValue);
+            ASSERT_EQ(other.options.size(), field.options.size());
+            for (int i = 0; i < field.options.size(); ++i) {
+                EXPECT_EQ(other.options[i].value, field.options[i].value);
+                EXPECT_EQ(other.options[i].checked, field.options[i].checked);
+            }
+        }
+    }
+    EXPECT_EQ(chinese.value().classes().value("light").description, "不可见点光源");
+    ASSERT_TRUE(chinese.value().field("light", "_light"));
+    EXPECT_EQ(chinese.value().field("light", "_light")->label, "亮度");
+    EXPECT_EQ(chinese.value().field("light", "spawnflags")->options.first().label, "初始熄灭");
+}
+
+TEST(Desktop, ChineseCompilerCaptionsFollowInstalledFieldsAndValues) {
+    QTemporaryDir dir;
+    for (const auto& name : {QString("sdhlt.fgd"), QString("ZHLT.FGD")}) {
+        const auto path = dir.filePath(name);
+        ASSERT_TRUE(writeFile(path, R"(@PointClass = light_shadow [target(target_destination) : "Target solid entity"
+            style(choices) : "Appearance" : 99 = [10 : "Fluorescent flicker" 99 : "Extra option"]
+            custom(string) : "Extra key" : "custom-default"] )"));
+        EntityStudio studio;
+        ASSERT_TRUE(studio.importFgds({csFgdChinese}, {path}));
+        const auto* field = studio.catalog().field("light_shadow", "style");
+        ASSERT_TRUE(field);
+        EXPECT_EQ(field->defaultValue.value(), "99");
+        ASSERT_EQ(field->options.size(), 2);
+        EXPECT_EQ(field->options.first().label, "荧光灯闪烁");
+        EXPECT_EQ(field->options.last().label, "Extra option");
+        EXPECT_EQ(studio.catalog().field("light_shadow", "target")->label, "目标笔刷实体");
+        EXPECT_EQ(studio.catalog().field("light_shadow", "custom")->label, "Extra key");
+        EXPECT_FALSE(studio.catalog().field("light_shadow", "convertto"));
+        ASSERT_TRUE(studio.importFgds({csFgdOriginal}, {path}));
+        EXPECT_EQ(studio.catalog().field("light_shadow", "target")->label, "Target solid entity");
+    }
+}
+
+TEST(Desktop, ChineseFgdEditionAppliesCancelsAndSurvivesRestart) {
+    QTemporaryDir dir;
+    const auto custom = dir.filePath("custom.fgd");
+    ASSERT_TRUE(writeFile(custom, "@PointClass = custom_fixture []"));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/game/fgds", QStringList{custom, csFgdOriginal});
+    Window window;
+    auto selectEdition = [&](Window& w, int index, QDialogButtonBox::StandardButton action) {
+        QTimer::singleShot(0, &w, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* choice = dialog->findChild<QComboBox*>("configurationFgdEdition");
+            ASSERT_TRUE(choice && !choice->isHidden());
+            choice->setCurrentIndex(index);
+            dialog->findChild<QDialogButtonBox*>()->button(action)->click();
+        });
+        w.findChild<QAction*>("configureStudio")->trigger();
+    };
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio && studio->activeDraft());
+    const auto before = studio->activeDraft()->document().originalBytes();
+    selectEdition(window, 1, QDialogButtonBox::Cancel);
+    EXPECT_EQ(studio->gameFgdPaths(), (QStringList{custom, csFgdOriginal}));
+    selectEdition(window, 1, QDialogButtonBox::Apply);
+    EXPECT_EQ(studio->gameFgdPaths(), (QStringList{custom, csFgdChinese}));
+    EXPECT_EQ(activeGameFgds(prefs), studio->gameFgdPaths());
+    EXPECT_EQ(studio->activeDraft()->document().originalBytes(), before);
+    Window restored;
+    auto* after = static_cast<EntityStudio*>(restored.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(after && after->catalog().field("light", "_light"));
+    EXPECT_EQ(after->catalog().field("light", "_light")->label, "亮度");
+    selectEdition(restored, 0, QDialogButtonBox::Ok);
+    EXPECT_EQ(after->gameFgdPaths(), (QStringList{custom, csFgdOriginal}));
+    EXPECT_EQ(after->catalog().field("light", "_light")->label, "Brightness");
+}
+
+TEST(Desktop, CompilerResourcesSelectOnlyTheMatchingPair) {
+    QTemporaryDir fixture;
+    QDir root(fixture.path());
+    ASSERT_TRUE(root.mkpath("tools/Win64"));
+    ASSERT_TRUE(root.mkpath("shared"));
+    auto file = [&](const QString& path) {
+        const auto full = root.filePath(path);
+        EXPECT_TRUE(writeFile(full, "synthetic"));
+        return QFileInfo(full).canonicalFilePath();
+    };
+    const auto shared = root.filePath("shared");
+    const auto zhlt = file("shared/zhlt.fgd");
+    const auto wad = file("shared/zhlt.wad");
+    const auto sd = file("tools/sdhlt.fgd");
+    file("tools/vhlt.fgd");
+    const auto package = root.filePath("tools/Win64");
+    auto resolve = [&](Family family) {
+        return compilerResources(family, package, ToolArchitecture::Auto, shared);
+    };
+    EXPECT_EQ(resolve(Family::SDHLT).fgds, QStringList{sd});
+    EXPECT_TRUE(resolve(Family::SDHLT).wads.isEmpty());
+    const auto sdWad = file("shared/sdhlt.wad");
+    EXPECT_EQ(resolve(Family::SDHLT).wads, QStringList{sdWad});
+    for (const auto family : {Family::ZHLT, Family::VHLT, Family::ValveSDK, Family::UnifiedHLTools, Family::Mock}) {
+        SCOPED_TRACE(familyNames[int(family)].toStdString());
+        const auto files = resolve(family);
+        EXPECT_EQ(files.fgds, QStringList{zhlt});
+        EXPECT_EQ(files.wads, QStringList{wad});
+    }
+    const auto local = file("tools/zhlt.wad");
+    EXPECT_EQ(resolve(Family::UnifiedHLTools).wads, QStringList{local});
+    EXPECT_EQ(resolve(Family::SDHLT).wads, QStringList{sdWad});
+}
+TEST(Desktop, CompilerResourcesFollowApplyActivationAndRestart) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    auto root = QDir(fixture.path());
+    ASSERT_TRUE(root.mkpath("sd/Win64"));
+    ASSERT_TRUE(root.mkpath("zh"));
+    const auto game = fixture.filePath("game.fgd");
+    const auto sd = fixture.filePath("sd/SDHLT.FGD");
+    const auto zh = fixture.filePath("zh/zhlt.fgd");
+    ASSERT_TRUE(writeFile(game, "@PointClass = game_fixture []"));
+    ASSERT_TRUE(writeFile(sd, "@PointClass = sd_fixture []"));
+    ASSERT_TRUE(writeFile(zh, "@PointClass = zh_fixture []"));
+    const auto sample = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/wad/workshop.wad");
+    ASSERT_TRUE(writeFile(fixture.filePath("sd/zhlt.fgd"), "@PointClass = sd_zhlt_shared []"));
+    const auto sdWad = fixture.filePath("sd/sdhlt.wad");
+    const auto zhWad = fixture.filePath("zh/zhlt.wad");
+    ASSERT_TRUE(QFile::copy(sample, fixture.filePath("sd/Zhlt.wad")));
+    ASSERT_TRUE(QFile::copy(sample, zhWad));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/grid.wad"),
+                           sdWad));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/game/fgds", QStringList{game});
+    prefs.setValue("family", int(Family::Mock));
+    Project project;
+    project.root = fixture.path();
+    project.map = fixture.filePath("test.map");
+    ASSERT_TRUE(writeFile(project.map, "{\"classname\" \"worldspawn\" \"wad\" \"sdhlt.wad;zhlt.wad\"}"));
+    ASSERT_TRUE(project.create());
+    Window w;
+    ASSERT_TRUE(w.openProject(fixture.filePath("project.gams")));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio && editor);
+    const auto initialFgds = studio->fgdPaths();
+    auto configure = [&](bool apply) {
+        QTimer::singleShot(0, &w, [&] {
+            auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(d);
+            const auto close = qScopeGuard([&] { d->reject(); });
+            d->findChild<QComboBox*>("configurationMainFamily")->setCurrentIndex(int(Family::SDHLT));
+            d->findChild<QLineEdit*>("configurationToolDirectory")->setText(fixture.filePath("sd/Win64"));
+            const auto summary = d->findChild<QLabel*>("configurationCompilerResources")->text();
+            auto* architecture = d->findChild<QComboBox*>("compilerArchitecture");
+            ASSERT_TRUE(architecture);
+            EXPECT_GE(architecture->findText("x64"), 0);
+            architecture->setCurrentText("x64");
+            EXPECT_FALSE(summary.contains("zhlt.fgd"));
+            EXPECT_TRUE(summary.contains("SDHLT.FGD"));
+            EXPECT_FALSE(summary.contains("Zhlt.wad"));
+            EXPECT_TRUE(summary.contains("sdhlt.wad"));
+            EXPECT_FALSE(studio->catalog().classes().contains("sd_fixture"));
+            if (apply) {
+                d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+                auto* wads = d->findChild<QListWidget*>("loadedMapWads");
+                ASSERT_EQ(wads->count(), 1);
+                EXPECT_EQ(QFileInfo(wads->item(0)->text()), QFileInfo(sdWad));
+                EXPECT_EQ(prefs.value("editor/compiler/architecture").toInt(), int(ToolArchitecture::X64));
+                EXPECT_FALSE(studio->catalog().classes().contains("sd_zhlt_shared"));
+                EXPECT_TRUE(studio->catalog().classes().contains("sd_fixture"));
+            }
+        });
+        w.findChild<QAction*>("configureCompiler")->trigger();
+    };
+    configure(false);
+    EXPECT_EQ(prefs.value("editor/compiler/architecture").toInt(), int(ToolArchitecture::Auto));
+    EXPECT_EQ(studio->fgdPaths(), initialFgds);
+    configure(true);
+    EXPECT_TRUE(editor->hasMaterial("GRID"));
+    EXPECT_FALSE(editor->hasMaterial("GAMS_RELAY"));
+    EXPECT_EQ(studio->gameFgdPaths(), QStringList{game});
+    EXPECT_TRUE(studio->catalog().classes().contains("game_fixture"));
+    EXPECT_EQ(activeGameFgds(prefs), QStringList{game});
+    EXPECT_TRUE(prefs.value("editor/game/resources").toMap().value("wads").toStringList().isEmpty());
+    Window reopened;
+    auto* restored = static_cast<EntityStudio*>(reopened.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(restored);
+    EXPECT_EQ(restored->fgdPaths(), studio->fgdPaths());
+    ASSERT_TRUE(w.activateCompilerUpdate(w.compilerUpdateContext(), Family::ZHLT, fixture.filePath("zh"), false));
+    EXPECT_FALSE(editor->hasMaterial("GRID"));
+    EXPECT_TRUE(editor->hasMaterial("GAMS_RELAY"));
+    for (auto* view : {studio, restored}) {
+        EXPECT_TRUE(view->catalog().classes().contains("game_fixture"));
+        EXPECT_TRUE(view->catalog().classes().contains("zh_fixture"));
+        EXPECT_FALSE(view->catalog().classes().contains("sd_fixture"));
+    }
+    QTimer::singleShot(0, &w, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto close = qScopeGuard([&] { d->reject(); });
+        auto* wads = d->findChild<QListWidget*>("loadedMapWads");
+        ASSERT_EQ(wads->count(), 1);
+        EXPECT_EQ(QFileInfo(wads->item(0)->text()), QFileInfo(zhWad));
+    });
+    w.findChild<QAction*>("configureStudio")->trigger();
+    ASSERT_TRUE(studio->importFgds({game, zh}));
+    EXPECT_EQ(studio->fgdPaths().size(), 2);
+    w.findChild<QLineEdit*>("toolDir")->clear();
+    EXPECT_EQ(studio->gameFgdPaths(), (QStringList{game, zh}));
+    EXPECT_FALSE(studio->catalog().classes().contains("sd_fixture"));
+    ASSERT_TRUE(w.activateCompilerUpdate(w.compilerUpdateContext(), Family::SDHLT, fixture.filePath("sd"), false));
+    EXPECT_TRUE(editor->hasMaterial("GRID"));
+    EXPECT_FALSE(editor->hasMaterial("GAMS_RELAY"));
+    EXPECT_TRUE(studio->catalog().classes().contains("sd_fixture"));
+    EXPECT_TRUE(studio->gameFgdPaths().contains(zh));
+}
+TEST(Desktop, InvalidCompilerFgdKeepsGameDefinitionsAndCanBeRetried) {
+    QTemporaryDir fixture;
+    const auto fgd = fixture.filePath("sdhlt.fgd");
+    const auto game = fixture.filePath("game.fgd");
+    ASSERT_TRUE(writeFile(game, "@PointClass = game_fixture []"));
+    ASSERT_TRUE(writeFile(fgd, "@include \"missing.fgd\""));
+    EntityStudio studio;
+    const auto zhlt = fixture.filePath("zhlt.fgd");
+    ASSERT_TRUE(writeFile(zhlt, "@PointClass = zh_fixture []"));
+    ASSERT_TRUE(studio.importFgds({game}, {fgd, zhlt}));
+    EXPECT_EQ(studio.fgdPaths(), (QStringList{game, zhlt}));
+    ASSERT_TRUE(writeFile(fgd, "@PointClass = sd_fixture []"));
+    ASSERT_TRUE(studio.importFgds({game}));
+    EXPECT_TRUE(studio.catalog().classes().contains("sd_fixture"));
+    EXPECT_TRUE(studio.catalog().classes().contains("game_fixture"));
+}
+TEST(Desktop, DiskBuildResolvesDeclaredCompilerWadFromToolDirectory) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    ASSERT_TRUE(QDir(fixture.path()).mkdir("tools"));
+    const auto tools = fixture.filePath("tools");
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/grid.wad"),
+                           tools + "/Sdhlt.wad"));
+    Project p;
+    p.root = fixture.path();
+    p.map = fixture.filePath("test.map");
+    const QByteArray map = "{\"classname\" \"worldspawn\" \"wad\" \"sdhlt.wad\"}";
+    ASSERT_TRUE(writeFile(p.map, map));
+    ASSERT_TRUE(p.create());
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("family", int(Family::SDHLT));
+    prefs.setValue("toolDir", tools);
+    for (const auto& stage : stageNames) {
+        prefs.setValue("editor/compiler/" + stage + "/family", int(Family::Mock) + 1);
+        prefs.setValue("editor/compiler/" + stage + "/directory", MOCK_DIR);
+    }
+    Window w;
+    ASSERT_TRUE(w.openProject(fixture.filePath("project.gams")));
+    w.compile();
+    ASSERT_TRUE(wait(w));
+    auto* status = w.findChild<QLabel*>("buildStatus");
+    ASSERT_EQ(status->text(), "编译成功") << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+    const auto archived = QDir(fixture.filePath("build_qa")).entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    ASSERT_EQ(archived.size(), 1);
+    const QDir snapshot(fixture.filePath("build_qa/" + archived.first() + "/snapshot"));
+    EXPECT_EQ(hashFile(snapshot.filePath("Sdhlt.wad")).value(), hashFile(tools + "/Sdhlt.wad").value());
+    EXPECT_EQ(readMapBytes(p.map).value(), map);
+}
+TEST(Desktop, ManagedCompilerActivationPersistsAndPreservesLaterOverrides) {
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/compiler/VIS/family", int(Family::VHLT) + 1);
+    prefs.setValue("editor/compiler/programs", QVariantMap{{"VIS", "previous.exe"}});
+    Window w;
+    auto before = w.compilerUpdateContext();
+    ASSERT_TRUE(w.activateCompilerUpdate(before, Family::UnifiedHLTools, "managed-first", false));
+    EXPECT_EQ(w.compilerUpdateContext().value("tools").toString(), "managed-first");
+    EXPECT_EQ(w.compilerUpdateContext().value("VIS").toString(), "inherit");
+    EXPECT_TRUE(prefs.value("editor/compiler/programs").toMap().isEmpty());
+    EXPECT_FALSE(w.activateCompilerUpdate(before, Family::SDHLT, "stale", false));
+    w.findChild<QComboBox*>("VISFamily")->setCurrentIndex(int(Family::VHLT) + 1);
+    w.findChild<QLineEdit*>("VISDirectory")->setText("my-vis");
+    prefs.setValue("editor/compiler/programs", QVariantMap{{"VIS", "my-vis.exe"}});
+    ASSERT_TRUE(w.activateCompilerUpdate(w.compilerUpdateContext(), Family::UnifiedHLTools, "managed-next", true));
+    Window reopened;
+    const auto updated = reopened.compilerUpdateContext();
+    EXPECT_EQ(updated.value("tools").toString(), "managed-next");
+    EXPECT_EQ(updated.value("VIS").toString(), "VHLT");
+    EXPECT_EQ(updated.value("VISDir").toString(), "my-vis");
+    EXPECT_EQ(updated.value("programs").toMap().value("VIS").toString(), "my-vis.exe");
+    const auto saved = prefs.value("editor/game/profiles").toMap().value(updated.value("profile").toString()).toMap();
+    EXPECT_EQ(saved.value("tools").toString(), "managed-next");
+    EXPECT_EQ(saved.value("visDir").toString(), "my-vis");
+}
+TEST(Desktop, CounterStrikeDefaultsAndAdvancedSingleStageOverrides) {
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    Window w;
+    w.show();
+    auto* main = w.findChild<QComboBox*>("family");
+    ASSERT_TRUE(main);
+    EXPECT_EQ(main->currentData(), "SDHLT");
+    for (const auto& name : stageNames)
+        EXPECT_EQ(w.findChild<QComboBox*>(name + "Family")->currentData(), "inherit");
+    for (const auto& name : stageNames) {
+        QTimer::singleShot(0, &w, [&] {
+            auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(d);
+            const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
+            auto* toggle = d->findChild<QPushButton*>("advancedCompilerSettings");
+            auto* choice = d->findChild<QComboBox*>("configurationFamily" + name);
+            auto* directory = d->findChild<QLineEdit*>("configurationDirectory" + name);
+            ASSERT_TRUE(toggle && choice && directory);
+            EXPECT_TRUE(d->findChild<QComboBox*>("configurationMainFamily")->isVisible());
+            EXPECT_FALSE(choice->isVisible());
+            EXPECT_FALSE(d->findChild<QLineEdit*>("programPath" + name)->isVisible());
+            toggle->click();
+            EXPECT_TRUE(choice->isVisible());
+            EXPECT_FALSE(directory->isEnabled());
+            choice->setCurrentIndex(choice->findData("VHLT"));
+            directory->setText("vhlt-tools");
+            EXPECT_TRUE(directory->isEnabled());
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+            for (const auto& stage : stageNames)
+                EXPECT_EQ(w.findChild<QComboBox*>(stage + "Family")->currentData(), stage == name ? "VHLT" : "inherit");
+            choice->setCurrentIndex(0);
+            d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        w.findChild<QAction*>("configureCompiler")->trigger();
+        EXPECT_EQ(main->currentData(), "SDHLT");
+        EXPECT_EQ(w.findChild<QComboBox*>(name + "Family")->currentData(), "inherit");
+    }
+    // An old profile could have saved the former default without writing a global family index.
+    prefs.remove("family");
+    prefs.setValue("editor/game/profiles", QVariantMap{{"Counter-Strike", QVariantMap{{"family", "ZHLT"}}}});
+    Window reopened;
+    EXPECT_EQ(reopened.findChild<QComboBox*>("family")->currentData(), "ZHLT");
+}
+TEST(Desktop, ConfigurationPagesAndApplyCancel) {
+    QTemporaryDir fixture;
+    ASSERT_TRUE(fixture.isValid());
+    const auto fgd = fixture.filePath("layout.fgd");
+    ASSERT_TRUE(writeFile(fgd, "@PointClass = layout_fixture : \"Layout test\" []\n"));
+    const auto additional = fixture.filePath("extra.fgd");
+    ASSERT_TRUE(writeFile(additional, "@PointClass = extra_fixture : \"Second FGD\" []\n"));
+    Window w;
+    w.show();
+    auto* grid = w.findChild<QComboBox*>("editorGrid");
+    auto* tools = w.findChild<QLineEdit*>("toolDir");
+    ASSERT_TRUE(grid && tools);
+    const QString oldPath = tools->text();
+    const QString oldGrid = grid->currentText();
+    const QString newGrid = oldGrid == "32" ? "16" : "32";
+    const QStringList names{"常规", "2D视图", "3D视图", "游戏配置", "杂项", "Map2Prop"};
+    const QList<QStringList> groups{{"编辑器窗口", "显示与纹理", "选择与编辑", "内存使用量"}, {"选项", "网格"},
+                                    {"性能表现", "相机", "导航"}, {"配置设置"}, {"备份"}, {"Map2Prop"}};
+    auto visit = [&](const char* action, auto inspect) {
+        bool visited = false;
+        QTimer timer;
+        timer.setSingleShot(true);
+        QObject::connect(&timer, &QTimer::timeout, &w, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            visited = true;
+            inspect(dialog);
+        });
+        timer.start(0);
+        auto* entry = w.findChild<QAction*>(action);
+        ASSERT_TRUE(entry);
+        entry->trigger();
+        EXPECT_TRUE(visited);
+    };
+    visit("configureStudio", [&](QDialog* d) {
+        auto* tabs = d->findChild<QTabWidget*>("configurationTabs");
+        auto* nested = d->findChild<QTabWidget*>("gameConfigurationTabs");
+        ASSERT_TRUE(tabs && nested);
+        ASSERT_EQ(tabs->count(), names.size());
+        EXPECT_EQ(tabs->currentIndex(), 0);
+        ASSERT_EQ(nested->count(), 4);
+        const QStringList subNames{"游戏", "目录", "纹理", "编译器"};
+        for (int i = 0; i < 4; ++i) EXPECT_EQ(nested->tabText(i), subNames[i]);
+        auto* buttons = d->findChild<QDialogButtonBox*>();
+        ASSERT_TRUE(buttons);
+        const auto output = qEnvironmentVariable("GAMS_CONFIGURATION_SCREENSHOTS");
+        auto footerBounds = [&] {
+            const QList<QDialogButtonBox::StandardButton> order{
+                QDialogButtonBox::Ok, QDialogButtonBox::Cancel, QDialogButtonBox::Apply};
+            int lastRight = -1;
+            for (auto role : order) {
+                auto* button = buttons->button(role);
+                const QRect bounds(button->mapTo(d, QPoint()), button->size());
+                EXPECT_TRUE(button->isVisible() && d->rect().contains(bounds));
+                EXPECT_GT(bounds.left(), lastRight);
+                EXPECT_GT(bounds.top(), tabs->geometry().bottom());
+                lastRight = bounds.right();
+            }
+        };
+        const auto normalSize = d->size();
+        for (int i = 0; i < tabs->count(); ++i) {
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+            EXPECT_EQ(tabs->tabText(i), names[i]);
+            QStringList titles;
+            for (auto* box : tabs->currentWidget()->findChildren<QGroupBox*>())
+                titles << box->title();
+            for (const auto& expected : groups[i]) EXPECT_TRUE(titles.contains(expected));
+            EXPECT_TRUE(buttons->isVisible());
+            footerBounds();
+            if (i == 4) {
+                auto* minutes = d->findChild<QSpinBox*>("editor/backup/minutes");
+                auto* keep = d->findChild<QSpinBox*>("editor/backup/keep");
+                ASSERT_TRUE(minutes && keep);
+                EXPECT_EQ(minutes->mapTo(d, QPoint()).x(), keep->mapTo(d, QPoint()).x());
+                EXPECT_EQ(minutes->width(), keep->width());
+            }
+            EXPECT_FALSE(titles.contains("Steam 云"));
+            if (!output.isEmpty())
+                EXPECT_TRUE(d->grab().save(QDir(output).filePath(QString("configuration-%1.png").arg(i + 1))));
+        }
+        // A short display scrolls the page body while keeping every footer action accessible.
+        d->resize(normalSize.boundedTo(QSize(430, 380)));
+        for (int i = 0; i < tabs->count(); ++i) {
+            tabs->setCurrentIndex(i);
+            QApplication::processEvents();
+            auto* scroll = qobject_cast<QScrollArea*>(tabs->currentWidget());
+            ASSERT_TRUE(scroll);
+            auto* bar = scroll->verticalScrollBar();
+            bar->setValue(bar->maximum());
+            footerBounds();
+            bar->setValue(0);
+        }
+        d->resize(normalSize);
+        auto* edit = d->findChild<QComboBox*>("configGridSize");
+        auto* path = d->findChild<QLineEdit*>("configurationToolDirectory");
+        ASSERT_TRUE(edit && path);
+        edit->setCurrentText(newGrid);
+        path->setText(MOCK_DIR);
+        EXPECT_EQ(grid->currentText(), oldGrid);
+        EXPECT_EQ(tools->text(), oldPath);
+        buttons->button(QDialogButtonBox::Apply)->click();
+        EXPECT_TRUE(d->isVisible());
+        EXPECT_EQ(grid->currentText(), newGrid);
+        edit->setCurrentText(oldGrid);
+        path->setText("discarded");
+        buttons->button(QDialogButtonBox::Cancel)->click();
+    });
+    EXPECT_EQ(grid->currentText(), newGrid);
+    EXPECT_EQ(tools->text(), MOCK_DIR);
+    visit("configureCompiler", [&](QDialog* d) {
+        EXPECT_EQ(d->findChild<QTabWidget*>("configurationTabs")->currentIndex(), 3);
+        EXPECT_EQ(d->findChild<QTabWidget*>("gameConfigurationTabs")->currentIndex(), 3);
+        auto* path = d->findChild<QLineEdit*>("configurationToolDirectory");
+        EXPECT_EQ(path->text(), MOCK_DIR);
+        path->setText(oldPath);
+        d->findChild<QComboBox*>("configGridSize")->setCurrentText(oldGrid);
+        auto* files = d->findChild<QListWidget*>("configurationFgdFiles");
+        files->clear();
+        files->addItem(fgd);
+        files->addItem(additional);
+        d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+        auto* point = d->findChild<QComboBox*>("configurationPointClass");
+        ASSERT_TRUE(point);
+        ASSERT_EQ(point->count(), 2);
+        point->setCurrentText("layout_fixture");
+        d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    Window reopened;
+    EXPECT_EQ(reopened.findChild<QComboBox*>("editorGrid")->currentText(), oldGrid);
+    EXPECT_EQ(reopened.findChild<QLineEdit*>("toolDir")->text(), oldPath);
+    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(reopened.centralWidget())->widget(1));
+    EXPECT_TRUE(studio->catalog().classes().contains("layout_fixture"));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    EXPECT_TRUE(studio->catalog().classes().contains("extra_fixture"));
+    EXPECT_EQ(reopened.findChild<QComboBox*>("editorPointClass")->currentText(), "layout_fixture");
+    prefs.remove("editor/game/fgds");
+    prefs.remove("editor/defaultPointClass");
+}
+TEST(Desktop, AppearanceAppliesToLogsAndRestoresSavedTheme) {
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    QVariantMap saved;
+    for (const auto& key : prefs.allKeys()) saved.insert(key, prefs.value(key));
+    const auto restore = qScopeGuard([&] {
+        prefs.clear();
+        for (auto it = saved.cbegin(); it != saved.cend(); ++it) prefs.setValue(it.key(), it.value());
+        QApplication::styleHints()->unsetColorScheme();
+    });
+    prefs.clear();
+
+    auto configure = [](Window& window, auto edit) {
+        bool visited = false;
+        QTimer timer;
+        timer.setSingleShot(true);
+        QObject::connect(&timer, &QTimer::timeout, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* choice = dialog->findChild<QComboBox*>("appearance/theme");
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            ASSERT_TRUE(choice && buttons);
+            visited = true;
+            edit(*choice, *buttons);
+        });
+        auto* action = window.findChild<QAction*>("configureStudio");
+        ASSERT_TRUE(action);
+        timer.start(0);
+        action->trigger();
+        EXPECT_TRUE(visited);
+    };
+    const QString sample = "CSG 完成\nBSP 完成";
+    auto expectLogTheme = [](const QPlainTextEdit& log, Qt::ColorScheme scheme) {
+        const auto palette = log.viewport()->palette();
+        const int background = palette.color(QPalette::Active, QPalette::Base).lightness();
+        const int text = palette.color(QPalette::Active, QPalette::Text).lightness();
+        SCOPED_TRACE(log.objectName().toStdString());
+        if (scheme == Qt::ColorScheme::Dark) EXPECT_GT(text - background, 100);
+        if (scheme == Qt::ColorScheme::Light) EXPECT_GT(background - text, 100);
+    };
+    Qt::ColorScheme systemScheme;
+    {
+        Window window;
+        window.show();
+        // The first viewport paint logs the renderer before we seed the theme test's log.
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+        QApplication::processEvents();
+        systemScheme = QApplication::styleHints()->colorScheme();
+        auto* console = window.findChild<QPlainTextEdit*>("console");
+        auto* dock = window.findChild<QDockWidget*>("editorMessages");
+        ASSERT_TRUE(console && dock);
+        auto* messages = qobject_cast<QPlainTextEdit*>(dock->widget());
+        ASSERT_TRUE(messages);
+        console->setPlainText(sample);
+        configure(window, [&](QComboBox& choice, QDialogButtonBox& buttons) {
+            ASSERT_EQ(choice.count(), 3);
+            EXPECT_EQ(choice.itemText(0), "跟随系统");
+            EXPECT_EQ(choice.itemText(1), "浅色");
+            EXPECT_EQ(choice.itemText(2), "深色");
+            EXPECT_EQ(choice.currentData().toString(), "system");
+            choice.setCurrentIndex(choice.findData("light"));
+            buttons.button(QDialogButtonBox::Apply)->click();
+            QApplication::processEvents();
+            EXPECT_EQ(prefs.value("appearance/theme").toString(), "light");
+            if (systemScheme != Qt::ColorScheme::Unknown) {
+                EXPECT_EQ(QApplication::styleHints()->colorScheme(), Qt::ColorScheme::Light);
+                expectLogTheme(*console, Qt::ColorScheme::Light);
+                expectLogTheme(*messages, Qt::ColorScheme::Light);
+            }
+            choice.setCurrentIndex(choice.findData("dark"));
+            EXPECT_EQ(prefs.value("appearance/theme").toString(), "light");
+            buttons.button(QDialogButtonBox::Ok)->click();
+        });
+        QApplication::processEvents();
+        EXPECT_EQ(console->toPlainText(), sample);
+        EXPECT_EQ(messages->toPlainText(), sample);
+        if (systemScheme != Qt::ColorScheme::Unknown) {
+            SCOPED_TRACE("existing window after Apply/OK");
+            EXPECT_EQ(QApplication::styleHints()->colorScheme(), Qt::ColorScheme::Dark);
+            expectLogTheme(*console, Qt::ColorScheme::Dark);
+            expectLogTheme(*messages, Qt::ColorScheme::Dark);
+        }
+    }
+    prefs.sync();
+    ASSERT_EQ(prefs.status(), QSettings::NoError);
+    ASSERT_EQ(prefs.value("appearance/theme").toString(), "dark");
+    // The application palette survives the first window in this process.
+    QApplication::styleHints()->setColorScheme(Qt::ColorScheme::Light);
+
+    Window reopened;
+    reopened.show();
+    QApplication::processEvents();
+    auto* console = reopened.findChild<QPlainTextEdit*>("console");
+    ASSERT_TRUE(console);
+    if (systemScheme != Qt::ColorScheme::Unknown) {
+        SCOPED_TRACE("reopened window");
+        EXPECT_EQ(QApplication::styleHints()->colorScheme(), Qt::ColorScheme::Dark);
+        expectLogTheme(*console, Qt::ColorScheme::Dark);
+    }
+    QTemporaryDir build;
+    ASSERT_TRUE(build.isValid());
+    ASSERT_TRUE(writeFile(build.filePath("build.log"), sample.toUtf8()));
+    auto* history = reopened.findChild<QListWidget*>("history");
+    auto* logs = reopened.findChild<QPushButton*>("viewStageLogs");
+    ASSERT_TRUE(history && logs);
+    auto* item = new QListWidgetItem("模拟构建", history);
+    item->setData(Qt::UserRole, build.path());
+    history->setCurrentItem(item);
+    ASSERT_TRUE(logs->isEnabled());
+    bool viewedLog = false;
+    QTimer::singleShot(0, &reopened, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { dialog->reject(); });
+        auto* viewer = dialog->findChild<QPlainTextEdit*>("stageLogText");
+        ASSERT_TRUE(viewer);
+        viewedLog = true;
+        EXPECT_EQ(viewer->toPlainText(), sample);
+        if (systemScheme != Qt::ColorScheme::Unknown) expectLogTheme(*viewer, Qt::ColorScheme::Dark);
+    });
+    logs->click();
+    EXPECT_TRUE(viewedLog);
+
+    configure(reopened, [](QComboBox& choice, QDialogButtonBox& buttons) {
+        EXPECT_EQ(choice.currentData().toString(), "dark");
+        choice.setCurrentIndex(choice.findData("system"));
+        buttons.button(QDialogButtonBox::Cancel)->click();
+    });
+    EXPECT_EQ(prefs.value("appearance/theme").toString(), "dark");
+    configure(reopened, [](QComboBox& choice, QDialogButtonBox& buttons) {
+        EXPECT_EQ(choice.currentData().toString(), "dark");
+        choice.setCurrentIndex(choice.findData("system"));
+        buttons.button(QDialogButtonBox::Ok)->click();
+    });
+    QApplication::processEvents();
+    EXPECT_EQ(prefs.value("appearance/theme").toString(), "system");
+    EXPECT_EQ(QApplication::styleHints()->colorScheme(), systemScheme);
+    expectLogTheme(*console, systemScheme);
+}
+TEST(Desktop, RunMapUsesConfiguredProgramsAndOpensFailedStageLogs) {
+    QTemporaryDir root;
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    QVariantMap original;
+    for (const auto& key : prefs.allKeys()) original.insert(key, prefs.value(key));
+    const auto restore = qScopeGuard([&] {
+        prefs.clear();
+        for (auto it = original.cbegin(); it != original.cend(); ++it) prefs.setValue(it.key(), it.value());
+    });
+    prefs.clear();
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("sample.map");
+    ASSERT_TRUE(writeFile(p.map, "{\n\"classname\" \"worldspawn\"\n}\n"));
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.createProject(p));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    w.findChild<QLineEdit*>("toolDir")->clear();
+    MockAdapter adapter;
+    auto capture = [](QWidget* widget, const QString& name) {
+        const auto output = qEnvironmentVariable("GAMS_WINDOW_OPTIONS_QA");
+        if (!output.isEmpty()) {
+            QApplication::processEvents();
+            EXPECT_TRUE(widget->grab().save(QDir(output).filePath(name)));
+        }
+    };
+    QTimer::singleShot(0, &w, [&] {
+        auto* run = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(run);
+        auto close = qScopeGuard([&] { if (run->isVisible()) run->reject(); });
+        QTimer::singleShot(0, run, [&] {
+            auto* config = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(config);
+            auto closeConfig = qScopeGuard([&] { if (config->isVisible()) config->reject(); });
+            auto* buttons = config->findChild<QDialogButtonBox*>();
+            for (int i = 0; i < stageNames.size(); ++i) {
+                auto* field = config->findChild<QLineEdit*>("programPath" + stageNames[i]);
+                ASSERT_TRUE(field);
+                field->setText(adapter.resolveProgram(Stage(i), MOCK_DIR));
+            }
+            capture(config, "programs.png");
+            buttons->button(QDialogButtonBox::Apply)->click();
+            config->findChild<QLineEdit*>("programPathBSP")->setText("discarded.exe");
+            buttons->button(QDialogButtonBox::Cancel)->click();
+        });
+        run->findChild<QPushButton*>("runMapConfigureTools")->click();
+        run->findChild<QPushButton*>("compileModeSwitch")->click();
+        auto* stages = run->findChild<QListWidget*>("compileCommands");
+        stages->setCurrentRow(0);
+        run->findChild<QLineEdit*>("stageArgumentsCSG")->setText("-threads 2 -verbose -label \"expert run\"");
+        run->findChild<QLineEdit*>("expectedOutputCSG")->setText("$bspdir/$file.p0");
+        EXPECT_TRUE(run->findChild<QLabel*>("editorBuildPlan")->text().contains("附加参数：CSG"));
+        QTimer::singleShot(0, run, [&] {
+            auto* copies = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(copies);
+            const auto closeCopies = qScopeGuard([&] { if (copies->isVisible()) copies->reject(); });
+            copies->findChild<QPushButton*>("addFileCopy")->click();
+            auto* rows = copies->findChild<QTableWidget*>("copyFileRows");
+            ASSERT_EQ(rows->rowCount(), 1);
+            rows->editItem(rows->item(0, 1));
+            auto* editor = rows->findChild<QLineEdit*>();
+            ASSERT_TRUE(editor);
+            editor->setText("room hull.p0");
+            capture(copies, "copy-files.png");
+            copies->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        run->findChild<QPushButton*>("editStageFileCopies")->click();
+        EXPECT_TRUE(run->findChild<QLabel*>("editorBuildPlan")->text().contains("复制 1 个文件"));
+        capture(run, "extra-arguments.png");
+        stages->setCurrentRow(1);
+        run->findChild<QLineEdit*>("expectedOutputBSP")->setText("absent.prt");
+        run->findChild<QLineEdit*>("expectedOutputVIS")->setText("level.prt");
+        capture(run, "output-check.png");
+        QTimer::singleShot(0, run, [&] {
+            auto* manager = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(manager);
+            const auto closeManager = qScopeGuard([&] { if (manager->isVisible()) manager->reject(); });
+            manager->findChild<QPushButton*>("duplicateProfile")->click();
+            manager->findChild<QLineEdit*>("profileEditName")->setText("房间/阶段检查");
+            manager->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        run->findChild<QPushButton*>("editCompileProfiles")->click();
+        run->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    w.findChild<QAction*>("compileEditorDraft")->trigger();
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译失败");
+    auto* history = w.findChild<QListWidget*>("history");
+    ASSERT_EQ(history->count(), 1);
+    history->setCurrentRow(0);
+    auto* table = w.findChild<QTableWidget*>("buildProvenance");
+    ASSERT_TRUE(table);
+    EXPECT_EQ(table->findItems("level.p0 → exports/CSG/room hull.p0 · 已复制", Qt::MatchExactly).size(), 1);
+    EXPECT_TRUE(w.findChild<QPushButton*>("openBuildCopies")->isEnabled());
+    QFile copy(QDir(history->currentItem()->data(Qt::UserRole).toString()).filePath("exports/CSG/room hull.p0"));
+    ASSERT_TRUE(copy.open(QIODevice::ReadOnly)) << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+    EXPECT_EQ(copy.readAll(), "mesh");
+    EXPECT_EQ(table->findItems("absent.prt · 缺失", Qt::MatchExactly).size(), 1);
+    EXPECT_EQ(table->findItems("level.prt · 未执行检查", Qt::MatchExactly).size(), 1);
+    auto* logs = w.findChild<QPushButton*>("viewStageLogs");
+    ASSERT_TRUE(logs->isEnabled());
+    QTimer::singleShot(0, &w, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        auto close = qScopeGuard([&] { d->reject(); });
+        auto* viewer = d->findChild<QPlainTextEdit*>("stageLogText");
+        auto* files = d->findChild<QComboBox*>("stageLogFiles");
+        EXPECT_TRUE(viewer->toPlainText().contains("absent.prt"));
+        EXPECT_TRUE(viewer->toPlainText().contains(R"("-threads","2","-verbose","-label","expert run","level")"));
+        files->setCurrentIndex(files->findData("BSP.stdout.log"));
+        EXPECT_TRUE(viewer->toPlainText().contains("Starting bsp"));
+        capture(d, "stage-log.png");
+        EXPECT_EQ(files->findData("VIS.stdout.log"), -1);
+    });
+    logs->click();
+    w.probe();
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "已检测到四个编译阶段");
+    // Correct the failed check and update the same named profile in Shift+F9.
+    QTimer::singleShot(0, &w, [&] {
+        auto* options = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(options);
+        const auto closeOptions = qScopeGuard([&] { if (options->isVisible()) options->reject(); });
+        EXPECT_TRUE(options->windowTitle().contains(QStringLiteral("专家")));
+        options->findChild<QLineEdit*>("expectedOutputBSP")->setText("$file.bsp");
+        QTimer::singleShot(0, options, [&] {
+            auto* manager = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(manager);
+            const auto closeManager = qScopeGuard([&] { if (manager->isVisible()) manager->reject(); });
+            auto* list = manager->findChild<QListWidget*>("profileList");
+            const auto target = list->findItems("房间/阶段检查", Qt::MatchExactly);
+            ASSERT_EQ(target.size(), 1);
+            list->setCurrentItem(target.first());
+            manager->findChild<QPushButton*>("replaceProfile")->click();
+            capture(manager, "edit-profiles.png");
+            manager->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        options->findChild<QPushButton*>("editCompileProfiles")->click();
+        options->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+    });
+    w.findChild<QAction*>("editorBuildOptions")->trigger();
+    QTimer::singleShot(0, &w, [&] {
+        auto* options = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(options);
+        const auto closeOptions = qScopeGuard([&] { if (options->isVisible()) options->reject(); });
+        auto* profiles = options->findChild<QComboBox*>("compileProfiles");
+        profiles->setCurrentText("标准编译");
+        profiles->setCurrentText("房间/阶段检查");
+        EXPECT_EQ(options->findChild<QLineEdit*>("expectedOutputBSP")->text(), "$file.bsp");
+        options->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    w.findChild<QAction*>("compileEditorDraft")->trigger();
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译成功");
+    ASSERT_EQ(history->count(), 2);
+    EXPECT_EQ(history->findItems("房间/阶段检查", Qt::MatchContains).size(), 2);
+    auto* console = w.findChild<QPlainTextEdit*>("console");
+    EXPECT_TRUE(console->toPlainText().contains("exports/CSG/room hull.p0"));
+    EXPECT_TRUE(console->toPlainText().contains("expert run"));
+}
+TEST(Desktop, ProjectProbeBuildInspectHistoryAndDiagnosticNavigation) {
+    QTemporaryDir root;
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("test.map");
+    QByteArray source = "{\"classname\" \"worldspawn\"}\n";
+    ASSERT_TRUE(writeFile(p.map, source));
+    Window w;
+    w.show();
+    QApplication::processEvents();
+    EXPECT_TRUE(w.isVisible());
+    ASSERT_TRUE(w.createProject(p));
+    ASSERT_TRUE(w.openProject(root.filePath("project.gams")));
+    auto* family = w.findChild<QComboBox*>("family");
+    auto* dir = w.findChild<QLineEdit*>("toolDir");
+    auto* status = w.findChild<QLabel*>("buildStatus");
+    auto* table = w.findChild<QTableWidget*>("lumps");
+    ASSERT_NE(family, nullptr);
+    ASSERT_NE(dir, nullptr);
+    ASSERT_NE(status, nullptr);
+    ASSERT_NE(table, nullptr);
+    family->setCurrentIndex(int(Family::Mock));
+    dir->setText(MOCK_DIR);
+    w.probe();
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(status->text(), "已检测到四个编译阶段");
+    auto* buildButton = w.findChild<QPushButton*>("build");
+    ASSERT_NE(buildButton, nullptr);
+    buildButton->click();
+    ASSERT_TRUE(w.busy());
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(status->text(), "编译成功");
+    EXPECT_EQ(table->rowCount(), 15);
+    auto* history = w.findChild<QListWidget*>("history");
+    ASSERT_NE(history, nullptr);
+    ASSERT_EQ(history->count(), 1);
+    history->setCurrentRow(0);
+    history->itemActivated(history->currentItem());
+    auto* console = w.findChild<QPlainTextEdit*>("console");
+    ASSERT_NE(console, nullptr);
+    EXPECT_TRUE(console->toPlainText().contains("Starting rad"));
+    auto f = root.filePath("read.bsp");
+    ASSERT_TRUE(writeFile(f, fixture::bsp()));
+    w.inspect(f);
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(table->rowCount(), 15);
+    ASSERT_TRUE(writeFile(f, "bad"));
+    w.inspect(f);
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(status->text(), "BSP 检查失败");
+    ASSERT_TRUE(writeFile(p.map, source + "// fail-csg"));
+    w.compile();
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(status->text(), "编译失败");
+    auto* list = w.findChild<QListWidget*>("issues");
+    ASSERT_NE(list, nullptr);
+    ASSERT_GE(list->count(), 1);
+    list->itemActivated(list->item(0));
+    EXPECT_TRUE(console->textCursor().selectedText().contains("synthetic stage failure"));
+}
+class RelightDesktop : public testing::TestWithParam<bool> {};
+TEST(Desktop, HistoryRestoresActualStageInvocationsForF9AndWorkbench) {
+    QTemporaryDir root;
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    QVariantMap saved;
+    for (const auto& key : prefs.allKeys()) saved.insert(key, prefs.value(key));
+    const auto restore = qScopeGuard([&] {
+        prefs.clear();
+        for (auto it = saved.cbegin(); it != saved.cend(); ++it) prefs.setValue(it.key(), it.value());
+    });
+    prefs.clear();
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("room.map");
+    p.wads = {root.filePath("grid.wad")};
+    const QString fixtures = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    ASSERT_TRUE(QFile::copy(fixtures + "room.map", p.map));
+    ASSERT_TRUE(QFile::copy(fixtures + "grid.wad", p.wads.first()));
+    const auto local = qEnvironmentVariable("GAMS_RUN_MAP_VHLT");
+    const bool syntheticTool = local.isEmpty();
+    const auto family = syntheticTool ? Family::Mock : Family::VHLT;
+    const QString toolRoot = syntheticTool ? QString(MOCK_DIR) : local;
+    const auto alternate = syntheticTool ? root.filePath("alternate tools") : local;
+    const auto vis = adapterFor(family)->resolveProgram(Stage::VIS, toolRoot);
+    const auto alternateVis = QDir(alternate).filePath(QFileInfo(vis).fileName());
+    if (syntheticTool) {
+        ASSERT_TRUE(QDir().mkpath(alternate));
+        ASSERT_TRUE(QFile::copy(vis, alternateVis));
+    }
+
+    QVariantMap arguments;
+    for (const auto& name : stageNames) arguments[name] = syntheticTool ? "-label \"room " + name + "\"" : "-verbose";
+    arguments["BSP"] = "-threads 2 " + arguments["BSP"].toString();
+    const QVariantMap checks{{"CSG", "$file.p0"}, {"BSP", "$file.prt"}, {"RAD", "$file.bsp"}};
+    const QVariantList commands{
+        QVariantMap{{"enabled", true}, {"source", "$file.prt"}, {"destination", "room portal.prt"}},
+        QVariantMap{{"enabled", false}, {"source", "skip.txt"}, {"destination", "skip.txt"}},
+        QVariantMap{{"enabled", true}, {"source", "$file.bsp"}, {"destination", "before light.bsp"}}};
+    prefs.setValue("editor/build/stageArguments", arguments);
+    prefs.setValue("editor/build/expectedOutputs", checks);
+    prefs.setValue("editor/build/requireUpdatedOutputs", QStringList{"CSG", "BSP"});
+    prefs.setValue("editor/build/fileCopies", QVariantMap{{"BSP", commands}});
+    prefs.setValue("editor/build/lightFirst", true);
+    prefs.setValue("visQuality", "fast");
+    prefs.setValue("extraRad", true);
+    prefs.setValue("editor/compiler/VIS/family", int(family) + 1);
+    prefs.setValue("editor/compiler/VIS/directory", alternate);
+    prefs.setValue("family", int(family));
+    prefs.setValue("toolDir", toolRoot);
+    prefs.setValue("threads", 5);
+    prefs.setValue("timeout", 17);
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.createProject(p));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* apply = w.findChild<QPushButton*>("restoreBuildSettings");
+    ASSERT_TRUE(apply);
+    auto f9 = [&] {
+        QTimer::singleShot(0, &w, [] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto* ok = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+            EXPECT_TRUE(ok->isEnabled());
+            if (ok->isEnabled()) ok->click(); else dialog->reject();
+        });
+        w.findChild<QAction*>("compileEditorDraft")->trigger();
+    };
+    auto read = [](const QString& path) {
+        QFile file(path);
+        return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+    };
+    const QStringList order{"CSG", "BSP", "RAD", "VIS"};
+    QJsonArray baseline;
+    QString original;
+    QSet<QString> processed;
+    for (int run = 0; run < 3; ++run) {
+        if (run > 0) {
+            w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::ZHLT));
+            w.findChild<QComboBox*>("VISFamily")->setCurrentIndex(0);
+            w.findChild<QLineEdit*>("VISDirectory")->clear();
+            w.findChild<QLineEdit*>("toolDir")->clear();
+            w.findChild<QSpinBox*>("buildThreads")->setValue(1);
+            w.findChild<QSpinBox*>("stageTimeout")->setValue(1);
+            w.findChild<QComboBox*>("stage")->setCurrentIndex(1);
+            w.findChild<QComboBox*>("visQuality")->setCurrentIndex(0);
+            w.findChild<QCheckBox*>("extraRad")->setChecked(false);
+            prefs.remove("editor/build");
+            prefs.setValue("editor/build/bspMode", "off");
+            prefs.setValue("editor/compiler/programs", QVariantMap{{"BSP", "absent.exe"}});
+            for (int i = 0; i < history->count(); ++i)
+                if (history->item(i)->data(Qt::UserRole) == original) history->setCurrentRow(i);
+            ASSERT_TRUE(apply->isEnabled());
+            apply->click();
+            EXPECT_EQ(w.findChild<QLineEdit*>("VISDirectory")->text(), alternate);
+            EXPECT_EQ(prefs.value("editor/build/expectedOutputs").toMap(), checks);
+            EXPECT_EQ(prefs.value("editor/build/fileCopies").toMap()["BSP"].toList(), commands);
+        }
+        if (run < 2) f9(); else w.findChild<QPushButton*>("build")->click();
+        ASSERT_TRUE(wait(w));
+        ASSERT_EQ(history->count(), run + 1);
+        QString path;
+        for (int i = 0; i < history->count(); ++i) {
+            const auto dir = history->item(i)->data(Qt::UserRole).toString();
+            if (!processed.contains(dir)) path = dir;
+        }
+        ASSERT_FALSE(path.isEmpty());
+        processed.insert(path);
+        if (run == 0) original = path;
+        const auto manifest = QJsonDocument::fromJson(read(path + "/manifest.json")).object();
+        const auto log = read(path + "/build.log");
+        ASSERT_EQ(manifest["status"], "succeeded") << log.toStdString();
+        EXPECT_EQ(manifest["input_kind"], run == 2 ? "disk" : "draft");
+        EXPECT_EQ(manifest["planned_stages"], QJsonArray::fromStringList(order));
+        EXPECT_EQ(manifest["options"].toObject()["threads"], 5);
+        EXPECT_EQ(manifest["timeout_ms"], 17000);
+        EXPECT_FALSE(read(path + "/exports/BSP/room portal.prt").isEmpty());
+        EXPECT_TRUE(readBsp(path + "/exports/BSP/before light.bsp"));
+        EXPECT_FALSE(QFileInfo::exists(path + "/exports/BSP/skip.txt"));
+        QJsonArray actual;
+        qsizetype last = -1;
+        for (int i = 0; i < order.size(); ++i) {
+            const auto name = order[i];
+            const auto row = manifest["stages"].toArray().at(i).toObject();
+            const QByteArray receipt = syntheticTool ? "Invocation: " : "Command line: ";
+            const auto stdoutLog = read(path + "/" + name + ".stdout.log");
+            const auto start = stdoutLog.indexOf(receipt);
+            ASSERT_GE(start, 0);
+            const auto received = stdoutLog.mid(start + receipt.size()).split('\n').first().trimmed();
+            auto argv = syntheticTool ? QJsonDocument::fromJson(received).array() :
+                QJsonArray::fromStringList(QProcess::splitCommand(QString::fromLocal8Bit(received)));
+            ASSERT_FALSE(argv.isEmpty());
+            argv[0] = QFileInfo(argv[0].toString()).canonicalFilePath();
+            const auto position = log.indexOf(name.toUtf8() + " stdout | " + receipt);
+            EXPECT_GT(position, last);
+            last = position;
+            actual.append(argv);
+            EXPECT_EQ(argv.takeAt(0), row["program"]);
+            EXPECT_EQ(argv, row["argv"]);
+            EXPECT_TRUE(argv.contains(syntheticTool ? "room " + name : "-verbose"));
+            EXPECT_TRUE(argv.contains(name == "BSP" ? "2" : "5"));
+            if (name == "VIS") {
+                EXPECT_EQ(row["program"], QFileInfo(alternateVis).canonicalFilePath());
+                EXPECT_TRUE(argv.contains("-fast"));
+            }
+            if (name == "RAD") EXPECT_TRUE(argv.contains("-extra"));
+            if (checks.contains(name)) EXPECT_EQ(row["output_check_result"], name == "RAD" ? "exists" : "created");
+        }
+        if (run == 0) baseline = actual;
+        else EXPECT_EQ(actual, baseline);
+    }
+    RecordProperty("actual_stage_invocations", QJsonDocument(baseline).toJson(QJsonDocument::Compact).toStdString());
+    auto old = QJsonDocument::fromJson(read(original + "/manifest.json")).object();
+    auto rows = old["stages"].toArray();
+    auto changed = rows.last().toObject();
+    changed["program_sha256"] = QString(64, '0');
+    rows[rows.size() - 1] = changed;
+    old["stages"] = rows;
+    ASSERT_TRUE(writeFile(original + "/manifest.json", QJsonDocument(old).toJson()));
+    w.findChild<QSpinBox*>("buildThreads")->setValue(9);
+    for (int i = 0; i < history->count(); ++i)
+        if (history->item(i)->data(Qt::UserRole) == original) history->setCurrentRow(i);
+    apply->click();
+    EXPECT_EQ(w.findChild<QSpinBox*>("buildThreads")->value(), 9);
+    EXPECT_TRUE(w.statusBar()->currentMessage().contains("VIS 工具缺失或已更改"));
+}
+TEST_P(RelightDesktop, F9AndWorkbenchRelightTheSameRoomBsp) {
+    const bool seedHasFastVis = GetParam();
+    QTemporaryDir root;
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    QVariantMap saved;
+    for (const auto& key : prefs.allKeys()) saved.insert(key, prefs.value(key));
+    auto restore = qScopeGuard([&] {
+        prefs.clear();
+        for (auto it = saved.cbegin(); it != saved.cend(); ++it) prefs.setValue(it.key(), it.value());
+    });
+    prefs.clear();
+    Project project;
+    project.root = root.path();
+    project.map = root.filePath("room.map");
+    project.wads = {root.filePath("grid.wad")};
+    const QString fixture = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    ASSERT_TRUE(QFile::copy(fixture + "room.map", project.map));
+    ASSERT_TRUE(QFile::copy(fixture + "grid.wad", project.wads.first()));
+
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.createProject(project));
+    const auto vhlt = qEnvironmentVariable("GAMS_RUN_MAP_VHLT");
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(vhlt.isEmpty() ? Family::Mock : Family::VHLT));
+    w.findChild<QLineEdit*>("toolDir")->setText(vhlt.isEmpty() ? QString(MOCK_DIR) : vhlt);
+    auto* history = w.findChild<QListWidget*>("history");
+    auto runF9 = [&](bool relight, const QString& seed = {}, bool checkOldPortal = false) {
+        QTimer::singleShot(0, &w, [&] {
+            auto* dialog = QApplication::activeModalWidget();
+            ASSERT_TRUE(dialog);
+            dialog->findChild<QRadioButton*>(relight ? "editorCsgMode_off" : "editorCsgMode_normal")->click();
+            dialog->findChild<QRadioButton*>(relight ? "editorBspMode_off" : "editorBspMode_normal")->click();
+            dialog->findChild<QRadioButton*>(!relight && seedHasFastVis ? "editorVisMode_fast" : "editorVisMode_off")->click();
+            dialog->findChild<QRadioButton*>(relight ? "editorRadMode_normal" : "editorRadMode_off")->click();
+            dialog->findChild<QLineEdit*>("compileSeedDirectory")->setText(seed);
+            if (relight) {
+                dialog->findChild<QPushButton*>("compileModeSwitch")->click();
+                dialog->findChild<QListWidget*>("compileCommands")->setCurrentRow(3);
+                dialog->findChild<QLineEdit*>("expectedOutputRAD")->setText(checkOldPortal ? "$file.prt" : "$file.bsp");
+                dialog->findChild<QComboBox*>("outputCheckModeRAD")->setCurrentText(
+                    checkOldPortal || !vhlt.isEmpty() ? "本阶段新建或更新" : "文件存在");
+            }
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        w.findChild<QAction*>("compileEditorDraft")->trigger();
+        return wait(w);
+    };
+    ASSERT_TRUE(runF9(false));
+    ASSERT_EQ(history->count(), 1);
+    const auto seed = history->item(0)->data(Qt::UserRole).toString();
+    EXPECT_EQ(QFileInfo::exists(seed + "/VIS.stdout.log"), seedHasFastVis);
+    const auto seedHash = hashFile(seed + "/level.bsp");
+    ASSERT_TRUE(seedHash);
+    RecordProperty("seed_bsp_sha256", seedHash.value().toStdString());
+    ASSERT_TRUE(runF9(true, seed));
+    ASSERT_EQ(history->count(), 2);
+    w.findChild<QComboBox*>("buildInput")->setCurrentIndex(0); // Same MAP bytes on disk.
+    w.findChild<QComboBox*>("stage")->setCurrentIndex(int(Stage::RAD) + 1);
+    w.findChild<QComboBox*>("visQuality")->setCurrentIndex(2); // Unused Full VIS setting.
+    w.findChild<QPushButton*>("build")->click();
+    ASSERT_TRUE(wait(w));
+    ASSERT_EQ(history->count(), 3);
+    QSet<QString> sources;
+    QString relitHash;
+    for (int i = 0; i < history->count(); ++i) {
+        const auto dir = history->item(i)->data(Qt::UserRole).toString();
+        if (dir == seed) continue;
+        QFile file(dir + "/manifest.json");
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        const auto record = QJsonDocument::fromJson(file.readAll()).object();
+        QFile log(dir + "/build.log");
+        ASSERT_TRUE(log.open(QIODevice::ReadOnly));
+        ASSERT_EQ(record["status"], "succeeded") << log.readAll().toStdString();
+        EXPECT_EQ(record["seed_build_id"], QFileInfo(seed).fileName());
+        EXPECT_EQ(record["planned_stages"].toArray(), QJsonArray{"RAD"});
+        const auto stages = record["stages"].toArray();
+        ASSERT_EQ(stages.size(), 1);
+        EXPECT_TRUE(stages.first().toObject()["completed"].toBool());
+        EXPECT_EQ(stages.first().toObject()["output_check_result"], vhlt.isEmpty() ? "exists" : "updated");
+        EXPECT_FALSE(record["options"].toObject()["full_vis"].toBool());
+        sources.insert(record["input_kind"].toString());
+        const auto bsp = readBsp(dir + "/level.bsp");
+        ASSERT_TRUE(bsp);
+        if (!vhlt.isEmpty()) EXPECT_GT(bsp.value().litFaces, 0);
+        if (relitHash.isEmpty()) relitHash = bsp.value().sha256;
+        else EXPECT_EQ(bsp.value().sha256, relitHash);
+    }
+    EXPECT_EQ(sources, (QSet<QString>{"disk", "draft"}));
+    RecordProperty("relit_bsp_sha256", relitHash.toStdString());
+    if (!seedHasFastVis) {
+        ASSERT_TRUE(QFileInfo::exists(seed + "/level.prt"));
+        ASSERT_TRUE(runF9(true, seed, true));
+        auto* buildButton = w.findChild<QPushButton*>("build");
+        auto* provenance = w.findChild<QTableWidget*>("buildProvenance");
+        for (bool workbench : {false, true}) {
+            if (workbench) {
+                buildButton->click();
+                ASSERT_TRUE(wait(w));
+            }
+            EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译失败");
+            history->setCurrentRow(0);
+            EXPECT_EQ(provenance->findItems("level.prt · 本阶段新建或更新 · 内容未变", Qt::MatchExactly).size(), 1);
+        }
+        ASSERT_EQ(history->count(), 5);
+    }
+    EXPECT_EQ(hashFile(seed + "/level.bsp").value(), seedHash.value());
+}
+INSTANTIATE_TEST_SUITE_P(Room, RelightDesktop, testing::Bool(), [](const testing::TestParamInfo<bool>& p) {
+    return p.param ? "WithFastVis" : "GeometryOnly";
+});
+TEST(Desktop, JackShortcutsConfigureShowAndExportMessages) {
+    QTemporaryDir root;
+    const bool oldDialogs = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    auto restore = qScopeGuard([&] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, oldDialogs); });
+    Window w;
+    w.show();
+    w.activateWindow();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return QApplication::activeWindow() == &w; }));
+    bool configured = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (d) { configured = true; d->reject(); }
+    });
+    QTest::keyClick(&w, Qt::Key_F2);
+    ASSERT_TRUE(configured);
+    w.activateWindow();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return QApplication::activeWindow() == &w; }));
+    auto* dock = w.findChild<QDockWidget*>("editorMessages");
+    const bool wasVisible = dock->isVisible();
+    QTest::keyClick(&w, Qt::Key_F3, Qt::AltModifier);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return dock->isVisible() != wasVisible; }));
+    auto* console = w.findChild<QPlainTextEdit*>("console");
+    const QString sample = "CSG 完成\nBSP 完成";
+    console->setPlainText(sample);
+    w.activateWindow();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return QApplication::activeWindow() == &w; }));
+    QString path = root.filePath("messages.log");
+    QTimer::singleShot(0, &w, [&] {
+        auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        if (picker) {
+            picker->selectFile(path);
+            QMetaObject::invokeMethod(picker, "accept");
+        }
+    });
+    QTest::keyClick(&w, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier);
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    EXPECT_EQ(file.readAll(), sample.toUtf8());
+}
+TEST(Desktop, BreakCancelsActiveBuildFromConsole) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    Project project;
+    project.root = root.path();
+    project.map = root.filePath("wait.map");
+    ASSERT_TRUE(writeFile(project.map, "{\n\"classname\" \"worldspawn\"\n}\n// wait-csg\n"));
+    Window w;
+    w.show();
+    w.activateWindow();
+    ASSERT_TRUE(w.createProject(project));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    w.findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
+    auto* cancel = w.findChild<QAction*>("cancelBuild");
+    ASSERT_TRUE(cancel);
+    EXPECT_FALSE(cancel->isEnabled());
+    auto* tabs = qobject_cast<QTabWidget*>(w.centralWidget());
+    auto* console = w.findChild<QPlainTextEdit*>("console");
+    tabs->setCurrentWidget(console);
+    console->setFocus();
+    w.compile();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return console->toPlainText().contains("Starting csg"); }, 10000));
+    EXPECT_TRUE(cancel->isEnabled());
+    QTest::keyClick(console, Qt::Key_Pause);
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "已取消编译");
+    EXPECT_FALSE(cancel->isEnabled());
+}
+TEST(Desktop, KeyboardF9CancelInterruptAndRetry) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    Project project;
+    project.root = root.path();
+    project.map = root.filePath("keyboard.map");
+    ASSERT_TRUE(writeFile(project.map, "{\n\"classname\" \"worldspawn\"\n}\n// wait-csg\n"));
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.createProject(project));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    w.findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
+    auto* tabs = qobject_cast<QTabWidget*>(w.centralWidget());
+    auto* console = w.findChild<QPlainTextEdit*>("console");
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* status = w.findChild<QLabel*>("buildStatus");
+
+    auto pressF9 = [&](Qt::Key response, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        w.activateWindow();
+        if (!QTest::qWaitFor([&] { return QApplication::activeWindow() == &w; }))
+            return false;
+        bool opened = false;
+        QTimer responder;
+        responder.setSingleShot(true);
+        QObject::connect(&responder, &QTimer::timeout, &w, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            opened = true;
+            dialog->activateWindow();
+            EXPECT_TRUE(QTest::qWaitFor([&] { return dialog->isActiveWindow(); }));
+            auto* box = dialog->findChild<QDialogButtonBox*>();
+            auto* confirm = box ? box->button(modifiers == Qt::ShiftModifier ? QDialogButtonBox::Save
+                                                                            : QDialogButtonBox::Ok) : nullptr;
+            EXPECT_TRUE(confirm && confirm->isDefault());
+            QTest::keyClick(dialog->focusWidget() ? dialog->focusWidget() : dialog, response);
+            if (dialog->isVisible()) {
+                ADD_FAILURE() << "Dialog did not handle its confirmation or cancellation key";
+                dialog->reject();
+            }
+        });
+        responder.start(0);
+        QTest::keyClick(tabs->currentWidget(), Qt::Key_F9, modifiers);
+        return opened;
+    };
+
+    EXPECT_TRUE(pressF9(Qt::Key_Return, Qt::ShiftModifier));
+    EXPECT_TRUE(pressF9(Qt::Key_Escape));
+    EXPECT_FALSE(w.busy());
+    EXPECT_EQ(history->count(), 0);
+    ASSERT_TRUE(pressF9(Qt::Key_Return));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return console->toPlainText().contains("Starting csg"); }, 10000));
+    EXPECT_FALSE(pressF9(Qt::Key_Escape));
+    // Windows can report Ctrl+Break as the non-text Cancel key.
+    QTest::sendKeyEvent(QTest::Click, console, Qt::Key_Cancel, QString(), Qt::ControlModifier);
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(status->text(), "已取消编译");
+    EXPECT_EQ(history->count(), 1);
+    ASSERT_TRUE(pressF9(Qt::Key_Return));
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(status->text(), "编译成功");
+    EXPECT_EQ(history->count(), 2);
+}
+TEST(Desktop, EntityWarningDoubleClickPropertiesAndSnapshotIdentity) {
+    QTemporaryDir dir;
+    auto path = dir.filePath("same.bsp");
+    auto bytes = fixture::bspWithEntities(R"(
+        {"classname" "worldspawn"}
+        {"classname" "custom_trigger" "key" "one" "key" "two" "target" "end" "killtarget" "missing"}
+        {"targetname" "end"}{"targetname" "end"}
+    )");
+    ASSERT_TRUE(writeFile(path, bytes));
+    Window window;
+    window.show();
+    window.inspect(path);
+    ASSERT_TRUE(wait(window));
+    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
+    auto* warnings = window.findChild<QListWidget*>("entityWarnings");
+    auto* report = window.findChild<QTextBrowser*>("qaReportBody");
+    auto* list = window.findChild<QListWidget*>("entityList");
+    auto* props = window.findChild<QTableWidget*>("entityProperties");
+    auto* links = window.findChild<QListWidget*>("entityLinks");
+    auto* identity = window.findChild<QLabel*>("entityIdentity");
+    ASSERT_TRUE(tabs && warnings && report && list && props && links && identity);
+    for (int i = 0; i < tabs->count(); ++i)
+        if (tabs->tabText(i) == "检查报告")
+            tabs->setCurrentIndex(i);
+    QApplication::processEvents();
+    EXPECT_TRUE(report->toPlainText().contains("BSP 检查报告"));
+    EXPECT_TRUE(report->toPlainText().contains("严重程度"));
+    ASSERT_TRUE(warnings->isVisible());
+    ASSERT_EQ(warnings->count(), 1);
+    QPoint pos = warnings->visualItemRect(warnings->item(0)).center();
+    QTest::mouseClick(warnings->viewport(), Qt::LeftButton, {}, pos);
+    QTest::mouseDClick(warnings->viewport(), Qt::LeftButton, {}, pos);
+    QApplication::processEvents();
+    EXPECT_TRUE(props->isVisible());
+    EXPECT_EQ(list->currentRow(), 1);
+    EXPECT_EQ(props->editTriggers(), QAbstractItemView::NoEditTriggers);
+    ASSERT_EQ(props->rowCount(), 5);
+    EXPECT_EQ(props->item(1, 1)->text(), "one");
+    EXPECT_EQ(props->item(2, 1)->text(), "two");
+    auto digest = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    EXPECT_TRUE(identity->text().contains(digest));
+    props->setCurrentCell(3, 0);
+    ASSERT_EQ(links->count(), 2);
+    links->itemActivated(links->item(0));
+    EXPECT_EQ(list->currentRow(), 2);
+    ASSERT_EQ(links->count(), 1);
+    links->itemActivated(links->item(0));
+    EXPECT_EQ(list->currentRow(), 1);
+    EXPECT_EQ(props->currentRow(), 3);
+    auto* browser = static_cast<EntityBrowser*>(props->window());
+    ASSERT_TRUE(writeFile(path, fixture::bsp()));
+    window.inspect(path);
+    ASSERT_TRUE(wait(window));
+    EXPECT_FALSE(browser->locate(digest, 0));
+    EXPECT_EQ(warnings->count(), 0);
+    ASSERT_TRUE(writeFile(path, "bad"));
+    window.inspect(path);
+    ASSERT_TRUE(wait(window));
+    EXPECT_EQ(list->count(), 0);
+    EXPECT_FALSE(props->isVisible());
+}
+
+TEST(Desktop, OpensArchivedV1ReportAndNewEntityHistory) {
+    QTemporaryDir root;
+    Project project;
+    project.root = root.path();
+    project.map = root.filePath("test.map");
+    ASSERT_TRUE(writeFile(project.map, "{}"));
+    Window window;
+    ASSERT_TRUE(window.createProject(project));
+    auto workspace = newWorkspace(project, false);
+    ASSERT_TRUE(workspace);
+    QDir build(workspace.value());
+    ASSERT_TRUE(writeFile(build.filePath("manifest.json"), R"({"status":"succeeded"})"));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/docs/qa/results/sdk-room/qa.json"),
+                            build.filePath("qa.json")));
+    ASSERT_TRUE(window.openProject(root.filePath("project.gams")));
+    auto* history = window.findChild<QListWidget*>("history");
+    auto* open = window.findChild<QPushButton*>("openEntities");
+    auto* lumps = window.findChild<QTableWidget*>("lumps");
+    ASSERT_TRUE(history && open && lumps);
+    ASSERT_EQ(history->count(), 1);
+    history->setCurrentRow(0);
+    history->itemActivated(history->currentItem());
+    EXPECT_EQ(lumps->rowCount(), 15);
+    auto* provenance = window.findChild<QTableWidget*>("buildProvenance");
+    ASSERT_NE(provenance, nullptr);
+    EXPECT_TRUE(provenance->findItems("构建总用时", Qt::MatchExactly).isEmpty());
+    EXPECT_TRUE(provenance->findItems("F9 编译方案", Qt::MatchExactly).isEmpty());
+    EXPECT_FALSE(window.findChild<QPushButton*>("reuseBuildQuality")->isEnabled());
+    EXPECT_FALSE(open->isEnabled());
+    auto report = evaluate(inspectBsp(fixture::bspWithEntities(R"({"target" "missing"})")));
+    ASSERT_TRUE(report.save(build.path()));
+    history->itemActivated(history->currentItem());
+    EXPECT_TRUE(open->isEnabled());
+    auto* warnings = window.findChild<QListWidget*>("entityWarnings");
+    ASSERT_EQ(warnings->count(), 1);
+    warnings->itemActivated(warnings->item(0));
+    EXPECT_TRUE(window.findChild<QLabel*>("entityIdentity")->text().contains(
+        report.stats.value("entity_qa").toObject().value("bsp_sha256").toString()));
+}
+TEST(Desktop, InspectAndOpenGodotWindowWithoutProject) {
+    if (!QFileInfo::exists(qEnvironmentVariable("GAMS_GODOT_EXECUTABLE")))
+        GTEST_SKIP() << "Godot executable not configured";
+    QTemporaryDir dir;
+    const auto path=dir.filePath("preview.bsp");
+    const auto bytes=fixture::bsp();
+    ASSERT_TRUE(writeFile(path,bytes));
+    Window window;
+    window.show();
+    window.inspect(path);
+    ASSERT_TRUE(wait(window));
+    auto* open=window.findChild<QPushButton*>("open3DPreview");
+    auto* close=window.findChild<QPushButton*>("close3DPreview");
+    auto* status=window.findChild<QLabel*>("previewStatus");
+    ASSERT_TRUE(open && close && status);
+    open->click();
+    auto awaitStatus=[&](const QString& prefix){
+        QElapsedTimer t;t.start();
+        while (!status->text().startsWith(prefix) && t.elapsed()<15000) QTest::qWait(20);
+        return status->text().startsWith(prefix);
+    };
+    ASSERT_TRUE(awaitStatus("Active")) << status->text().toStdString();
+    close->click();
+    ASSERT_TRUE(awaitStatus("Scene closed"));
+    QFile source(path);
+    ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+    EXPECT_EQ(source.readAll(),bytes);
+}
+// Windows within a test share preferences. Each test starts with its own user profile.
+class IsolatedPreferences final : public testing::EmptyTestEventListener {
+    QTemporaryDir profiles;
+    int next{};
+    void OnTestStart(const testing::TestInfo&) override {
+        ASSERT_TRUE(profiles.isValid());
+        QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, profiles.filePath(QString::number(++next)));
+    }
+};
+int main(int argc, char** argv) {
+    QApplication app(argc, argv);
+    QTemporaryDir steam;
+    if (!steam.isValid()) return 1;
+    qputenv("GAMS_STEAM_ROOT", steam.path().toUtf8());
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    testing::InitGoogleTest(&argc, argv);
+    testing::UnitTest::GetInstance()->listeners().Append(new IsolatedPreferences);
+    return RUN_ALL_TESTS();
+}

@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="Win32-MSBuild"
+	tests="6"
+	failures="0"
+	disabled="0"
+	skipped="0"
+	hostname="DESKTOP-75JIKMS"
+	time="17"
+	timestamp="2026-11-26T09:59:22"
+	>
+	<testcase name="core_and_pipeline" classname="core_and_pipeline" time="17.6056" status="run">
+		<properties/>
+		<system-out>Running main() from F:\GoldSrc_AI_Map_Studio\.deps\googletest-1.15.2\googletest\src\gtest_main.cc
+[==========] Running 87 tests from 18 test suites.
+[----------] Global test environment set-up.
+[----------] 1 test from DesktopDependency
+[ RUN      ] DesktopDependency.Qt6
+[       OK ] DesktopDependency.Qt6 (0 ms)
+[----------] 1 test from DesktopDependency (0 ms total)
+
+[----------] 5 tests from Adapter
+[ RUN      ] Adapter.MissingAndUnrecognized
+[       OK ] Adapter.MissingAndUnrecognized (37 ms)
+[ RUN      ] Adapter.FamilyVersionAndStageCapabilities
+[       OK ] Adapter.FamilyVersionAndStageCapabilities (0 ms)
+[ RUN      ] Adapter.ProbeEachMockStage
+[       OK ] Adapter.ProbeEachMockStage (465 ms)
+[ RUN      ] Adapter.RejectSwitchAdvertisedButNotAccepted
+[       OK ] Adapter.RejectSwitchAdvertisedButNotAccepted (130 ms)
+[ RUN      ] Adapter.DiagnosticSeverityComesFromPrefix
+[       OK ] Adapter.DiagnosticSeverityComesFromPrefix (0 ms)
+[----------] 5 tests from Adapter (634 ms total)
+
+[----------] 12 tests fro...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+	<testcase name="kz_movement" classname="kz_movement" time="0.430748" status="run">
+		<properties/>
+		<system-out>Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+ERROR: Failed to read the root certificate store.
+   at: get_system_ca_certificates (platform/windows/os_windows.cpp:2582)
+Measured synthetic jump {"ducked":false,"grounded":true,"jumps":1,"last_jump":{"apex_z":81.022819519043,"begin_tick":50,"distance_u":171.938461303711,"end_tick":117,"jump_pressed":true,"landing":[263.632110595703,-80.3312454223633,36.03125],"peak_speed":267.958923339844,"pre_speed":250.0,"takeoff":[111.613288879395,0.0,36.03125]},"position":[370.727752685547,-114.607780456543,36.03125],"profile_hash":"4b66a38240fca1ca3b0678654ea32417d6649cff0c841f05aac6254fcebfac89","tick_ms":10,"ticks":160,"trajectory_sha256":"4092faf3a5e44d4fd43852aa2572cbfdacc00ff567df9549754707324d9e02e4","velocity":[250.0,-29.8444232940674,0.0]}
+KZ checks: 37 failures: 0
+KZ_TESTS_PASSED
+</system-out>
+	</testcase>
+	<testcase name="godot_protocol_frames" classname="godot_protocol_frames" time="0.656774" status="run">
+		<properties/>
+		<system-out>Fragmented welcome, coalesced requests, hash failure, retained scene, expired IDs, duplicate/conflict, path confinement and oversized frame passed.
+</system-out>
+	</testcase>
+	<testcase name="godot_preview_ipc" classname="godot_preview_ipc" time="1.88609" status="run">
+		<properties/>
+		<system-out>[==========] Running 2 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 2 tests from PreviewIPC
+[ RUN      ] PreviewIPC.NativeLifecycleReloadLateEventCrashAndReconnect
+[       OK ] PreviewIPC.NativeLifecycleReloadLateEventCrashAndReconnect (1136 ms)
+[ RUN      ] PreviewIPC.SimulateCompiledRoomTwiceAndInspectTrajectory
+[       OK ] PreviewIPC.SimulateCompiledRoomTwiceAndInspectTrajectory (727 ms)
+[----------] 2 tests from PreviewIPC (1863 ms total)
+
+[----------] Global test environment tear-down
+[==========] 2 tests from 1 test suite ran. (1863 ms total)
+[  PASSED  ] 2 tests.
+</system-out>
+	</testcase>
+	<testcase name="desktop_start" classname="desktop_start" time="0.122291" status="run">
+		<properties/>
+		<system-out></system-out>
+	</testcase>
+	<testcase name="desktop_workflow" classname="desktop_workflow" time="7.9457" status="run">
+		<properties/>
+		<system-out>[==========] Running 11 tests from 4 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from Desktop
+[ RUN      ] Desktop.ProjectProbeBuildInspectHistoryAndDiagnosticNavigation
+[       OK ] Desktop.ProjectProbeBuildInspectHistoryAndDiagnosticNavigation (2119 ms)
+[ RUN      ] Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity
+[       OK ] Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity (118 ms)
+[ RUN      ] Desktop.OpensArchivedV1ReportAndNewEntityHistory
+[       OK ] Desktop.OpensArchivedV1ReportAndNewEntityHistory (30 ms)
+[ RUN      ] Desktop.InspectAndOpenGodotWindowWithoutProject
+[       OK ] Desktop.InspectAndOpenGodotWindowWithoutProject (2976 ms)
+[----------] 4 tests from Desktop (5244 ms total)
+
+[----------] 4 tests from StudioDesktop
+[ RUN      ] StudioDesktop.ProjectEntryDoubleClickReferencesAndAtomicBatch
+[       OK ] StudioDesktop.ProjectEntryDoubleClickReferencesAndAtomicBatch (27 ms)
+[ RUN      ] StudioDesktop.FgdVirtualDefaultsTemplateCaptureA...
+[This part of the test output was removed since it exceeds the threshold of 1024 bytes.]
+</system-out>
+	</testcase>
+</testsuite>

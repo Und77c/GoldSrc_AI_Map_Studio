@@ -1,0 +1,26 @@
+Note: Google Test filter = Mdl*
+[==========] Running 7 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 6 tests from Mdl
+[ RUN      ] Mdl.EmbeddedGeometrySkinPoseAndBounds
+[       OK ] Mdl.EmbeddedGeometrySkinPoseAndBounds (1 ms)
+[ RUN      ] Mdl.RepeatedRleAndTriangleStripOrdering
+[       OK ] Mdl.RepeatedRleAndTriangleStripOrdering (2 ms)
+[ RUN      ] Mdl.ValveStudioCompilerOutput
+[       OK ] Mdl.ValveStudioCompilerOutput (0 ms)
+[ RUN      ] Mdl.IndexedTransparencyBodyVariantsAndBlendSamples
+[       OK ] Mdl.IndexedTransparencyBodyVariantsAndBlendSamples (4 ms)
+[ RUN      ] Mdl.ExternalTexturesAndSequenceGroupReload
+[       OK ] Mdl.ExternalTexturesAndSequenceGroupReload (10 ms)
+[ RUN      ] Mdl.RejectsInvalidFieldsBeforePresentation
+[       OK ] Mdl.RejectsInvalidFieldsBeforePresentation (15 ms)
+[----------] 6 tests from Mdl (34 ms total)
+
+[----------] 1 test from MdlBrowser
+[ RUN      ] MdlBrowser.TabOpensScrubsRendersAndRetainsLastGoodModel
+[       OK ] MdlBrowser.TabOpensScrubsRendersAndRetainsLastGoodModel (567 ms)
+[----------] 1 test from MdlBrowser (567 ms total)
+
+[----------] Global test environment tear-down
+[==========] 7 tests from 2 test suites ran. (602 ms total)
+[  PASSED  ] 7 tests.

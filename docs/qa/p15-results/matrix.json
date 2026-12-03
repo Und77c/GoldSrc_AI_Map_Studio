@@ -1,0 +1,473 @@
+[
+  {
+    "family": "VHLT",
+    "stages": [
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "C:/Tools/Badger/third-party tools/Vluzacn's ZHLT v3.4/tools/hlcsg.exe",
+        "rejected": [],
+        "sha256": "33764d24915291e71486e9d3890356fc05c783dffa97ba0d044455d4273af86d",
+        "stage": "CSG",
+        "verified": true,
+        "version": "hlcsg v3.4 VL34 (Aug 17 2015)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "C:/Tools/Badger/third-party tools/Vluzacn's ZHLT v3.4/tools/hlbsp.exe",
+        "rejected": [],
+        "sha256": "3176804e30bb167b76c0088ebd3efec2c30669d0becab76d33c5ae133aa9ffb3",
+        "stage": "BSP",
+        "verified": true,
+        "version": "hlbsp v3.4 VL34 (Aug 17 2015)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-full"
+        ],
+        "program": "C:/Tools/Badger/third-party tools/Vluzacn's ZHLT v3.4/tools/hlvis.exe",
+        "rejected": [],
+        "sha256": "e1578cd2c1b80fb21cd53baa9ada6e60ae5802d15f1a0285551356a7bde2d0ed",
+        "stage": "VIS",
+        "verified": true,
+        "version": "hlvis v3.4 VL34 (Aug 17 2015)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-extra",
+          "-lights"
+        ],
+        "program": "C:/Tools/Badger/third-party tools/Vluzacn's ZHLT v3.4/tools/hlrad.exe",
+        "rejected": [],
+        "sha256": "2df198cec703e6e97a1774f01b18b74283a9e1de942803d694f325a6d9f19bde",
+        "stage": "RAD",
+        "verified": true,
+        "version": "hlrad v3.4 VL34 (Aug 17 2015)"
+      }
+    ],
+    "installation": "BadgerVHLT",
+    "synthetic_room": {
+      "verified": true,
+      "bsp_sha256": "a57a3f6ab23c5bbcd1cd12ae139b49c9d103f150cc43c66b93f8020aa5666cf7",
+      "evidence": "room/BadgerVHLT/manifest.json",
+      "working_directory": "F:\\GoldSrc_AI_Map_Studio\\out\\p15\\matrix\\BadgerVHLT\\build_qa\\84894d4d-a6b1-4acc-9b18-a0df4ffc9f5f"
+    }
+  },
+  {
+    "family": "SDHLT",
+    "stages": [
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Download/sdhlt_v120/tools/sdhlcsg_x64.exe",
+        "rejected": [],
+        "sha256": "8afb5d2cf16cc1b248ec46d0ed566a27123a1710630d1ca764b85a15232f3537",
+        "stage": "CSG",
+        "verified": true,
+        "version": "sdHLCSG v1.2.0 64-bit (Jul 11 2024)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Download/sdhlt_v120/tools/sdhlbsp_x64.exe",
+        "rejected": [],
+        "sha256": "3fb9b5ff493552f978e58784e660987ec1058ccb2464ce40cb8b9c5e9dfc2baa",
+        "stage": "BSP",
+        "verified": true,
+        "version": "sdHLBSP v1.2.0 64-bit (Jul 11 2024)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-full"
+        ],
+        "program": "F:/Download/sdhlt_v120/tools/sdhlvis_x64.exe",
+        "rejected": [],
+        "sha256": "cb94bd9cc5f8eeae6368b2b72a6723f182f87f5ecbcdf80b6f330e483f5b9477",
+        "stage": "VIS",
+        "verified": true,
+        "version": "sdHLVIS v1.2.0 64-bit (Jul 11 2024)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-extra",
+          "-lights"
+        ],
+        "program": "F:/Download/sdhlt_v120/tools/sdhlrad_x64.exe",
+        "rejected": [],
+        "sha256": "769ea697b3e6c4003d4a50be980efa7716c7a7cc1b55e71fee656ab349ffafdb",
+        "stage": "RAD",
+        "verified": true,
+        "version": "sdHLRAD v1.2.0 64-bit (Jul 11 2024)"
+      }
+    ],
+    "installation": "SDHLT",
+    "synthetic_room": {
+      "verified": true,
+      "bsp_sha256": "52d3d381e734dad6d45d1f936202f2d3655a8b8f618751e119828a549ed62d7a",
+      "evidence": "room/SDHLT/manifest.json",
+      "working_directory": "F:\\GoldSrc_AI_Map_Studio\\out\\p15\\matrix\\SDHLT\\build_qa\\8fd88b65-33f3-457e-8cb2-0a431fcd3cad"
+    }
+  },
+  {
+    "family": "Valve SDK",
+    "stages": [
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/qcsg.exe",
+        "rejected": [],
+        "sha256": "ffab0c1a0e19a9dc4f684d2d56a2525f45978831f5098146ae22fdab867499de",
+        "stage": "CSG",
+        "verified": true,
+        "version": "qcsg.exe v2.8 (Jan 31 2000)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/qbsp2.exe",
+        "rejected": [],
+        "sha256": "e15bd5971ec7796dee6e371cd581e896416fda7b0e4f6dbf355f5dd94af62321",
+        "stage": "BSP",
+        "verified": true,
+        "version": "qbsp2.exe v2.2 (Dec 28 1998)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/vis.exe",
+        "rejected": [
+          "-level"
+        ],
+        "sha256": "fc00459025496850af0b8d68b08038ae1f1924b0c94a6faf35c9f3636caab5b3",
+        "stage": "VIS",
+        "verified": true,
+        "version": "vis.exe v1.3 (Dec 30 1998)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-extra",
+          "-lights"
+        ],
+        "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/qrad.exe",
+        "rejected": [],
+        "sha256": "bb9a2a7b13c57a683183ec759d9b8450ed4e54cea44c7bfd2e1b2598f224d672",
+        "stage": "RAD",
+        "verified": true,
+        "version": "qrad.exe v 1.5 (Apr  6 2000)"
+      }
+    ],
+    "installation": "ValveHammer",
+    "synthetic_room": {
+      "verified": true,
+      "bsp_sha256": "7cee78d5cfed2ccfa220c695ae032447ec9e0380cfeeb1200ea79c1f07e7d939",
+      "evidence": "room/ValveHammer/manifest.json",
+      "working_directory": "F:\\GoldSrc_AI_Map_Studio\\out\\p15\\matrix\\ValveHammer\\build_qa\\d58f9f06-ffaa-410c-abc8-df73b18988cb"
+    }
+  },
+  {
+    "family": "Valve SDK",
+    "stages": [
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Steam/steamapps/common/Half-Life SDK/Map Tools/qcsg.exe",
+        "rejected": [],
+        "sha256": "7a7516adddd2e9e4752495df2463f707ce8f479dd9a93a3c2f892065b4447508",
+        "stage": "CSG",
+        "verified": true,
+        "version": "qcsg.exe v2.8 (Oct 25 2000)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Steam/steamapps/common/Half-Life SDK/Map Tools/qbsp2.exe",
+        "rejected": [],
+        "sha256": "e15bd5971ec7796dee6e371cd581e896416fda7b0e4f6dbf355f5dd94af62321",
+        "stage": "BSP",
+        "verified": true,
+        "version": "qbsp2.exe v2.2 (Dec 28 1998)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Steam/steamapps/common/Half-Life SDK/Map Tools/vis.exe",
+        "rejected": [
+          "-level"
+        ],
+        "sha256": "fc00459025496850af0b8d68b08038ae1f1924b0c94a6faf35c9f3636caab5b3",
+        "stage": "VIS",
+        "verified": true,
+        "version": "vis.exe v1.3 (Dec 30 1998)"
+      },
+      {
+        "code": "compiler.probe",
+        "description": "qrad.exe v 1.5 (Apr  6 2000) cannot verify positional input. Check required compiler resources.",
+        "location": "F:/Steam/steamapps/common/Half-Life SDK/Map Tools/qrad.exe",
+        "stage": "RAD",
+        "verified": false,
+        "baseline_diagnostic": "qrad.exe v 1.5 (Apr  6 2000)\r\n----- Radiosity ----\r\n12 threads\r\n\r\n************ ERROR ************\r\nERROR: Couldn't open texlight file F:\\Steam\\steamapps\\common\\Half-Life SDK\\Map Tools\\lights.rad",
+        "sha256": "bb9a2a7b13c57a683183ec759d9b8450ed4e54cea44c7bfd2e1b2598f224d672",
+        "program": "F:\\Steam\\steamapps\\common\\Half-Life SDK\\Map Tools\\qrad.exe"
+      }
+    ],
+    "installation": "ValveMapTools"
+  },
+  {
+    "family": "Valve SDK",
+    "stages": [
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Steam/steamapps/common/Half-Life SDK/Hammer Editor/tools/qcsg.exe",
+        "rejected": [],
+        "sha256": "ffab0c1a0e19a9dc4f684d2d56a2525f45978831f5098146ae22fdab867499de",
+        "stage": "CSG",
+        "verified": true,
+        "version": "qcsg.exe v2.8 (Jan 31 2000)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Steam/steamapps/common/Half-Life SDK/Hammer Editor/tools/qbsp2.exe",
+        "rejected": [],
+        "sha256": "e15bd5971ec7796dee6e371cd581e896416fda7b0e4f6dbf355f5dd94af62321",
+        "stage": "BSP",
+        "verified": true,
+        "version": "qbsp2.exe v2.2 (Dec 28 1998)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Steam/steamapps/common/Half-Life SDK/Hammer Editor/tools/vis.exe",
+        "rejected": [
+          "-level"
+        ],
+        "sha256": "fc00459025496850af0b8d68b08038ae1f1924b0c94a6faf35c9f3636caab5b3",
+        "stage": "VIS",
+        "verified": true,
+        "version": "vis.exe v1.3 (Dec 30 1998)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-extra",
+          "-lights"
+        ],
+        "program": "F:/Steam/steamapps/common/Half-Life SDK/Hammer Editor/tools/qrad.exe",
+        "rejected": [],
+        "sha256": "bb9a2a7b13c57a683183ec759d9b8450ed4e54cea44c7bfd2e1b2598f224d672",
+        "stage": "RAD",
+        "verified": true,
+        "version": "qrad.exe v 1.5 (Apr  6 2000)"
+      }
+    ],
+    "installation": "ValveSDK",
+    "synthetic_room": {
+      "verified": true,
+      "bsp_sha256": "7cee78d5cfed2ccfa220c695ae032447ec9e0380cfeeb1200ea79c1f07e7d939",
+      "evidence": "room/ValveSDK/manifest.json",
+      "working_directory": "F:\\GoldSrc_AI_Map_Studio\\out\\p15\\matrix\\ValveSDK\\build_qa\\0e04f016-ae2f-4592-a457-2e80c802c4a8"
+    }
+  },
+  {
+    "family": "VHLT",
+    "stages": [
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Download/ZHLTv34/tools/hlcsg.exe",
+        "rejected": [],
+        "sha256": "33764d24915291e71486e9d3890356fc05c783dffa97ba0d044455d4273af86d",
+        "stage": "CSG",
+        "verified": true,
+        "version": "hlcsg v3.4 VL34 (Aug 17 2015)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "F:/Download/ZHLTv34/tools/hlbsp.exe",
+        "rejected": [],
+        "sha256": "3176804e30bb167b76c0088ebd3efec2c30669d0becab76d33c5ae133aa9ffb3",
+        "stage": "BSP",
+        "verified": true,
+        "version": "hlbsp v3.4 VL34 (Aug 17 2015)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-full"
+        ],
+        "program": "F:/Download/ZHLTv34/tools/hlvis.exe",
+        "rejected": [],
+        "sha256": "e1578cd2c1b80fb21cd53baa9ada6e60ae5802d15f1a0285551356a7bde2d0ed",
+        "stage": "VIS",
+        "verified": true,
+        "version": "hlvis v3.4 VL34 (Aug 17 2015)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-extra",
+          "-lights"
+        ],
+        "program": "F:/Download/ZHLTv34/tools/hlrad.exe",
+        "rejected": [],
+        "sha256": "2df198cec703e6e97a1774f01b18b74283a9e1de942803d694f325a6d9f19bde",
+        "stage": "RAD",
+        "verified": true,
+        "version": "hlrad v3.4 VL34 (Aug 17 2015)"
+      }
+    ],
+    "installation": "VHLT",
+    "synthetic_room": {
+      "verified": true,
+      "bsp_sha256": "a57a3f6ab23c5bbcd1cd12ae139b49c9d103f150cc43c66b93f8020aa5666cf7",
+      "evidence": "room/VHLT/manifest.json",
+      "working_directory": "F:\\GoldSrc_AI_Map_Studio\\out\\p15\\matrix\\VHLT\\build_qa\\09d25ddb-f031-4aa3-8190-485fe29da3f2"
+    }
+  },
+  {
+    "family": "ZHLT",
+    "stages": [
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/zhlt253-17/hlcsg.exe",
+        "rejected": [],
+        "sha256": "5f0278bce1c264d3bccbb928a77393c2dd1fb7cb11264f1cd36c587522c86c68",
+        "stage": "CSG",
+        "verified": true,
+        "version": "hlcsg v2.5.3 rel Custom Build 1.7 (Dec  9 2002)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/zhlt253-17/hlbsp.exe",
+        "rejected": [],
+        "sha256": "82e53fc471acf272c747b3073ed12c5a242764cd374326b6a532a239dfd7aa5a",
+        "stage": "BSP",
+        "verified": true,
+        "version": "hlbsp v2.5.3 rel Custom Build 1.7 (Dec  9 2002)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-full"
+        ],
+        "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/zhlt253-17/hlvis.exe",
+        "rejected": [],
+        "sha256": "b25eb1514e45b1c276f506107da72d5ce7fbdcf7fd2563deed6562a6aefd9a29",
+        "stage": "VIS",
+        "verified": true,
+        "version": "hlvis v2.5.3 rel Custom Build 1.7 (Dec  9 2002)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-extra",
+          "-lights"
+        ],
+        "program": "H:/G/DOWNLOAD/mappingstuff/mapping stuff/Valve Hammer Editor/tools/zhlt253-17/hlrad.exe",
+        "rejected": [],
+        "sha256": "3c10fe16d4b06f31302ddbee037ef2242ba001870327eaecf83516b5d2d8506f",
+        "stage": "RAD",
+        "verified": true,
+        "version": "hlrad v2.5.3 rel Custom Build 1.7 (Dec  9 2002)"
+      }
+    ],
+    "installation": "ZHLT253",
+    "synthetic_room": {
+      "verified": true,
+      "bsp_sha256": "84e6d724332c2b45411f94209f44487b9e2032d1301fc25b343aa4b5b2d146e5",
+      "evidence": "room/ZHLT253/manifest.json",
+      "working_directory": "F:\\GoldSrc_AI_Map_Studio\\out\\p15\\matrix\\ZHLT253\\build_qa\\71b163bc-9701-4521-833c-c8b52491a26f"
+    }
+  },
+  {
+    "family": "ZHLT",
+    "stages": [
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "H:/G/DOWNLOAD/zhlt34_final_sse2_v2/hlcsg.exe",
+        "rejected": [],
+        "sha256": "9bc7b2b250eb29140096b945443bd7b36356517aa1520c261cbea4547051d970",
+        "stage": "CSG",
+        "verified": true,
+        "version": "hlcsg 3.4 SSE 2 V2.0 (Oct 31 2009)"
+      },
+      {
+        "accepted": [
+          "-threads"
+        ],
+        "program": "H:/G/DOWNLOAD/zhlt34_final_sse2_v2/hlbsp.exe",
+        "rejected": [],
+        "sha256": "bb5259e11830a11fa6d3b0d3beeb749a6c4c52ab64d5660fbfeafac487891c92",
+        "stage": "BSP",
+        "verified": true,
+        "version": "hlbsp 3.4 SSE 2 V2.0 (Oct 31 2009)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-full"
+        ],
+        "program": "H:/G/DOWNLOAD/zhlt34_final_sse2_v2/hlvis.exe",
+        "rejected": [],
+        "sha256": "c69d8a5882fd48b272b6f399f3667ef84e034e6da547c03172c17881d292f0ea",
+        "stage": "VIS",
+        "verified": true,
+        "version": "hlvis 3.4 SSE 2 V2.0 (Oct 31 2009)"
+      },
+      {
+        "accepted": [
+          "-threads",
+          "-extra",
+          "-lights"
+        ],
+        "program": "H:/G/DOWNLOAD/zhlt34_final_sse2_v2/hlrad.exe",
+        "rejected": [],
+        "sha256": "3e57908c7624ebd5ebc63092528999516d34cba8316d4e71141cedc8da8126a1",
+        "stage": "RAD",
+        "verified": true,
+        "version": "hlrad 3.4 SSE 2 V2.0 (Oct 31 2009)"
+      }
+    ],
+    "installation": "ZHLT34",
+    "synthetic_room": {
+      "verified": true,
+      "bsp_sha256": "87c52db288c319681f0bb2b4b11e47fcf23e265518f5c70c386631f2fe899908",
+      "evidence": "room/ZHLT34/manifest.json",
+      "working_directory": "F:\\GoldSrc_AI_Map_Studio\\out\\p15\\matrix\\ZHLT34\\build_qa\\cc9fcec7-4cb0-47e6-bef9-355ab7844f62"
+    }
+  },
+  {
+    "installation": "unified HLTools",
+    "family": "HLTools (unified CLI)",
+    "status": "local executable not located; synthetic contract tested separately"
+  }
+]

@@ -1,0 +1,56 @@
+{
+    "family": "SDHLT",
+    "stages": [
+        {
+            "accepted": [
+                "-threads"
+            ],
+            "program": "F:/Download/sdhlt_v120/tools/sdhlcsg_x64.exe",
+            "rejected": [
+            ],
+            "sha256": "8afb5d2cf16cc1b248ec46d0ed566a27123a1710630d1ca764b85a15232f3537",
+            "stage": "CSG",
+            "verified": true,
+            "version": "sdHLCSG v1.2.0 64-bit (Jul 11 2024)"
+        },
+        {
+            "accepted": [
+                "-threads"
+            ],
+            "program": "F:/Download/sdhlt_v120/tools/sdhlbsp_x64.exe",
+            "rejected": [
+            ],
+            "sha256": "3fb9b5ff493552f978e58784e660987ec1058ccb2464ce40cb8b9c5e9dfc2baa",
+            "stage": "BSP",
+            "verified": true,
+            "version": "sdHLBSP v1.2.0 64-bit (Jul 11 2024)"
+        },
+        {
+            "accepted": [
+                "-threads",
+                "-full"
+            ],
+            "program": "F:/Download/sdhlt_v120/tools/sdhlvis_x64.exe",
+            "rejected": [
+            ],
+            "sha256": "cb94bd9cc5f8eeae6368b2b72a6723f182f87f5ecbcdf80b6f330e483f5b9477",
+            "stage": "VIS",
+            "verified": true,
+            "version": "sdHLVIS v1.2.0 64-bit (Jul 11 2024)"
+        },
+        {
+            "accepted": [
+                "-threads",
+                "-extra",
+                "-lights"
+            ],
+            "program": "F:/Download/sdhlt_v120/tools/sdhlrad_x64.exe",
+            "rejected": [
+            ],
+            "sha256": "769ea697b3e6c4003d4a50be980efa7716c7a7cc1b55e71fee656ab349ffafdb",
+            "stage": "RAD",
+            "verified": true,
+            "version": "sdHLRAD v1.2.0 64-bit (Jul 11 2024)"
+        }
+    ]
+}

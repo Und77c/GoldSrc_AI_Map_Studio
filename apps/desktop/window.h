@@ -1,0 +1,162 @@
+#pragma once
+#include "ui_language.h"
+#include "entity_browser.h"
+#include "entity_studio.h"
+#include "game_fgd_profiles.h"
+#include "services/compiler/build.h"
+#include "services/ipc/preview.h"
+#include <array>
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFutureWatcher>
+#include <QLabel>
+#include <QLineEdit>
+#include <QListWidget>
+#include <QMainWindow>
+#include <QMutex>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSettings>
+#include <QSpinBox>
+#include <QTabWidget>
+#include <QTableWidget>
+#include <QTextBrowser>
+#include <QTimer>
+#include <QTemporaryDir>
+#include <QTreeWidget>
+namespace gams {
+class AssetManager;
+class MapEditor;
+enum class CompileAction;
+struct JobView {
+    QString kind, status, path, details;
+    Report report;
+};
+class Window final : public QMainWindow {
+  public:
+    Window();
+    Result<bool> openProject(const QString&);
+    Result<QString> importTextureImage(const QString& path, QString name, const QString& directory);
+    Result<bool> createProject(const Project&);
+    void inspect(const QString&);
+    void probe();
+    void compile();
+    bool busy() const { return busy_; }
+    QVariantMap compilerUpdateContext() const;
+    bool activateCompilerUpdate(const QVariantMap& context, Family next, const QString& path, bool preserveOverrides);
+
+  protected:
+    void closeEvent(QCloseEvent* event) override;
+
+  private:
+    MapEditor* editor{};
+    QDockWidget* compileMessages{};
+    QTemporaryDir untitled, packedResources;
+    QHash<QString, QString> packedWads;
+    QTimer autosaveTimer;
+    QUuid autosavedDocument;
+    QString autosavedHash, autosavedDirectory, autosavedPath;
+    void configureAutosave();
+    void showEntityReport();
+    void showMapProperties(int entity);
+    void showOperationStatistics();
+    void recordOperation(const QString& operation);
+
+    void autosave();
+    QStringList editorWads, paletteWads;
+    CompilerResources toolResources;
+    void refreshCompilerResources();
+    QStringList configuredWads() const;
+    QStringList packageWads;
+    QString editorPackageDirectory;
+    quint64 resourceCheckGeneration{};
+    void refreshEditorRoots();
+    QHash<QString,QString> knownWads;
+    QStringList editorAssetRoots;
+    Project editorAssetProject() const;
+    void rememberWads(const QStringList& paths);
+    Result<bool> addMapWad(const QString& path);
+    void syncEditorWads(bool reload=false);
+    QUuid wadDocument;
+    bool saveEditorCopy(bool repeat=false);
+    void buildEditor();
+    void startBuild(BuildRequest req);
+    QMap<Stage, StageBackend> selectedStageBackends() const;
+    void launchBuild(BuildRequest req, Family toolFamily);
+    void applyEditorStages(BuildRequest& request) const;
+    void restoreHistorySettings(bool rerun);
+    void configureEditorBuild();
+    void showConfiguration(bool compilerPage, const QString& toolPage = {});
+    void applyAppearance();
+    void changeDisplayLanguage(const QString& code);
+    void refreshReportLabels();
+    QString untitledMapPath;
+    static void updateAppearanceStyle();
+    bool reviewEditorBuild(CompileAction action, const QString& visMode, const QString& radMode,
+                           const QString& historicalProfile = {});
+    QPair<QString, QString> editorBuildModes() const;
+    void setupEditor(QMenu* file);
+    void saveLastWindow();
+    void chooseMapFiles(bool entityPage);
+    Window* showMapFile(const QString& path, const QString& filter, bool entityPage);
+    Result<Window*> openInMapWindow(const std::function<Result<bool>(Window&)>& load, bool forceNew = false);
+    void activateMapWindow();
+    void updateMapWindowTitle();
+    void newDialog();
+    void applyReport(const Report&);
+    void listHistory();
+    void showHistory();
+    void historyDetails();
+    void viewFrozenMap();
+    void showStageLogs();
+    void openBuildAssets(const QString& path);
+    AssetManager* assetsPanel{};
+    void setBusy(bool);
+    void launch(std::function<JobView()> job);
+    QMap<Stage, QString> stagePaths(const QString& key) const;
+    void flushLog();
+    QMutex logMutex;
+    QStringList pendingLog;
+    QTimer logTimer;
+    QSettings settings;
+    PreviewSession preview;
+    QString previewPath;
+    QStringList previewWads;
+    Project project;
+    QString historyRoot;
+    Report currentReport;
+    QTabWidget tabs;
+    QLineEdit previewExe;
+    QLabel previewStatus;
+    EntityStudio studio;
+    QTreeWidget explorer;
+    QComboBox family, mode, stage, buildInput;
+    QSpinBox threads, timeout;
+    QComboBox visQuality;
+    QCheckBox extraRad{uiText("提高 RAD 光照采样质量")};
+    QLineEdit toolDir, seedDir;
+    std::array<QComboBox, 4> stageFamilies;
+    std::array<QLineEdit, 4> stageDirectories;
+    QLabel status, inspected, resourceSummary;
+    QPlainTextEdit toolInfo, console;
+    QTableWidget lumps;
+    QTextBrowser qa;
+    QListWidget history, issues;
+    QTableWidget provenance;
+    QPushButton frozenMap{uiText("查看快照 MAP…")}, historyLogs{uiText("查看阶段日志…")};
+    QPushButton reuseQuality{uiText("复用 F9 设置…")};
+    QPushButton restoreSettings{uiText("恢复完整编译设置")};
+    QPushButton rerunHistory{uiText("按原样重跑")};
+    EntityBrowser browser{this};
+    QPushButton openEntities{uiText("查看 BSP 实体…")};
+    QListWidget entityWarnings;
+    QPushButton run{uiText("开始编译")}, stop{uiText("取消编译")}, detect{uiText("检测编译器")}, loadBsp{uiText("打开 BSP…")},
+        exportQa{uiText("保存检查报告…")};
+    QAction* createAction{};
+    QAction* openAction{};
+    QAction* cancelBuildAction{};
+    std::shared_ptr<CompilerAdapter> adapter;
+    QFutureWatcher<JobView> watcher;
+    bool busy_{}, closePending_{};
+};
+} // namespace gams

@@ -1,0 +1,98 @@
+Note: Google Test filter = LocalExplanation.*:ExplanationDesktop.*:LocalProvider.*:LocalDesktop.*:AiDesktop.*:AiProcess.*:InspectorDesktop.*:InspectorProcess.*
+[==========] Running 34 tests from 8 test suites.
+[----------] Global test environment set-up.
+[----------] 6 tests from AiProcess
+[ RUN      ] AiProcess.RealPythonQueriesProposesAndCannotChangeTheDraft
+[       OK ] AiProcess.RealPythonQueriesProposesAndCannotChangeTheDraft (125 ms)
+[ RUN      ] AiProcess.MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch
+[       OK ] AiProcess.MissingAmbiguousAndNonFiniteOriginsRejectTheWholeBatch (278 ms)
+[ RUN      ] AiProcess.TimeoutCancelRevocationAndMissingExecutableDoNotFallback
+[       OK ] AiProcess.TimeoutCancelRevocationAndMissingExecutableDoNotFallback (156 ms)
+[ RUN      ] AiProcess.MalformedOversizedForgedAndCrashedProvidersAreRejected
+[       OK ] AiProcess.MalformedOversizedForgedAndCrashedProvidersAreRejected (343 ms)
+[ RUN      ] AiProcess.ManualEditDuringRequestInvalidatesTheResult
+[       OK ] AiProcess.ManualEditDuringRequestInvalidatesTheResult (63 ms)
+[ RUN      ] AiProcess.ProposalThenCrashTrailingOutputOrHangIsNeverAccepted
+[       OK ] AiProcess.ProposalThenCrashTrailingOutputOrHangIsNeverAccepted (1218 ms)
+[----------] 6 tests from AiProcess (2186 ms total)
+
+[----------] 2 tests from AiDesktop
+[ RUN      ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched
+[       OK ] AiDesktop.PreviewCancelAndStaleApprovalKeepDraftUntouched (249 ms)
+[ RUN      ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash
+[       OK ] AiDesktop.EntityStudioEntryExplicitApprovalUndoAndSourceHash (262 ms)
+[----------] 2 tests from AiDesktop (512 ms total)
+
+[----------] 4 tests from InspectorDesktop
+[ RUN      ] InspectorDesktop.LocatesDuplicateFieldWithoutChangingSource
+[       OK ] InspectorDesktop.LocatesDuplicateFieldWithoutChangingSource (52 ms)
+[ RUN      ] InspectorDesktop.WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft
+[       OK ] InspectorDesktop.WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft (233 ms)
+[ RUN      ] InspectorDesktop.ProcessProposalCannotBypassLoadedFgdConstraint
+[       OK ] InspectorDesktop.ProcessProposalCannotBypassLoadedFgdConstraint (110 ms)
+[ RUN      ] InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
+[       OK ] InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity (112 ms)
+[----------] 4 tests from InspectorDesktop (508 ms total)
+
+[----------] 1 test from InspectorProcess
+[ RUN      ] InspectorProcess.NewReadToolsCrossTheProcessBoundaryBeforeProposal
+[       OK ] InspectorProcess.NewReadToolsCrossTheProcessBoundaryBeforeProposal (147 ms)
+[----------] 1 test from InspectorProcess (147 ms total)
+
+[----------] 10 tests from LocalProvider
+[ RUN      ] LocalProvider.OnlyExplicitLiteralLoopbackAddressesAndBoundedInputsAreAccepted
+[       OK ] LocalProvider.OnlyExplicitLiteralLoopbackAddressesAndBoundedInputsAreAccepted (29 ms)
+[ RUN      ] LocalProvider.MissingConsentInvalidConfigAndStaleDraftSendNothing
+[       OK ] LocalProvider.MissingConsentInvalidConfigAndStaleDraftSendNothing (125 ms)
+[ RUN      ] LocalProvider.ExactPreviewOnlySelectedDataAndProvenanceReachReviewedUndoableProposal
+[       OK ] LocalProvider.ExactPreviewOnlySelectedDataAndProvenanceReachReviewedUndoableProposal (78 ms)
+[ RUN      ] LocalProvider.RedirectsNeverContactAnotherEndpointAndApplicationProxyIsBypassed
+[       OK ] LocalProvider.RedirectsNeverContactAnotherEndpointAndApplicationProxyIsBypassed (338 ms)
+[ RUN      ] LocalProvider.TimeoutCancelAndDestructionAbortWithoutRetryOrLateSuccess
+[       OK ] LocalProvider.TimeoutCancelAndDestructionAbortWithoutRetryOrLateSuccess (306 ms)
+[ RUN      ] LocalProvider.HttpAuthenticationDisconnectAndUnavailableAreTerminal
+[       OK ] LocalProvider.HttpAuthenticationDisconnectAndUnavailableAreTerminal (1218 ms)
+[ RUN      ] LocalProvider.MalformedTruncatedToolCallingAndUnsupportedResponsesNeverPropose
+[       OK ] LocalProvider.MalformedTruncatedToolCallingAndUnsupportedResponsesNeverPropose (695 ms)
+[ RUN      ] LocalProvider.OversizedAndCompressedBodiesAreRejectedWithBoundedBuffer
+[       OK ] LocalProvider.OversizedAndCompressedBodiesAreRejectedWithBoundedBuffer (185 ms)
+[ RUN      ] LocalProvider.HostRejectsOutOfScopeTypedErrorsWrongPreconditionsAndAutomaticCommit
+[       OK ] LocalProvider.HostRejectsOutOfScopeTypedErrorsWrongPreconditionsAndAutomaticCommit (278 ms)
+[ RUN      ] LocalProvider.DraftChangesRevocationAndExpiryWhileWaitingInvalidateResponse
+[       OK ] LocalProvider.DraftChangesRevocationAndExpiryWhileWaitingInvalidateResponse (471 ms)
+[----------] 10 tests from LocalProvider (3727 ms total)
+
+[----------] 3 tests from LocalDesktop
+[ RUN      ] LocalDesktop.DefaultOfflineAndEveryConfigChangeInvalidatesSharing
+[       OK ] LocalDesktop.DefaultOfflineAndEveryConfigChangeInvalidatesSharing (47 ms)
+[ RUN      ] LocalDesktop.ExactRequestPreviewReviewApplyUndoCancelAndStaleCommit
+[       OK ] LocalDesktop.ExactRequestPreviewReviewApplyUndoCancelAndStaleCommit (275 ms)
+[ RUN      ] LocalDesktop.WarningNeedsSeparateAcknowledgementAndClosingAbortsPendingRequest
+[       OK ] LocalDesktop.WarningNeedsSeparateAcknowledgementAndClosingAbortsPendingRequest (158 ms)
+[----------] 3 tests from LocalDesktop (481 ms total)
+
+[----------] 3 tests from LocalExplanation
+[ RUN      ] LocalExplanation.ExactSelectedEvidenceAndAnchoredResponseNeverProduceAnEdit
+[       OK ] LocalExplanation.ExactSelectedEvidenceAndAnchoredResponseNeverProduceAnEdit (45 ms)
+[ RUN      ] LocalExplanation.ForgedEvidenceOmissionsUnknownCitationsAndProposalPayloadAreRejected
+[       OK ] LocalExplanation.ForgedEvidenceOmissionsUnknownCitationsAndProposalPayloadAreRejected (246 ms)
+[ RUN      ] LocalExplanation.ConsentTimeoutCancelAndChangedDraftPreventSuccessfulExplanation
+[       OK ] LocalExplanation.ConsentTimeoutCancelAndChangedDraftPreventSuccessfulExplanation (306 ms)
+[----------] 3 tests from LocalExplanation (599 ms total)
+
+[----------] 5 tests from ExplanationDesktop
+[ RUN      ] ExplanationDesktop.OfflineGuideAndEmptySelectionNeverClaimFullValidation
+[       OK ] ExplanationDesktop.OfflineGuideAndEmptySelectionNeverClaimFullValidation (112 ms)
+[ RUN      ] ExplanationDesktop.FindingSelectionAndConfigurationChangesInvalidateSharing
+[       OK ] ExplanationDesktop.FindingSelectionAndConfigurationChangesInvalidateSharing (56 ms)
+[ RUN      ] ExplanationDesktop.UnverifiedPlainTextAndExactPreviewKeepDraftAndOriginalSeverityUnchanged
+[       OK ] ExplanationDesktop.UnverifiedPlainTextAndExactPreviewKeepDraftAndOriginalSeverityUnchanged (163 ms)
+[ RUN      ] ExplanationDesktop.FailureKeepsRuleGuideAndChangedDraftCannotBeNavigatedAsCurrent
+[       OK ] ExplanationDesktop.FailureKeepsRuleGuideAndChangedDraftCannotBeNavigatedAsCurrent (86 ms)
+[ RUN      ] ExplanationDesktop.InspectorEntryLocatesExactDuplicateFieldWithoutChangingSource
+[       OK ] ExplanationDesktop.InspectorEntryLocatesExactDuplicateFieldWithoutChangingSource (88 ms)
+[----------] 5 tests from ExplanationDesktop (507 ms total)
+
+[----------] Global test environment tear-down
+[==========] 34 tests from 8 test suites ran. (8669 ms total)
+[  PASSED  ] 34 tests.

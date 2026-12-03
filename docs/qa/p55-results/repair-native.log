@@ -1,0 +1,24 @@
+Note: Google Test filter = LocalRepair.*:RepairDesktop.*
+[==========] Running 6 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 3 tests from LocalRepair
+[ RUN      ] LocalRepair.SelectedFieldPayloadCreatesAnchoredProposalWithoutImplicitCommit
+[       OK ] LocalRepair.SelectedFieldPayloadCreatesAnchoredProposalWithoutImplicitCommit (71 ms)
+[ RUN      ] LocalRepair.ForgedEvidenceExtraOperationsAndInvalidCandidateFailWithoutDraftMutation
+[       OK ] LocalRepair.ForgedEvidenceExtraOperationsAndInvalidCandidateFailWithoutDraftMutation (309 ms)
+[ RUN      ] LocalRepair.MissingConsentCancellationTimeoutAndDraftChangeNeverApply
+[       OK ] LocalRepair.MissingConsentCancellationTimeoutAndDraftChangeNeverApply (293 ms)
+[----------] 3 tests from LocalRepair (674 ms total)
+
+[----------] 3 tests from RepairDesktop
+[ RUN      ] RepairDesktop.ManualRetryReviewWarningsCancelStaleCommitAndUndo
+[       OK ] RepairDesktop.ManualRetryReviewWarningsCancelStaleCommitAndUndo (168 ms)
+[ RUN      ] RepairDesktop.ModelSharingIsSeparateFromRepairApprovalAndPreviewIsExact
+[       OK ] RepairDesktop.ModelSharingIsSeparateFromRepairApprovalAndPreviewIsExact (92 ms)
+[ RUN      ] RepairDesktop.InspectorExplanationRepairReturnsToUpdatedStudioAndUndoRestoresSource
+[       OK ] RepairDesktop.InspectorExplanationRepairReturnsToUpdatedStudioAndUndoRestoresSource (205 ms)
+[----------] 3 tests from RepairDesktop (466 ms total)
+
+[----------] Global test environment tear-down
+[==========] 6 tests from 2 test suites ran. (1141 ms total)
+[  PASSED  ] 6 tests.

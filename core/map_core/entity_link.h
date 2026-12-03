@@ -1,0 +1,25 @@
+#pragma once
+#include "draft.h"
+
+namespace gams {
+const QStringList& bindableBrushClasses(bool includeMap2Prop = false);
+const QStringList& pointTriggerClasses();
+inline constexpr int defaultCounterCount = 2;
+int triggerCounterCount(const QString& value);
+Result<bool> setTriggerCounterCount(MapDraft&, quint64 revision, int id, int count);
+std::optional<double> triggerAutoDelay(const QString& value);
+Result<bool> setTriggerAutoDelay(MapDraft&, quint64 revision, int id, const QString& value);
+
+struct ManagerOutput {
+    int row;
+    QString key, target, delay;
+};
+inline constexpr int maxManagerOutputs = 16;
+QList<ManagerOutput> managerOutputs(const MapDraft&, int manager);
+
+struct DoorConnection {
+    int source, door; // Stable IDs in selection order, including point controllers.
+    bool validFor(const MapDraft&) const;
+    Result<QString> apply(MapDraft&, quint64 expectedRevision, std::optional<QString> managerDelay = {}) const;
+};
+} // namespace gams

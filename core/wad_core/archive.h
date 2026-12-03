@@ -1,0 +1,44 @@
+#pragma once
+#include "core/project/result.h"
+#include <QByteArrayView>
+#include <QImage>
+#include <array>
+namespace gams::wad {
+constexpr qint64 maxBytes = 256LL * 1024 * 1024;
+struct Miptex {
+    int width{}, height{};
+    std::array<int, 4> offsets{};
+    int paletteOffset{};
+};
+struct Entry {
+    QString name;
+    int offset{}, diskSize{}, size{};
+    quint8 type{}, compression{};
+    bool rangeValid{};
+    Miptex mip;
+    QString problem;
+    bool previewable() const { return problem.isEmpty(); }
+};
+// Locate a root-level WAD inside a read-only Quake PACK archive.
+Result<QByteArray> readPackedWad(const QString& pak, const QString& name);
+Result<Miptex> inspectMip(QByteArrayView bytes);
+Result<QList<Entry>> directory(QByteArrayView bytes);
+// Encode one editor image as a portable WAD3 with four mip levels and a shared palette.
+Result<QByteArray> fromImage(const QImage& image, const QString& name);
+
+class Archive {
+  public:
+    static Result<Archive> open(const QString& path, qint64 budget = maxBytes);
+    const QList<Entry>& entries() const { return items; }
+    const QString& path() const { return source; }
+    const QByteArray& sha256() const { return hash; }
+    qsizetype byteSize() const { return bytes.size(); }
+    Result<QImage> image(int entry, int level, bool masked = true) const;
+    QByteArray entryHash(int entry) const;
+
+  private:
+    QByteArray bytes, hash;
+    QString source;
+    QList<Entry> items;
+};
+} // namespace gams::wad
