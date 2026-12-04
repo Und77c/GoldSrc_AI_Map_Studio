@@ -2,7 +2,12 @@
 
 **简体中文** · [English](README.en.md) · [Русский](README.ru.md)　|　[Wiki · 中文使用手册](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)
 
-Windows 上的 GoldSrc 地图编辑器。用四视图编辑《半条命》等游戏的关卡，按 **F9** 编译，点击报错即可定位到地图中的问题位置。
+用于《半条命》等 GoldSrc 游戏的 Windows 地图编辑器。可在四视图中制作关卡，按 **F9** 调用 SDHLT 1.3.1 或 HLTools 1.26.0 编译地图。
+
+## 新功能
+
+- 在 F9 专家模式选中一条命令，即可插入地图名、目录或编译参数，也能调整 VIS 与 LIGHT 的顺序。
+- 在同一个窗口打开多张地图。双击编译日志中带位置的报错，四视图会跳到对应位置。
 
 ## 下载
 
@@ -25,6 +30,31 @@ Windows 上的 GoldSrc 地图编辑器。用四视图编辑《半条命》等游
 | 磁盘 | x86 压缩包约 91 MiB，解压后约 210 MiB。x64 分别约为 100 和 233 MiB。地图及编译文件需要额外空间。 |
 
 低配真机和原生 32 位 Windows 尚未验证。
+
+## 从源码编译编辑器
+
+安装 Git、Visual Studio 2022 的「使用 C++ 的桌面开发」工作负载、Windows SDK（含 `fxc`）、CMake 3.24 或更高版本、.NET 8 SDK，以及与目标位数匹配的 MSVC 版 Qt 6.8.1（含 Qt Gui 私有头文件和 `windeployqt`）。
+
+在 VS 2022 的 Developer PowerShell 中运行。下面构建 x64，把 `$qt` 改为本机 Qt 安装目录。要构建 x86，把 `$arch` 改为 `x86`，并让 `$qt` 指向 32 位 MSVC 版 Qt。
+
+```powershell
+git clone https://github.com/Und77c/GoldSrc_AI_Map_Studio.git
+cd GoldSrc_AI_Map_Studio
+$arch = 'x64'
+$qt = 'C:/Qt/6.8.1/msvc2022_64'
+$platform = @{ x64 = 'x64'; x86 = 'Win32' }[$arch]
+$env:RuntimeIdentifier = "win-$arch"
+$out = "build_release/$arch"
+cmake -S . -B $out -G "Visual Studio 17 2022" -A $platform "-DCMAKE_PREFIX_PATH=$qt" -DBUILD_TESTING=OFF
+cmake --build $out --config Release --target gams
+& "./$out/Release/gams.exe"
+```
+
+源码构建的地图导入工具和 MCP 服务需要同位数的 .NET 8 和 ASP.NET Core 8 运行时。同位数的 .NET 8 SDK 已包含这两项。
+
+## 开源协议
+
+本项目原创代码采用 [MIT 许可证](LICENSE)。Qt、FGD 和其他第三方组件及资源各自的授权见[第三方声明](THIRD_PARTY_NOTICES.md)。
 
 <details>
 <summary>详细功能与开发记录</summary>
