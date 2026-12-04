@@ -8,12 +8,14 @@ A Windows map editor for Half-Life and other GoldSrc games. Build levels in four
 
 ## What’s new
 
+- Select a curved road and a cliff, then choose **Fit cliff to road** in the selection panel. Preview how the cliff follows the road edge and elevation, then confirm. Ctrl+Z undoes the whole seam.
+
 - In F9 expert mode, select a command to insert the map name, a directory or a compiler option. You can also change the order of VIS and LIGHT.
 - Open several maps in one window. Double-click a compiler error that includes a location to jump there in all four views.
 
 ## Download
 
-**0.1.0-beta.9** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.9/GAMS-0.1.0-beta.9-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.9/GAMS-0.1.0-beta.9-win-x86.zip)
+**0.1.0-beta.10** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.10/GAMS-0.1.0-beta.10-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.10/GAMS-0.1.0-beta.10-win-x86.zip)
 
 Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map and compiling the sample room.
 

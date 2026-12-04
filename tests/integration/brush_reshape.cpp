@@ -3,6 +3,7 @@
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
+#include "core/map_core/brush_group.h"
 #include <QDialogButtonBox>
 #include <QTest>
 #include <QAbstractItemView>
@@ -15,6 +16,252 @@ MapDocument emptyWorld(bool valve = true) {
     return MapDocument::parse("// outside\n{\n\"classname\" \"worldspawn\"\n" + field + "}\n").value();
 }
 const QVector3D start{-96, 0, 0}, end{96, 0, 64}, extrude{0, -64, 0};
+TEST(RoadSeam, CurvedRisingRoadMeetsEveryCliffFootSectionWithOneUndo) {
+    for (int cliffShape : {0, 1, 2}) {
+        SCOPED_TRACE(cliffShape);
+        MapDraft draft(emptyWorld());
+        const int y[]{0, 16, 4, 28}, z[]{12, 20, 14, 26};
+        BrushKeys roads, cliffs;
+        for (int i = 0; i < 3; ++i) {
+            const double x = i * 64.;
+            ASSERT_TRUE(
+                draft.addBox({x, y[i] - 32., z[i] - 8.}, {x + 64., double(y[i]), double(z[i])}, "ROAD"));
+            const auto b = BrushScene::build(draft).brushes.last();
+            QList<QVector3D> endPoints;
+            for (auto p : brushCorners(b))
+                if (p.x() > x + 63.)
+                    endPoints.append(p);
+            auto ramp =
+                BrushReshape::drag(draft, b, endPoints, {0, float(y[i + 1] - y[i]), float(z[i + 1] - z[i])});
+            ASSERT_TRUE(ramp);
+            ASSERT_TRUE(ramp.value().commit(draft));
+            roads.insert({b.entity, b.index});
+        }
+        if (cliffShape == 2) {
+            const int outer[]{60, 86, 72};
+            for (int i = 0; i < 2; ++i) {
+                ASSERT_TRUE(draft.addBox({96. * i, double(outer[i]), -30}, {96. * (i + 1), outer[i] + 32., 48},
+                                         "CLIFF"));
+                const auto b = BrushScene::build(draft).brushes.last();
+                QList<QVector3D> ends;
+                for (auto p : brushCorners(b))
+                    if (p.x() > 96 * (i + 1) - 1)
+                        ends.append(p);
+                auto bent = BrushReshape::drag(draft, b, ends, {0, float(outer[i + 1] - outer[i]), 0});
+                ASSERT_TRUE(bent);
+                ASSERT_TRUE(bent.value().commit(draft));
+            }
+        } else if (cliffShape == 1) {
+            ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Cliff, {0, 60, -30}, {192, 92, 48}, 2, 5, "CLIFF",
+                                           true, false, 1., 37));
+        } else {
+            ASSERT_TRUE(draft.addBox({0, 60, -30}, {192, 92, 48}, "CLIFF"));
+        }
+        const auto before = draft.document().originalBytes();
+        const auto initial = BrushScene::build(draft);
+        for (const auto& b : initial.brushes)
+            if (b.index >= 3)
+                cliffs.insert({b.entity, b.index});
+        auto seam = BrushReshape::fitCliffToRoad(draft, initial, roads, cliffs);
+        ASSERT_TRUE(seam) << seam.error().message.toStdString();
+        ASSERT_EQ(before, draft.document().originalBytes());
+        const auto rev = draft.revision();
+        ASSERT_TRUE(seam.value().commit(draft));
+        ASSERT_EQ(draft.revision(), rev + 1);
+        EXPECT_FALSE(seam.value().commit(draft));
+        const auto result = BrushScene::build(draft);
+        ASSERT_EQ(result.omitted, 0);
+        for (int i = 0; i < 3; ++i) {
+            EXPECT_EQ(result.brushes[i].low, initial.brushes[i].low);
+            for (int j = 0; j <= 8; ++j) {
+                const float t = j / 8.f;
+                QVector3D foot((i + t) * 64, (1 - t) * y[i] + t * y[i + 1], (1 - t) * z[i] + t * z[i + 1]);
+                bool contact = false;
+                for (const auto& b : result.brushes) {
+                    if (b.index < 3)
+                        continue;
+                    bool inside = true, underside = false;
+                    for (const auto& f : b.faces) {
+                        const float distance = QVector3D::dotProduct(f.inward, foot) - f.distance;
+                        inside &= distance >= -.02f;
+                        underside |= f.inward.z() > .01f && std::abs(distance) < .02f;
+                        EXPECT_EQ(f.texture, "CLIFF");
+                    }
+                    contact |= inside && underside;
+                }
+                ASSERT_TRUE(contact) << i << " / " << j;
+            }
+        }
+        ASSERT_TRUE(draft.undo());
+        EXPECT_EQ(draft.document().originalBytes(), before);
+    }
+}
+TEST(RoadSeam, RejectsBrokenStripsAndSharedSelectionWithoutEditing) {
+    MapDraft d(emptyWorld());
+    ASSERT_TRUE(d.addBox({0, -20, 0}, {48, 0, 8}, "ROAD"));
+    ASSERT_TRUE(d.addBox({64, -20, 0}, {128, 0, 8}, "ROAD"));
+    ASSERT_TRUE(d.addBox({0, 12, -10}, {128, 32, 48}, "ROCK"));
+    const auto scene = BrushScene::build(d);
+    const auto original = d.document().originalBytes();
+    EXPECT_FALSE(BrushReshape::fitCliffToRoad(d, scene, {{0, 0}, {0, 1}}, {{0, 2}}));
+    EXPECT_FALSE(BrushReshape::fitCliffToRoad(d, scene, {{0, 0}}, {{0, 0}, {0, 2}}));
+    EXPECT_EQ(d.document().originalBytes(), original);
+}
+TEST(RoadSeam, FitsTwoExistingFreehandBendsWithDifferentTessellations) {
+    MapDraft d(emptyWorld());
+    FreehandStroke road;
+    road.points={{0,0},{80,0},{160,32},{240,24},{320,24}};
+    road.width=32;
+    road.depth=12;
+    road.pointsAreControls=true;
+    road.integerPoints=true;
+    ASSERT_TRUE(d.addFreehand(road,"ROAD"));
+    const int firstCliff=int(d.document().entities()[0].brushes.size());
+    auto cliff=road;
+    cliff.terrain=StrokeTerrain::Cliff;
+    cliff.terrainSegments=7;
+    cliff.width=44;
+    cliff.depth=86;
+    cliff.base=-27;
+    cliff.seed=37;
+    cliff.points={{0,88},{64,88},{120,104},{190,88},{264,80},{320,80}};
+    ASSERT_TRUE(d.addFreehand(cliff,"CLIFF"));
+    const auto initial=BrushScene::build(d);
+    BrushKeys roads,cliffs;
+    for (const auto& b : initial.brushes) (b.index<firstCliff ? roads : cliffs).insert({b.entity,b.index});
+    auto plan=BrushReshape::fitCliffToRoad(d,initial,roads,cliffs);
+    ASSERT_TRUE(plan) << plan.error().message.toStdString();
+    ASSERT_TRUE(plan.value().commit(d));
+    const auto joined=BrushScene::build(d);
+    ASSERT_EQ(joined.omitted,0);
+    for (float x=2.5f;x<320;x+=4) {
+        float y=-1000;
+        for (const auto& b : initial.brushes) {
+            if (b.index>=firstCliff) continue;
+            for (const auto& face : b.faces) {
+                if (face.inward.z()>-.9f) continue;
+                auto a=face.vertices.last();
+                for (auto v : face.vertices) {
+                    if ((a.x()<x)!=(v.x()<x))
+                        y=std::max(y,float(std::lerp(a.y(),v.y(),(x-a.x())/(v.x()-a.x()))));
+                    a=v;
+                }
+            }
+        }
+        ASSERT_GT(y,-1000);
+        const QVector3D contact(x,y,12);
+        bool touches=false;
+        for (const auto& b : joined.brushes) {
+            if (b.index<firstCliff) continue;
+            touches |= std::all_of(b.faces.cbegin(),b.faces.cend(),[&](const auto& f) {
+                return QVector3D::dotProduct(f.inward,contact)>=f.distance-.02f;
+            });
+        }
+        ASSERT_TRUE(touches) << x;
+    }
+}
+TEST(RoadSeam, KeepsOwnersGroupCommentsAndRoadBytesAndRejectsStalePreview) {
+    MapDraft seed(emptyWorld());
+    ASSERT_TRUE(seed.addBox({-128, -32, 0}, {128, 0, 8}, "ROAD"));
+    ASSERT_TRUE(seed.addBox({-80, 20, 40}, {80, 32, 64}, "CLIFF"));
+    const auto owner = seed.convertBrush(0, 1, "func_wall");
+    ASSERT_TRUE(owner);
+    const auto& brush = seed.document().entities().last().brushes.first();
+    const auto group = QUuid::createUuid();
+    auto block = withBrushGroup(seed.document().view(brush.span).toByteArray(), group);
+    block.insert(block.indexOf('\n') + 1, "// authored cliff\n");
+    auto raw = seed.document().originalBytes();
+    raw.replace(brush.span.begin, brush.span.end - brush.span.begin, block);
+    MapDraft d(MapDocument::parse(raw).value());
+    const BrushKeys roads{{d.entityIdAt(0), 0}}, cliffs{{d.entityIdAt(1), 0}};
+    auto plan = [&] { return BrushReshape::fitCliffToRoad(d, BrushScene::build(d), roads, cliffs); };
+    auto stale = plan();
+    ASSERT_TRUE(stale);
+    ASSERT_TRUE(d.addBox({250, 12, -16}, {270, 32, 0}, "OTHER"));
+    EXPECT_FALSE(stale.value().commit(d));
+    auto fit = plan();
+    ASSERT_TRUE(fit) << fit.error().message.toStdString();
+    auto roadBytes = [&] {
+        return d.document().view(d.document().entities().first().brushes.first().span).toByteArray();
+    };
+    const auto fixed = roadBytes();
+    const auto before = d.document().originalBytes();
+    ASSERT_TRUE(fit.value().commit(d));
+    EXPECT_EQ(roadBytes(), fixed);
+    EXPECT_TRUE(d.document().originalBytes().contains("// authored cliff"));
+    const auto result = BrushScene::build(d).brushes.last();
+    EXPECT_EQ(result.group, group);
+    EXPECT_EQ(d.firstValue(result.entity, "classname"), "func_wall");
+    EXPECT_EQ(result.low, QVector3D(-128, 0, 8));
+    EXPECT_EQ(result.high, QVector3D(128, 12, 32));
+    EXPECT_FALSE(plan());
+    ASSERT_TRUE(d.undo());
+    EXPECT_EQ(d.document().originalBytes(), before);
+}
+TEST(RoadSeam, PanelPreviewsCancelsAndCommitsTaggedAndLegacySelections) {
+    for (int mode : {0, 1, 2}) {
+        SCOPED_TRACE(mode);
+        Window w;
+        w.resize(1440, 900);
+        w.show();
+        QApplication::processEvents();
+        auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto& d = *studio->activeDraft();
+        ASSERT_TRUE(d.addBox({-80, -40, 0}, {80, -8, 8}, "ROAD"));
+        if (mode == 0) {
+            ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Cliff, {-80, 8, 14}, {80, 40, 48}, 2, 4, "ROCK", true,
+                                       false, 1., 12));
+        } else
+            ASSERT_TRUE(d.addBox({-80, 8, 14}, {80, 40, 48}, "ROCK"));
+        studio->refreshDraft();
+        editor->frame();
+        auto* top = editor->findChild<QWidget*>("topView");
+        auto* action = editor->findChild<QPushButton*>("autoRoadSeam");
+        const float scale = std::clamp(.82f * std::min(top->width() / 256.f, top->height() / 128.f), .01f, 2.f);
+        auto at = [&](int x, int y) {
+            return QPoint(qRound(top->width() * .5 + x * scale), qRound(top->height() * .5 - y * scale));
+        };
+        if (mode == 2) {
+            QTest::mouseClick(top, Qt::LeftButton, {}, at(0, -24));
+        } else {
+            QTest::mousePress(top, Qt::LeftButton, {}, at(-94, -50));
+            QTest::mouseRelease(top, Qt::LeftButton, {}, at(94, 50));
+        }
+        ASSERT_TRUE(action && action->isVisible());
+        if (mode == 2) {
+            action->click();
+            QTest::mouseClick(top, Qt::LeftButton, {}, at(0, 24));
+        }
+        const auto before = d.document().originalBytes();
+        const auto rev = d.revision();
+        for (bool accept : {false, true}) {
+            bool opened = false;
+            QTimer::singleShot(0, &w, [&] {
+                auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dlg)
+                    return;
+                opened = dlg->objectName() == "roadSeamPreview";
+                auto* swap = dlg->findChild<QPushButton*>("swapRoadSeam");
+                EXPECT_EQ(swap->isVisible(), mode == 1);
+                if (mode == 1 && !accept)
+                    swap->click();
+                EXPECT_EQ(d.document().originalBytes(), before);
+                if (accept)
+                    dlg->accept();
+                else
+                    dlg->reject();
+            });
+            action->click();
+            QApplication::processEvents();
+            ASSERT_TRUE(opened);
+            EXPECT_EQ(d.revision(), rev + int(accept));
+        }
+        editor->undo(false);
+        EXPECT_EQ(d.document().originalBytes(), before);
+    }
+}
 TEST(BrushReshape, PreservingMergeRejoinsDiagonalCutWithOriginalExteriorFaceRecords) {
     for (bool valve : {false, true}) {
         MapDraft draft(emptyWorld(valve));

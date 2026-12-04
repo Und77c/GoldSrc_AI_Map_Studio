@@ -8,12 +8,14 @@
 
 ## Что нового
 
+- Выделите дорогу и скалу и включите автоматическую стыковку на панели выделения. Проверьте, как подножие скалы повторяет изгибы и высоту края дороги, и подтвердите результат. Ctrl+Z отменяет всю операцию.
+
 - В экспертном режиме F9 выберите команду, чтобы вставить имя карты, путь к каталогу или параметр компилятора. Можно менять порядок этапов VIS и LIGHT.
 - Открывайте несколько карт в одном окне. Дважды щёлкните по ошибке компиляции с указанием места, чтобы перейти к нему во всех четырёх проекциях.
 
 ## Скачать
 
-**0.1.0-beta.9** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.9/GAMS-0.1.0-beta.9-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.9/GAMS-0.1.0-beta.9-win-x86.zip)
+**0.1.0-beta.10** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.10/GAMS-0.1.0-beta.10-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.10/GAMS-0.1.0-beta.10-win-x86.zip)
 
 Распакуйте архив целиком и запустите `gams.exe`. В [руководстве для начинающих](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Руководство) показано, как открыть карту и собрать тестовую комнату.
 

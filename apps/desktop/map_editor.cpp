@@ -6343,6 +6343,7 @@ void MapEditor::refresh() {
                       (d->dirty() ? " *" : ""));
     if (!fresh && revision == d->revision())
         return;
+    seamRoad.clear();
     pointLinkButton->setChecked(false);
     textureFaces.clear();
     pendingCut.reset();

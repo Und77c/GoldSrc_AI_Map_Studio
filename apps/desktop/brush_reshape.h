@@ -23,6 +23,8 @@ class BrushReshape {
   public:
     static Result<QPair<int,int>> merge(MapDraft&, const BrushScene&, const BrushKeys&);
     static Result<BrushKeys> mergePreservingShape(MapDraft&, const BrushScene&, const BrushKeys&);
+    static Result<BrushReshape> fitCliffToRoad(const MapDraft&, const BrushScene&, const BrushKeys& road,
+                                               const BrushKeys& cliff, bool lockTexture = true);
     // Returns the number of affected targets. A successful carve also consumes its cutter.
     static Result<int> carve(MapDraft&, const BrushScene&, QPair<int, int> cutter, int hiddenGroups = 0);
     static Result<BrushReshape> cut(const MapDraft&, const SceneBrush&, QVector3D start, QVector3D end,

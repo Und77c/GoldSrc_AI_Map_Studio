@@ -4,6 +4,8 @@
 #include "core/map_core/source.h"
 #include <QComboBox>
 #include <QCryptographicHash>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -11,6 +13,8 @@
 #include <QSpinBox>
 #include <QVBoxLayout>
 #include <algorithm>
+#include <numeric>
+#include <map>
 
 namespace gams {
 namespace {
@@ -21,8 +25,76 @@ QByteArray sourceHash(const MapDraft& draft, QPair<int,int> key) {
     if (key.second < 0 || key.second >= entity.brushes.size()) return {};
     return QCryptographicHash::hash(draft.document().view(entity.brushes[key.second].span), QCryptographicHash::Sha256);
 }
+// Legacy brushes have no terrain tag. Find the two connected pieces of the selection using
+// MAP groups and shared corners. The preview lets the user reverse the suggested roles.
+bool separateSeamGroups(const BrushScene& scene, const BrushKeys& selection, BrushKeys& road,
+                        BrushKeys& cliff) {
+    QList<const SceneBrush*> picked;
+    for (const auto& brush : scene.brushes)
+        if (selection.contains({brush.entity, brush.index}))
+            picked.append(&brush);
+    if (picked.size() < 2 || picked.size() != selection.size())
+        return false;
+    QList<int> parent(picked.size());
+    std::iota(parent.begin(), parent.end(), 0);
+    auto root = [&](int i) {
+        while (i != parent[i]) {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        return i;
+    };
+    QHash<QUuid, int> groups;
+    std::map<std::array<int, 3>, int> corners;
+    for (int i = 0; i < picked.size(); ++i) {
+        const auto& brush = *picked[i];
+        if (!brush.group.isNull()) {
+            if (groups.contains(brush.group))
+                parent[root(i)] = root(groups.value(brush.group));
+            else
+                groups.insert(brush.group, i);
+        }
+        for (auto v : brushCorners(brush)) {
+            const std::array key{qRound(v.x() * 64), qRound(v.y() * 64), qRound(v.z() * 64)};
+            const auto [it, inserted] = corners.emplace(key, i);
+            if (!inserted)
+                parent[root(i)] = root(it->second);
+        }
+    }
+    QMap<int, BrushKeys> parts;
+    QMap<int, double> thickness;
+    for (int i = 0; i < picked.size(); ++i) {
+        const auto& b = *picked[i];
+        int part = root(i);
+        parts[part].insert({b.entity, b.index});
+        thickness[part] += b.high.z() - b.low.z();
+    }
+    if (parts.size() != 2)
+        return false;
+    auto a = parts.cbegin(), b = std::next(a);
+    if (thickness[a.key()] / a.value().size() > thickness[b.key()] / b.value().size())
+        std::swap(a, b);
+    road = a.value();
+    cliff = b.value();
+    return true;
 }
+} // namespace
 void MapEditor::createCurveControls(QVBoxLayout* props) {
+    seamButton = new QPushButton(uiText("自动接缝"));
+    seamButton->setObjectName("autoRoadSeam");
+    seamButton->setToolTip(uiText("同时选中道路和岩壁。旧地图可先选道路，再选岩壁。"));
+    props->addWidget(seamButton);
+    seamButton->hide();
+    cancelSeamButton = new QPushButton(uiText("取消道路选择"));
+    cancelSeamButton->setObjectName("cancelRoadSeam");
+    props->addWidget(cancelSeamButton);
+    cancelSeamButton->hide();
+    connect(seamButton,&QPushButton::clicked,this,&MapEditor::startRoadSeam);
+    connect(cancelSeamButton,&QPushButton::clicked,this,[this] {
+        seamRoad.clear();
+        updateBrushActions();
+        setHandleMode(handleMode);
+    });
     pointLinkButton = new QPushButton(uiText("点对点连接"));
     pointLinkButton->setObjectName("pointLinkButton");
     pointLinkButton->setCheckable(true);
@@ -139,6 +211,9 @@ void MapEditor::createCurveControls(QVBoxLayout* props) {
 }
 void MapEditor::syncCurveControls(bool editing) {
     const bool canLink = editing && !solids.isEmpty();
+    seamButton->setVisible(canLink);
+    seamButton->setText(seamRoad.isEmpty() ? uiText("自动接缝") : uiText("预览岩壁接缝"));
+    cancelSeamButton->setVisible(editing && !seamRoad.isEmpty());
     if (!canLink) pointLinkButton->setChecked(false);
     pointLinkButton->setVisible(canLink);
     const bool eligible = editing && (solids.size()==1 || solids.size()==2);
@@ -176,6 +251,94 @@ void MapEditor::syncCurveControls(bool editing) {
     if (curveStatus->text().isEmpty() && !curves.isEmpty())
         curveStatus->setText(uiText("待确认的弯道：%1").arg(curves.size()));
     curveStatus->setVisible(!curveStatus->text().isEmpty());
+}
+void MapEditor::startRoadSeam() {
+    auto* draft = studio.activeDraft();
+    if (!draft || solids.isEmpty())
+        return;
+    pointLinkButton->setChecked(false);
+    BrushKeys roads = seamRoad, cliffs;
+    bool inferred = false;
+    if (roads.isEmpty()) {
+        for (const auto& key : solids) {
+            const int row = draft->rowOfEntity(key.first);
+            if (row < 0 || key.second < 0 || key.second >= draft->document().entities()[row].brushes.size())
+                return;
+            const auto raw = draft->document().view(draft->document().entities()[row].brushes[key.second].span);
+            const bool terrain =
+                raw.contains("// GAMS-SEAM-CLIFF") || raw.contains("// GAMS-EXTENDED-TERRAIN") ||
+                raw.contains("// GAMS-PRIMITIVE cliff") || raw.contains("// GAMS-PRIMITIVE mountain") ||
+                raw.contains("// GAMS-PRIMITIVE freehand-cliff") ||
+                raw.contains("// GAMS-PRIMITIVE freehand-mountain");
+            (terrain ? cliffs : roads).insert(key);
+        }
+        if (cliffs.isEmpty())
+            inferred = separateSeamGroups(scene, solids, roads, cliffs);
+        if (cliffs.isEmpty() || roads.isEmpty()) {
+            seamRoad = solids;
+            updateBrushActions();
+            hint->setText(
+                uiText("若刚才只选了道路，现在选岩壁；若已选了两侧，现在单独选道路。再点「预览岩壁接缝」。"));
+            return;
+        }
+    } else {
+        if (solids != roads && (solids - roads).isEmpty()) {
+            cliffs = roads - solids;
+            roads = solids;
+        } else {
+            cliffs = solids - roads;
+        }
+    }
+    if (roads.isEmpty() || cliffs.isEmpty()) {
+        hint->setText(uiText("请分别选择道路和岩壁。"));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setObjectName("roadSeamPreview");
+    dialog.setWindowTitle(uiText("自动接缝"));
+    QVBoxLayout layout(&dialog);
+    auto* summary = new QLabel;
+    summary->setWordWrap(true);
+    layout.addWidget(summary);
+    auto* swap = new QPushButton(uiText("交换道路与岩壁"));
+    swap->setObjectName("swapRoadSeam");
+    layout.addWidget(swap);
+    swap->setVisible(inferred);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons->button(QDialogButtonBox::Ok)->setText(uiText("确认接缝"));
+    layout.addWidget(buttons);
+    const auto documentId = draft->documentId();
+    const auto sourceRevision = draft->revision();
+    auto preview = [&] {
+        auto* current = studio.activeDraft();
+        if (!current || current->documentId() != documentId || current->revision() != sourceRevision) {
+            dialog.reject();
+            return false;
+        }
+        const auto plan = BrushReshape::fitCliffToRoad(*current, scene, roads, cliffs, textureMoveLock);
+        showShape(plan);
+        summary->setText(plan ? uiText("固定 %1 块道路，贴合 %2 块岩壁。确认后可一次撤销。")
+                                    .arg(roads.size())
+                                    .arg(cliffs.size())
+                              : plan.error().message);
+        hint->setText(summary->text());
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(bool(plan));
+        return bool(plan);
+    };
+    connect(swap, &QPushButton::clicked, &dialog, [&] {
+        roads.swap(cliffs);
+        preview();
+    });
+    if (!preview() && !inferred)
+        return;
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() == QDialog::Accepted)
+        commitShape();
+    else {
+        clearShape();
+        setHandleMode(handleMode);
+    }
 }
 void MapEditor::previewSelectionCurve() {
     auto* draft=studio.activeDraft();

@@ -1,6 +1,7 @@
 #include "ui_language.h"
 #include "brush_reshape.h"
 #include "selection_curve.h"
+#include "road_seam.h"
 #include "brush_selection.h"
 #include "core/map_core/source.h"
 #include "core/map_core/primitive_profile.h"
@@ -874,6 +875,125 @@ Result<BrushReshape> BrushReshape::stageSelection(const MapDraft& draft, const B
         plan.removedOwners_.insert(it.key());
     }
     return plan;
+}
+Result<BrushReshape> BrushReshape::fitCliffToRoad(const MapDraft& draft, const BrushScene& scene,
+                                                  const BrushKeys& road, const BrushKeys& cliff,
+                                                  bool lockTexture) {
+    QList<const SceneBrush*> roads, cliffs;
+    for (const auto& b : scene.brushes) {
+        const auto key = qMakePair(b.entity, b.index);
+        if (road.contains(key)) {
+            if (cliff.contains(key) || !current(draft, b))
+                return invalid(uiText("请分别选择道路和岩壁。"));
+            roads.append(&b);
+        } else if (cliff.contains(key))
+            cliffs.append(&b);
+    }
+    if (roads.size() != road.size() || cliffs.size() != cliff.size())
+        return invalid(uiText("固体已改变，请重新选择。"));
+    const auto seam = roadSeamProfile(roads, cliffs);
+    if (!seam)
+        return seam.error();
+    const auto& [axis, stops] = seam.value();
+    if (std::all_of(stops.cbegin(), stops.cend(), [](const auto& s) { return s.offset.length() < .002f; }))
+        return invalid(uiText("岩壁脚已与路边贴合。"));
+    const QVector3D across(-axis.y(), axis.x(), 0);
+    int count = 0;
+    return stageSelection(draft, scene, cliff, [&](const SceneBrush& b) -> Result<std::optional<BrushReshape>> {
+        double low = std::numeric_limits<double>::infinity(), high = -low;
+        auto coordinate = [&](QVector3D p) { return double(p.x()) * axis.x() + double(p.y()) * axis.y(); };
+        for (auto p : brushCorners(b)) {
+            low = std::min(low, coordinate(p));
+            high = std::max(high, coordinate(p));
+        }
+        Fragment rest{draft.document(), sourceBrush(draft, b), b};
+        QList<QByteArray> pieces;
+        auto stop = std::upper_bound(stops.cbegin() + 1, stops.cend() - 1, low + .002,
+                                     [](double t, const SeamStation& s) { return t < s.distance; });
+        for (; stop != stops.cend(); ++stop) {
+            if (++count > 8192)
+                return invalid(uiText("本次接缝分块过多，请分段操作。"));
+            const auto& end = *stop;
+            const auto& start = *(stop - 1);
+            const auto slope = (end.offset - start.offset) / float(end.distance - start.distance);
+            auto moved = [&](QVector3D p) {
+                return p + start.offset + float(coordinate(p) - start.distance) * slope;
+            };
+            Fragment piece = rest;
+            const bool split = stop + 1 != stops.cend() && end.distance < high - .002;
+            if (split) {
+                auto center = (b.low + b.high) * .5f;
+                center += axis * float(end.distance - coordinate(center));
+                const Plane cut{center, center + across * 64, center + QVector3D(0, 0, 64)};
+                int donor = 0;
+                for (int i = 1; i < rest.mesh.faces.size(); ++i)
+                    if (std::abs(dot(rest.mesh.faces[i].inward, axis)) >
+                        std::abs(dot(rest.mesh.faces[donor].inward, axis)))
+                        donor = i;
+                auto half = [&](bool right) {
+                    return halfBrush(
+                        rest.doc, rest.brush, rest.mesh, right ? axis : -axis, center,
+                        faceLine(rest.doc, rest.brush.faces[donor], right ? cut : Plane{cut.a, cut.c, cut.b}),
+                        donor);
+                };
+                const auto leftBytes = half(false), rightBytes = half(true);
+                if (!piece.load(leftBytes) || !rest.load(rightBytes))
+                    return invalid(uiText("接缝切面太薄，无法生成闭合固体。"));
+            }
+            QList<QList<QByteArray>> lines(piece.mesh.faces.size());
+            for (int i = 0; i < piece.mesh.faces.size(); ++i) {
+                const auto& face = piece.mesh.faces[i];
+                const auto& vs = face.vertices;
+                if (vs.size() < 3)
+                    return invalid(uiText("结果无法形成闭合的凸固体。"));
+                for (auto v : vs) {
+                    const auto p = moved(v);
+                    for (int k = 0; k < 3; ++k)
+                        if (!std::isfinite(p[k]) || std::abs(p[k]) > 32768)
+                            return invalid(uiText("顶点超出编辑范围。"));
+                }
+                int best = 1;
+                float area = 0;
+                for (int j = 1; j + 1 < vs.size(); ++j) {
+                    const float a = cross(vs[j] - vs[0], vs[j + 1] - vs[0]).lengthSquared();
+                    if (a > area) {
+                        best = j;
+                        area = a;
+                    }
+                }
+                Plane plane{vs[0], vs[best], vs[best + 1]};
+                if (dot(plane.normal(), face.inward) < 0)
+                    std::swap(plane.b, plane.c);
+                const Plane transformed{moved(plane.a), moved(plane.b), moved(plane.c)};
+                const auto& donor = piece.brush.faces[i];
+                auto line = faceLine(piece.doc, donor, transformed);
+                if (lockTexture) {
+                    const auto locked =
+                        lockedFace(piece.doc, donor, face, transformed, {plane.a, plane.b, plane.c});
+                    if (locked)
+                        line = locked.value();
+                }
+                lines[i].append(std::move(line));
+            }
+            // Keep author comments and groups. The procedural recipe no longer describes this geometry.
+            auto records = rewrite(piece.doc, piece.brush, lines).split('\n');
+            records.removeIf([](const QByteArray& record) {
+                const auto line = record.trimmed();
+                return line.startsWith("// GAMS-RIDGE-") || line.startsWith("// GAMS-PRIMITIVE ") ||
+                       line.startsWith("// GAMS-VARIATION ") || line == "// GAMS-EXTENDED-TERRAIN" ||
+                       line == "// GAMS-SEAM-CLIFF";
+            });
+            auto bytes = records.join('\n');
+            bytes.insert(b.group.isNull() ? 1 : bytes.indexOf('\n') + 1, "\n// GAMS-SEAM-CLIFF\n");
+            pieces.append(std::move(bytes));
+            if (!split)
+                break;
+        }
+        auto plan = prepare(draft, b.entity, b.index, pieces);
+        if (!plan)
+            return plan.error();
+        return std::optional{std::move(plan.value())};
+    });
 }
 Result<BrushReshape> BrushReshape::cutSelection(const MapDraft& draft, const BrushScene& scene, const BrushKeys& keys,
                                                 QVector3D start, QVector3D end, QVector3D extrusion, ClipSide side) {

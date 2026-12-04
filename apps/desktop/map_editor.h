@@ -289,6 +289,9 @@ class MapEditor final : public QWidget {
     BrushKeys curveControlsFor;
     QPushButton *curveButton{}, *confirmCurvesButton{}, *clearCurvesButton{}, *extendStrokeButton{};
     QPushButton* pointLinkButton{};
+    QPushButton *seamButton{}, *cancelSeamButton{};
+    BrushKeys seamRoad;
+    void startRoadSeam();
     QLabel* pointLinkHelp{};
     std::optional<QVector3D> pointLinkSource, pointLinkHover;
     int previousPrimitiveIndex{};
