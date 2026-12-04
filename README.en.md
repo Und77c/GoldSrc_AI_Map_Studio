@@ -4,6 +4,8 @@
 
 A Windows map editor for Half-Life and other GoldSrc games. Build levels in four views and press **F9** to compile a map with SDHLT 1.3.1 or HLTools 1.26.0.
 
+[![GAMS showing the Relay Hall sample in a textured perspective view alongside top, side and front views](docs/media/overview/editor.png)](docs/media/overview/editor.png)
+
 ## What’s new
 
 - In F9 expert mode, select a command to insert the map name, a directory or a compiler option. You can also change the order of VIS and LIGHT.
@@ -14,6 +16,33 @@ A Windows map editor for Half-Life and other GoldSrc games. Build levels in four
 **0.1.0-beta.7** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.7/GAMS-0.1.0-beta.7-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.7/GAMS-0.1.0-beta.7-win-x86.zip)
 
 Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map and compiling the sample room.
+
+## Compiler settings
+
+Press **F9** to choose which stages to run. In expert mode, enter `-threads 2` for VIS and watch the command line update below.
+
+| SDHLT · Normal mode | HLTools · Expert mode |
+| --- | --- |
+| [![SDHLT compile stages and the RAD ambient occlusion distance setting](docs/media/overview/sdhlt-settings.png)](docs/media/overview/sdhlt-settings.png) | [![HLTools expert mode with the VIS command and its thread count selected](docs/media/overview/edit-command.gif)](docs/media/overview/edit-command.gif) |
+
+[View the HLTools expert mode screenshot](docs/media/overview/hltools-expert.png)
+
+## Feature demos
+
+| Draw a brush | Walk through a map |
+| --- | --- |
+| [![Draw a brush](docs/media/overview/draw-brush.gif)](docs/media/overview/draw-brush.gif) | [![Walk through a map](docs/media/overview/walk-preview.gif)](docs/media/overview/walk-preview.gif) |
+| Drag out an eight-sided column in the top view and press Enter to create the solid. | Press F5 and walk toward the stairs inside the editor. |
+
+| Switch between maps | Locate a compile error |
+| --- | --- |
+| [![Switch between maps](docs/media/overview/switch-maps.gif)](docs/media/overview/switch-maps.gif) | [![Locate a compile error](docs/media/overview/locate-brush.gif)](docs/media/overview/locate-brush.gif) |
+| Switch between two map windows, then maximize the active map. | Double-click an error in a sample log to locate and remove the faulty brush. |
+
+| Browse WAD textures | Preview an MDL animation |
+| --- | --- |
+| [![Browse WAD textures](docs/media/overview/wad-textures.gif)](docs/media/overview/wad-textures.gif) | [![Preview an MDL animation](docs/media/overview/mdl-animation.gif)](docs/media/overview/mdl-animation.gif) |
+| Select entries to inspect their texture previews and palettes. | Scrub the frame slider to inspect the fan’s spin sequence. |
 
 ## System requirements
 

@@ -4,6 +4,8 @@
 
 Редактор карт Half-Life и других игр на GoldSrc для Windows. Работайте в четырёх проекциях и нажмите **F9**, чтобы скомпилировать карту с помощью SDHLT 1.3.1 или HLTools 1.26.0.
 
+[![Редактор GAMS показывает карту Relay Hall в текстурированном 3D-виде и в трёх проекциях](docs/media/overview/editor.png)](docs/media/overview/editor.png)
+
 ## Что нового
 
 - В экспертном режиме F9 выберите команду, чтобы вставить имя карты, путь к каталогу или параметр компилятора. Можно менять порядок этапов VIS и LIGHT.
@@ -14,6 +16,33 @@
 **0.1.0-beta.7** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.7/GAMS-0.1.0-beta.7-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.7/GAMS-0.1.0-beta.7-win-x86.zip)
 
 Распакуйте архив целиком и запустите `gams.exe`. В [руководстве для начинающих](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Руководство) показано, как открыть карту и собрать тестовую комнату.
+
+## Настройки компиляции
+
+Нажмите **F9**, чтобы выбрать этапы компиляции. В экспертном режиме введите `-threads 2` для VIS, и командная строка в списке ниже обновится.
+
+| SDHLT · Обычный режим | HLTools · Экспертный режим |
+| --- | --- |
+| [![Этапы компиляции SDHLT и настройка дальности затенения для RAD](docs/media/overview/sdhlt-settings.png)](docs/media/overview/sdhlt-settings.png) | [![Команда VIS и число потоков в экспертном режиме HLTools](docs/media/overview/edit-command.gif)](docs/media/overview/edit-command.gif) |
+
+[Открыть снимок экспертного режима HLTools](docs/media/overview/hltools-expert.png)
+
+## Редактор в действии
+
+| Создание браша | Прогулка по карте |
+| --- | --- |
+| [![Создание браша](docs/media/overview/draw-brush.gif)](docs/media/overview/draw-brush.gif) | [![Прогулка по карте](docs/media/overview/walk-preview.gif)](docs/media/overview/walk-preview.gif) |
+| Задайте размеры восьмигранной колонны на виде сверху и нажмите Enter, чтобы создать браш. | Нажмите F5 и подойдите к лестнице прямо в редакторе. |
+
+| Переключение карт | Поиск ошибки компиляции |
+| --- | --- |
+| [![Переключение карт](docs/media/overview/switch-maps.gif)](docs/media/overview/switch-maps.gif) | [![Поиск ошибки компиляции](docs/media/overview/locate-brush.gif)](docs/media/overview/locate-brush.gif) |
+| Переключитесь между двумя окнами карт, затем разверните активное окно. | Дважды щёлкните по ошибке в примере журнала, чтобы найти и удалить проблемный браш. |
+
+| Просмотр текстур WAD | Просмотр анимации MDL |
+| --- | --- |
+| [![Просмотр текстур WAD](docs/media/overview/wad-textures.gif)](docs/media/overview/wad-textures.gif) | [![Просмотр анимации MDL](docs/media/overview/mdl-animation.gif)](docs/media/overview/mdl-animation.gif) |
+| Выберите текстуру в списке, чтобы увидеть её изображение и палитру. | Перемещайте ползунок кадров, чтобы посмотреть анимацию вращения вентилятора. |
 
 ## Системные требования
 

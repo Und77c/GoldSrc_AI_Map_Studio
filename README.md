@@ -4,6 +4,8 @@
 
 用于《半条命》等 GoldSrc 游戏的 Windows 地图编辑器。可在四视图中制作关卡，按 **F9** 调用 SDHLT 1.3.1 或 HLTools 1.26.0 编译地图。
 
+[![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
+
 ## 新功能
 
 - 在 F9 专家模式选中一条命令，即可插入地图名、目录或编译参数，也能调整 VIS 与 LIGHT 的顺序。
@@ -18,6 +20,33 @@
 ## 问题反馈与功能提议
 
 打开「帮助 → 反馈…」，选择「编译器问题」「功能问题」「功能提议」或「其他」。可在 GitHub Issues 新建反馈，也可写邮件给 q529545453@gmail.com。标题会自动带上所选类型，补充说明后即可提交或发送。
+
+## 编译器界面
+
+按 **F9** 打开编译设置。普通模式可选择各阶段的质量。专家模式下，给 VIS 填入 `-threads 2`，下方的命令行就会随之更新。
+
+| SDHLT · 普通模式 | HLTools · 专家模式 |
+| --- | --- |
+| [![SDHLT 的四个编译阶段与 RAD 环境光遮蔽距离设置](docs/media/overview/sdhlt-settings.png)](docs/media/overview/sdhlt-settings.png) | [![HLTools 专家模式下的 VIS 命令和线程数参数](docs/media/overview/edit-command.gif)](docs/media/overview/edit-command.gif) |
+
+[查看 HLTools 专家模式静态截图](docs/media/overview/hltools-expert.png)
+
+## 主要功能演示
+
+| 绘制笔刷 | 行走预览 |
+| --- | --- |
+| [![绘制笔刷](docs/media/overview/draw-brush.gif)](docs/media/overview/draw-brush.gif) | [![行走预览](docs/media/overview/walk-preview.gif)](docs/media/overview/walk-preview.gif) |
+| 在顶视图拖出八边形柱体，按 Enter 生成固体。 | 按 F5，在编辑器里走近示例场景的楼梯。 |
+
+| 切换地图 | 定位编译错误 |
+| --- | --- |
+| [![切换地图](docs/media/overview/switch-maps.gif)](docs/media/overview/switch-maps.gif) | [![定位编译错误](docs/media/overview/locate-brush.gif)](docs/media/overview/locate-brush.gif) |
+| 在两个地图子窗口之间切换，再最大化当前地图。 | 双击示例日志中的报错，定位并移除有问题的笔刷。 |
+
+| 浏览 WAD 纹理 | 预览 MDL 动画 |
+| --- | --- |
+| [![浏览 WAD 纹理](docs/media/overview/wad-textures.gif)](docs/media/overview/wad-textures.gif) | [![预览 MDL 动画](docs/media/overview/mdl-animation.gif)](docs/media/overview/mdl-animation.gif) |
+| 选中不同条目，查看纹理预览和调色板。 | 拖动帧滑块，查看风扇模型的旋转序列。 |
 
 ## 系统与硬件要求
 
