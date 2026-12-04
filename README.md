@@ -1,31 +1,33 @@
 # GoldSrc AI Map Studio
 
-**中文**　Windows 上的 GoldSrc 地图编辑器。用四视图编辑《半条命》等游戏的关卡，按 F9 编译，点击报错定位问题。[中文手册](docs/manual/getting-started.md)
+**简体中文** · [English](README.en.md) · [Русский](README.ru.md)　|　[Wiki · 中文使用手册](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)
 
-**Русский**　Редактор карт GoldSrc для Windows. Создавайте уровни для Half-Life и других игр в четырёх проекциях, запускайте компиляцию клавишей F9 и переходите к месту ошибки из журнала. [Руководство](docs/manual/ru/getting-started.md)
+Windows 上的 GoldSrc 地图编辑器。用四视图编辑《半条命》等游戏的关卡，按 **F9** 编译，点击报错即可定位到地图中的问题位置。
 
-**English**　A Windows map editor for GoldSrc games such as Half-Life. Edit levels in four views, compile with F9, and jump from a build error to its location on the map. [User guide](docs/manual/en/getting-started.md)
+## 下载
 
-## 下载 · Скачать · Download
+**0.1.0-beta.7** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.7/GAMS-0.1.0-beta.7-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.7/GAMS-0.1.0-beta.7-win-x86.zip) · [更新日志](CHANGELOG.md)
 
-**0.1.0-beta.7** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.7/GAMS-0.1.0-beta.7-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.7/GAMS-0.1.0-beta.7-win-x86.zip) · [更新日志 / История версий / Changelog](CHANGELOG.md)
+完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的示例](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开一张地图并完成编译。
 
-完整解压后打开 `gams.exe`。Распакуйте архив целиком и запустите `gams.exe`. Extract the entire ZIP, then run `gams.exe`.
+## 问题反馈与功能提议
 
-## 最低配置参考 · Системные требования · System requirements
+打开「帮助 → 反馈…」，选择「编译器问题」「功能问题」「功能提议」或「其他」。可在 GitHub Issues 新建反馈，也可写邮件给 q529545453@gmail.com。标题会自动带上所选类型，补充说明后即可提交或发送。
 
-| 项目 / Компонент / Component | 配置 / Требования / Requirements |
+## 系统与硬件要求
+
+| 项目 | 配置 |
 | --- | --- |
-| 系统 / ОС / OS | Windows 10 22H2 x64 (build 19045) · x64 原生及 x86 (WoW64) 实测 / проверены x64 и x86 (WoW64) / tested with native x64 and x86 under WoW64. |
-| CPU | x86 + SSE2 / x64 · 小地图估算 / ориентир для небольших карт / estimate for small maps: 2 cores |
-| 内存 / ОЗУ / RAM | 小地图估算 / ориентир для небольших карт / estimate for small maps: 4 GB. x64 空窗口启动峰值 / пик при запуске пустого окна / observed peak at startup with an empty window: 279 MiB. |
-| 显卡 / Графика / Graphics | GPU 加速 / ускорение / acceleration: Direct3D 11 (feature level 11_0) or OpenGL 3.3. 提供软件渲染 / доступен программный режим / software rendering available. |
-| 磁盘 / Диск / Storage | ZIP → 解压后 / после распаковки / extracted: **x86 91 → 210 MiB**, **x64 100 → 233 MiB** (rounded up). 地图和编译文件另计 / карты и сборки требуют дополнительного места / allow extra space for maps and builds. |
+| 系统 | 已在 Windows 10 22H2 x64（19045）验证原生 x64 版和通过 WoW64 运行的 x86 版。 |
+| 处理器 | x64，或支持 SSE2 的 x86。小地图估算需要双核处理器。 |
+| 内存 | 小地图估算需要 4 GB 系统内存。实测 x64 版空窗口启动时进程峰值约 279 MiB。 |
+| 显卡 | 硬件加速需要 Direct3D 11（功能级别 11_0）或 OpenGL 3.3，也可选择软件渲染。 |
+| 磁盘 | x86 压缩包约 91 MiB，解压后约 210 MiB。x64 分别约为 100 和 233 MiB。地图及编译文件需要额外空间。 |
 
-低配真机和原生 32 位 Windows 尚未验证。Слабые ПК и 32-разрядная Windows отдельно не проверялись. Low-end hardware and a native 32-bit Windows installation have not been tested.
+低配真机和原生 32 位 Windows 尚未验证。
 
 <details>
-<summary>详细功能与开发记录 · Возможности и разработка · Features and development notes</summary>
+<summary>详细功能与开发记录</summary>
 
 
 **F9 专家模式**　点下方的一条编译命令，在上方「命令属性」编辑它的参数。例如选 VIS，填入 `-threads 2`，列表会立即显示 `$vis_exe -threads 2 "$bspdir/$file"`。「参数」按钮可插入地图名或目录，右侧「新建」「删除」「上移」「下移」管理命令。[编译操作说明](docs/manual/compiler.md)

@@ -2,6 +2,8 @@
 
 A GoldSrc map starts as a MAP file containing geometry and entities. The compiler turns it into a BSP for the game. If you already have a BSP, open Tools → Build and Inspection → BSP Inspector.
 
+**Portable edition.** Extract the release ZIP, open `gams.exe` and press Ctrl+O to select your map. Press F1 for the built-in manual. The sample room below comes with the source tree and the mock compilers come with a test build.
+
 ## Find a command
 
 Press **F2 → General → Appearance → Language** on the map page. Choose 简体中文, English, Русский, 日本語 or 한국어. Open pages and this manual switch immediately and keep the current chapter. Text wraps to the window width. Choose **Apply** or **OK** to save, or **Cancel** to return to the last saved language.

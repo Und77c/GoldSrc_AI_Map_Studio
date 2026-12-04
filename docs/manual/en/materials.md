@@ -9,6 +9,10 @@
 
 Press Shift+T, choose Add Image, then select a PNG, JPEG or BMP up to 32 megapixels. Check the output dimensions and choose Convert and add. Each side is rounded to a multiple of 16 within 16–512 pixels. The WAD supports 256 colors, including one reserved for transparency when needed. The browser selects the new texture.
 
+In Surface Properties, the current-texture list shows recently applied textures first, followed by other textures used in this map. Choose a WAD to limit the list to that package. Imported images are stored in a WAD under `gams_textures` in the selected directory.
+
+For example, put `demo.rmf` beside `art.wad`, with models under `demo/models/` and sounds under `demo/sound/`. Open the RMF, or select the enclosing directory under **View → Load Map Asset Directory**. Press Alt+F3 to see missing paths and the entities that reference them. If part of a WAD is damaged, its readable textures can still be previewed.
+
 ## Browse models, sprites and sounds
 
 Open View → Map Asset Manager. Choose Add Directory and select a root containing `models`, `sprites` or `sound`. Filter the file list and select an item to see its available actions.

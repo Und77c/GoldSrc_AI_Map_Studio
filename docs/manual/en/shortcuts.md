@@ -43,7 +43,7 @@ Click a map view before using editing shortcuts, especially after typing in a pa
 | Keys | Action |
 | --- | --- |
 | Ctrl+Q or Shift+Q / Alt+Enter | Clear selection / Object properties |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste to grid |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste to grid. Pasting XYZ coordinates or a build error locates it on the map. |
 | Ctrl+D / Ctrl+Shift+V | Duplicate one grid step right / Paste Special |
 | Del / Ctrl+Z / Ctrl+Y | Delete / Undo / Redo |
 | Ctrl+G / Ctrl+U | Group / Ungroup |
@@ -51,5 +51,5 @@ Click a map view before using editing shortcuts, especially after typing in a pa
 | Ctrl+L / Ctrl+I | Flip horizontally / vertically |
 | Ctrl+H / Ctrl+Shift+C | Hollow / Carve with selected solids |
 | Ctrl+T / Ctrl+W / Ctrl+K | Bind to entity class / Detach to world / Link entities |
-| Ctrl+Shift+G | Find a solid by entity and solid numbers from a log |
+| Ctrl+Shift+G | Locate a solid by entity and solid numbers, XYZ coordinates or a build error |
 | Enter / Esc | Confirm / discard a block, path or cut |

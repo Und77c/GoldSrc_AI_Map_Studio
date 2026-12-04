@@ -2,6 +2,14 @@
 
 Open Build → Run Map (F9) to compile the current draft. Shift+F9 saves its options. Compiler Settings selects the stage programs. During a build, Cancel Build interrupts the job. Export Compiler Messages saves the output as a log or text file.
 
+## Build models and terrain
+
+Open **Tools → Map2Prop**. Select your local `map2prop.exe` and the Sven Co-op SDK’s `studiomdl.exe`, enable Map2Prop and apply. GAMS loads `map2prop.fgd` from the tool directory, or you can select it yourself. Assign the brushes to `func_map2prop` and set `outname` to a name such as `fan`. Run CSG and BSP with F9. The resulting `package.zip` contains `models/map2prop/fan.mdl`. The converted copy is in `map2prop/level.map` in the build directory. The original brushes remain editable. After a CSG-only run, select its build directory to resume with BSP.
+
+For a ring, select one solid and choose the 360° ring command. Ctrl-select a second solid to connect their end faces with a bend. Adjust the direction and segment count, or the inner radius for a ring. F9 includes the blue preview in the build copy.
+
+For mountains, cliffs or rocks, choose a shape in the block tool and drag its bounds in a 2D view. Adjust thickness and segment count (default 8), or generate another shape in place. Inspect the shaded preview and press Enter to create it. To extend terrain, select brushes from one entity, choose the stroke extension command and draw outwards from a vertical end face in the top view. Drag control points to ease tight turns. Enter or right-click creates the extension using the end face’s width and height. Esc cancels it.
+
 ## The four stages
 
 | Stage | What it does | Normal choice |
@@ -41,7 +49,25 @@ To relight a map, skip CSG, BSP and VIS in F9 and enable LIGHT, or choose standa
 
 For a point-entity property change, choose Update Entities Only for CSG, skip BSP and select a previous BSP build. The tool must support `-onlyents`. World geometry, brush entities, WADs and RAD must match the previous build.
 
+## SDHLT and HLTools parameters
+
+In F9 or Shift+F9, select a stage in normal mode or a command row in expert mode. The parameter list follows the toolset assigned to that stage. Choose a switch, set its value and click **Add parameter**. Paths with spaces are quoted automatically. You can add `-wadinclude` or `-waddir` more than once.
+
+| Stage | SDHLT | HLTools |
+| --- | --- | --- |
+| Any | `-threads` sets the stage’s thread count. | `-threads` accepts 1–256. |
+| CSG | `-worldextent` sets the width of world geometry. | `-noskyclip` and `-noclip` control collision hulls. `-nolightopt` preserves named light targets. |
+| BSP | `-nohull3` skips the hull for crouching and small pushable objects. | `-leakonly` stops after a leak check. `-noinsidefill` retains enclosed areas without entities. |
+| VIS | `-nofixprt` skips the portal file rewrite for J.A.C.K. | `-nofull` selects normal visibility. |
+| LIGHT | Add `-ao` to enable ambient occlusion, then try `-aogain 1.25`. | `-gpu` accelerates part of the calculation with Vulkan. `-bounce 3` sets three bounces. |
+
+`-onlyents`, VIS `-fast`, SDHLT VIS `-full` and RAD `-extra` set the stage mode. RAD `-fast` goes into its extra arguments. `-lights` uses the project RAD file. Save the options or start a build to keep changes. GAMS checks the actual command with the selected compiler. [SDHLT options](https://github.com/seedee/SDHLT/blob/v1.3.1/README.md#compile-parameters) · [HLTools options](https://github.com/speedrun-16/hltools#csg)
+
 ## Expert mode and profiles
+
+Select a command in the lower list and edit its arguments above. For example, adding `-threads 2` to VIS immediately shows `$vis_exe -threads 2 "$bspdir/$file"`. In **Parameters**, choose **Map input** to place the input at the end. GAMS supplies it automatically if omitted. The other menu entries insert a variable at the cursor or replace the selected text. In the build directory, `$file` expands to `level`, `$file.$ext` to `level.map`, and `$path` and `$bspdir` both refer to that directory.
+
+Clear a checkbox to skip a stage for this build. **Delete** removes its row. **New** restores the stage with its saved arguments or adds a file-copy command for the selected stage.
 
 In F9, open Expert Mode and choose a stage. Its checkbox enables it. Move Up and Move Down can swap VIS and LIGHT.
 
