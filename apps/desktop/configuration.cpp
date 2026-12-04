@@ -548,7 +548,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* opts = group(two, uiText("选项"), 1);
     opts->setSpacing(1);
     edits.toggle(opts, uiText("十字线光标"), "editor/grid/crosshair");
-    edits.toggle(opts, uiText("默认为固定角度旋转"), "editor/grid/fixedRotation");
+    edits.toggle(opts, uiText("模型旋转环使用固定角度"), "editor/grid/fixedRotation");
     edits.toggle(opts, uiText("显示滚动条"), "editor/grid/scrollbars");
     edits.toggle(opts, uiText("绘制顶点"), "editor/grid/vertices");
     edits.toggle(opts, uiText("绘制相机"), "editor/grid/camera", true);
@@ -560,9 +560,9 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     edits.toggle(opts, uiText("方向键也可移动点实体和顶点"), "editor/grid/nudge");
     edits.toggle(opts, uiText("在 2D 创建后重新调整对象"), "editor/grid/resizeAfterCreate");
     edits.toggle(opts, uiText("在 2D 视图中自动确认选择"), "editor/grid/autoConfirm", true);
-    edits.toggle(opts, uiText("仅选中中心点在框内的对象"), "editor/grid/centerOnly");
+    edits.toggle(opts, uiText("仅选中中心点在框内的对象"), "editor/grid/marqueeCenterOnly");
     opts->addStretch();
-    auto* rotation = row(opts, uiText("固定旋转角度"));
+    auto* rotation = row(opts, uiText("模型旋转步长"));
     rotation->itemAt(0)->widget()->setMinimumWidth(210);
     edits.integer(rotation, "editor/grid/rotationStep", 15, 1, 180, uiText(" 度"));
     auto* grid = group(two, uiText("网格"));

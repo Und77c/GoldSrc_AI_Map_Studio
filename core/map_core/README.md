@@ -1,6 +1,6 @@
 # MAP Core
 
-`MapDraft::appendStrokeExtension` 按预览的文档 ID、版本、所属实体及笔刷数量校验，将整段几何一次追加到原实体。一次撤销可恢复续建前的 MAP 字节。
+`MapDraft::appendGeneratedBrushes` 按文档 ID、版本、所属实体和笔刷数量校验，整批追加预览几何。环形和弯道写入 worldspawn，`appendStrokeExtension` 将笔画续建的几何写入原实体。一次撤销可恢复生成前的 MAP 字节。
 
 笔画山体和岩壁的第一块笔刷在 MAP 注释 `GAMS-RIDGE-V1` 中保存源参数，整组每块笔刷的 `GAMS-RIDGE-PART` 记录从零开始的序号。`readRidge` 从点中的笔刷定位源参数，重建整组并与当前字节核对（兼容 LF 和 CRLF）。分块缺失、单独调整过几何或纹理时不会覆盖现有修改。`replaceRidge` 检查文档及版本，在原位置一次替换整组，并保留绘制时的纹理、投影和比例。
 

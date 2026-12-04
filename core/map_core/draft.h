@@ -96,7 +96,11 @@ class MapDraft {
                               const QString& texture, bool integerPoints,bool faceAxes=false, double textureScale=1., quint32 seed=0);
     Result<bool> addFreehand(const FreehandStroke&, const QString& texture, bool faceAxes=false, double textureScale=1.);
     Result<bool> appendStrokeExtension(const QUuid& document, quint64 revision, int owner,
-                                       const QByteArray& brushes, int count);
+                                       const QByteArray& brushes, int count) {
+        return appendGeneratedBrushes(document, revision, owner, brushes, count);
+    }
+    Result<bool> appendGeneratedBrushes(const QUuid& document, quint64 revision, int owner,
+                                        const QByteArray& brushes, int count);
     bool readRidge(int owner, int brush, StoredRidge& ridge) const;
     Result<bool> replaceRidge(const StoredRidge& original, const FreehandStroke& stroke);
     Result<bool> addPattern(const PatternDesign&, const QString& texture, bool faceAxes=false, double textureScale=1.);
@@ -106,6 +110,7 @@ class MapDraft {
     Result<bool> paintFace(int entity, int brush, int face, const QString& texture,
                            std::optional<FaceMapping> mapping = {});
     Result<bool> paintFaces(quint64 expectedRevision, const QList<SurfaceEdit>& edits);
+    Result<bool> paintFacesWithWadField(quint64 expectedRevision, const QList<SurfaceEdit>& edits, const PairEdit& wad);
     Result<int> replaceTexture(quint64 expectedRevision, const QString& from, const QString& to);
     Result<BrushKeys> convertBrushes(const BrushKeys& selected, const QString& destinationClass);
     Result<std::pair<int, int>> convertBrush(int entity, int brush, const QString& destinationClass);

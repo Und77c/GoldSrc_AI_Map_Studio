@@ -804,6 +804,7 @@ TEST(MapEditor, StrokeExtensionDrawsFromSelectionPreviewsCancelsAndCommits) {
     auto* xy=editor->findChild<QWidget*>("topView");
     auto* tool=editor->findChild<QComboBox*>("editorTool");
     auto* button=editor->findChild<QPushButton*>("extendSelectedStroke");
+    ASSERT_EQ(editor->findChild<QComboBox*>("brushPrimitive")->findText("沿笔画续建"), -1);
     tool->setCurrentIndex(1);
     editor->findChild<QComboBox*>("brushPrimitive")->setCurrentText("山体");
     editor->findChild<QSpinBox*>("primitiveSides")->setValue(16);
@@ -2869,6 +2870,115 @@ void hoverAt(QWidget* pane, QPoint at, Qt::KeyboardModifiers modifiers = {}) {
     QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(global), Qt::NoButton, {}, modifiers);
     QApplication::sendEvent(pane, &move);
 }
+TEST(MapEditor, PointLinkMovesAllSelectedBrushesToAnOutsideVertexInOneUndo) {
+    Window w;
+    w.resize(1440,900);
+    w.show();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-96,-32,-16},{-64,0,0},"ROAD"));
+    ASSERT_TRUE(draft.addBox({-64,-32,-16},{-32,0,0},"ROAD"));
+    ASSERT_TRUE(draft.addBox({35,8,11},{96,32,32},"CLIFF"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* link = editor->findChild<QPushButton*>("pointLinkButton");
+    ASSERT_TRUE(top && camera && link);
+    auto at = [&](int x,int y){return emptyFramePixel(top,x,y);};
+    QTest::mouseClick(top,Qt::LeftButton,{},at(-80,-16));
+    QTest::mouseClick(top,Qt::LeftButton,Qt::ControlModifier,at(-48,-16));
+    ASSERT_TRUE(link->isVisible());
+    const auto original = draft.document().originalBytes();
+    for (bool useCamera : {false,true}) {
+        link->click();
+        QTest::mouseClick(top,Qt::LeftButton,{},at(35,8)); // Target is ineligible for the first click.
+        QTest::mouseClick(top,Qt::LeftButton,{},at(-32,0));
+        QTest::mouseClick(top,Qt::LeftButton,{},at(-96,0)); // Other selected brush moves with the source.
+        ASSERT_TRUE(link->isChecked());
+        QTest::keyClick(top,Qt::Key_Escape);
+        EXPECT_FALSE(link->isChecked());
+        EXPECT_EQ(draft.document().originalBytes(),original);
+        const auto revision = draft.revision();
+        link->click();
+        if (useCamera) {
+            EditorCamera view;
+            view.pitch = -25;
+            view.yaw = 45;
+            const QVector3D center(0,0,8);
+            view.eye = center - view.forward()*std::max(240.f,QVector3D(192,64,48).length()*1.35f);
+            const QVector3D vertex(-32,0,0);
+            const auto point = projectSegment(vertex,vertex,view,camera->size());
+            ASSERT_TRUE(point);
+            QTest::mouseClick(camera,Qt::LeftButton,{},point->p1().toPoint());
+        } else QTest::mouseClick(top,Qt::LeftButton,{},at(-32,0));
+        EXPECT_EQ(draft.revision(),revision);
+        QTest::mouseClick(top,Qt::LeftButton,{},at(35,8));
+        ASSERT_FALSE(link->isChecked());
+        ASSERT_EQ(draft.revision(),revision+1);
+        const auto moved = BrushScene::build(draft);
+        ASSERT_EQ(moved.brushes.size(),3);
+        EXPECT_EQ(moved.brushes[0].low,QVector3D(-29,-24,16));
+        EXPECT_EQ(moved.brushes[1].high,QVector3D(35,8,32));
+        EXPECT_EQ(moved.brushes[2].low,QVector3D(35,8,11));
+        editor->undo(false);
+        EXPECT_EQ(draft.document().originalBytes(),original);
+        if (!useCamera) {
+            QTest::mouseClick(top,Qt::LeftButton,{},at(-80,-16));
+            QTest::mouseClick(top,Qt::LeftButton,Qt::ControlModifier,at(-48,-16));
+        }
+    }
+}
+TEST(MapEditor, PointLinkMovesAnEntireFacetedCliffByItsCrest) {
+    Window w;
+    w.resize(1440,900);
+    w.show();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Cliff,{-96,-32,-16},{-32,32,32},2,6,"STONE",true,false,1.,37));
+    ASSERT_TRUE(draft.addBox({35,8,11},{96,32,32},"ROAD"));
+    studio->refreshDraft();
+    editor->frame();
+    const auto original = draft.document().originalBytes();
+    const auto initial = BrushScene::build(draft);
+    ASSERT_GT(initial.brushes.size(),3);
+    QVector3D low = initial.brushes.first().low, high = low, crest = low;
+    for (const auto& b : initial.brushes) {
+        for (int axis=0; axis<3; ++axis) {
+            low[axis] = std::min(low[axis],b.low[axis]);
+            high[axis] = std::max(high[axis],b.high[axis]);
+        }
+        if (b.index == initial.brushes.last().index) continue;
+        for (const auto v : brushCorners(b)) if (v.z() > crest.z()) crest = v;
+    }
+    auto* top = editor->findChild<QWidget*>("topView");
+    const auto center = (low+high)*.5f;
+    auto at = [&](float x,float y){return emptyFramePixel(top,qRound(x-center.x()),qRound(y-center.y()));};
+    dragPreview(top,at(-110,-44),at(-20,44));
+    auto* link = editor->findChild<QPushButton*>("pointLinkButton");
+    ASSERT_TRUE(link->isVisible());
+    const auto target = initial.brushes.last().high;
+    link->click();
+    QTest::mouseClick(top,Qt::LeftButton,{},at(crest.x(),crest.y()));
+    QTest::mouseClick(top,Qt::LeftButton,{},at(target.x(),target.y()));
+    ASSERT_FALSE(link->isChecked());
+    const auto moved = BrushScene::build(draft);
+    ASSERT_EQ(moved.brushes.size(), initial.brushes.size());
+    for (const auto& before : initial.brushes) {
+        const auto& after = moved.brushes.at(before.index);
+        const auto delta = before.index == initial.brushes.last().index ? QVector3D{} : target-crest;
+        EXPECT_LT((after.low-before.low-delta).length(),.01f);
+        EXPECT_LT((after.high-before.high-delta).length(),.01f);
+    }
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
 TEST(MapEditor, RepeatedGridClicksCycleHandlesAndTransformInEachPlane) {
     struct Plane { const char* view; int h, v; };
     for (const auto plane : {Plane{"topView",0,1}, Plane{"frontView",0,2}, Plane{"sideView",1,2}}) {
@@ -2904,12 +3014,17 @@ TEST(MapEditor, RepeatedGridClicksCycleHandlesAndTransformInEachPlane) {
         const auto rev = d.revision();
         click(top);
         hoverAt(pane,corner);
-        ASSERT_EQ(pane->cursor().shape(),Qt::CrossCursor);
+        const auto turnCursor = pane->cursor();
+        ASSERT_EQ(turnCursor.shape(), Qt::BitmapCursor);
+        ASSERT_FALSE(turnCursor.pixmap().isNull());
         const auto radius = corner-center;
-        const auto quarterTurn = center+QPoint(radius.y(),-radius.x());
+        // A roughly 60-degree drag snaps to a quarter turn even with a saved 15-degree model step.
+        const auto quarterTurn = center + QPoint(qRound(.5*radius.x()+.866*radius.y()),
+                                                 qRound(-.866*radius.x()+.5*radius.y()));
         const auto cameraBefore = camera->grab().toImage();
         QTest::mousePress(pane,Qt::LeftButton,{},corner);
         QTest::mouseMove(pane,quarterTurn);
+        EXPECT_EQ(pane->cursor(), turnCursor);
         EXPECT_NE(cameraBefore,camera->grab().toImage());
         EXPECT_EQ(d.revision(),rev);
         QTest::mouseRelease(pane,Qt::LeftButton,{},quarterTurn);
@@ -2921,10 +3036,17 @@ TEST(MapEditor, RepeatedGridClicksCycleHandlesAndTransformInEachPlane) {
         click(pane);
         const auto upper = emptyFramePixel(pane,0,h) + QPoint(0,-5);
         const auto shift = emptyFramePixel(pane,16,0)-center;
+        hoverAt(pane, emptyFramePixel(pane,v,0) + QPoint(5,0));
+        const auto verticalShear = pane->cursor();
+        ASSERT_EQ(verticalShear.shape(), Qt::BitmapCursor);
         hoverAt(pane,upper);
-        ASSERT_EQ(pane->cursor().shape(),Qt::SizeHorCursor);
+        const auto horizontalShear = pane->cursor();
+        ASSERT_EQ(horizontalShear.shape(), Qt::BitmapCursor);
+        EXPECT_NE(horizontalShear.pixmap().toImage(), verticalShear.pixmap().toImage());
+        EXPECT_NE(horizontalShear.pixmap().toImage(), turnCursor.pixmap().toImage());
         QTest::mousePress(pane,Qt::LeftButton,{},upper);
         QTest::mouseMove(pane,upper+shift);
+        EXPECT_EQ(pane->cursor(), horizontalShear);
         QTest::keyClick(pane,Qt::Key_Escape);
         QTest::mouseRelease(pane,Qt::LeftButton,{},upper+shift);
         ASSERT_EQ(d.document().originalBytes(),afterTurn);
@@ -2945,6 +3067,19 @@ TEST(MapEditor, RepeatedGridClicksCycleHandlesAndTransformInEachPlane) {
         EXPECT_EQ(d.document().originalBytes(),afterTurn);
         editor->undo(false);
         EXPECT_EQ(d.document().originalBytes(),original);
+        click(pane);
+        auto* clockwise = w.findChild<QAction*>("turnBrushRight");
+        auto* counter = w.findChild<QAction*>("turnBrushLeft");
+        ASSERT_TRUE(clockwise && counter && clockwise->isEnabled() && counter->isEnabled());
+        EXPECT_TRUE(clockwise->text().contains("90°"));
+        clockwise->trigger();
+        const auto quarter = BrushScene::build(d).brushes.first();
+        EXPECT_NEAR(quarter.high[plane.h],v,.001f);
+        EXPECT_NEAR(quarter.high[plane.v],h,.001f);
+        counter->trigger();
+        const auto restored = BrushScene::build(d).brushes.first();
+        EXPECT_NEAR(restored.high[plane.h],h,.001f);
+        EXPECT_NEAR(restored.high[plane.v],v,.001f);
     }
 }
 TEST(MapEditor, ShiftDragClonesSelectedGroupOnceAndCanBeCancelled) {
@@ -3019,7 +3154,7 @@ TEST(MapEditor, GroupSharesShearHandlesAndNewSelectionStartsAtScale) {
     const auto revision = d.revision();
     const auto right = at(48,0)+QPoint(5,0);
     hoverAt(top,right);
-    ASSERT_EQ(top->cursor().shape(),Qt::SizeVerCursor);
+    ASSERT_EQ(top->cursor().shape(),Qt::BitmapCursor);
     dragPreview(top,right,right + at(0,32)-at(0,0));
     ASSERT_EQ(d.revision(),revision+1);
     const auto result = BrushScene::build(d);

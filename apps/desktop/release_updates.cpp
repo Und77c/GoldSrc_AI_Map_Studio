@@ -10,18 +10,21 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
-#include <QFileDialog>
+#include <QFile>
 #include <QLabel>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPointer>
+#include <QProcess>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSaveFile>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <algorithm>
@@ -38,11 +41,67 @@ QNetworkRequest request(const QUrl& url) {
     return r;
 }
 
-void downloadZip(QDialog* dialog, QPushButton* button, QLabel* status, QProgressBar* progress,
+void restartForUpdate(QDialog* dialog, QPushButton* restart, QLabel* status, std::shared_ptr<QTemporaryDir> staging,
+                      const QByteArray& digest) {
+    QWidget* editor = dialog->parentWidget()->window();
+    auto canClose = [dialog, editor] {
+        QList<Window*> docs;
+        if (auto* workspace = dynamic_cast<MapWorkspace*>(editor)) docs = workspace->documents();
+        else if (auto* single = dynamic_cast<Window*>(editor)) docs.append(single);
+        return !QApplication::activeModalWidget() && !dialog->property("installingCompiler").toBool() &&
+               std::none_of(docs.cbegin(), docs.cend(), [](Window* doc) { return doc->busy(); });
+    };
+    if (!canClose()) {
+        status->setText(uiText("请在编译或配置结束后重新检查更新。"));
+        return;
+    }
+    // Each attempt has its own ticket. Cancelling a dirty-document prompt
+    // removes this ticket and cannot arm an installation on a later exit.
+    auto ticket = std::make_shared<QTemporaryDir>(staging->filePath("restart-XXXXXX"));
+    const QString helper = staging->filePath("install_app.ps1");
+    if (!ticket->isValid() || (!QFile::exists(helper) && !QFile::copy(":/updates/install_app.ps1", helper))) {
+        status->setText(uiText("无法准备更新程序。"));
+        return;
+    }
+    const auto shell = QDir(qEnvironmentVariable("SystemRoot")).filePath("System32/WindowsPowerShell/v1.0/powershell.exe");
+    const QStringList args{"-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                           "-ExecutionPolicy", "RemoteSigned", "-File", QDir::toNativeSeparators(helper),
+                           "-ApplicationPath", QDir::toNativeSeparators(QCoreApplication::applicationFilePath()),
+                           "-ParentId", QString::number(QCoreApplication::applicationPid()), "-Sha256",
+                           QString::fromLatin1(digest), "-Ticket", QDir::toNativeSeparators(ticket->path())};
+    // The helper waits for this process to exit, then checks for approval.
+    if (!QProcess::startDetached(shell, args, QDir::tempPath())) {
+        status->setText(uiText("无法启动更新程序。"));
+        return;
+    }
+    restart->setEnabled(false);
+    auto* poll = new QTimer(dialog);
+    QObject::connect(poll, &QTimer::timeout, dialog, [=, attempts = 0]() mutable {
+        const bool ready = QFile::exists(ticket->filePath("ready"));
+        if (!ready && ++attempts < 150) return;
+        poll->stop();
+        poll->deleteLater();
+        restart->setEnabled(true);
+        if (!ready) { status->setText(uiText("无法启动更新程序。")); return; }
+        if (!canClose()) { status->setText(uiText("请在编译或配置结束后重新检查更新。")); return; }
+        QSaveFile approval(ticket->filePath("approved"));
+        if (!approval.open(QIODevice::WriteOnly)) { status->setText(approval.errorString()); return; }
+        if (!editor->close()) return;
+        if (approval.commit()) {
+            ticket->setAutoRemove(false);
+            staging->setAutoRemove(false);
+        } else {
+            QMessageBox::critical(nullptr, uiText("无法准备更新程序。"), approval.errorString());
+        }
+    });
+    poll->start(100);
+}
+
+void downloadZip(QDialog* dialog, QPushButton* button, QPushButton* restart, QLabel* status, QProgressBar* progress,
                  QNetworkAccessManager* network, const updates::Release& app) {
-    const QString path = QFileDialog::getSaveFileName(dialog, uiText("保存新版软件包"), app.url.fileName(), "ZIP (*.zip)");
-    if (path.isEmpty()) return;
-    auto file = std::make_shared<QSaveFile>(path);
+    auto staging = std::make_shared<QTemporaryDir>(QDir::temp().filePath("GAMS-app-update-XXXXXX"));
+    if (!staging->isValid()) { status->setText(staging->errorString()); return; }
+    auto file = std::make_shared<QSaveFile>(staging->filePath("package.zip"));
     if (!file->open(QIODevice::WriteOnly)) { status->setText(file->errorString()); return; }
     dialog->setProperty("downloadingApp", true);
     button->setEnabled(false);
@@ -54,9 +113,12 @@ void downloadZip(QDialog* dialog, QPushButton* button, QLabel* status, QProgress
     reply->setReadBufferSize(256 * 1024);
     QObject::connect(dialog, &QDialog::finished, reply, &QNetworkReply::abort);
     QObject::connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
+    auto writeOk = std::make_shared<bool>(true);
     auto drain = [=] {
+        if (!*writeOk) return;
         const auto bytes = reply->readAll();
         if (file->pos() + bytes.size() > app.bytes || file->write(bytes) != bytes.size()) {
+            *writeOk = false;
             file->cancelWriting();
             reply->abort();
             return;
@@ -76,12 +138,18 @@ void downloadZip(QDialog* dialog, QPushButton* button, QLabel* status, QProgress
             return;
         }
         drain();
-        if (file->pos() != app.bytes || hash->result().toHex() != app.sha256 || !file->commit()) {
+        if (!*writeOk || file->pos() != app.bytes || hash->result().toHex() != app.sha256 || !file->commit()) {
             file->cancelWriting();
             status->setText(uiText("软件包校验或保存失败。"));
             return;
         }
-        status->setText(uiText("软件包已校验。解压后运行 gams.exe。") + "\n" + path);
+        button->hide();
+        restart->show();
+        dialog->setProperty("appReady", true);
+        status->setText(uiText("更新已校验。请保存地图，然后重启以安装到当前目录。"));
+        QObject::connect(restart, &QPushButton::clicked, dialog, [=] {
+            restartForUpdate(dialog, restart, status, staging, app.sha256);
+        });
     });
 }
 
@@ -170,7 +238,8 @@ class UpdateChecks final : public QObject {
             if (requested || pending(r) || updates::shouldNotify(r.revision, 0, seen(r))) compilers.append(r);
         if (!requested && !newApp && compilers.isEmpty()) return;
         if (panel) {
-            if (panel->property("downloadingApp").toBool() || panel->property("installingCompiler").toBool()) return;
+            if (panel->property("downloadingApp").toBool() || panel->property("installingCompiler").toBool() ||
+                panel->property("appReady").toBool()) return;
             panel->close();
         }
         panel = new QDialog(window);
@@ -178,19 +247,7 @@ class UpdateChecks final : public QObject {
         panel->setWindowTitle(uiText("软件和编译器更新"));
         auto* layout = new QVBoxLayout(panel);
         if (acceptsAppPackage && feed.app.revision > GAMS_RELEASE_REVISION) {
-            layout->addWidget(new QLabel(uiText("GAMS 新版 %1").arg(feed.app.version)));
-            auto* save = new QPushButton(uiText("保存新版软件包"));
-            auto* status = new QLabel;
-            status->setTextFormat(Qt::PlainText);
-            status->setWordWrap(true);
-            auto* progress = new QProgressBar;
-            progress->hide();
-            layout->addWidget(save);
-            layout->addWidget(progress);
-            layout->addWidget(status);
-            connect(save, &QPushButton::clicked, panel, [this, save, status, progress, app = feed.app] {
-                downloadZip(panel, save, status, progress, &network, app);
-            });
+            addAppUpdateControls(*panel, *layout, network, feed.app);
         } else if (requested) {
             layout->addWidget(new QLabel(acceptsAppPackage ? uiText("GAMS 已是当前发布版本。")
                                                           : uiText("请从项目发布页下载 Windows x86 更新包。")));
@@ -289,6 +346,27 @@ class UpdateChecks final : public QObject {
             if (r.revision > seen(r)) settings.setValue("updates/seen/" + r.name, r.revision);
     }
 };
+}
+void addAppUpdateControls(QDialog& dialog, QVBoxLayout& layout, QNetworkAccessManager& network,
+                          const updates::Release& app) {
+    layout.addWidget(new QLabel(uiText("GAMS 新版 %1").arg(app.version)));
+    auto* download = new QPushButton(uiText("下载软件更新"));
+    auto* restart = new QPushButton(uiText("重启并安装更新"));
+    download->setObjectName("downloadAppUpdate");
+    restart->setObjectName("restartAppUpdate");
+    restart->hide();
+    auto* status = new QLabel;
+    status->setTextFormat(Qt::PlainText);
+    status->setWordWrap(true);
+    auto* progress = new QProgressBar;
+    progress->hide();
+    layout.addWidget(download);
+    layout.addWidget(restart);
+    layout.addWidget(progress);
+    layout.addWidget(status);
+    QObject::connect(download, &QPushButton::clicked, &dialog, [=, &dialog, &network] {
+        downloadZip(&dialog, download, restart, status, progress, &network, app);
+    });
 }
 void enableReleaseUpdates(QMainWindow& window, QAction& action, bool automatic) {
     static QPointer<UpdateChecks> checks;

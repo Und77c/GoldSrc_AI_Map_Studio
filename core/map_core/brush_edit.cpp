@@ -226,7 +226,7 @@ Result<bool> MapDraft::addFreehand(const FreehandStroke& stroke, const QString& 
     return patchBrush(world.value(), -1, block.chopped(1), count.value()-1);
 }
 
-Result<bool> MapDraft::appendStrokeExtension(const QUuid& documentId, quint64 expectedRevision, int owner,
+Result<bool> MapDraft::appendGeneratedBrushes(const QUuid& documentId, quint64 expectedRevision, int owner,
                                             const QByteArray& brushes, int count) {
     if (documentId != this->documentId() || expectedRevision != revision() || count < 1 || brushes.isEmpty())
         return invalid("草稿或选区已变化，请重新绘制路径。");
@@ -421,6 +421,15 @@ Result<bool> MapDraft::paintFaces(quint64 expectedRevision, const QList<SurfaceE
     auto next = current_;
     next.document = parsed.value();
     publish(std::move(next), nextId_, "edit_brush");
+    return true;
+}
+Result<bool> MapDraft::paintFacesWithWadField(quint64 expected, const QList<SurfaceEdit>& edits, const PairEdit& wad) {
+    auto staged = forkForBrushEdit();
+    auto painted = staged->paintFaces(expected, edits);
+    if (!painted) return painted.error();
+    auto attached = staged->apply(staged->revision(), {wad});
+    if (!attached) return attached.error();
+    publish(std::move(staged->current_), staged->nextId_, "edit_brush");
     return true;
 }
 Result<int> MapDraft::replaceTexture(quint64 expectedRevision, const QString& from, const QString& to) {

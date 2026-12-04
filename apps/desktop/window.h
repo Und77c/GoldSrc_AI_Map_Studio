@@ -82,6 +82,7 @@ class Window final : public QMainWindow {
     Project editorAssetProject() const;
     void rememberWads(const QStringList& paths);
     Result<bool> addMapWad(const QString& path);
+    Result<bool> addMapWads(const QStringList& paths, const QList<SurfaceEdit>& edits, bool fromPalette = false);
     QString chooseTextureImage(QWidget* parent);
     Result<QString> storeTextureImage(const QImage& image,const QString& name,const QString& directory);
     void syncEditorWads(bool reload=false);

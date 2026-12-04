@@ -521,6 +521,33 @@ TEST(BrushSelection, AppliedViewOptionsControlGridDragMarqueeAndVertexNudge) {
     EXPECT_EQ(solid.low,QVector3D(16,0,0));
     EXPECT_EQ(solid.high,QVector3D(112,64,64));
 }
+TEST(BrushSelection, MarqueeClipsSlopedOutlineWithoutSelectingItsEmptyBoundingCorner) {
+    Window w;
+    w.resize(1240, 800);
+    w.show();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Cylinder, {-64,-64,0}, {64,64,32}, 2, 8, "ROCK"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    const auto scale = std::clamp(.82f * std::min(top->width()/256.f, top->height()/128.f), .01f, 2.f);
+    auto at = [&](int x, int y) {
+        return QPoint(qRound(top->width()*.5 + x*scale), qRound(top->height()*.5 - y*scale));
+    };
+    auto sweep = [&](int end) {
+        QTest::mousePress(top, Qt::LeftButton, {}, at(74,74));
+        QTest::mouseMove(top, at(end,end));
+        QTest::mouseRelease(top, Qt::LeftButton, {}, at(end,end));
+    };
+    sweep(59);
+    EXPECT_EQ(editor->selectedEntity(), -1);
+    sweep(38);
+    EXPECT_EQ(editor->selectedEntity(), 0);
+}
 TEST(BrushSelection, MarqueeToTextureApplicationSelectsAndEditsEveryFace) {
     Window w;
     w.show();
@@ -539,9 +566,24 @@ TEST(BrushSelection, MarqueeToTextureApplicationSelectsAndEditsEveryFace) {
     auto pos = [&](int x, int y) {
         return QPoint(qRound(top->width() * 0.5 + x * scale), qRound(top->height() * 0.5 - y * scale));
     };
-    QTest::mousePress(top, Qt::LeftButton, {}, pos(-80,32));
-    QTest::mouseMove(top, pos(80,-32));
-    QTest::mouseRelease(top, Qt::LeftButton, {}, pos(80,-32));
+    // A narrow strip crosses each solid without including a corner or its centre.
+    auto* centerOnly = w.findChild<QAction*>("barCenterOnly");
+    auto* group = w.findChild<QAction*>("groupBrushes");
+    ASSERT_TRUE(centerOnly && group);
+    QSettings previousProfile(QSettings::IniFormat, QSettings::UserScope, "GAMS", "legacy-marquee-test");
+    previousProfile.setValue("editor/grid/centerOnly", true);
+    editor->restoreConfiguration(previousProfile);
+    ASSERT_FALSE(centerOnly->isChecked());
+    for (bool centers : {false, true, false}) {
+        if (centerOnly->isChecked() != centers) centerOnly->trigger();
+        // Start in empty space, touch both outlines, and miss both centres.
+        const QPoint from = centers ? pos(-80,12) : pos(80,12);
+        const QPoint to = centers ? pos(80,5) : pos(-80,12);
+        QTest::mousePress(top, Qt::LeftButton, {}, from);
+        QTest::mouseMove(top, to);
+        QTest::mouseRelease(top, Qt::LeftButton, {}, to);
+        EXPECT_EQ(group->isEnabled(), !centers);
+    }
     const auto before = d.document().originalBytes();
     const auto rev = d.revision();
     auto* tools = editor->findChild<QComboBox*>("editorTool");
@@ -613,6 +655,48 @@ TEST(BrushSelection, GridMarqueeToggleMenuGroupDragRotateAndUngroup) {
     EXPECT_FALSE(group->isEnabled());
     drag(pos(-80, 32), pos(80, -32));
     ASSERT_TRUE(group->isEnabled());
+    const auto beforeStretch = d.document().originalBytes();
+    auto hover = [&](QPoint pixel) {
+        QMouseEvent move(QEvent::MouseMove, QPointF(pixel), QPointF(top->mapToGlobal(pixel)),
+                         Qt::NoButton, Qt::NoButton, Qt::NoModifier);
+        QApplication::sendEvent(top, &move);
+    };
+    click(-48, 0);
+    ASSERT_TRUE(group->isEnabled());
+    const QPoint corner = pos(64, 16) + QPoint(5, -5);
+    hover(pos(48, 0));
+    EXPECT_EQ(top->cursor().shape(), Qt::SizeAllCursor);
+    hover(pos(0, 0));
+    EXPECT_EQ(top->cursor().shape(), Qt::ArrowCursor);
+    hover(corner);
+    ASSERT_EQ(top->cursor().shape(), Qt::BitmapCursor);
+    ASSERT_FALSE(top->cursor().pixmap().isNull());
+    drag(corner, QPoint(top->width(), top->height()) - corner);
+    const auto rotated = BrushScene::build(d);
+    ASSERT_EQ(rotated.brushes.size(), 2);
+    EXPECT_NEAR(rotated.brushes[0].low.x(), 32, .01);
+    EXPECT_NEAR(rotated.brushes[1].low.x(), -64, .01);
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(), beforeStretch);
+    drag(pos(-80, 32), pos(80, -32));
+    const QPoint grip = pos(64, 0) + QPoint(5, 0);
+    click(48, 0);
+    click(-48, 0);
+    hover(grip);
+    ASSERT_EQ(top->cursor().shape(), Qt::BitmapCursor);
+    click(48, 0);
+    hover(grip);
+    ASSERT_EQ(top->cursor().shape(), Qt::SizeHorCursor);
+    drag(grip, grip + QPoint(qRound(64 * scale), 0));
+    const auto stretched = BrushScene::build(d);
+    ASSERT_EQ(stretched.brushes.size(), 2);
+    EXPECT_EQ(stretched.brushes[0].low.x(), -64);
+    EXPECT_EQ(stretched.brushes[0].high.x(), -16);
+    EXPECT_EQ(stretched.brushes[1].low.x(), 80);
+    EXPECT_EQ(stretched.brushes[1].high.x(), 128);
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(), beforeStretch);
+    drag(pos(-80, 32), pos(80, -32));
     QTest::mouseClick(top, Qt::RightButton, {}, pos(0, 0));
     auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
     ASSERT_TRUE(menu && menu->actions().contains(group));
@@ -690,6 +774,7 @@ TEST(BrushSelection, GridMarqueeToggleMenuGroupDragRotateAndUngroup) {
     click(48, 0);
     QTest::keyClick(top, Qt::Key_U, Qt::ControlModifier);
     EXPECT_TRUE(BrushScene::build(d).brushes.first().group.isNull());
+    click(0, 48);
     click(-48, 0);
     drag(pos(-48, 0), pos(-32, 0));
     EXPECT_EQ(BrushScene::build(d).brushes[1].low, QVector3D(32, -16, 0));

@@ -266,7 +266,8 @@ void Window::showOperationStatistics() {
     table.setEditTriggers(QAbstractItemView::NoEditTriggers);
     const QList<QPair<QString, QString>> operations{
         {"solid", uiText("创建固体")}, {"solidEntity", uiText("创建固体实体")}, {"point", uiText("创建点实体")},
-        {"merge", uiText("合并固体")}, {"carve", uiText("雕刻固体")}, {"hollow", uiText("挖空固体")},          {"clip", uiText("固体剪切")},
+        {"merge", uiText("合并固体")}, {"mergePreservingShape", uiText("保形合并")}, {"carve", uiText("雕刻固体")},
+        {"hollow", uiText("挖空固体")}, {"clip", uiText("固体剪切")},
         {"path", uiText("创建路径")},  {"decal", uiText("放置贴花")},           {"export", uiText("导出 MAP 副本")}};
     for (const auto& [key, label] : operations) {
         const int row = table.rowCount();

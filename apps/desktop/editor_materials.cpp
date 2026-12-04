@@ -11,8 +11,23 @@ namespace {
 int archiveCost(const wad::Archive& archive) { return int((archive.byteSize() + 1023) / 1024); }
 } // namespace
 
-QStringList EditorMaterials::load(const QStringList& paths) {
+bool EditorMaterials::Source::matches(const QFileInfo& file) const {
+    return file.isFile() && path == file.absoluteFilePath() && bytes == file.size() && modified == file.lastModified();
+}
+bool EditorMaterials::currentSource(const QString& path) const {
+    const QFileInfo file(path);
+    return std::any_of(sources.cbegin(), sources.cend(), [&](const Source& source) { return source.matches(file); });
+}
+QStringList EditorMaterials::load(const QStringList& paths, bool reuseArchives) {
     beginResetModel();
+    QHash<QString, wad::Archive> reusable;
+    if (reuseArchives) {
+        for (const int index : archives.keys()) {
+            const auto& source = sources[index];
+            if (paths.contains(source.path) && source.matches(QFileInfo(source.path)))
+                reusable.insert(source.path, *archives.object(index));
+        }
+    }
     textures.clear();
     sources.clear();
     rows.clear();
@@ -22,14 +37,16 @@ QStringList EditorMaterials::load(const QStringList& paths) {
     gallery.clear();
     QStringList errors;
     for (const auto& path : paths) {
-        auto loaded = wad::Archive::open(path);
+        const QFileInfo file(path);
+        const auto modified = file.lastModified();
+        auto loaded = reusable.contains(path) ? Result<wad::Archive>(reusable.take(path)) : wad::Archive::open(path);
         if (!loaded) {
             errors << QFileInfo(path).fileName() + " · " + loaded.error().message;
             continue;
         }
         const auto& archive = loaded.value();
         const int source = int(sources.size());
-        sources.append({archive.path(), archive.sha256()});
+        sources.append({archive.path(), archive.sha256(), archive.byteSize(), modified});
         for (int i = 0; i < archive.entries().size(); ++i) {
             const auto& e = archive.entries()[i];
             const auto key = e.name.toUpper();

@@ -18,6 +18,13 @@
 #include <QScopeGuard>
 #include <QScreen>
 #include <QProcess>
+#include "apps/desktop/release_updates.h"
+#include "services/updates/feed.h"
+#include <QCryptographicHash>
+#include <QNetworkAccessManager>
+#include <QNetworkProxy>
+#include <QTcpServer>
+#include <QTcpSocket>
 #include <QPainter>
 #include <QApplication>
 #include <QDockWidget>
@@ -362,7 +369,7 @@ TEST_F(EditorLayoutTest, SelectionCurveSwingControlUpdatesAndRestoresThePreview)
     ASSERT_EQ(route->currentData().toInt(),int(CurveRoute::SBend));
     EXPECT_GT(swing->value(),0);
     const auto before = draft.document().originalBytes();
-    auto preview = [&] { return editor->withSelectionCurves(draft.document(),false).value(); };
+    auto preview = [&] { return appendCurveBrushes(draft.document(),editor->pendingCurveBrushes().value()).value(); };
     swing->setValue(16);
     const auto gentle = preview();
     EXPECT_EQ(gentle.entities().first().brushes.size(),10);
@@ -370,6 +377,7 @@ TEST_F(EditorLayoutTest, SelectionCurveSwingControlUpdatesAndRestoresThePreview)
     const auto deeper = preview();
     EXPECT_EQ(deeper.entities().first().brushes.size(),10);
     EXPECT_NE(deeper.sha256(),gentle.sha256());
+    editor->locateEntity(-1, false);
     pick(107,269,{});
     pick(119,-254,Qt::ControlModifier);
     EXPECT_EQ(swing->value(),32);
@@ -377,9 +385,12 @@ TEST_F(EditorLayoutTest, SelectionCurveSwingControlUpdatesAndRestoresThePreview)
     EXPECT_EQ(draft.document().originalBytes(),before);
     QApplication::processEvents();
     capture(window,"s-bend-panel.png");
+    QTest::keyClick(top, Qt::Key_Escape);
+    EXPECT_TRUE(editor->pendingCurveBrushes().value().isEmpty());
+    EXPECT_EQ(draft.document().originalBytes(), before);
 }
 
-TEST_F(EditorLayoutTest, SelectionCurvePanelPreviewsRingAndBuildsConnectionFromF9) {
+TEST_F(EditorLayoutTest, SelectionCurvePanelConfirmsRingAndConnectionBeforeF9) {
     prefs.setValue("editor/build/useMap2Curve", true);
     prefs.setValue("editor/build/curveTemplate", "missing-template.map");
     QTemporaryDir tmp;
@@ -422,7 +433,7 @@ TEST_F(EditorLayoutTest, SelectionCurvePanelPreviewsRingAndBuildsConnectionFromF
     auto pick = [&](int y, Qt::KeyboardModifiers modifiers) {
         QTest::mouseClick(top,Qt::LeftButton,modifiers,{top->width()/2,qRound(top->height()*.5-y*scale)});
     };
-    auto snapshot = [&] { return editor->withSelectionCurves(draft.document(), false).value(); };
+    auto snapshot = [&] { return appendCurveBrushes(draft.document(),editor->pendingCurveBrushes().value()).value(); };
     const auto base = original.entities().first().brushes.size() + 2;
     pick(-32,{});
     ASSERT_TRUE(button->isVisible());
@@ -435,8 +446,13 @@ TEST_F(EditorLayoutTest, SelectionCurvePanelPreviewsRingAndBuildsConnectionFromF
     const auto ring = snapshot().sha256();
     direction->setCurrentIndex(1-direction->currentIndex());
     EXPECT_NE(snapshot().sha256(),ring);
-    clear->click();
+    QTest::keyClick(top,Qt::Key_Return);
+    ASSERT_EQ(draft.document().entities().first().brushes.size(),base+12);
+    EXPECT_EQ(draft.revision(),revision+1);
+    EXPECT_TRUE(editor->pendingCurveBrushes().value().isEmpty());
+    editor->undo(false);
     EXPECT_EQ(snapshot().originalBytes(),before);
+    pick(-32,{});
     pick(32,Qt::ControlModifier);
     ASSERT_EQ(button->text(),"弯道连接");
     button->click();
@@ -461,6 +477,16 @@ TEST_F(EditorLayoutTest, SelectionCurvePanelPreviewsRingAndBuildsConnectionFromF
     EXPECT_GT(cyan,30);
     capture(window,"selection-curve-panel.png");
 
+    auto* confirm = editor->findChild<QPushButton*>("confirmSelectionCurves");
+    ASSERT_TRUE(confirm && confirm->isVisible());
+    confirm->click();
+    ASSERT_EQ(draft.document().entities().first().brushes.size(),base+8);
+    EXPECT_TRUE(editor->pendingCurveBrushes().value().isEmpty());
+    const auto confirmed = draft.document().originalBytes();
+    editor->locateEntity(-1, false);
+    pick(-32,{});
+    button->click();
+    ASSERT_FALSE(editor->pendingCurveBrushes().value().isEmpty());
     const auto native = qEnvironmentVariable("GAMS_TEST_MAP2CURVE_ZHLT");
     window.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::ZHLT));
     window.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
@@ -493,9 +519,15 @@ TEST_F(EditorLayoutTest, SelectionCurvePanelPreviewsRingAndBuildsConnectionFromF
         }
         EXPECT_TRUE(midpointCorners.isEmpty());
     }
+    EXPECT_EQ(draft.document().originalBytes(),confirmed);
+    clear->click();
+    editor->undo(false);
     EXPECT_EQ(draft.document().originalBytes(),before);
-    EXPECT_EQ(draft.revision(),revision);
     EXPECT_EQ(MapDocument::read(project.map).value().originalBytes(),original.originalBytes());
+    editor->locateEntity(-1, false);
+    pick(32,{});
+    button->click();
+    ASSERT_FALSE(editor->pendingCurveBrushes().value().isEmpty());
     ASSERT_TRUE(draft.moveBrush(draft.entityIdAt(0),base-1,{0,8,0}));
     studio->refreshDraft();
     EXPECT_EQ(snapshot().originalBytes(),draft.document().originalBytes());
@@ -1354,6 +1386,16 @@ TEST_F(EditorLayoutTest, EditingAndBrowserPreferencesRestoreWithoutEditingTheNew
         EXPECT_EQ(studio->activeDraft()->revision(), 0);
     }
 }
+TEST_F(EditorLayoutTest, LegacyExtensionChoiceOpensBlockAndLegacyPatternStillOpensPattern) {
+    for (const auto& [saved, expected] : {std::pair{10, "方块"}, std::pair{11, "文字 / PNG 图案"}}) {
+        prefs.setValue("editor/primitive/shape", saved);
+        Window window;
+        auto* shape = window.findChild<QComboBox*>("brushPrimitive");
+        ASSERT_TRUE(shape);
+        EXPECT_EQ(shape->currentText(), expected);
+        EXPECT_LT(shape->findText("沿笔画续建"), 0);
+    }
+}
 TEST_F(EditorLayoutTest, InvalidToolPreferencesFallBackAndWindowsOnlyWriteChangedCompilerValues) {
     prefs.setValue("editor/primitive/shape", -9);
     prefs.setValue("editor/primitive/sides", 1000);
@@ -2044,6 +2086,12 @@ TEST_F(EditorLayoutTest, MergeAndCordonRunFromToolbarAndUndoOnce) {
     auto before = draft.document().originalBytes();
     auto rev = draft.revision();
     editor->locateEntity(draft.entityIdAt(0), false);
+    auto* preserve = w.findChild<QAction*>("mergePreservingShape");
+    ASSERT_TRUE(preserve && preserve->isEnabled());
+    EXPECT_TRUE(w.findChild<QToolBar*>("mapFileBar")->actions().contains(preserve));
+    trigger(w, "mergePreservingShape");
+    EXPECT_EQ(draft.revision(), rev);
+    EXPECT_EQ(draft.document().originalBytes(), before);
     ASSERT_TRUE(w.findChild<QAction*>("mergeBrushes")->isEnabled());
     trigger(w, "mergeBrushes");
     ASSERT_EQ(draft.revision(), rev + 1);
@@ -2063,6 +2111,15 @@ TEST_F(EditorLayoutTest, MergeAndCordonRunFromToolbarAndUndoOnce) {
     EXPECT_TRUE(w.findChild<QAction*>("barCordon")->isChecked());
     trigger(w, "barCordon");
     EXPECT_EQ(draft.document().originalBytes(), before);
+    ASSERT_TRUE(draft.paintBrush(draft.entityIdAt(0), 1, "BRICK"));
+    studio->refreshDraft();
+    editor->locateEntity(draft.entityIdAt(0), false);
+    const auto matching = draft.document().originalBytes();
+    trigger(w, "mergePreservingShape");
+    EXPECT_EQ(BrushScene::build(draft).brushes.size(), 1);
+    EXPECT_FALSE(preserve->isEnabled());
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(), matching);
 }
 TEST_F(EditorLayoutTest, HiddenBrushFollowsItsGeometryWhenEarlierBrushIsDeleted) {
     Window w;
@@ -4464,6 +4521,60 @@ TEST_F(EditorLayoutTest, ClosingTheWorkspaceChecksEveryDirtyMapBeforeExiting) {
     EXPECT_TRUE(original->draft()->dirty() && second->draft()->dirty());
 }
 
+TEST_F(EditorLayoutTest, VerifiedAppUpdateCanRetryDownloadAndCancelRestartOnDirtyMap) {
+    MapWorkspace host;
+    host.show();
+    auto* doc = host.activeDocument();
+    auto* studio = static_cast<EntityStudio*>(doc->findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft->addBox({0, 0, 0}, {16, 16, 16}, "GRID"));
+    const auto bytes = draft->document().originalBytes();
+    QTcpServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost));
+    const QByteArray package("synthetic payload");
+    QByteArray response(package.size(), 'x');
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        auto* peer = server.nextPendingConnection();
+        QObject::connect(peer, &QTcpSocket::readyRead, peer, [&, peer] {
+            (void)peer->readAll();
+            peer->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
+                        QByteArray::number(response.size()) + "\r\n\r\n" + response);
+            peer->disconnectFromHost();
+        });
+    });
+    QNetworkAccessManager network;
+    network.setProxy(QNetworkProxy::NoProxy);
+    QDialog panel(doc);
+    QVBoxLayout layout(&panel);
+    updates::Release release{"GAMS", "fixture", 99, QUrl(QString("http://127.0.0.1:%1/update.zip").arg(server.serverPort())),
+                             QCryptographicHash::hash(package, QCryptographicHash::Sha256).toHex(), package.size()};
+    addAppUpdateControls(panel, layout, network, release);
+    panel.show();
+    auto* download = panel.findChild<QPushButton*>("downloadAppUpdate");
+    auto* restart = panel.findChild<QPushButton*>("restartAppUpdate");
+    ASSERT_TRUE(download && restart);
+    download->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return download->isEnabled(); }));
+    EXPECT_FALSE(restart->isVisible());
+    response = package;
+    download->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return restart->isVisible(); }));
+    bool cancelled = false;
+    QTimer answer;
+    QObject::connect(&answer, &QTimer::timeout, &panel, [&] {
+        if (auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            if (auto* cancel = prompt->button(QMessageBox::Cancel)) {
+                cancelled = true;
+                cancel->click();
+            } else { prompt->reject(); }
+        }
+    });
+    answer.start(30);
+    restart->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return cancelled && restart->isEnabled(); }, 18000));
+    EXPECT_TRUE(host.isVisible());
+    EXPECT_EQ(draft->document().originalBytes(), bytes);
+}
 TEST_F(EditorLayoutTest, ExternalClosePromptsAbovePropertiesAndRestoresStagedValueOnCancel) {
     MapWorkspace host;
     host.show();

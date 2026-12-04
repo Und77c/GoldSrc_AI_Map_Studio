@@ -2,6 +2,8 @@
 #include "core/wad_core/archive.h"
 #include <QAbstractListModel>
 #include <QCache>
+#include <QDateTime>
+#include <QFileInfo>
 #include <QPixmap>
 #include <QSet>
 #include <optional>
@@ -20,7 +22,8 @@ class EditorMaterials final : public QAbstractListModel {
     };
     void setBrightness(int percent);
     QString sourcePath(const QString& name) const;
-    QStringList load(const QStringList& paths);
+    QStringList load(const QStringList& paths, bool reuseArchives = false);
+    bool currentSource(const QString& path) const;
     void updateUsed(QHash<QString, int> counts);
     void setPreviewTextures(QSet<QString> names);
     void setCacheOptions(int megabytes, bool onDemand, bool animate);
@@ -42,6 +45,9 @@ class EditorMaterials final : public QAbstractListModel {
     struct Source {
         QString path;
         QByteArray digest;
+        qint64 bytes;
+        QDateTime modified;
+        bool matches(const QFileInfo& file) const;
     };
     struct Material {
         QString name;

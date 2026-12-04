@@ -23,6 +23,23 @@ QByteArray sourceHash(const MapDraft& draft, QPair<int,int> key) {
 }
 }
 void MapEditor::createCurveControls(QVBoxLayout* props) {
+    pointLinkButton = new QPushButton(uiText("点对点连接"));
+    pointLinkButton->setObjectName("pointLinkButton");
+    pointLinkButton->setCheckable(true);
+    pointLinkButton->installEventFilter(this);
+    props->addWidget(pointLinkButton);
+    pointLinkButton->hide();
+    pointLinkHelp = new QLabel;
+    pointLinkHelp->setWordWrap(true);
+    props->addWidget(pointLinkHelp);
+    pointLinkHelp->hide();
+    connect(pointLinkButton, &QPushButton::toggled, this, [this](bool picking) {
+        pointLinkSource.reset();
+        pointLinkHover.reset();
+        pointLinkHelp->setText(uiText("点选要移动的顶点（在选区内）。Esc 取消。"));
+        pointLinkHelp->setVisible(picking);
+        updateViews();
+    });
     curveButton = new QPushButton;
     curveButton->setObjectName("selectedCurveButton");
     props->addWidget(curveButton);
@@ -62,6 +79,34 @@ void MapEditor::createCurveControls(QVBoxLayout* props) {
     curveStatus->setObjectName("selectedCurveStatus");
     props->addWidget(curveStatus);
     curveStatus->hide();
+    confirmCurvesButton = new QPushButton(uiText("确认生成全部预览"));
+    confirmCurvesButton->setObjectName("confirmSelectionCurves");
+    props->addWidget(confirmCurvesButton);
+    confirmCurvesButton->hide();
+    connect(confirmCurvesButton,&QPushButton::clicked,this,[this] {
+        auto* draft = studio.activeDraft();
+        if (!draft || curves.isEmpty()) return;
+        const auto bytes = pendingCurveBrushes();
+        if (!bytes) { curveStatus->setText(bytes.error().message); return; }
+        for (int row = 0; row < draft->document().entities().size(); ++row) {
+            const auto owner = draft->entityIdAt(row);
+            if (draft->firstValue(owner, "classname") != "worldspawn") continue;
+            const int first = int(draft->document().entities()[row].brushes.size());
+            int count = 0;
+            for (const auto& curve : curves) count += curve.route == CurveRoute::Direct ? 1 : curve.segments;
+            const auto result = draft->appendGeneratedBrushes(draft->documentId(), draft->revision(), owner, bytes.value(), count);
+            if (!result) { curveStatus->setText(result.error().message); return; }
+            curves.clear();
+            curveControlsFor.clear();
+            studio.refreshDraft();
+            BrushKeys generated;
+            for (int i = 0; i < count; ++i) generated.insert({owner, first+i});
+            setSelection(std::move(generated));
+            updateViews();
+            return;
+        }
+        curveStatus->setText(uiText("地图缺少 worldspawn。"));
+    });
     clearCurvesButton = new QPushButton(uiText("清除全部弯道预览"));
     clearCurvesButton->setObjectName("clearSelectionCurves");
     props->addWidget(clearCurvesButton);
@@ -93,6 +138,9 @@ void MapEditor::createCurveControls(QVBoxLayout* props) {
     connect(curveDirection,&QComboBox::currentIndexChanged,this,&MapEditor::previewSelectionCurve);
 }
 void MapEditor::syncCurveControls(bool editing) {
+    const bool canLink = editing && !solids.isEmpty();
+    if (!canLink) pointLinkButton->setChecked(false);
+    pointLinkButton->setVisible(canLink);
     const bool eligible = editing && (solids.size()==1 || solids.size()==2);
     if (solids != curveControlsFor) {
         curveControlsFor.clear();
@@ -123,8 +171,10 @@ void MapEditor::syncCurveControls(bool editing) {
     form->setRowVisible(curveDirection,!pair || route!=CurveRoute::Direct);
     form->setRowVisible(curveSegments,!pair || route!=CurveRoute::Direct);
     clearCurvesButton->setVisible(!curves.isEmpty());
+    confirmCurvesButton->setVisible(!curves.isEmpty());
+    confirmCurvesButton->setEnabled(editing && !curves.isEmpty());
     if (curveStatus->text().isEmpty() && !curves.isEmpty())
-        curveStatus->setText(uiText("待 F9 编译的弯道：%1").arg(curves.size()));
+        curveStatus->setText(uiText("待确认的弯道：%1").arg(curves.size()));
     curveStatus->setVisible(!curveStatus->text().isEmpty());
 }
 void MapEditor::previewSelectionCurve() {
@@ -152,7 +202,7 @@ void MapEditor::previewSelectionCurve() {
             curveSwing->setValue(result.value().swing);
         }
         curves.append({sources,result.value(),radius,segments,right,route,curveSwing->value()});
-        curveStatus->setText(uiText("待 F9 编译的弯道：%1").arg(curves.size()));
+        curveStatus->setText(uiText("待确认的弯道：%1").arg(curves.size()));
     } else {
         curveStatus->setText(result.error().message);
     }
@@ -176,14 +226,18 @@ bool MapEditor::curveVisible(const CurvePreview& curve) const {
     }
     return true;
 }
-Result<MapDocument> MapEditor::withSelectionCurves(const MapDocument& input, bool visibleOnly) const {
+Result<QByteArray> MapEditor::pendingCurveBrushes() const {
     QByteArray fragment;
+    const auto* draft = studio.activeDraft();
+    if (!draft) return Error{"curve.stale", uiText("草稿已变化，请重新预览。"), "MAP"};
     for (const auto& curve : curves) {
-        if (visibleOnly && !curveVisible(curve)) continue;
-        if (fragment.size()+curve.geometry.brushes.size()+input.originalBytes().size()+1>maxMapBytes)
+        for (auto it=curve.sources.cbegin(); it!=curve.sources.cend(); ++it)
+            if (sourceHash(*draft,it.key())!=it.value())
+                return Error{"curve.stale",uiText("草稿已变化，请重新预览。"),"MAP"};
+        if (fragment.size()+curve.geometry.brushes.size()+draft->document().originalBytes().size()+1>maxMapBytes)
             return Error{"curve.size",uiText("生成后超过 MAP 大小限制。"),"MAP"};
         fragment.append(curve.geometry.brushes);
     }
-    return appendCurveBrushes(input,fragment);
+    return fragment;
 }
 }

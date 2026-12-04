@@ -21,8 +21,9 @@ struct PrimitiveParameters {
 // A preview contains the exact serialized brushes that will be committed with one undo step.
 class BrushReshape {
   public:
-    // Returns the number of affected targets. A successful carve also consumes its cutter.
     static Result<QPair<int,int>> merge(MapDraft&, const BrushScene&, const BrushKeys&);
+    static Result<BrushKeys> mergePreservingShape(MapDraft&, const BrushScene&, const BrushKeys&);
+    // Returns the number of affected targets. A successful carve also consumes its cutter.
     static Result<int> carve(MapDraft&, const BrushScene&, QPair<int, int> cutter, int hiddenGroups = 0);
     static Result<BrushReshape> cut(const MapDraft&, const SceneBrush&, QVector3D start, QVector3D end,
                                     QVector3D extrusion, ClipSide side);

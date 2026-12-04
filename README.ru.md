@@ -13,7 +13,7 @@
 
 ## Скачать
 
-**0.1.0-beta.8** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.8/GAMS-0.1.0-beta.8-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.8/GAMS-0.1.0-beta.8-win-x86.zip)
+**0.1.0-beta.9** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.9/GAMS-0.1.0-beta.9-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.9/GAMS-0.1.0-beta.9-win-x86.zip)
 
 Распакуйте архив целиком и запустите `gams.exe`. В [руководстве для начинающих](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Руководство) показано, как открыть карту и собрать тестовую комнату.
 

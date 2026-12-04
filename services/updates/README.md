@@ -2,7 +2,15 @@
 
 客户端在启动约 2.5 秒后检查一次，随后每 6 小时检查，也可以从「帮助 → 检查更新…」立即查看。软件按发布序号和已安装序号比较。编译器栏展示上游发布动态，每个家族单独记忆已提醒的序号，并链接到该版本的官方说明。离线时仍可正常编辑。首次安装和从 beta.1 升级需要手动取得 beta.2 或更新的便携包。
 
-公开目录为 `/usr/share/nginx/html/gams/updates/`。入口是[签名清单](http://114.55.10.104/gams/updates/latest.json)。外层 JSON 的 `payload` 和 `signature` 都是 Base64。Windows 客户端用内置的 RSA-3072 公钥验证原始 payload 的 PKCS#1 v1.5 / SHA-256 签名，随后解释其中的软件版本、发布序号、长度、摘要以及编译器发布条目。程序内下载写入临时文件，校验通过才提交到用户选择的 ZIP 路径。首次通过 HTTP 直接下载时，可用独立渠道获得的 SHA-256 核对文件。
+公开目录为 `/usr/share/nginx/html/gams/updates/`。入口是[签名清单](http://114.55.10.104/gams/updates/latest.json)。外层 JSON 的 `payload` 和 `signature` 都是 Base64。Windows 客户端用内置的 RSA-3072 公钥验证原始 payload 的 PKCS#1 v1.5 / SHA-256 签名，随后解释其中的软件版本、发布序号、长度、摘要以及编译器发布条目。
+
+### x64 便携版原地更新
+
+从「帮助 → 检查更新」下载软件更新。校验完成后，可先保存打开的地图，再点击「重启并安装更新」。编辑器沿用正常的退出确认。取消退出后可以继续编辑并稍后重试。已经发布的 beta.8 及之前版本只会保存 ZIP，首次切换到带此功能的版本需手动解压。
+
+更新程序随编辑器内置，在编辑器退出后读取同一次确认对应的更新包，复核 SHA-256 后把文件解压到安装目录内的临时工作区。安装按包内路径逐项替换，保留额外文件，最后替换主程序并从原路径启动。遇到文件占用或写入失败时，按相反顺序恢复已替换文件。整个操作使用当前用户的权限。
+
+2026-12-04 在 Windows x64 临时目录中，使用合成软件包验证了等待旧进程退出、原地替换并启动新程序、保留额外文件、拒绝错误摘要与越界路径、文件占用时回退。界面用本地 HTTP 服务验证了下载校验失败后重试，以及取消退出后未保存的地图仍可编辑。本次验证未发布更新清单。
 
 ## 发布后续软件版本
 
@@ -28,6 +36,13 @@ python services/updates/share_dotnet.py build_release/update-beta7/GAMS-0.1.0-be
 可运行 `python tests/integration/shared_dotnet_package.py 原版解压目录 瘦身包解压目录` 复验，两个目录都应直接包含 `gams.exe`。实测桌面启动、四份合成 JMF/RMF/VMF 导入结果比对、MCP HTTP 初始化、列出工具、调用地图检查以及停止服务均通过。启动日志确认两套工具使用候选包中的同一份 CoreCLR。在单独的候选包副本中运行导入与 MCP 界面 GoogleTest，9 项通过。该次比较使用 beta.7 原包和本机 x64 候选包。
 
 ### 现有发布流程
+
+Windows **0.1.0-beta.9** 使用软件发布序号 **9**。两个便携包均在 Windows x64 上解压验证，x86 版通过 WoW64 运行。beta.8 及更早版本的 x64 客户端收到提醒后，需将下载的包手动解压一次。后续版本可从 beta.9 的更新窗口原地安装。[beta.9 发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.9)
+
+| 便携包 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 71,691,969 | `c772233fedb1dd26fdde87da2df8ed92311462e83c8ab96e6d8ca6671e042635` |
+| Windows x86 | 94,811,307 | `1f46c148276ceeae0997e86befdb510340db0e2ddc7f74e10edb14ed3f39df96` |
 
 Windows **0.1.0-beta.8** 使用软件发布序号 **8**。x64 便携包共用 .NET 运行库，ZIP 为 71,626,993 字节，SHA-256 为 `d9786e8b166f19a7f445760d0ef93a623bec9db01dcf05b169e5af0e9443348a`。桌面端通过签名清单发现 x64 ZIP，x86 包从 GitHub Release 下载。[beta.8 发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.8)
 

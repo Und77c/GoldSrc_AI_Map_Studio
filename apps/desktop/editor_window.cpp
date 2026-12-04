@@ -206,33 +206,45 @@ void Window::rememberWads(const QStringList& paths) {
         knownWads.insert(QFileInfo(path).fileName().toCaseFolded(), path);
 }
 Result<bool> Window::addMapWad(const QString& path) {
+    return addMapWads({path}, {});
+}
+Result<bool> Window::addMapWads(const QStringList& paths, const QList<SurfaceEdit>& edits, bool fromPalette) {
     auto* draft = studio.activeDraft();
-    const QFileInfo wad(path);
-    if (!draft || !wad.isFile() || !wad.fileName().endsWith(".wad", Qt::CaseInsensitive))
-        return Error{"wad.attach", uiText("请打开地图，并选择可用的 WAD 文件。"), path};
-    const auto valid = readableEditorWad(path);
-    if (!valid) return valid.error();
+    if (!draft) return Error{"wad.attach", uiText("请打开地图，并选择可用的 WAD 文件。"), {}};
+    if (paths.isEmpty()) return draft->paintFaces(draft->revision(), edits);
     for (int row = 0; row < draft->document().entities().size(); ++row) {
         const auto id = draft->entityIdAt(row);
         if (draft->firstValue(id, "classname") != "worldspawn")
             continue;
         const QDir base = QFileInfo(studio.openedPath()).absoluteDir();
-        QString ref = base.relativeFilePath(wad.absoluteFilePath());
-        if (ref.startsWith("../"))
-            ref = wad.absoluteFilePath();
-        if (ref.contains(';') || ref.contains('"'))
-            return Error{"wad.attach", uiText("WAD 路径不能包含分号或引号。"), path};
         auto refs = draft->firstValue(id, "wad").split(';', Qt::SkipEmptyParts);
-        for (const auto& current : refs) {
-            if (QFileInfo(QDir::fromNativeSeparators(current))
-                    .fileName()
-                    .compare(wad.fileName(), Qt::CaseInsensitive))
-                continue;
-            if (editorWads.contains(wad.canonicalFilePath(), Qt::CaseInsensitive))
-                return true;
-            return Error{"wad.conflict", uiText("地图已经声明同名 WAD，请使用不同文件名。"), path};
+        QStringList added;
+        bool reloadPalette = !fromPalette;
+        for (const auto& path : paths) {
+            const QFileInfo wad(path);
+            if (!wad.isFile() || !wad.fileName().endsWith(".wad", Qt::CaseInsensitive))
+                return Error{"wad.attach", uiText("请打开地图，并选择可用的 WAD 文件。"), path};
+            if (!fromPalette || !editor->currentMaterialSource(path)) {
+                const auto valid = readableEditorWad(path);
+                if (!valid) return valid.error();
+                reloadPalette = true;
+            }
+            const bool declared = std::any_of(refs.cbegin(), refs.cend(), [&](const QString& ref) {
+                return !QFileInfo(QDir::fromNativeSeparators(ref)).fileName().compare(wad.fileName(), Qt::CaseInsensitive);
+            });
+            if (declared) {
+                if (editorWads.contains(wad.canonicalFilePath(), Qt::CaseInsensitive) || added.contains(wad.canonicalFilePath()))
+                    continue;
+                return Error{"wad.conflict", uiText("地图已经声明同名 WAD，请使用不同文件名。"), path};
+            }
+            QString ref = base.relativeFilePath(wad.absoluteFilePath());
+            if (ref.startsWith("../")) ref = wad.absoluteFilePath();
+            if (ref.contains(';') || ref.contains('"'))
+                return Error{"wad.attach", uiText("WAD 路径不能包含分号或引号。"), path};
+            refs.append(ref);
+            added.append(wad.canonicalFilePath());
         }
-        refs.append(ref);
+        if (added.isEmpty()) return edits.isEmpty() ? Result<bool>(true) : draft->paintFaces(draft->revision(), edits);
         PairId field = 0;
         const auto& pairs = draft->document().entities()[row].pairs;
         for (int i = 0; i < pairs.size(); ++i)
@@ -240,17 +252,20 @@ Result<bool> Window::addMapWad(const QString& path) {
                 field = draft->pairId(id, i);
                 break;
             }
-        const auto change =
-            draft->apply(draft->revision(),
-                         {{field ? PairAction::Set : PairAction::Append, id, field, "wad", refs.join(';')}});
+        const PairEdit wad{field ? PairAction::Set : PairAction::Append, id, field, "wad", refs.join(';')};
+        const auto change = edits.isEmpty() ? draft->apply(draft->revision(), {wad})
+                                            : draft->paintFacesWithWadField(draft->revision(), edits, wad);
         if (!change)
             return change.error();
-        rememberWads({wad.canonicalFilePath()});
-        studio.refreshDraft();
-        syncEditorWads(true);
+        rememberWads(added);
+        if (edits.isEmpty()) {
+            studio.refreshDraft();
+            // refreshDraft synchronizes the declared sources in map order.
+            if (reloadPalette) syncEditorWads(true);
+        }
         return true;
     }
-    return Error{"wad.attach", uiText("地图缺少 worldspawn。"), path};
+    return Error{"wad.attach", uiText("地图缺少 worldspawn。"), {}};
 }
 namespace {
 struct TextureInput {
@@ -580,7 +595,7 @@ void Window::syncEditorWads(bool reload) {
     }
     if (reload || paletteWads != palette) {
         paletteWads = palette;
-        issues.append(editor->setWads(palette));
+        issues.append(editor->setWads(palette, !reload));
         const auto generation = ++resourceCheckGeneration;
         if (studio.openedPath() == untitledMapPath) return;
         const auto name = QFileInfo(studio.openedPath()).fileName();
@@ -828,9 +843,15 @@ void Window::setupEditor(QMenu* file) {
     });
     editor->useMaterialSource = [this](const QString& path) -> Result<bool> {
         if (editorWads.contains(path, Qt::CaseInsensitive) || !paletteWads.contains(path, Qt::CaseInsensitive)) return true;
-        return addMapWad(path);
+        return addMapWads({path}, {}, true);
     };
     editor->requestWads=[loadWads]{loadWads->trigger();};
+    editor->paintWithMaterialSources = [this](QStringList paths, const QList<SurfaceEdit>& edits) {
+        paths.removeIf([&](const QString& path) {
+            return editorWads.contains(path, Qt::CaseInsensitive) || !paletteWads.contains(path, Qt::CaseInsensitive);
+        });
+        return addMapWads(paths, edits);
+    };
     connect(loadWads, &QAction::triggered, this, [this] {
         auto files = QFileDialog::getOpenFileNames(this, uiText("选择本张地图的纹理包"), project.root, "WAD (*.wad)");
         if (files.isEmpty())
@@ -1264,15 +1285,6 @@ void Window::buildEditor() {
         }
         request.draft->unfilteredMapHash = request.draft->map.sha256();
         request.draft->map = visible.value();
-    }
-    const auto compiledMap = editor->withSelectionCurves(request.draft->map, settings.value("editor/build/visibleOnly", false).toBool());
-    if (!compiledMap) {
-        QMessageBox::warning(this, uiText("弯道连接"), compiledMap.error().message);
-        return;
-    }
-    if (compiledMap.value().sha256() != request.draft->map.sha256()) {
-        request.draft->map = compiledMap.value();
-        request.draft->reason = "selection_curve";
     }
     applyEditorStages(request);
     const auto [vis, rad] = editorBuildModes();

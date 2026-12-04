@@ -1,4 +1,5 @@
 #include "apps/desktop/brush_reshape.h"
+#include "apps/desktop/brush_selection.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
@@ -14,6 +15,146 @@ MapDocument emptyWorld(bool valve = true) {
     return MapDocument::parse("// outside\n{\n\"classname\" \"worldspawn\"\n" + field + "}\n").value();
 }
 const QVector3D start{-96, 0, 0}, end{96, 0, 64}, extrude{0, -64, 0};
+TEST(BrushReshape, PreservingMergeRejoinsDiagonalCutWithOriginalExteriorFaceRecords) {
+    for (bool valve : {false, true}) {
+        MapDraft draft(emptyWorld(valve));
+        ASSERT_TRUE(draft.addBox({0, 0, 0}, {64, 192, 64}, "BRICK"));
+        ASSERT_TRUE(draft.paintFace(0, 0, 0, "GRID", FaceMapping{{11, -3}, {.5, 2}, 90}));
+        auto records = [&] {
+            QSet<QByteArray> faces;
+            for (const auto& face : draft.document().entities()[0].brushes[0].faces)
+                faces.insert(draft.document().view(face.span).toByteArray());
+            return faces;
+        };
+        const auto original = records();
+        auto cut = BrushReshape::cut(draft, BrushScene::build(draft).brushes.first(),
+                                     {0, 0, 0}, {64, 192, 0}, {0, 0, 64}, ClipSide::Both);
+        ASSERT_TRUE(cut);
+        ASSERT_TRUE(cut.value().commit(draft));
+        auto joined = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft), {{0, 0}, {0, 1}});
+        ASSERT_TRUE(joined);
+        ASSERT_EQ(joined.value().size(), 1);
+        EXPECT_EQ(records(), original);
+        EXPECT_EQ(BrushScene::build(draft).omitted, 0);
+    }
+}
+TEST(BrushReshape, PreservingMergeKeepsOpeningAndUnselectedBrushAndRemapsSelection) {
+    MapDraft draft(emptyWorld());
+    // Two side posts and a lintel split into three blocks, with a separate unselected detail.
+    ASSERT_TRUE(draft.addBox({0, 0, 0}, {16, 16, 64}, "WALL"));
+    ASSERT_TRUE(draft.addBox({0, 0, 64}, {16, 16, 80}, "WALL"));
+    ASSERT_TRUE(draft.addBox({16, 0, 64}, {64, 16, 80}, "WALL"));
+    ASSERT_TRUE(draft.addBox({32, 4, 8}, {36, 8, 12}, "DETAIL"));
+    ASSERT_TRUE(draft.addBox({64, 0, 64}, {80, 16, 80}, "WALL"));
+    ASSERT_TRUE(draft.addBox({64, 0, 0}, {80, 16, 64}, "WALL"));
+    const auto before = draft.document().originalBytes();
+    const auto detail = draft.document().view(draft.document().entities()[0].brushes[3].span).toByteArray();
+    const auto revision = draft.revision();
+    auto joined = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft),
+                                                      {{0, 0}, {0, 1}, {0, 2}, {0, 4}, {0, 5}});
+    ASSERT_TRUE(joined);
+    const BrushKeys expected{{0, 0}, {0, 1}, {0, 3}};
+    EXPECT_EQ(joined.value(), expected);
+    EXPECT_EQ(draft.revision(), revision + 1);
+    const auto& brushes = draft.document().entities()[0].brushes;
+    ASSERT_EQ(brushes.size(), 4);
+    EXPECT_EQ(draft.document().view(brushes[2].span).toByteArray(), detail);
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.omitted, 0);
+    for (int x = 1; x < 80; x += 2)
+        for (int z = 1; z < 80; z += 2) {
+            int occupied = 0;
+            for (const auto& b : scene.brushes)
+                if (joined.value().contains({0, b.index}))
+                    occupied += b.low.x() < x && x < b.high.x() && b.low.z() < z && z < b.high.z();
+            ASSERT_EQ(occupied, (x < 16 || x > 64 || z > 64) ? 1 : 0);
+        }
+    const auto after = draft.document().originalBytes();
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    ASSERT_TRUE(draft.redo());
+    EXPECT_EQ(draft.document().originalBytes(), after);
+}
+TEST(BrushReshape, PreservingMergeKeepsGapsPartialContactAndTextureSeams) {
+    const BrushKeys keys{{0, 0}, {0, 1}};
+    auto expectUnchanged = [&](MapDraft& draft) {
+        const auto before = draft.document().originalBytes();
+        const auto revision = draft.revision();
+        auto result = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft), keys);
+        ASSERT_TRUE(result);
+        EXPECT_EQ(result.value(), keys);
+        EXPECT_EQ(draft.document().originalBytes(), before);
+        EXPECT_EQ(draft.revision(), revision);
+    };
+    for (const auto shift : {0.000001, 16.}) {
+        MapDraft draft(emptyWorld());
+        ASSERT_TRUE(draft.addBox({16000, 0, 0}, {16032, 32, 32}, "GRID"));
+        ASSERT_TRUE(draft.addBox({16032 + shift, 0, 0}, {16064, 32, 32}, "GRID"));
+        expectUnchanged(draft);
+    }
+    for (int y : {1, 32}) {
+        MapDraft draft(emptyWorld());
+        ASSERT_TRUE(draft.addBox({0, 0, 0}, {32, 32, 32}, "GRID"));
+        ASSERT_TRUE(draft.addBox({32, double(y), 0}, {64, 64, 32}, "GRID"));
+        expectUnchanged(draft);
+    }
+    for (bool valve : {false, true}) {
+        MapDraft draft(emptyWorld(valve));
+        ASSERT_TRUE(draft.addBox({0, 0, 0}, {32, 32, 32}, "GRID"));
+        ASSERT_TRUE(draft.addBox({32, 0, 0}, {64, 32, 32}, "GRID"));
+        const auto faces = BrushScene::build(draft).brushes[1].faces;
+        const auto top = std::find_if(faces.cbegin(), faces.cend(), [](const auto& f) { return f.inward.z() < -.9f; });
+        ASSERT_NE(top, faces.cend());
+        const int slot = int(top - faces.cbegin());
+        ASSERT_TRUE(draft.paintFace(0, 1, slot, "WOOD"));
+        expectUnchanged(draft);
+        for (auto mapping : {FaceMapping{{1, 0}, {1, 1}}, FaceMapping{{0, 0}, {.5, 1}},
+                             FaceMapping{{0, 0}, {1, 1}, 90}}) {
+            ASSERT_TRUE(draft.paintFace(0, 1, slot, "GRID", mapping));
+            expectUnchanged(draft);
+        }
+    }
+}
+TEST(BrushReshape, PreservingMergeOverlappingWallsKeepTheirOuterEndsAndGroup) {
+    MapDraft draft(emptyWorld());
+    ASSERT_TRUE(draft.addBox({0, 0, 0}, {48, 32, 32}, "GRID"));
+    ASSERT_TRUE(draft.addBox({32, 0, 0}, {80, 32, 32}, "GRID"));
+    const BrushKeys keys{{0, 0}, {0, 1}};
+    const auto group = QUuid::createUuid();
+    ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), keys, group));
+    ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), {{0, 1}}, {}));
+    auto unchanged = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft), keys);
+    ASSERT_TRUE(unchanged);
+    EXPECT_EQ(unchanged.value(), keys);
+    ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), keys, group));
+    const auto scene = BrushScene::build(draft);
+    auto joined = BrushReshape::mergePreservingShape(draft, scene, keys);
+    ASSERT_TRUE(joined);
+    const auto result = BrushScene::build(draft);
+    ASSERT_EQ(result.brushes.size(), 1);
+    EXPECT_EQ(result.brushes[0].low, QVector3D(0, 0, 0));
+    EXPECT_EQ(result.brushes[0].high, QVector3D(80, 32, 32));
+    EXPECT_EQ(result.brushes[0].group, group);
+    EXPECT_FALSE(BrushReshape::mergePreservingShape(draft, scene, keys));
+}
+TEST(BrushReshape, PreservingMergeRevisitsPairsAfterBothRowsAreComplete) {
+    MapDraft draft(emptyWorld());
+    BrushKeys keys;
+    for (int y : {0, 32})
+        for (int x : {0, 32, 64}) {
+            keys.insert({0, int(keys.size())});
+            ASSERT_TRUE(draft.addBox({double(x), double(y), 0}, {double(x + 32), double(y + 32), 32}, "GRID"));
+        }
+    const auto revision = draft.revision();
+    auto joined = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft), keys);
+    ASSERT_TRUE(joined);
+    EXPECT_EQ(joined.value().size(), 1);
+    EXPECT_EQ(draft.revision(), revision + 1);
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(), 1);
+    EXPECT_EQ(scene.brushes.first().low, QVector3D(0, 0, 0));
+    EXPECT_EQ(scene.brushes.first().high, QVector3D(96, 64, 32));
+}
 TEST(BrushReshape, HollowShellIsTheOuterBrushMinusItsInset) {
     for (auto direction : {ShellDirection::Inward, ShellDirection::Outward})
         for (bool valve : {false, true})

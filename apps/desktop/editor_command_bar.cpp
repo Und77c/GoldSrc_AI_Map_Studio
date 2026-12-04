@@ -127,6 +127,12 @@ QIcon symbol(const QString& id, const QString& glyph, QColor color) {
         p.drawPolygon(QPolygonF{{4, -12}, {4, 12}, {16, 12}});
         return QIcon(image);
     }
+    if (id == "mergePreservingShape") {
+        p.setBrush(QColor("#aed1a1"));
+        p.drawPolygon(QPolygonF{{5, 6}, {18, 6}, {18, 24}, {38, 24}, {38, 36}, {5, 36}});
+        p.drawLine(5, 24, 18, 24);
+        return QIcon(image);
+    }
     if (id == "groupBrushes" || id == "ungroupBrushes" || id == "mergeBrushes" || id == "carveBrush") {
         p.setBrush(QColor("#a4c6dc"));
         p.drawRect(6, 12, 19, 18);
@@ -347,6 +353,27 @@ void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build
     mergeCommand = command("mergeBrushes", uiText("将同一实体内的选中固体合为一个凸包（填满间隙）"), uiText("合"),
                            [this] { mergeBrushes(); });
     shortcut(mergeCommand, QKeySequence("Ctrl+Shift+M"));
+    preservingMergeCommand = command("mergePreservingShape", uiText("保形合并"), uiText("保"), [this] {
+        auto* draft = studio.activeDraft();
+        if (!draft)
+            return;
+        const auto before = solids.size();
+        const auto result = BrushReshape::mergePreservingShape(*draft, scene, solids);
+        if (!result) {
+            hint->setText(result.error().message);
+            return;
+        }
+        if (before == result.value().size()) {
+            hint->setText(uiText("没有能在保留轮廓和贴图的前提下合并的固体。"));
+            return;
+        }
+        if (operationCompleted)
+            operationCompleted("mergePreservingShape");
+        studio.refreshDraft();
+        setSelection(result.value());
+        hint->setText(uiText("保形合并：%1 块 → %2 块").arg(before).arg(result.value().size()));
+    });
+    preservingMergeCommand->setToolTip(uiText("保形合并：合并相邻固体，保留外轮廓、空隙和贴图接缝"));
     add(groupAction, uiText("组"));
     add(ungroupAction, uiText("拆"));
     auto* ignore =
@@ -370,7 +397,7 @@ void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build
     group(QColor("#8c613b"));
     toggle("barCordon", uiText("启用警戒线视图范围"), "▨", cordonEnabled, {}, refresh);
     command("barCordonEdit", uiText("设置警戒线六个边界"), "▢", [this] { editCordon(); });
-    toggle("barCenterOnly", uiText("框选时仅检查中心点"), "⊙", centerOnly, "editor/grid/centerOnly", repaint);
+    toggle("barCenterOnly", uiText("框选时仅检查中心点"), "⊙", centerOnly, "editor/grid/marqueeCenterOnly", repaint);
     toggle("barAuto2d", uiText("二维拖框后自动确认选区"), "2D", autoConfirmSelection, "editor/grid/autoConfirm",
            repaint);
     toggle("barAuto3d", uiText("三维视图按住左键拖动时自动选择"), "3D", selectOnHover, "editor/bar/auto3d", repaint);

@@ -6,6 +6,8 @@
 #include "entity_studio.h"
 #include "map_editor.h"
 #include "surface_mapping.h"
+#include "texture_replace_dialog.h"
+#include <QCryptographicHash>
 #include <QActionGroup>
 #include <QCheckBox>
 #include <QKeyEvent>
@@ -130,6 +132,7 @@ class SurfacePanel final : public QGroupBox {
     void clearEdits();
     bool modeKey(QEvent*);
     void clickFace(FaceKey, const BrushSurface&, const EditorCamera&);
+    void replaceTextures(QString from, const QString& to);
 
   protected:
     bool eventFilter(QObject* input, QEvent* event) override {
@@ -192,7 +195,6 @@ class SurfacePanel final : public QGroupBox {
     void orient(bool alongFace, bool reset);
     MapDraft* current();
     bool apply(bool allPending = false);
-    void replaceTextures();
 };
 
 SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
@@ -428,7 +430,8 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
             refreshFields();
         });
     }
-    connect(&replace, &QPushButton::clicked, this, &SurfacePanel::replaceTextures);
+    replace.setObjectName("surfaceReplaceTexture");
+    connect(&replace, &QPushButton::clicked, this, [this] { replaceTextures(name.text(), {}); });
     buttons.button(QDialogButtonBox::Apply)->setText(uiText("应用"));
     buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
 
@@ -772,60 +775,127 @@ bool SurfacePanel::apply(bool allPending) {
     message.setText(uiText("已应用到所选面。"));
     return true;
 }
-void SurfacePanel::replaceTextures() {
-    if (!current())
-        return;
-    for (int i = 0; i < faces.size(); ++i) {
-        const auto& a = faces[i];
-        const auto& b = applied[i];
-        if (!sameProperties(a, b)) {
-            message.setText(uiText("请先应用当前面上的改动，再批量替换。"));
-            return;
+void MapEditor::openTextureReplacement(const QString& find, const QString& replacement) {
+    surfacePanel->replaceTextures(find, replacement);
+}
+
+void SurfacePanel::replaceTextures(QString from, const QString& to) {
+    auto* draft = editor.studio.activeDraft();
+    if (!draft) return;
+    followSelection();
+    const auto document = draft->documentId();
+    const auto revision = draft->revision();
+    BrushKeys selected = editor.solids;
+    for (const auto& key : editor.textureFaces) selected.insert({key[0], key[1]});
+    BrushKeys visible;
+    for (const auto& brush : editor.scene.brushes)
+        if (!(brush.displayGroups & editor.viewportHiddenGroups())) visible.insert({brush.entity, brush.index});
+
+    // The browser supplies the destination. Prefer a texture actually present in the map as its source.
+    if (!to.isEmpty()) {
+        QStringList used;
+        QSet<QString> namesInMap;
+        for (const auto& owner : draft->document().entities())
+            for (const auto& brush : owner.brushes)
+                for (const auto& face : brush.faces) namesInMap.insert(draft->display(face.texture).toUpper());
+        namesInMap.remove(to.toUpper());
+        if (!namesInMap.contains(from.toUpper())) {
+            used = namesInMap.values();
+            used.sort(Qt::CaseInsensitive);
+            from = used.value(0);
         }
     }
-    QDialog find(this);
-    find.setWindowTitle(uiText("替换整张草稿中的纹理"));
-    QFormLayout form(&find);
-    QLineEdit from(name.text()), to;
-    from.setMaxLength(15);
-    to.setMaxLength(15);
-    form.addRow(uiText("查找纹理名"), &from);
-    form.addRow(uiText("替换为"), &to);
-    QDialogButtonBox actions(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    actions.button(QDialogButtonBox::Ok)->setText(uiText("替换全部"));
-    actions.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
-    form.addRow(&actions);
-    connect(&actions, &QDialogButtonBox::accepted, &find, &QDialog::accept);
-    connect(&actions, &QDialogButtonBox::rejected, &find, &QDialog::reject);
-    if (!find.exec())
-        return;
-    auto* d = current();
-    if (!d)
-        return;
-    QScopedValueRollback guard(committing, true);
-    const auto attached = editor.attachMaterial(to.text().trimmed());
-    if (!attached) {
-        message.setText(attached.error().message);
-        return;
-    }
-    expected = d->revision();
-    auto result = d->replaceTexture(expected, from.text().trimmed(), to.text().trimmed());
-    if (!result) {
-        message.setText(result.error().message);
-        return;
-    }
-    if (!result.value()) {
-        message.setText(uiText("没有需要替换的面。"));
-        return;
-    }
-    editor.studio.refreshDraft();
-    recordTextureUses({to.text().trimmed()});
-    editor.textureFaces = keys;
-    editor.choose(keys.first()[0], keys.first()[1]);
-    editor.hint->setText(uiText("已替换 %1 个面的纹理 · Ctrl+Z 可整次撤销").arg(result.value()));
-    clearEdits();
-    committing = false;
-    followSelection();
+    showTextureReplacement(&editor, *materials, from, to, !selected.isEmpty(), [&](const TextureReplacement& op) -> QString {
+        auto* live = editor.studio.activeDraft();
+        if (!live || live->documentId() != document || live->revision() != revision)
+            return uiText("草稿已改变，请重新选择纹理。");
+        QList<SurfaceEdit> edits;
+        QList<FaceKey> matches;
+        BrushKeys objects;
+        QStringList textures, sources;
+        const auto& entities = live->document().entities();
+        for (int row = 0; row < entities.size(); ++row) {
+            const int owner = live->entityIdAt(row);
+            const auto& brushes = entities[row].brushes;
+            for (int b = 0; b < brushes.size(); ++b) {
+                const QPair<int,int> brush{owner, b};
+                if ((op.selectedOnly && !selected.contains(brush)) || (!op.includeHidden && !visible.contains(brush)))
+                    continue;
+                for (int f = 0; f < brushes[b].faces.size(); ++f) {
+                    const FaceKey key{owner, b, f};
+                    const auto& face = brushes[b].faces[f];
+                    const auto staged = pending.find(key);
+                    const auto current = staged == pending.end() ? live->display(face.texture) : staged->second.texture;
+                    const bool match = op.match == TextureMatch::Exact ? !current.compare(op.from, Qt::CaseInsensitive)
+                                                                       : current.contains(op.from, Qt::CaseInsensitive);
+                    if (!match) continue;
+                    objects.insert(brush);
+                    matches.append(key);
+                    if (op.markOnly) continue;
+                    QString result = op.to;
+                    if (op.match == TextureMatch::Substitute) {
+                        result = current;
+                        result.replace(op.from, op.to, Qt::CaseInsensitive);
+                    }
+                    if (!validBrushTexture(result))
+                        return uiText("无效的替换结果：%1（纹理名限 1–15 个有效字符）").arg(result);
+                    if (result == current && op.scaleFactor == 1.) continue;
+                    // Keep the visible mapping of each matching face, including its outstanding preview.
+                    SurfaceEdit edit = staged == pending.end() ? SurfaceEdit{key, result, {}} : staged->second.edit();
+                    edit.texture = result;
+                    if (op.scaleFactor != 1.) {
+                        if (!edit.mapping) edit.mapping = FaceMapping{face.shift, face.scale, face.rotation};
+                        for (auto& scale : edit.mapping->scale) scale *= op.scaleFactor;
+                    }
+                    edits.append(std::move(edit));
+                    if (!textures.contains(result)) textures.append(result);
+                }
+            }
+        }
+        if (op.markOnly) {
+            if (matches.isEmpty()) return uiText("没有匹配的面。");
+            editor.textureFaces = matches;
+            editor.textureFaces.removeIf([&](const FaceKey& key) { return !visible.contains({key[0], key[1]}); });
+            editor.setSelection(objects);
+            followSelection(true);
+            editor.updateViews();
+            editor.hint->setText(uiText("已标记 %1 个固体、%2 个面。").arg(objects.size()).arg(matches.size()));
+            return {};
+        }
+        if (edits.isEmpty()) return uiText("没有需要替换的面。");
+        for (const auto& texture : textures) {
+            const auto path = materials->sourcePath(texture);
+            if (!path.isEmpty() && !sources.contains(path)) sources.append(path);
+        }
+        const auto oldSelection = editor.solids;
+        const auto oldFaces = editor.textureFaces;
+        const int oldEntity = editor.entity;
+        {
+            QScopedValueRollback guard(committing, true);
+            const auto result = editor.paintWithMaterialSources ? editor.paintWithMaterialSources(sources, edits)
+                                                               : live->paintFaces(revision, edits);
+            if (!result) return result.error().message;
+            for (const auto& edit : edits) pending.erase(edit.key);
+            undonePreview.clear();
+            // Indices are stable in this texture-only edit. Keep hidden brushes hidden across the scene reload.
+            for (const auto& brush : objects) {
+                if (!editor.hiddenBrushIdentity.contains(brush)) continue;
+                const auto& source = live->document().entities()[live->rowOfEntity(brush.first)].brushes[brush.second];
+                editor.hiddenBrushIdentity[brush] = QCryptographicHash::hash(live->document().view(source.span),
+                                                                            QCryptographicHash::Sha256);
+            }
+            expected = live->revision();
+            doc = document;
+            editor.studio.refreshDraft();
+            editor.textureFaces = oldFaces;
+            editor.setSelection(oldSelection, oldSelection.isEmpty() ? oldEntity : -1);
+        }
+        followSelection(true);
+        recordTextureUses(textures);
+        editor.updateViews();
+        editor.hint->setText(uiText("已替换 %1 个面的纹理 · Ctrl+Z 可整次撤销").arg(edits.size()));
+        return {};
+    });
 }
 
 void SurfacePanel::stepPreview(bool forward) {
@@ -877,7 +947,7 @@ void SurfacePanel::followSelection(bool reload) {
 
 void SurfacePanel::showSelection() {
     tabs.setVisible(!faces.isEmpty());
-    replace.setEnabled(!faces.isEmpty());
+    replace.setEnabled(editor.studio.activeDraft() != nullptr);
     buttons.setVisible(!faces.isEmpty());
     buttons.button(QDialogButtonBox::Apply)->setEnabled(!faces.isEmpty());
     together.setEnabled(faces.size() > 1);

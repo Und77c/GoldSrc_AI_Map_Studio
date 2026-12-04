@@ -22,6 +22,7 @@
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
 #include <QCheckBox>
+#include <QRadioButton>
 #include <QDialogButtonBox>
 #include <QListView>
 #include <QMenu>
@@ -508,7 +509,7 @@ TEST(EditorMaterials, NamesRespectWadOrderAndOnlyUsedFacesOccupyRenderCache) {
     EXPECT_EQ(textures.size(), 1);
     EXPECT_TRUE(textures.contains("BRICK_OXIDE"));
     model.updateUsed({{"GAMS_RELAY", 1}});
-    ASSERT_TRUE(model.load({secondary, primary}).isEmpty());
+    ASSERT_TRUE(model.load({secondary, primary}, true).isEmpty());
     EXPECT_TRUE(textures.isEmpty());
     model.updateUsed({{"GAMS_RELAY", 1}});
     EXPECT_EQ(textures["GAMS_RELAY"].size(), QSize(32, 16));
@@ -517,6 +518,23 @@ TEST(EditorMaterials, NamesRespectWadOrderAndOnlyUsedFacesOccupyRenderCache) {
     EXPECT_EQ(textures.size(), 4);
     model.setCacheOptions(1, true, false);
     EXPECT_EQ(textures.size(), 1);
+}
+TEST(EditorMaterials, PaletteReuseReopensChangedArchiveAndReportsMissingFile) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("terrain.wad");
+    ASSERT_TRUE(QFile::copy(sample("workshop.wad"), path));
+    EditorMaterials model;
+    ASSERT_TRUE(model.load({path}).isEmpty());
+    EXPECT_TRUE(model.currentSource(path));
+    ASSERT_TRUE(QFile::remove(path));
+    ASSERT_TRUE(QFile::copy(sample("alternate.wad"), path));
+    EXPECT_FALSE(model.currentSource(path));
+    ASSERT_TRUE(model.load({path}, true).isEmpty());
+    EXPECT_EQ(model.textureSize("GAMS_RELAY"), QSize(32, 16));
+    ASSERT_TRUE(QFile::remove(path));
+    EXPECT_FALSE(model.currentSource(path));
+    EXPECT_FALSE(model.load({path}, true).isEmpty());
+    EXPECT_EQ(model.rowCount(), 0);
 }
 TEST(EditorMaterials, ProfileBrightnessAndInitialMapping) {
     EditorMaterials materials;
@@ -542,6 +560,56 @@ TEST(EditorMaterials, ProfileBrightnessAndInitialMapping) {
             EXPECT_EQ(face.scale[1], .375);
         }
     }
+}
+TEST(EditorMaterials, Building26SegmentCliffWithLoadedPalette) {
+    QTemporaryDir dir;
+    const auto wadPath = dir.filePath("terrain.wad");
+    ASSERT_TRUE(QFile::copy(sample("workshop.wad"), wadPath));
+    QFile wad(wadPath);
+    ASSERT_TRUE(wad.open(QIODevice::ReadWrite));
+    ASSERT_TRUE(wad.resize(64 * 1024 * 1024));
+    wad.close();
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/game/resources", QVariantMap{{"wads", QStringList{wadPath}}});
+    Window window;
+    window.resize(1280, 720);
+    window.show();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* draft = static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    ASSERT_TRUE(editor->hasMaterial("GAMS_RELAY"));
+    auto* top = editor->findChild<QWidget*>("topView");
+    editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(1);
+    editor->findChild<QComboBox*>("brushPrimitive")->setCurrentText("岩壁");
+    editor->findChild<QSpinBox*>("primitiveSides")->setValue(26);
+    editor->findChild<QDoubleSpinBox*>("primitiveThickness")->setValue(168);
+    editor->selectMaterial("GAMS_RELAY");
+    editor->frame();
+    const QPoint center = top->rect().center();
+    const auto zoom = std::clamp(.82f * std::min(top->width()/256.f, top->height()/128.f), .01f, 2.f);
+    const QPoint half(qRound(88.5 * zoom), qRound(61.5 * zoom));
+    QTest::mousePress(top, Qt::LeftButton, {}, center - half);
+    QTest::mouseMove(top, center + half);
+    QTest::mouseRelease(top, Qt::LeftButton, {}, center + half);
+    QApplication::processEvents();
+    EditorMaterials* palette = nullptr;
+    for (auto* child : editor->children())
+        if ((palette = dynamic_cast<EditorMaterials*>(child))) break;
+    ASSERT_TRUE(palette);
+    int resets = 0;
+    QObject::connect(palette, &QAbstractItemModel::modelReset, &window, [&] { ++resets; });
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QTest::keyClick(top, Qt::Key_Return);
+    QApplication::processEvents();
+    RecordProperty("confirm_ms", int(elapsed.elapsed()));
+    RecordProperty("palette_resets", resets);
+    EXPECT_EQ(resets, 0);
+    ASSERT_EQ(draft->document().entities().first().brushes.size(), 208);
+    EXPECT_TRUE(draft->firstValue(0, "wad").contains("terrain.wad"));
+    EXPECT_TRUE(draft->undo());
+    EXPECT_TRUE(draft->document().entities().first().brushes.isEmpty());
 }
 TEST(EditorMaterials, ConfigurationStagesWadsAndDirectoriesUntilApply) {
     QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
@@ -632,6 +700,23 @@ TEST(EditorMaterials, ConfigurationStagesWadsAndDirectoriesUntilApply) {
     }
     EXPECT_TRUE(draft->firstValue(0, "wad").contains("alternate.wad"));
     EXPECT_FALSE(draft->firstValue(0, "wad").contains("workshop.wad"));
+}
+TEST(SurfaceProperties, ReplaceFaceAndDeclareWadInOneUndo) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({0, 0, 0}, {32, 32, 32}, "WALL"));
+    const auto before = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    const QList<SurfaceEdit> edits{{{0, 0, 2}, "BRICK", {}}};
+    EXPECT_FALSE(draft.paintFacesWithWadField(revision, edits, {PairAction::Append, 99, 0, "wad", "test.wad"}));
+    EXPECT_EQ(draft.revision(), revision);
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    ASSERT_TRUE(draft.paintFacesWithWadField(revision, edits, {PairAction::Append, 0, 0, "wad", "test.wad"}));
+    EXPECT_EQ(draft.revision(), revision + 1);
+    EXPECT_EQ(draft.firstValue(0, "wad"), "test.wad");
+    EXPECT_EQ(draft.document().originalBytes().count("BRICK"), 1);
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    EXPECT_TRUE(draft.firstValue(0, "wad").isEmpty());
 }
 TEST(SurfaceProperties, FitAdjacentFacesAndUndoInClassicAndValve220) {
     for (bool valve : {false, true}) {
@@ -1043,10 +1128,11 @@ TEST(SurfaceProperties, DockedSelectionApplyMarkersCancelAndReplaceFromViewport)
             QTimer::singleShot(0, panel, [] {
                 auto* replace = qobject_cast<QDialog*>(QApplication::activeModalWidget());
                 ASSERT_TRUE(replace);
-                const auto fields = replace->findChildren<QLineEdit*>();
-                if (fields.size() != 2) { replace->reject(); FAIL(); }
-                fields[1]->setText("BRICK_OXIDE");
-                replace->accept();
+                auto close = qScopeGuard([&] { if (replace->isVisible()) replace->reject(); });
+                auto* target = replace->findChild<QLineEdit*>("replaceTextureTo");
+                ASSERT_TRUE(target);
+                target->setText("BRICK_OXIDE");
+                replace->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
             });
             b->click();
             break;
@@ -1386,10 +1472,12 @@ TEST(EditorMaterials, DockSelectionBrowserZoomMarkAndReplace) {
             EXPECT_GT(list->visualRect(ix).width(), normal);
             ASSERT_TRUE(button->isEnabled());
             if (replace) QTimer::singleShot(0, &window, [] {
-                auto* confirm = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+                auto* confirm = qobject_cast<QDialog*>(QApplication::activeModalWidget());
                 ASSERT_TRUE(confirm);
-                EXPECT_EQ(confirm->textValue(), "GAMS_RELAY");
-                confirm->accept();
+                auto close = qScopeGuard([&] { if (confirm->isVisible()) confirm->reject(); });
+                ASSERT_EQ(confirm->objectName(), "replaceTextureDialog");
+                EXPECT_EQ(confirm->findChild<QLineEdit*>("replaceTextureFrom")->text(), "GAMS_RELAY");
+                confirm->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
             });
             button->click();
         });
@@ -1409,6 +1497,91 @@ TEST(EditorMaterials, DockSelectionBrowserZoomMarkAndReplace) {
     editor->undo(false);
     EXPECT_EQ(before, draft.document().originalBytes());
 }
+TEST(SurfaceProperties, ReplaceDialogScopesPreviewScaleMarkAndHiddenObjects) {
+    Window w;
+    w.show();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addBox({0, 0, 0}, {32, 32, 32}, "WALL_A"));
+    ASSERT_TRUE(d.addBox({64, 0, 0}, {96, 32, 32}, "WALL_B"));
+    ASSERT_TRUE(d.addBox({128, 0, 0}, {160, 32, 32}, "WALL_C"));
+    auto hidden = d.convertBrush(0, 2, "func_wall");
+    ASSERT_TRUE(hidden);
+    auto other = d.convertBrush(0, 1, "func_wall");
+    ASSERT_TRUE(other);
+    studio->refreshDraft();
+    editor->locateEntity(hidden.value().first, false);
+    w.findChild<QAction*>("barHide")->trigger();
+    editor->locateEntity(0, false);
+    editor->findChild<QComboBox*>("editorTool")->setCurrentText("纹理应用模式");
+    auto* panel = editor->findChild<QGroupBox*>("faceMappingPanel");
+    auto* replace = panel->findChild<QPushButton*>("surfaceReplaceTexture");
+    ASSERT_TRUE(replace && replace->isEnabled());
+    auto run = [&](auto interact) {
+        bool opened = false;
+        QTimer::singleShot(0, &w, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            opened = true;
+            auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            interact(*dialog);
+        });
+        replace->click();
+        QApplication::processEvents();
+        EXPECT_TRUE(opened);
+    };
+    auto ok = [](QDialog& dlg) { dlg.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click(); };
+    const auto original = d.document().originalBytes();
+    auto* shift = panel->findChild<QDoubleSpinBox*>("faceMapping0");
+    shift->setValue(13);
+    run([](QDialog& dlg) { dlg.reject(); });
+    EXPECT_EQ(shift->value(), 13);
+    EXPECT_EQ(d.document().originalBytes(), original);
+    const auto revision = d.revision();
+    run([&](QDialog& dlg) {
+        dlg.findChild<QRadioButton*>("replaceSelectedOnly")->setChecked(true);
+        dlg.findChild<QRadioButton*>("replaceSubstring")->setChecked(true);
+        dlg.findChild<QLineEdit*>("replaceTextureFrom")->setText("wall");
+        auto* to = dlg.findChild<QLineEdit*>("replaceTextureTo");
+        to->setText("123456789012345");
+        ok(dlg);
+        EXPECT_TRUE(dlg.isVisible());
+        EXPECT_EQ(d.revision(), revision);
+        to->setText("TRIM");
+        dlg.findChild<QCheckBox*>("replaceRescale")->setChecked(true);
+        dlg.findChild<QDoubleSpinBox*>("replaceScaleFactor")->setValue(2);
+        ok(dlg);
+    });
+    EXPECT_EQ(d.revision(), revision + 1);
+    EXPECT_EQ(d.document().originalBytes().count("TRIM_A"), 6);
+    EXPECT_EQ(d.document().originalBytes().count("WALL_B"), 6);
+    for (const auto& f : d.document().entities()[0].brushes[0].faces) {
+        EXPECT_EQ(f.shift[0], 13);
+        EXPECT_EQ(f.scale[0], 2);
+    }
+    run([&](QDialog& dlg) {
+        dlg.findChild<QRadioButton*>("replaceContains")->setChecked(true);
+        dlg.findChild<QLineEdit*>("replaceTextureFrom")->setText("WALL");
+        dlg.findChild<QCheckBox*>("replaceMarkOnly")->setChecked(true);
+        ok(dlg);
+    });
+    EXPECT_EQ(editor->selectedEntity(), other.value().first);
+    EXPECT_EQ(d.revision(), revision + 1);
+    run([&](QDialog& dlg) {
+        dlg.findChild<QRadioButton*>("replaceContains")->setChecked(true);
+        dlg.findChild<QLineEdit*>("replaceTextureFrom")->setText("WALL");
+        dlg.findChild<QLineEdit*>("replaceTextureTo")->setText("ROCK");
+        dlg.findChild<QCheckBox*>("replaceIncludeHidden")->setChecked(true);
+        ok(dlg);
+    });
+    EXPECT_EQ(d.document().originalBytes().count("ROCK"), 12);
+    editor->undo(false);
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(), original);
+}
+
 TEST(EditorMaterials, PickFilterCancelPaintOneFaceOrPaintTheWholeBrush) {
     Window w;
     w.show();

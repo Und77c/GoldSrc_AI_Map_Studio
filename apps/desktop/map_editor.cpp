@@ -79,13 +79,57 @@ QVector3D pointOrigin(const PointStamp& stamp) {
     const auto& p = stamp.origin();
     return QVector3D(p[0], p[1], p[2]);
 }
-constexpr int freehandShape = -1, patternShape = -2, extensionShape = -3;
+constexpr int freehandShape = -1, patternShape = -2;
 constexpr auto boxInstructions = "拖出虚线框。拖框内移动，拖白点调大小，右侧参数实时预览。右键或 Enter 创建，Esc 取消。";
 constexpr auto strokeInstructions = "按住左键画线，靠近亮起的起点可闭合。松开后可拖动控制点。右键或 Enter 生成，Esc 取消。";
 enum Tool { Select, Box, PointEntity, ClipBrush, Vertex, FacePaint, SampleTexture, Decal, Path, Magnify, CameraTool };
 const std::array<const char*, 11> toolKeys{"Shift+S", "Shift+B", "Shift+E", "Shift+X", "Shift+V",
                                           "Shift+A", "", "Shift+D", "Shift+P", "Shift+G","Shift+C"};
 enum View { Perspective, Top, Front, Side };
+QCursor selectionHandleCursor(const QPainterPath& shape) {
+    QPixmap icon(64, 64);
+    icon.setDevicePixelRatio(2);
+    icon.fill(Qt::transparent);
+    QPainter painter(&icon);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(QPen(Qt::black, 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(Qt::white);
+    painter.drawPath(shape);
+    painter.end();
+    return QCursor(icon, 15, 16);
+}
+const QCursor& rotationCursor() {
+    static const QCursor cursor = [] {
+        const QRectF ring(6, 7, 19, 19);
+        QPainterPath arc;
+        arc.arcMoveTo(ring, 145);
+        arc.arcTo(ring, 145, 295);
+        QPainterPathStroker stroke;
+        stroke.setWidth(3);
+        stroke.setCapStyle(Qt::RoundCap);
+        QPainterPath head;
+        head.addPolygon(QPolygonF{{12, 7}, {20, 3}, {19, 12}});
+        head.closeSubpath();
+        return selectionHandleCursor(stroke.createStroke(arc).united(head));
+    }();
+    return cursor;
+}
+const QCursor& shearCursor(bool vertical) {
+    static const auto cursors = [] {
+        QPainterPath arrows;
+        arrows.addPolygon(QPolygonF{{5, 9}, {19, 9}, {19, 5}, {27, 11}, {19, 17}, {19, 13}, {5, 13}});
+        arrows.closeSubpath();
+        QTransform opposite;
+        opposite.translate(32, 32);
+        opposite.scale(-1, -1);
+        arrows.addPath(opposite.map(arrows));
+        QTransform turn;
+        turn.translate(32, 0);
+        turn.rotate(90);
+        return std::array{selectionHandleCursor(arrows), selectionHandleCursor(turn.map(arrows))};
+    }();
+    return cursors[vertical ? 1 : 0];
+}
 std::array<double, 3> coords(QVector3D p) { return {p.x(), p.y(), p.z()}; }
 QString position(QVector3D p, int precision = -1) {
     return QString("%1 %2 %3").arg(p.x(), 0, 'g', precision).arg(p.y(), 0, 'g', precision).arg(p.z(), 0, 'g', precision);
@@ -800,17 +844,18 @@ class MapViewport final : public QWidget {
         }
         return x || y;
     }
-    Qt::CursorShape gripCursor(QPoint handle) const {
+    QCursor gripCursor(QPoint handle) const {
         if (e.tool->currentIndex() == Select) {
-            if (e.handleMode == HandleMode::Rotate) return Qt::CrossCursor;
-            if (e.handleMode == HandleMode::Shear) return handle.x() ? Qt::SizeVerCursor : Qt::SizeHorCursor;
+            if (e.handleMode == HandleMode::Rotate) return rotationCursor();
+            if (e.handleMode == HandleMode::Shear) return shearCursor(handle.x() != 0);
         }
         if (!handle.x()) return Qt::SizeVerCursor;
         if (!handle.y()) return Qt::SizeHorCursor;
         // The grip's vertical index increases toward the top of the pane.
         return handle.x() == handle.y() ? Qt::SizeBDiagCursor : Qt::SizeFDiagCursor;
     }
-    Qt::CursorShape boundsCursorAt(QPointF pixel, Qt::KeyboardModifiers mods) const {
+    QCursor boundsCursorAt(QPointF pixel, Qt::KeyboardModifiers mods) const {
+        if (e.pointLinkButton && e.pointLinkButton->isChecked()) return Qt::CrossCursor;
         if (kind == Perspective || e.placing() || e.editingSegments()) return Qt::ArrowCursor;
         if (e.tool->currentIndex()==Box && e.primitive->currentData().toInt()==patternShape) return Qt::CrossCursor;
         if (e.tool->currentIndex()==Box && (e.freehandSelected() || e.extensionSelected() || e.stroke)) {
@@ -827,22 +872,25 @@ class MapViewport final : public QWidget {
             return Qt::ArrowCursor;
         const auto handle = gripAt(*e.selectionBounds, pixel);
         if (!handle.isNull()) return gripCursor(handle);
-        const auto* solid = e.selectedSolid();
-        if (!solid) return Qt::ArrowCursor;
-        if (QRectF(screen(solid->low), screen(solid->high)).normalized().contains(pixel))
-            for (const auto& face : solid->faces) {
+        if (!QRectF(screen(e.selectionBounds->low), screen(e.selectionBounds->high)).normalized().contains(pixel))
+            return Qt::ArrowCursor;
+        for (const auto& solid : e.scene.brushes) {
+            if (!e.solids.contains({solid.entity, solid.index}) ||
+                !QRectF(screen(solid.low), screen(solid.high)).normalized().contains(pixel)) continue;
+            for (const auto& face : solid.faces) {
                 QPolygonF polygon;
                 for (auto v : face.vertices) polygon << screen(v);
                 if (polygon.containsPoint(pixel, Qt::OddEvenFill)) return Qt::SizeAllCursor;
             }
+        }
         return Qt::ArrowCursor;
     }
     void updateHoverCursor(QPointF pixel, Qt::KeyboardModifiers mods) {
         if (walking || spaceHeld || dragging != Qt::NoButton) return;
-        const auto shape = boundsCursorAt(pixel, mods);
-        if (shape == Qt::ArrowCursor) {
+        const auto next = boundsCursorAt(pixel, mods);
+        if (next.shape() == Qt::ArrowCursor) {
             if (testAttribute(Qt::WA_SetCursor)) unsetCursor();
-        } else if (cursor().shape() != shape) setCursor(shape);
+        } else if (cursor() != next) setCursor(next);
     }
     bool beginResize(const MapEditor::Bounds& bounds) {
         resizeHandle = gripAt(bounds, press);
@@ -1007,7 +1055,7 @@ class MapViewport final : public QWidget {
             p.restore();
         }
         p.save();
-        p.setPen(QPen(QColor("#56dce8"), 1.5));
+        p.setPen(QPen(QColor("#56dce8"), 1.5, Qt::DashLine));
         for (const auto& [a,b] : e.visibleCurveEdges) drawEdge(a,b);
         p.restore();
         if ((e.selectionDelta.isNull() && !e.modelRotationPreview && !e.scalePreview) || !e.solids.isEmpty() || e.entity < 0) return;
@@ -1569,12 +1617,27 @@ class MapViewport final : public QWidget {
                 drawBounds(p, {e.selectionBounds->low + e.selectionDelta, e.selectionBounds->high + e.selectionDelta}, true);
             else if (const auto* b = e.selectedSolid(); b && e.tool->currentIndex() == Box)
                 drawBounds(p, {b->low, b->high}, false);
-            if (!e.pendingPrimitiveAxis || e.primitive->currentData().toInt() != int(BrushPrimitive::Block))
+            if (!e.pendingPrimitiveAxis || e.extensionSelected() || e.primitive->currentData().toInt() != int(BrushPrimitive::Block))
                 drawPreviewEdges(p);
         }
         if (kind == Perspective) {
             drawRotationRings(p);
             drawTransformHandles(p);
+        }
+        if (!walking && e.pointLinkButton && e.pointLinkButton->isChecked()) {
+            const auto source = e.pointLinkSource ? handleScreen(*e.pointLinkSource) : std::nullopt;
+            const auto hover = e.pointLinkHover ? handleScreen(*e.pointLinkHover) : std::nullopt;
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(QColor("#50dbff"), 2));
+            if (source) p.drawEllipse(*source, 5, 5);
+            if (source && hover) {
+                p.setPen(QPen(QColor("#50dbff"), 1, Qt::DashLine));
+                p.drawLine(*source, *hover);
+            }
+            if (hover) {
+                p.setPen(QPen(Qt::yellow, 2));
+                p.drawRect(QRectF(*hover-QPointF(5,5), QSizeF(10,10)));
+            }
         }
         if (!walking && e.tool->currentIndex() == Vertex) {
             const auto& vertices = e.handles.isEmpty() ? e.selectedVertices : e.handles;
@@ -1630,6 +1693,31 @@ class MapViewport final : public QWidget {
         bool entity;
         QUuid group;
     };
+    bool marqueeHits(const SceneBrush& solid, const QRectF& marqueeBox) const {
+        const QRectF bounds = QRectF(screen(solid.low), screen(solid.high)).normalized();
+        if (e.centerOnly) return marqueeBox.contains(bounds.center());
+        // The visible wire is a pixel wide, including for horizontal or vertical drag strips.
+        const auto box = marqueeBox.adjusted(-0.5, -0.5, 0.5, 0.5);
+        if (box.contains(bounds)) return true;
+        if (box.left() > bounds.right() || box.right() < bounds.left() ||
+            box.top() > bounds.bottom() || box.bottom() < bounds.top()) return false;
+        // Select the visible wire edges, including a long edge crossing the
+        // box with both ends outside. A surrounding room can still be ignored.
+        const QLineF sides[]{{box.topLeft(), box.topRight()}, {box.topRight(), box.bottomRight()},
+                              {box.bottomRight(), box.bottomLeft()}, {box.bottomLeft(), box.topLeft()}};
+        for (const auto& face : solid.faces) {
+            auto a = screen(face.vertices.last());
+            for (const auto& vertex : face.vertices) {
+                const auto b = screen(vertex);
+                if (box.contains(b)) return true;
+                const QLineF edge(a, b);
+                for (const auto& side : sides)
+                    if (edge.intersects(side, nullptr) == QLineF::BoundedIntersection) return true;
+                a = b;
+            }
+        }
+        return false;
+    }
     enum class GridPick { First, Drag, Next, Context };
     QList<GridHit> gridHits(QPointF pixel, GridPick mode) const {
         QList<GridHit> hits;
@@ -1733,7 +1821,8 @@ class MapViewport final : public QWidget {
                         return true;
                     }
                 } else if (mode == GridPick::Context || mode == GridPick::Drag) {
-                    if (mode == GridPick::Drag && chosen->stroke < current->stroke) clickTarget = chosen->object;
+                    if (mode == GridPick::Drag && e.solids.size() == 1 && chosen->stroke < current->stroke)
+                        clickTarget = chosen->object;
                     chosen = current;
                 }
             }
@@ -1956,7 +2045,7 @@ class MapViewport final : public QWidget {
         if (action == PickAction::ContextMenu) {
             if (entity >= 0) e.selectHit(entity, brush, false, true);
         } else if (mode == Select || ((mode == Vertex || mode == ClipBrush) && modifiers.testFlag(Qt::ControlModifier)))
-            e.selectHit(entity, brush, modifiers.testFlag(Qt::ControlModifier), false);
+            e.selectHit(entity, brush, modifiers.testFlag(Qt::ControlModifier), action == PickAction::SelectForDrag);
         else
             e.choose(entity, brush);
         const auto* draggedModel = e.models.get(entity);
@@ -1985,6 +2074,52 @@ class MapViewport final : public QWidget {
         const float scaleAtPoint = width() * camera.focalRatio / depth;
         return QPointF(width() * 0.5 + QVector3D::dotProduct(v, r) * scaleAtPoint,
                        height() * 0.5 - QVector3D::dotProduct(v, up) * scaleAtPoint);
+    }
+    std::optional<QVector3D> pointLinkVertex(QPointF pixel) const {
+        constexpr double tolerance = 8.;
+        const bool pickingSource = !e.pointLinkSource;
+        int bestDistance = int(tolerance * 4);
+        float bestDepth = -std::numeric_limits<float>::infinity();
+        std::optional<QVector3D> best;
+        const float lens = width() * camera.focalRatio;
+        const auto forward = camera.forward(), right = camera.right();
+        const auto up = QVector3D::crossProduct(right, forward);
+        const auto ray = (forward + right * float((pixel.x()-width()*.5)/lens)
+                                  + up * float((height()*.5-pixel.y())/lens)).normalized();
+        for (const auto& solid : e.scene.brushes) {
+            if ((solid.displayGroups & e.viewportHiddenGroups()) ||
+                e.solids.contains({solid.entity,solid.index}) != pickingSource) continue;
+            if (kind == Perspective) {
+                if (e.entityOpacity && solid.renderMode && !solid.renderAmount) continue;
+                const auto center = (solid.low + solid.high) * .5f;
+                const float radius = (solid.high - center).length();
+                const float farDepth = QVector3D::dotProduct(center-camera.eye,forward) + radius;
+                if (farDepth < 1 || center.distanceToLine(camera.eye,ray) > radius+tolerance*farDepth/lens) continue;
+            } else {
+                const auto bounds = QRectF(screen(solid.low),screen(solid.high)).normalized();
+                if (!bounds.adjusted(-tolerance,-tolerance,tolerance,tolerance).contains(pixel)) continue;
+            }
+            for (const auto& face : solid.faces) for (auto vertex : face.vertices) {
+                const auto xy = handleScreen(vertex);
+                if (!xy) continue;
+                const double pixels = QLineF(*xy,pixel).length();
+                if (pixels > tolerance) continue;
+                // Meshed faces can project the same map corner a fraction of a pixel apart.
+                const int distance = qRound(pixels * 4);
+                const float depth = kind == Perspective ? -QVector3D::dotProduct(vertex-camera.eye,forward)
+                    : vertex[3-horizontal()-vertical()] * (kind == Front ? -1.f : 1.f);
+                if (distance > bestDistance || (distance == bestDistance && depth <= bestDepth)) continue;
+                bestDistance = distance;
+                bestDepth = depth;
+                best = vertex;
+            }
+        }
+        return best;
+    }
+    void hoverPointLink(std::optional<QVector3D> vertex) {
+        if (vertex == e.pointLinkHover) return;
+        e.pointLinkHover = vertex;
+        for (auto* view : e.workspace->allViews()) view->update();
     }
     QList<QVector3D> hitHandles(QPointF pixel, Qt::KeyboardModifiers modifiers) {
         QList<MeshHandle> candidates;
@@ -2121,7 +2256,7 @@ class MapViewport final : public QWidget {
                         const QLineF from(screen(center), press), to(screen(center), pixel);
                         if (to.length() < 1.) return;
                         auto degrees = std::remainder(from.angleTo(to), 360.);
-                        if (e.fixedRotation) degrees = std::round(degrees/e.rotationStep) * e.rotationStep;
+                        degrees = std::round(degrees/90.) * 90.;
                         const int axis = 3-horizontal()-vertical();
                         transform.degrees[axis] = float(axis == 1 ? -degrees : degrees);
                     } else {
@@ -2263,6 +2398,10 @@ class MapViewport final : public QWidget {
         applyStrokeEdit(std::move(candidate),-1);
     }
     void mouseDoubleClickEvent(QMouseEvent* ev) override {
+        if (e.pointLinkButton->isChecked()) {
+            mousePressEvent(ev);
+            return;
+        }
         if (ev->button()==Qt::LeftButton && ev->modifiers()==Qt::NoModifier && !walking && !spaceHeld &&
             !e.stroke && !e.pendingPrimitiveAxis && !e.placing() && !e.pendingShape &&
             (e.tool->currentIndex()==Select || e.tool->currentIndex()==Box)) {
@@ -2370,6 +2509,24 @@ class MapViewport final : public QWidget {
             return;
         }
         unsetCursor();
+        if (e.pointLinkButton->isChecked() && dragging == Qt::LeftButton) {
+            dragging = Qt::NoButton;
+            setCursor(Qt::CrossCursor);
+            const auto vertex = pointLinkVertex(press);
+            if (!vertex) return;
+            if (!e.pointLinkSource) {
+                e.pointLinkSource = vertex;
+                e.pointLinkHover.reset();
+                e.pointLinkHelp->setText(uiText("点选目标顶点（在选区外），整组将移到该点。Esc 取消。"));
+                e.updateViews();
+            } else {
+                const auto delta = *vertex - *e.pointLinkSource;
+                e.pointLinkButton->setChecked(false);
+                if (!delta.isNull()) e.transformSelection(delta, 0);
+            }
+            updateHoverCursor(press, ev->modifiers());
+            return;
+        }
         if (e.editingSegments() && dragging == Qt::LeftButton) {
             dragging = Qt::NoButton;
             if (e.tool->currentIndex() == Select) {
@@ -2541,8 +2698,7 @@ class MapViewport final : public QWidget {
             const auto previous = e.solids;
             marquee = !pick(press, true, addToSelection, false, mode);
             repeatSelectionClick = !marquee && ev->modifiers() == Qt::NoModifier &&
-                                   !previous.isEmpty() && previous == e.solids && !clickTarget &&
-                                   (previous.size() == 1 || previous == e.expandGroups({pressedObject}));
+                                   !previous.isEmpty() && previous == e.solids && !clickTarget;
             moveSelection = !marquee && !addToSelection && !e.solids.isEmpty();
             if (moveSelection) setCursor(shiftCopy == ShiftCopy::PendingClick ? Qt::DragCopyCursor : Qt::SizeAllCursor);
             if (!marquee && !addToSelection) {
@@ -2612,12 +2768,20 @@ class MapViewport final : public QWidget {
         camera.pitch = std::clamp(camera.pitch + float(delta.y()) * (e.invertMouseY ? e.mouseTurn : -e.mouseTurn), -85.f, 85.f);
         cameraMoved();
     }
+    void leaveEvent(QEvent* ev) override {
+        if (e.pointLinkButton && e.pointLinkButton->isChecked()) hoverPointLink({});
+        QWidget::leaveEvent(ev);
+    }
     void mouseMoveEvent(QMouseEvent* ev) override {
         if (walking && e.walkMouseLook) return;
         auto delta = ev->position() - last;
         last = ev->position();
         updateHoverCursor(last, ev->modifiers());
         showCoordinates(last);
+        if (!walking && e.pointLinkButton->isChecked() && dragging == Qt::NoButton) {
+            hoverPointLink(pointLinkVertex(last));
+            return;
+        }
         if (scaleDrag) {
             const float target = scaleAt(last);
             if (target != scaleDrag->initial || e.scalePreview) {
@@ -2750,6 +2914,11 @@ class MapViewport final : public QWidget {
         if (dragging == Qt::RightButton) {
             dragging = Qt::NoButton;
             if (!rightDragged && (ev->position() - press).manhattanLength() < QApplication::startDragDistance()) {
+                if (e.pointLinkButton->isChecked()) {
+                    e.pointLinkButton->setChecked(false);
+                    updateHoverCursor(ev->position(), ev->modifiers());
+                    return;
+                }
                 if (e.tool->currentIndex() == Box && e.pendingPrimitiveAxis) {
                     e.confirmPrimitive();
                     return;
@@ -2791,14 +2960,12 @@ class MapViewport final : public QWidget {
             if (marquee) {
                 marquee = false;
                 const QRectF box = QRectF(press, ev->position()).normalized();
-                if (box.width() >= 4 && box.height() >= 4) {
-                    BrushKeys enclosed;
+                if (box.width() >= 4 || box.height() >= 4) {
+                    BrushKeys hits;
                     for (const auto& b : e.scene.brushes)
-                        if (!(b.displayGroups & e.viewportHiddenGroups()) && (e.centerOnly
-                                ? box.contains(screen((b.low + b.high) * 0.5f))
-                                : box.contains(QRectF(screen(b.low), screen(b.high)).normalized())))
-                            enclosed.insert({b.entity, b.index});
-                    auto next = e.expandGroups(std::move(enclosed));
+                        if (!(b.displayGroups & e.viewportHiddenGroups()) && marqueeHits(b, box))
+                            hits.insert({b.entity, b.index});
+                    auto next = e.expandGroups(std::move(hits));
                     if (addToSelection)
                         next.unite(e.solids);
                     if (e.autoConfirmSelection) e.setSelection(std::move(next));
@@ -2854,7 +3021,7 @@ class MapViewport final : public QWidget {
                     case HandleMode::Shear: e.setHandleMode(HandleMode::Scale); break;
                     }
                 } else if (QLineF(press, ev->position()).length() < QApplication::startDragDistance())
-                    e.selectHit(pressedObject.first, pressedObject.second, false, false);
+                    e.selectHit(pressedObject.first, pressedObject.second, false, true);
                 e.updateViews();
                 return;
             }
@@ -3031,6 +3198,11 @@ class MapViewport final : public QWidget {
         return QWidget::event(event);
     }
     void keyPressEvent(QKeyEvent* ev) override {
+        if (e.pointLinkButton->isChecked() && ev->key() == Qt::Key_Escape) {
+            e.pointLinkButton->setChecked(false);
+            updateHoverCursor(last, ev->modifiers());
+            return;
+        }
         if (e.editingRidge && ev->key()==Qt::Key_Escape) {
             cancelMouseGesture();
             e.tool->setCurrentIndex(Select);
@@ -3095,6 +3267,17 @@ class MapViewport final : public QWidget {
             }
             if (e.cutLine && (ev->key() == Qt::Key_Return || ev->key() == Qt::Key_Enter)) {
                 e.commitShape();
+                return;
+            }
+        }
+        if (!walking && dragging == Qt::NoButton && !e.curves.isEmpty() &&
+            e.confirmCurvesButton->isEnabled() && (ev->modifiers() & ~Qt::KeypadModifier) == Qt::NoModifier) {
+            if (ev->key() == Qt::Key_Return || ev->key() == Qt::Key_Enter) {
+                e.confirmCurvesButton->click();
+                return;
+            }
+            if (ev->key() == Qt::Key_Escape) {
+                e.clearCurvesButton->click();
                 return;
             }
         }
@@ -3507,7 +3690,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), st
     addShape(BrushPrimitive::Cliff, "岩壁");
     addShape(BrushPrimitive::Mountain, "山体");
     primitive->addItem(uiText("自由画线"),freehandShape);
-    primitive->addItem(uiText("沿笔画续建"),extensionShape);
+    primitive->setPlaceholderText(uiText("沿笔画续建"));
     primitive->addItem(uiText("文字 / PNG 图案"),patternShape);
     sides = new QSpinBox;
     sides->setObjectName("primitiveSides");
@@ -3779,7 +3962,11 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), st
     extendStrokeButton->setObjectName("extendSelectedStroke");
     props->addWidget(extendStrokeButton);
     connect(extendStrokeButton,&QPushButton::clicked,this,[this] {
-        primitive->setCurrentIndex(primitive->findData(extensionShape));
+        previousPrimitiveIndex = primitive->currentIndex();
+        {
+            const QSignalBlocker block(primitive);
+            primitive->setCurrentIndex(-1);
+        }
         tool->setCurrentIndex(Box);
         focusPlane(Top);
     });
@@ -3823,6 +4010,10 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), st
     connect(materialPreview, &QPushButton::clicked, this, &MapEditor::browseMaterial);
     updateMaterialButton();
     auto showToolPanel = [=, this](int mode) {
+        if (mode != Box && extensionSelected()) {
+            const QSignalBlocker block(primitive);
+            primitive->setCurrentIndex(previousPrimitiveIndex);
+        }
         const bool texture = mode == FacePaint || mode == SampleTexture || mode == Decal;
         objectScroll->setVisible(!texture);
         objects->setVisible(!texture);
@@ -3837,7 +4028,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), st
                                        mode == Box || mode == PointEntity ? uiText("新建对象") : uiText("对象与属性"));
         category->setCurrentIndex(mode == Box ? 0 : mode == PointEntity ? 1 : -1);
         form->setRowVisible(primitive, mode == Box);
-        form->setRowVisible(sides, mode == Box && primitive->currentData().toInt()>=0);
+        form->setRowVisible(sides, mode == Box && !extensionSelected() && primitive->currentData().toInt()>=0);
         showStrokeControls(mode == Box && freehandSelected());
         form->setRowVisible(thickness, mode == Box && !extensionSelected());
         form->setRowVisible(pointClass, mode == PointEntity);
@@ -3858,7 +4049,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), st
             setSelection(expandGroups(solids));
         } else {
             segmentInput->setVisible(selectedPrimitive && tool->currentIndex() == Box);
-            creationForm->setRowVisible(sides,!primitive->isHidden() && primitive->currentData().toInt()>=0);
+            creationForm->setRowVisible(sides,!primitive->isHidden() && !extensionSelected() && primitive->currentData().toInt()>=0);
         }
         clipControl->setVisible(tool->currentIndex() == ClipBrush);
         hint->setText(QStringList{
@@ -4123,6 +4314,8 @@ void MapEditor::updateBrushActions() {
     for (auto* a : alignCommands) a->setEnabled(ready && tool->currentIndex()==Select && solids.size()>=2);
     for (auto* a : flipCommands) a->setEnabled(componentAction->isEnabled());
     if (mergeCommand) mergeCommand->setEnabled(ready && solids.size()>=2 && owners.size()==1);
+    if (preservingMergeCommand)
+        preservingMergeCommand->setEnabled(ready && solids.size() >= 2 && owners.size() == 1);
     for(auto* a : {hideCommand,isolateCommand}) if (a) a->setEnabled(ready && (point || !solids.isEmpty()));
     const auto* mime = ready ? QApplication::clipboard()->mimeData() : nullptr;
     const bool mapObject = mime && (mime->hasFormat(brushMime) || mime->hasFormat(pointMime) || mime->hasFormat(selectionMime));
@@ -4564,14 +4757,6 @@ void MapEditor::hollowBrush() {
     }
 }
 void MapEditor::rotateBrush(bool clockwise) {
-    if (fixedRotation && !solids.isEmpty()) {
-        ComponentTransform rotation;
-        const int axis = 3 - activePlaneH - activePlaneV;
-        rotation.degrees[axis] = rotationStep * (clockwise ? -1 : 1) * (axis == 1 ? -1 : 1);
-        rotation.lockMove=textureMoveLock;rotation.lockScale=textureScaleLock;
-        finishSelectionEdit(BrushSelection::transformComponents(*studio.activeDraft(), scene, solids, rotation));
-        return;
-    }
     transformSelection({}, clockwise ? -1 : 1);
 }
 const SceneBrush* MapEditor::selectedSolid() const {
@@ -4587,6 +4772,11 @@ bool MapEditor::event(QEvent* event) {
     return QWidget::event(event);
 }
 bool MapEditor::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == pointLinkButton && event->type() == QEvent::KeyPress && pointLinkButton->isChecked() &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        pointLinkButton->setChecked(false);
+        return true;
+    }
     if (watched == segmentInput && selectedPrimitive && event->type() == QEvent::KeyPress) {
         const auto key = static_cast<QKeyEvent*>(event)->key();
         if (key == Qt::Key_Escape) { clearShape(); return true; }
@@ -4640,7 +4830,7 @@ const char* MapEditor::creationInstructions() const {
     return freehandSelected() ? strokeInstructions : boxInstructions;
 }
 bool MapEditor::freehandSelected() const { return primitive->currentData().toInt() == freehandShape; }
-bool MapEditor::extensionSelected() const { return primitive->currentData().toInt() == extensionShape; }
+bool MapEditor::extensionSelected() const { return primitive->currentIndex() < 0; }
 void MapEditor::showStrokeControls(bool visible) {
     creationForm->setRowVisible(strokePointHeight,false);
     for (QWidget* control : std::array<QWidget*,4>{strokeWidth, strokeMode, strokeSmoothing, showStrokeSeams})
@@ -5093,8 +5283,8 @@ void MapEditor::restoreConfiguration(const QSettings& prefs) {
     viewScrollbars = flag("editor/grid/scrollbars");
     fixedRotation = flag("editor/grid/fixedRotation");
     rotationStep = qBound(1, prefs.value("editor/grid/rotationStep",15).toInt(), 180);
-    clockwiseAction->setText(uiText("顺时针旋转 %1°").arg(fixedRotation ? rotationStep : 90));
-    counterClockwiseAction->setText(uiText("逆时针旋转 %1°").arg(fixedRotation ? rotationStep : 90));
+    clockwiseAction->setText(uiText("顺时针旋转 90°"));
+    counterClockwiseAction->setText(uiText("逆时针旋转 90°"));
     autoConfirmSelection = flag("editor/grid/autoConfirm", true);
     flySpeed = qBound(0, prefs.value("editor/navigation/speed",1000).toInt(),5000);
     flyAcceleration = qBound(0, prefs.value("editor/navigation/acceleration",500).toInt(),2000);
@@ -5116,7 +5306,8 @@ void MapEditor::restoreConfiguration(const QSettings& prefs) {
     modelDistance = qBound(0,prefs.value("editor/render/modelDistance",500).toInt(),5000);
     drawCamera = flag("editor/grid/camera", true);
     groupColors = flag("editor/grid/groupColors");
-    centerOnly = flag("editor/grid/centerOnly");
+    // Older builds could persist centre-only picking. Start the new marquee behaviour in crossing mode.
+    centerOnly = flag("editor/grid/marqueeCenterOnly");
     followCamera = flag("editor/grid/followCamera");
     arrowNudge = flag("editor/grid/nudge");
     resizeAfterCreate = flag("editor/grid/resizeAfterCreate");
@@ -5283,7 +5474,13 @@ void MapEditor::saveSessionLayout() {
 }
 void MapEditor::installLayoutMenu(QMenu* menu, QSettings& settings, QMainWindow* main) {
     const int startupTool = userPreferences::index("editor/tools/active", tool->count(), Select);
-    userPreferences::remember(*primitive, "editor/primitive/shape");
+    // Keep the old index of the pattern option on disk. The former extension slot now falls back to Block.
+    const int patternIndex = primitive->findData(patternShape);
+    const int saved = userPreferences::index("editor/primitive/shape", primitive->count()+1, 0);
+    primitive->setCurrentIndex(saved == patternIndex ? 0 : std::min(saved, patternIndex));
+    connect(primitive, &QComboBox::currentIndexChanged, primitive, [patternIndex](int index) {
+        if (index >= 0) userPreferences::store().setValue("editor/primitive/shape", index == patternIndex ? index+1 : index);
+    });
     userPreferences::rememberNumber(*sides, "editor/primitive/sides");
     userPreferences::rememberNumber(*thickness, "editor/primitive/thickness");
     userPreferences::remember(*clipSide, "editor/tools/clipSide");
@@ -6005,7 +6202,7 @@ void MapEditor::setHandleMode(HandleMode mode) {
     if (tool->currentIndex() != Select || solids.isEmpty()) return;
     switch (mode) {
     case HandleMode::Scale: hint->setText(uiText("缩放：拖方块调整大小。轻点选中固体切到旋转。")); break;
-    case HandleMode::Rotate: hint->setText(uiText("旋转：拖角上的圆点绕选区中心旋转。轻点选中固体切到倾斜。")); break;
+    case HandleMode::Rotate: hint->setText(uiText("拖角上的圆点可绕选区中心旋转，每步 90°。轻点选中固体切到倾斜。")); break;
     case HandleMode::Shear: hint->setText(uiText("倾斜：沿边拖动菱形，对边固定。轻点选中固体切回缩放。")); break;
     }
 }
@@ -6014,6 +6211,7 @@ void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnec
     doorLink = link;
     if (tool->currentIndex() == Select) selectionForFacePaint = true;
     const bool newSelection = keys != solids || keys.isEmpty();
+    if (newSelection && pointLinkButton) pointLinkButton->setChecked(false);
     solids = std::move(keys);
     if (newSelection) setHandleMode(HandleMode::Scale);
     selectionBounds.reset();
@@ -6034,7 +6232,7 @@ void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnec
     if (d && (tool->currentIndex() == Select || tool->currentIndex() == Box))
         selectedPrimitive = BrushReshape::identifyPrimitive(*d,scene,solids,!fractionalPrimitives);
     segmentInput->setVisible(selectedPrimitive.has_value());
-    creationForm->setRowVisible(sides,!primitive->isHidden() && primitive->currentData().toInt()>=0 && !(selectedPrimitive && tool->currentIndex() == Select));
+    creationForm->setRowVisible(sides,!primitive->isHidden() && !extensionSelected() && primitive->currentData().toInt()>=0 && !(selectedPrimitive && tool->currentIndex() == Select));
     if (selectedPrimitive) {
         const QSignalBlocker block(segmentInput);
         segmentInput->setValue(selectedPrimitive->segments);
@@ -6145,6 +6343,7 @@ void MapEditor::refresh() {
                       (d->dirty() ? " *" : ""));
     if (!fresh && revision == d->revision())
         return;
+    pointLinkButton->setChecked(false);
     textureFaces.clear();
     pendingCut.reset();
     interruptHeldGestures();
@@ -6242,8 +6441,9 @@ void MapEditor::refresh() {
     if (scene.omitted)
         hint->setText(uiText("%1 个固体无法预览，源数据保留。").arg(scene.omitted));
 }
-QStringList MapEditor::setWads(const QStringList& paths) {
-    auto errors = materials->load(paths);
+bool MapEditor::currentMaterialSource(const QString& path) const { return materials->currentSource(path); }
+QStringList MapEditor::setWads(const QStringList& paths, bool reuseArchives) {
+    auto errors = materials->load(paths, reuseArchives);
     refreshMaterialImages();
     if (!errors.isEmpty())
         hint->setText(errors.first());
@@ -6336,31 +6536,7 @@ void MapEditor::browseMaterial() {
         return;
     }
     if (choice->action == EditorMaterials::Action::Replace) {
-        QStringList used;
-        QSet<QString> seen;
-        for (const auto& owner : draft->document().entities())
-            for (const auto& solid : owner.brushes)
-                for (const auto& face : solid.faces) seen.insert(draft->display(face.texture).toUpper());
-        used = seen.values();
-        used.removeAll(choice->name.toUpper());
-        if (used.isEmpty()) { hint->setText(uiText("当前地图没有其他可替换的纹理。")); return; }
-        used.sort(Qt::CaseInsensitive);
-        bool ok = false;
-        const auto from = QInputDialog::getItem(this, uiText("替换地图纹理"), uiText("将下列纹理全部替换为 ") + choice->name,
-            used, qMax(0, used.indexOf(material->text().toUpper())), false, &ok);
-        if (!ok) return;
-        draft = studio.activeDraft();
-        if (!draft || draft->documentId() != doc || draft->revision() != rev) {
-            hint->setText(uiText("草稿已改变，请重新选择纹理。")); return;
-        }
-        const auto attached = attachMaterial(choice->name);
-        if (!attached) { hint->setText(attached.error().message); return; }
-        const auto result = draft->replaceTexture(draft->revision(), from, choice->name);
-        if (!result) { hint->setText(result.error().message); return; }
-        studio.refreshDraft();
-        if (result.value() > 0) recordTextureUse(choice->name);
-        material->setText(choice->name);
-        hint->setText(uiText("已替换 %1 个面的纹理。").arg(result.value()));
+        openTextureReplacement(material->text(), choice->name);
         return;
     }
     material->setText(choice->name);

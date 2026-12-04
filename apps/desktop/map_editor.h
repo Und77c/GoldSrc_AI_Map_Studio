@@ -60,11 +60,13 @@ class MapEditor final : public QWidget {
     void centerSelection(bool perspective);
     void refresh();
     Result<MapDocument> visibleCompileMap() const;
-    Result<MapDocument> withSelectionCurves(const MapDocument& input, bool visibleOnly) const;
+    Result<QByteArray> pendingCurveBrushes() const;
     std::function<void()> requestWads;
     std::function<QString(QWidget*)> addTextureImage;
     std::function<Result<bool>(const QString&)> useMaterialSource;
-    QStringList setWads(const QStringList& paths);
+    std::function<Result<bool>(const QStringList&, const QList<SurfaceEdit>&)> paintWithMaterialSources;
+    QStringList setWads(const QStringList& paths, bool reuseArchives = false);
+    bool currentMaterialSource(const QString& path) const;
     bool hasMaterial(const QString& name) const;
     void selectMaterial(const QString& name);
     void setPreviewRadPath(const QString& path) { previewRadPath = path; }
@@ -132,7 +134,7 @@ class MapEditor final : public QWidget {
     void mergeBrushes();
     void refreshBarFlags();
     QList<QAction*> alignCommands, flipCommands;
-    QAction *mergeCommand{}, *hideCommand{}, *isolateCommand{};
+    QAction *mergeCommand{}, *preservingMergeCommand{}, *hideCommand{}, *isolateCommand{};
     QHash<QString,QAction*> displayCommands;
     QSet<QUuid> hiddenMemberGroups;
     void rebuildScene(const MapDraft&);
@@ -247,6 +249,7 @@ class MapEditor final : public QWidget {
     QLabel* materialSwatch{};
     Result<bool> attachMaterial(const QString& name);
     void browseMaterial();
+    void openTextureReplacement(const QString& find, const QString& replacement = {});
     QList<FaceKey> textureFaces;
     bool selectionForFacePaint{};
     SurfacePreview surfacePreview;
@@ -284,7 +287,11 @@ class MapEditor final : public QWidget {
     };
     QList<CurvePreview> curves;
     BrushKeys curveControlsFor;
-    QPushButton *curveButton{}, *clearCurvesButton{}, *extendStrokeButton{};
+    QPushButton *curveButton{}, *confirmCurvesButton{}, *clearCurvesButton{}, *extendStrokeButton{};
+    QPushButton* pointLinkButton{};
+    QLabel* pointLinkHelp{};
+    std::optional<QVector3D> pointLinkSource, pointLinkHover;
+    int previousPrimitiveIndex{};
     QWidget* curveControls{};
     QSpinBox *curveRadius{}, *curveSegments{}, *curveSwing{};
     QComboBox *curveDirection{}, *curveRoute{};
