@@ -1,6 +1,7 @@
 #include "ui_language.h"
 #include "game_fgd_profiles.h"
 #include "map_editor.h"
+#include "resource_file_dialog.h"
 #include "window.h"
 #include <QApplication>
 #include <QClipboard>
@@ -14,6 +15,7 @@
 #include <QScreen>
 #include <QScrollArea>
 #include <QStyledItemDelegate>
+#include <QToolButton>
 #include <QtMath>
 #include <cmath>
 
@@ -184,9 +186,10 @@ void Window::showMapProperties(int id) {
     for (auto* button : {&clear, &copy, &paste})
         tools.addWidget(button);
     QTableWidget table;
-    table.setColumnCount(2);
-    table.setHorizontalHeaderLabels({uiText("属性"), uiText("值")});
+    table.setColumnCount(3);
+    table.setHorizontalHeaderLabels({uiText("属性"), uiText("值"), uiText("浏览…")});
     table.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table.horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     table.verticalHeader()->hide();
     table.setSelectionBehavior(QAbstractItemView::SelectRows);
     table.setSelectionMode(QAbstractItemView::SingleSelection);
@@ -226,6 +229,98 @@ void Window::showMapProperties(int id) {
         auto* name = table.item(table.rowCount() - 1, 0);
         name->setFlags(name->flags() & ~Qt::ItemIsEditable);
         name->setData(implicitDefaultRole, value);
+    };
+    auto resourceType = [&](const QString& key) -> QString {
+        const auto* field = studio.catalog().field(classes.currentText(), key);
+        if (field && field->type != "string") return field->type;
+        if (key.compare("model", Qt::CaseInsensitive) == 0) {
+            if (classes.currentText().compare("cycler", Qt::CaseInsensitive) == 0) return "studio";
+            if (classes.currentText().compare("env_sprite", Qt::CaseInsensitive) == 0) return "sprite";
+        }
+        return {};
+    };
+    QLabel message;
+    message.setTextFormat(Qt::PlainText);
+    QString pickedPath, pickedReference;
+    auto pickResource = [&](int row, const QString& type) {
+        const bool studioModel = type == "studio";
+        const bool sound = type == "sound";
+        const QString folder = studioModel ? "models" : sound ? "sound" : "sprites";
+        const QString filter = studioModel ? QStringLiteral("MDL / SPR (*.mdl *.spr)") :
+                               sound ? QStringLiteral("WAV (*.wav)") : uiText("GoldSrc 精灵 (*.spr)");
+        QStringList roots;
+        auto directories = editorAssetRoots;
+        directories.prepend(QFileInfo(studio.openedPath()).absolutePath());
+        if (editorAssetRoots.isEmpty()) directories << editorAssetProject().root;
+        for (const auto& directory : directories) {
+            const QFileInfo info(directory);
+            if (info.isDir()) roots << info.canonicalFilePath();
+        }
+        const auto current = QDir::fromNativeSeparators(table.item(row, 1)->text());
+        const bool hasReference = !current.isEmpty() && QDir::isRelativePath(current) &&
+                                  !current.contains(':') && !current.split('/').contains("..");
+        QString start;
+        for (const auto& root : roots) {
+            const QDir dir(root);
+            const auto existing = dir.filePath(sound ? "sound/" + current : current);
+            if (hasReference && QFileInfo(existing).isFile()) {
+                start = existing;
+                break;
+            }
+            if (start.isEmpty() && QFileInfo(dir.filePath(folder)).isDir())
+                start = dir.filePath(folder);
+        }
+        if (start.isEmpty()) start = roots.value(0);
+        const auto path = sound ? QFileDialog::getOpenFileName(&dialog, uiText("浏览…"), start, filter)
+                                : chooseVisualResource(&dialog, start, filter);
+        if (path.isEmpty()) return;
+        const QFileInfo file(path);
+        const auto ext = file.suffix().toLower();
+        const bool supported = sound ? ext == "wav" : ext == "spr" || (studioModel && ext == "mdl");
+        if (!supported) {
+            message.setText(filter);
+            return;
+        }
+        const QString selectedFolder = ext == "spr" ? QStringLiteral("sprites") : folder;
+        auto relative = assetReference(file, roots, selectedFolder);
+        if (sound && !relative.startsWith("sound/", Qt::CaseInsensitive)) relative.clear();
+        if (relative.isEmpty()) {
+            message.setText(uiText("无法生成游戏相对路径。请选择游戏或工程资源目录中的文件，或从 ") + selectedFolder + uiText(" 文件夹选择。"));
+            return;
+        }
+        if (sound) relative = relative.sliced(selectedFolder.size() + 1);
+        table.item(row, 0)->setData(implicitDefaultRole, {});
+        table.item(row, 1)->setText(relative);
+        table.setCurrentCell(row, 1);
+        if (table.item(row, 0)->text().compare("model", Qt::CaseInsensitive) == 0) {
+            pickedPath = file.canonicalFilePath();
+            pickedReference = relative;
+        }
+        message.clear();
+    };
+    auto refreshBrowseButton = [&](int row) {
+        const auto* key = table.item(row, 0);
+        if (!key) return;
+        const auto type = resourceType(key->text());
+        if (type != "studio" && type != "sprite" && type != "sound") {
+            if (table.cellWidget(row, 2)) table.removeCellWidget(row, 2);
+            if (table.columnSpan(row, 1) != 2) table.setSpan(row, 1, 1, 2);
+            return;
+        }
+        if (table.columnSpan(row, 1) != 1) table.setSpan(row, 1, 1, 1);
+        auto* button = qobject_cast<QToolButton*>(table.cellWidget(row, 2));
+        if (!button) {
+            button = new QToolButton;
+            button->setText(QStringLiteral("…"));
+            const QPersistentModelIndex target(table.model()->index(row, 0));
+            table.setCellWidget(row, 2, button);
+            connect(button, &QToolButton::clicked, bindings.get(), [&, target] {
+                if (target.isValid()) pickResource(target.row(), resourceType(target.data().toString()));
+            });
+        }
+        const auto label = key->data(Qt::UserRole + 1).toString();
+        button->setToolTip(uiText("浏览…") + " " + (label.isEmpty() ? key->text() : label));
+        button->setAccessibleName(button->toolTip());
     };
     auto syncChoice = [](QComboBox& box, const QString& value) {
         const QSignalBlocker block(box);
@@ -302,8 +397,9 @@ void Window::showMapProperties(int id) {
     });
     connect(&table, &QTableWidget::itemChanged, bindings.get(), [&](QTableWidgetItem* item) {
         if (item->column() == 0) {
+            refreshBrowseButton(item->row());
             refreshChoiceEditor(item->row());
-        } else {
+        } else if (item->column() == 1) {
             syncYaw();
             if (auto* box = qobject_cast<QComboBox*>(table.cellWidget(item->row(), 1)))
                 syncChoice(*box, item->text());
@@ -338,13 +434,16 @@ void Window::showMapProperties(int id) {
                 if (rowFor(field.key) < 0)
                     addImplicit(field.key, propertyDefault(field));
         }
+        if (rowFor("model") < 0 && (resourceType("model") == "studio" || resourceType("model") == "sprite"))
+            addImplicit("model", {});
         if (!world && rowFor("angles") < 0 && rowFor("angle") < 0)
             addImplicit("angles", "0 0 0");
     };
     auto refreshLabels = [&] {
         const bool model = classes.currentText().compare("cycler", Qt::CaseInsensitive) == 0;
         const bool sprite = classes.currentText().compare("env_sprite", Qt::CaseInsensitive) == 0;
-        browseAsset.setVisible(model || sprite);
+        const auto type = resourceType("model");
+        browseAsset.setVisible((model || sprite) && (type == "studio" || type == "sprite"));
         browseAsset.setText(model ? uiText("选择模型…") : uiText("选择精灵…"));
         classes.setToolTip(classes.currentData(Qt::ToolTipRole).toString());
         labels.smart = smart.isChecked();
@@ -373,10 +472,15 @@ void Window::showMapProperties(int id) {
             item->setToolTip(tip);
             table.item(row, 1)->setToolTip(tip);
             refreshChoiceEditor(row);
+            refreshBrowseButton(row);
         }
         table.viewport()->update();
         syncYaw();
     };
+    connect(&browseAsset, &QPushButton::clicked, bindings.get(), [&] {
+        const int row = rowFor("model");
+        if (row >= 0) pickResource(row, resourceType("model"));
+    });
     connect(&smart, &QPushButton::toggled, bindings.get(), refreshLabels);
     connect(&classes, &QComboBox::currentTextChanged, bindings.get(), [&](const QString& value) {
         // Keep MAP keys and staged edits. Rebuild untouched defaults for the new class.
@@ -520,60 +624,6 @@ void Window::showMapProperties(int id) {
     visible.setEnabled(!world);
     groupLayout.addWidget(&visible);
     groupLayout.addStretch();
-    QLabel message;
-    message.setTextFormat(Qt::PlainText);
-    QString pickedPath, pickedReference;
-    connect(&browseAsset, &QPushButton::clicked, bindings.get(), [&] {
-        const bool model = classes.currentText().compare("cycler", Qt::CaseInsensitive) == 0;
-        const QString ext = model ? "mdl" : "spr";
-        const QString folder = model ? "models" : "sprites";
-        QStringList roots;
-        auto directories = editorAssetRoots;
-        directories.prepend(QFileInfo(studio.openedPath()).absolutePath());
-        if (editorAssetRoots.isEmpty()) directories << editorAssetProject().root;
-        for (const auto& directory : directories) {
-            const QFileInfo info(directory);
-            if (info.isDir()) roots << info.canonicalFilePath();
-        }
-        int row = rowFor("model");
-        const auto current = row < 0 ? QString{} : QDir::fromNativeSeparators(table.item(row, 1)->text());
-        const bool hasReference = !current.isEmpty() && QDir::isRelativePath(current) &&
-                                  !current.contains(':') && !current.split('/').contains("..");
-        QString start;
-        for (const auto& root : roots) {
-            const QDir dir(root);
-            if (hasReference && QFileInfo(dir.filePath(current)).isFile()) {
-                start = dir.filePath(current);
-                break;
-            }
-            if (start.isEmpty() && QFileInfo(dir.filePath(folder)).isDir())
-                start = dir.filePath(folder);
-        }
-        const auto path = QFileDialog::getOpenFileName(&dialog, browseAsset.text(),
-            start.isEmpty() ? roots.value(0) : start, model ? uiText("GoldSrc 模型 (*.mdl)") : uiText("GoldSrc 精灵 (*.spr)"));
-        if (path.isEmpty()) return;
-        const QFileInfo file(path);
-        if (file.suffix().compare(ext, Qt::CaseInsensitive) != 0) {
-            message.setText(uiText("请选择 .") + ext + uiText(" 文件。"));
-            return;
-        }
-        const auto relative = assetReference(file, roots, folder);
-        if (relative.isEmpty()) {
-            message.setText(uiText("无法生成游戏相对路径。请选择游戏或工程资源目录中的文件，或从 ") + folder + uiText(" 文件夹选择。"));
-            return;
-        }
-        if (row < 0) {
-            append("model", relative, 0);
-            row = table.rowCount() - 1;
-        } else {
-            table.item(row, 1)->setText(relative);
-        }
-        table.setCurrentCell(row, 1);
-        pickedPath = file.canonicalFilePath();
-        pickedReference = relative;
-        refreshLabels();
-        message.clear();
-    });
     connect(&help, &QPushButton::clicked, bindings.get(), [&] {
         const auto* key = table.item(table.currentRow(), 0);
         const auto* field = key ? studio.catalog().field(classes.currentText(), key->text()) : nullptr;

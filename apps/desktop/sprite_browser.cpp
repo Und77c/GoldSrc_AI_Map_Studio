@@ -11,7 +11,9 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QVBoxLayout>
+#include <algorithm>
 #include <cmath>
+#include <limits>
 namespace gams {
 class SpriteCanvas final : public QWidget {
   public:
@@ -21,10 +23,19 @@ class SpriteCanvas final : public QWidget {
     QList<QRgb> colors;
     bool additive = false;
 
+    void setFrame(const spr::Sprite& sprite, int index, bool raw = false) {
+        const auto& f = sprite.frames[index];
+        image = sprite.image(index, raw);
+        extent = sprite.extent;
+        frame = QRect(f.origin.x(), -f.origin.y(), f.size.width(), f.size.height());
+        additive = !raw && sprite.format == 1;
+        update();
+    }
+
   protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        QRect area = rect().adjusted(0, 0, 0, -42);
+        QRect area = colors.isEmpty() ? rect() : rect().adjusted(0, 0, 0, -42);
         p.fillRect(rect(), QColor(38, 41, 46));
         if (image.isNull() || area.isEmpty())
             return;
@@ -52,6 +63,26 @@ class SpriteCanvas final : public QWidget {
         }
     }
 };
+QWidget* createSpriteFilePreview(spr::Sprite sprite, QWidget* parent) {
+    auto* canvas = new SpriteCanvas(parent);
+    canvas->setObjectName("sprCanvas");
+    canvas->setFrame(sprite, 0);
+    if (sprite.frames.size() > 1) {
+        auto* timer = new QTimer(canvas);
+        auto duration = [](const spr::Frame& frame) {
+            const double ms = frame.member < 0 ? 100. : frame.seconds * 1000.;
+            return int(std::clamp(std::round(ms), 1., double(std::numeric_limits<int>::max())));
+        };
+        timer->start(duration(sprite.frames.first()));
+        QObject::connect(timer, &QTimer::timeout, canvas, [canvas, timer, sprite = std::move(sprite), duration, index = 0]() mutable {
+            index = (index + 1) % int(sprite.frames.size());
+            canvas->setFrame(sprite, index);
+            timer->setInterval(duration(sprite.frames[index]));
+        });
+    }
+    return canvas;
+}
+
 SpriteBrowser::SpriteBrowser(QWidget* parent) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     auto* bar = new QHBoxLayout;
@@ -160,12 +191,8 @@ void SpriteBrowser::render() {
         return;
     int i = slider->value();
     const auto& f = sprite->frames[i];
-    canvas->image = sprite->image(i, raw->isChecked());
     canvas->colors = sprite->palette;
-    canvas->extent = sprite->extent;
-    canvas->frame = QRect(f.origin.x(), -f.origin.y(), f.size.width(), f.size.height());
-    canvas->additive = !raw->isChecked() && sprite->format == 1;
-    canvas->update();
+    canvas->setFrame(*sprite, i, raw->isChecked());
     frameInfo->setText(uiText("第 %1/%2 帧 · 槽位 %3/%4 · %5 · %6 × %7 · 原点 (%8, %9)")
                            .arg(i + 1)
                            .arg(sprite->frames.size())

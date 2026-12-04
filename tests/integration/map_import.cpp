@@ -125,6 +125,7 @@ TEST(MapImport, NativeAndQuakeDialectsShareTheMapExtension) {
     QTemporaryDir dir;
     const auto path = dir.filePath("same.map");
     auto input = readMapBytes(fixture("room/room.map")).value();
+    EXPECT_LT(input.capacity(), 64 * 1024); // This small fixture must not reserve the 128 MiB file limit.
     EntityStudio studio;
     for (int dialect = 0; dialect < 4; ++dialect) {
         auto lines = input.split('\n');

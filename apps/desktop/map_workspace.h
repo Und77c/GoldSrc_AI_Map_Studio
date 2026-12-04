@@ -18,11 +18,16 @@ class MapWorkspace final : public QMainWindow {
   protected:
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
+#ifdef Q_OS_WIN
+    bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
+#endif
 
   private:
     QStackedWidget* pages;
     QMdiArea* area;
     bool switching{}, closing{}, firstShow{true};
+    bool confirmingExit{}, exitApproved{};
+    QDialog* activeDialog() const;
     Window* documentFor(QMdiSubWindow* sub) const;
     void display(Window* document);
 };

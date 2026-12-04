@@ -67,7 +67,7 @@ struct Reader {
         return p;
     }
 };
-Reader readFile(const QString& path, const QByteArray& signature) {
+Reader readFile(const QString& path, const QByteArray& signature, QString* fullHash = nullptr) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         throw Error{"MDL_OPEN", file.errorString(), path};
@@ -82,8 +82,14 @@ Reader readFile(const QString& path, const QByteArray& signature) {
                         .arg(r.i(4))
                         .arg(r.b.size()),
                     path};
-    r.span(0, 1, signature == "IDST" ? 244 : 76);
-    require(r.i(72) == r.b.size(), "Declared and actual MDL lengths differ");
+    const int headerSize = signature == "IDST" ? 244 : 76;
+    r.span(0, 1, headerSize);
+    const int declaredSize = r.i(72);
+    require(declaredSize >= headerSize && declaredSize <= size, "Invalid or truncated declared MDL length");
+    if (fullHash)
+        *fullHash = QString::fromLatin1(QCryptographicHash::hash(r.b, QCryptographicHash::Sha256).toHex());
+    // Trailing bytes belong to the file fingerprint, but are outside Studio offsets.
+    r.b.truncate(declaredSize);
     return r;
 }
 void readTextures(const Reader& r, Model& m) {
@@ -243,12 +249,11 @@ bool available(const QFileInfo& main, const QString& path) {
 Result<Model> open(const QString& path) {
     try {
         const QFileInfo main(path);
-        Reader r = readFile(path, "IDST");
         Model m;
+        Reader r = readFile(path, "IDST", &m.sha256);
         Budget budget;
         m.name = r.name(8, 64);
         m.source = main.absoluteFilePath();
-        m.sha256 = QString::fromLatin1(QCryptographicHash::hash(r.b, QCryptographicHash::Sha256).toHex());
         m.hull = r.box(88);
         m.bounds = r.box(112);
         readBones(r, m);

@@ -10,6 +10,7 @@ class QPushButton;
 class QSlider;
 class QPlainTextEdit;
 namespace gams {
+QWidget* createModelFilePreview(mdl::Model snapshot, QWidget* parent);
 class ModelViewport;
 class ModelBrowser : public QWidget {
   public:
@@ -21,7 +22,7 @@ class ModelBrowser : public QWidget {
     void selectPart();
     void updateTexture();
     void updateFrame(float frame);
-    std::optional<mdl::Model> model;
+    const mdl::Model* model = nullptr;
     ModelViewport* view;
     QLabel *fileLabel, *status, *texturePreview, *frameLabel;
     QPlainTextEdit* info;

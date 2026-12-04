@@ -90,7 +90,7 @@ P5.8 新增 `previewPoints` / `createPoints`：1–8 个点实体、每实体至
 
 P5.1 新增 `MapDraft::preview(expectedRevision, edits)`：在保留当前稳定实体/字段 ID 的临时副本上调用同一事务校验，返回候选 MapDocument。原草稿内容、revision、撤销/重做栈和通知回调不改变。离线助手据此生成主机 Diff，确认后再通过 apply 提交；并不授予 provider 提交能力。[提案模块](../../services/ai/README.md)
 
-`gams_map` 提供针对 GoldSrc 文本 MAP 的不可变字节快照。使用 `MapDocument::read(path)` 读取文件，或用 `MapDocument::parse(QByteArrayView)` 解析内存数据。前者以二进制只读方式打开，后者复制调用方的原始字节。文件 I/O 错误、输入超限通过 `Result` 返回错误；遇未知或损坏语法时可取得带诊断的文档。
+`gams_map` 提供针对 GoldSrc 文本 MAP 的不可变字节快照。使用 `MapDocument::read(path)` 读取文件，或用 `MapDocument::parse(QByteArrayView)` 解析内存数据。编辑器的源码读取函数 `readMapBytes` 按文件实长分配缓冲，并在读取后复核长度；文件上限为 128 MiB。前者以二进制只读方式打开，后者复制调用方的原始字节。文件 I/O 错误、输入超限通过 `Result` 返回错误；遇未知或损坏语法时可取得带诊断的文档。
 
 ```cpp
 auto result = gams::MapDocument::read(path);

@@ -10,6 +10,7 @@ class QSlider;
 class QSpinBox;
 class QCheckBox;
 namespace gams {
+QWidget* createSpriteFilePreview(spr::Sprite sprite, QWidget* parent);
 class SpriteCanvas;
 class SpriteBrowser final : public QWidget {
   public:

@@ -107,10 +107,11 @@ Result<QByteArray> readMapBytes(const QString& path) {
     QFile f(path);
     if (!f.open(QIODevice::ReadOnly))
         return Error{"source.read", f.errorString(), path};
-    if (f.size() > maxMapBytes)
+    const qint64 size = f.size();
+    if (size < 0 || size > maxMapBytes)
         return Error{"source.size", "MAP exceeds 128 MiB inspection limit", path};
-    const auto data = f.read(maxMapBytes + 1);
-    if (data.size() != f.size() || data.size() > maxMapBytes || f.error() != QFile::NoError)
+    const auto data = f.read(size + 1);
+    if (data.size() != size || f.size() != size || f.error() != QFile::NoError)
         return Error{"source.read", "MAP read failed", path};
     return data;
 }

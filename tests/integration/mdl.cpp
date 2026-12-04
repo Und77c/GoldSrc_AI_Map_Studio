@@ -61,6 +61,25 @@ TEST(Mdl, EmbeddedGeometrySkinPoseAndBounds) {
     near(mdl::pose(m, 0, 2)[1].map({0, 10, 0}), {5, 0, 46});
     near(mdl::pose(m, 0, 1.5f)[1].map({0, 10, 0}), {5, 3.826834f, 45.238796f});
 }
+TEST(Mdl, ReadsDeclaredPayloadAndFingerprintsCompleteFile) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    auto path = dir.filePath("padded.mdl");
+    const auto payload = read(fixture());
+    const auto padded = payload + "\n\n";
+    ASSERT_TRUE(save(path, padded));
+    auto result = mdl::open(path);
+    ASSERT_TRUE(result) << result.error().message.toStdString();
+    EXPECT_EQ(result.value().sha256.toLatin1(), QCryptographicHash::hash(padded, QCryptographicHash::Sha256).toHex());
+    EXPECT_EQ(result.value().parts.at(0).models.at(0).triangles.size(), 632);
+    EXPECT_EQ(read(path), padded);
+
+    // The palette is present on disk, but lies outside the declared payload.
+    auto shortPayload = padded;
+    put(shortPayload, 72, get(payload, 188));
+    ASSERT_TRUE(save(path, shortPayload));
+    EXPECT_FALSE(mdl::open(path));
+}
 TEST(Mdl, RepeatedRleAndTriangleStripOrdering) {
     auto b = read(fixture());
     int seq = get(b, 168), anim = get(b, seq + 124);
@@ -167,13 +186,13 @@ TEST(Mdl, ExternalTexturesAndSequenceGroupReload) {
     put(tex, 204, 0);
     put(tex, 164, 0);
     put(tex, 140, 0);
-    ASSERT_TRUE(save(dir.filePath("separateT.mdl"), tex));
+    ASSERT_TRUE(save(dir.filePath("separateT.mdl"), tex + "\n\n"));
     QByteArray companion(76, 0);
     companion.replace(0, 4, "IDSQ");
     put(companion, 4, 10);
     companion.append(original.mid(anim, 44));
     put(companion, 72, int(companion.size()));
-    ASSERT_TRUE(save(dir.filePath("separate01.mdl"), companion));
+    ASSERT_TRUE(save(dir.filePath("separate01.mdl"), companion + "\n\n"));
     auto complete = mdl::open(path);
     ASSERT_TRUE(complete) << complete.error().message.toStdString();
     EXPECT_EQ(complete.value().dependencies.filter("Loaded").size(), 2);
@@ -201,6 +220,7 @@ TEST(Mdl, RejectsInvalidFieldsBeforePresentation) {
     rejected(original.left(original.size() - 1));
     for (auto [at, value] : QList<QPair<int, int>>{{0, 0},
                                                    {4, 11},
+                                                   {72, 0},
                                                    {get(original, 144) + 32, 1},
                                                    {168, 0x7fffffff},
                                                    {sub + 88, -1},

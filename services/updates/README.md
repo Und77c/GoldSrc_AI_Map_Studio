@@ -6,6 +6,31 @@
 
 ## 发布后续软件版本
 
+### x64 便携包共用 .NET 运行库
+
+在取得含两套自包含工具的 x64 ZIP 后，可用下面的命令生成一份单独的瘦身包。输出目录须已存在。在 Windows 打包机上使用 Python 3、.NET SDK 和与输入包运行库版本匹配的 win-x64 apphost pack。
+
+```powershell
+python services/updates/share_dotnet.py build_release/update-beta7/GAMS-0.1.0-beta.7-win-x64.zip build_release/GAMS-0.1.0-beta.7-win-x64-slim.zip
+```
+
+两个工具都从包内的 `mcp-http/` 加载 .NET。打包脚本逐字节核对同名依赖，把导入器专用的 DLL 和配置放到同一目录，并用 SDK 生成仍在 `map-import/Gams.MapImport.exe` 的启动程序。原有编辑器、MCP 程序和导入器托管代码均沿用输入 ZIP 的内容。同名文件内容不同或运行库版本不同时，命令会退出并报告冲突。
+
+**2026-12-04 本地打包实测。** 对公开的 beta.7 x64 ZIP 和本地候选包使用相同的 Deflate 压缩级别，分别解压到同一磁盘的新目录并核对文件内容。
+
+| 项目 | 原版 | 共享后 | 节省 |
+| --- | ---: | ---: | ---: |
+| ZIP 字节数 | 104,805,248 | 71,598,324 | 33,206,924 |
+| 解压文件字节数 | 243,868,581 | 169,932,253 | 73,936,328 |
+| 本机文件实际分配字节数 | 244,991,944 | 170,715,080 | 74,276,864 |
+| 文件数 | 579 | 397 | 182 |
+
+可运行 `python tests/integration/shared_dotnet_package.py 原版解压目录 瘦身包解压目录` 复验，两个目录都应直接包含 `gams.exe`。实测桌面启动、四份合成 JMF/RMF/VMF 导入结果比对、MCP HTTP 初始化、列出工具、调用地图检查以及停止服务均通过。启动日志确认两套工具使用候选包中的同一份 CoreCLR。在单独的候选包副本中运行导入与 MCP 界面 GoogleTest，9 项通过。该次比较使用 beta.7 原包和本机 x64 候选包。
+
+### 现有发布流程
+
+Windows **0.1.0-beta.8** 使用软件发布序号 **8**。x64 便携包共用 .NET 运行库，ZIP 为 71,626,993 字节，SHA-256 为 `d9786e8b166f19a7f445760d0ef93a623bec9db01dcf05b169e5af0e9443348a`。桌面端通过签名清单发现 x64 ZIP，x86 包从 GitHub Release 下载。[beta.8 发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.8)
+
 2026-12-04 已发布 Windows x64 便携版 **0.1.0-beta.7**，软件序号 **7**。本版包含 F9 专家命令表、多地图窗口及实体标志等桌面更新。已从公开地址完整下载并校验签名清单、104,805,248 字节的 ZIP 和 SHA-256 `55c2546773546924342f46b945f65a05a0f87b5c7a94ea4076359dc7f37b95fe`。[下载 beta.7](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.7-win-x64.zip)
 
 2026-12-03 已发布 Windows x64 便携版 0.1.0-beta.6，软件发布序号为 6。已实测完整解压启动、合成 RMF 导入及 MCP 初始化。公网回读的签名清单和完整 ZIP 校验通过，包大小为 104,645,242 字节，SHA-256 为 `7a8f1f8b8cf9d994c1b8822e5c583c99257cfe1228e4db0eba0ec65b3ade6d82`。[下载 beta.6](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.6-win-x64.zip)

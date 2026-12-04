@@ -3,6 +3,7 @@
 #include "apps/desktop/compile_options.h"
 #include "apps/desktop/window.h"
 #include "apps/desktop/map_workspace.h"
+#include "apps/desktop/resource_file_dialog.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/game_fgd_profiles.h"
@@ -22,6 +23,7 @@
 #include <QDockWidget>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QTreeView>
 #include <QLabel>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -45,6 +47,9 @@
 #include <QWidgetAction>
 #include <QVector2D>
 #include <gtest/gtest.h>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace gams {
 namespace {
@@ -2732,7 +2737,15 @@ TEST_F(EditorLayoutTest, ObjectPropertiesPicksModelAndSpriteAsRelativeReferences
                             QMetaObject::invokeMethod(chooser, "accept");
                         }
                     });
-                    browse->click();
+                    if (accept) {
+                        const auto keys = table->findItems("model", Qt::MatchExactly);
+                        ASSERT_EQ(keys.size(), 1);
+                        auto* rowButton = qobject_cast<QToolButton*>(table->cellWidget(keys.first()->row(), 2));
+                        ASSERT_TRUE(rowButton && rowButton->isVisible());
+                        rowButton->click();
+                    } else {
+                        browse->click();
+                    }
                 };
                 pick(root.filePath(relative));
                 const auto rows = table->findItems("model", Qt::MatchExactly);
@@ -2761,6 +2774,147 @@ TEST_F(EditorLayoutTest, ObjectPropertiesPicksModelAndSpriteAsRelativeReferences
         EXPECT_EQ(camera->grab().toImage(), marker);
     }
 }
+TEST_F(EditorLayoutTest, SingleClickPreviewsModelAndAnimatedSpriteBeforeChoosing) {
+    QTemporaryDir files;
+    ASSERT_TRUE(files.isValid());
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"), files.filePath("fan.mdl")));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/beacon.spr"), files.filePath("beacon.spr")));
+    ASSERT_TRUE(writeFile(files.filePath("broken.spr"), "broken"));
+    ASSERT_TRUE(QDir(files.path()).mkdir("empty"));
+    QWidget parent;
+    QTimer::singleShot(0, &parent, [&] {
+        auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { dialog->reject(); });
+        dialog->setViewMode(QFileDialog::Detail);
+        auto* tree = dialog->findChild<QTreeView*>("treeView");
+        ASSERT_TRUE(tree && tree->isVisible());
+        auto click = [&](const QString& name) {
+            QModelIndex index;
+            ASSERT_TRUE(QTest::qWaitFor([&] {
+                const auto* model = tree->model();
+                for (int row = 0; row < model->rowCount(tree->rootIndex()); ++row) {
+                    index = model->index(row, 0, tree->rootIndex());
+                    if (index.data().toString() == name) return true;
+                }
+                return false;
+            }, 3000));
+            tree->scrollTo(index);
+            QTest::mouseClick(tree->viewport(), Qt::LeftButton, {}, tree->visualRect(index).center());
+        };
+        const auto screenshots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        click("fan.mdl");
+        ASSERT_TRUE(QTest::qWaitFor([&] { return dialog->findChild<QWidget*>("mdlViewport"); }, 3000));
+        auto* view = dialog->findChild<QWidget*>("mdlViewport");
+        EXPECT_GT(view->mapTo(dialog, QPoint()).x(), tree->mapTo(dialog, QPoint()).x() + tree->width() - 1);
+        const auto mesh = view->grab().toImage();
+        int rendered = 0;
+        for (int y = 0; y < mesh.height(); ++y)
+            for (int x = 0; x < mesh.width(); ++x)
+                if (mesh.pixel(x, y) != mesh.pixel(0, 0)) ++rendered;
+        EXPECT_GT(rendered, 100);
+        if (!screenshots.isEmpty()) EXPECT_TRUE(dialog->grab().save(QDir(screenshots).filePath("picker-model.png")));
+        click("beacon.spr");
+        ASSERT_TRUE(QTest::qWaitFor([&] { return dialog->findChild<QWidget*>("sprCanvas"); }, 3000));
+        auto* canvas = dialog->findChild<QWidget*>("sprCanvas");
+        EXPECT_FALSE(dialog->findChild<QWidget*>("mdlViewport"));
+        const auto first = canvas->grab().toImage();
+        EXPECT_TRUE(QTest::qWaitFor([&] { return canvas->grab().toImage() != first; }, 1500));
+        if (!screenshots.isEmpty()) EXPECT_TRUE(dialog->grab().save(QDir(screenshots).filePath("picker-sprite.png")));
+        click("fan.mdl");
+        click("broken.spr");
+        auto* message = dialog->findChild<QLabel*>("resourcePreviewMessage");
+        ASSERT_TRUE(message);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return message->isVisible() && message->text().contains("broken.spr"); }, 3000));
+        EXPECT_FALSE(dialog->findChild<QWidget*>("sprCanvas"));
+        EXPECT_FALSE(dialog->findChild<QWidget*>("mdlViewport"));
+        click("empty");
+        EXPECT_EQ(message->text(), uiText("单击文件查看预览。"));
+    });
+    EXPECT_TRUE(chooseVisualResource(&parent, files.path(), "MDL / SPR (*.mdl *.spr)").isEmpty());
+}
+
+TEST_F(EditorLayoutTest, BrowseButtonsFillIndividualResourceProperties) {
+    QTemporaryDir files;
+    ASSERT_TRUE(files.isValid());
+    const QDir root(files.path());
+    ASSERT_TRUE(root.mkpath("models/props") && root.mkpath("sprites/fx") && root.mkpath("sound/ambient"));
+    const QString model = "models/props/fan.mdl", sprite = "sprites/fx/beacon.spr", sound = "ambient/chime.wav";
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"), root.filePath(model)));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/beacon.spr"), root.filePath(sprite)));
+    ASSERT_TRUE(writeFile(root.filePath("sound/" + sound), "RIFF"));
+    const auto fgd = root.filePath("resources.fgd");
+    ASSERT_TRUE(writeFile(fgd, R"(@PointClass = picker [
+        piece(studio) : "Fragment"
+        beam(sprite) : "Beam" : "sprites/fx/beacon.spr"
+        noise(sound) : "Sound"
+        note(string) : "Note"
+    ])"));
+    const auto originalResources = prefs.value("editor/game/resources");
+    const bool nativeDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([&] {
+        QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled);
+        if (originalResources.isValid()) prefs.setValue("editor/game/resources", originalResources);
+        else prefs.remove("editor/game/resources");
+    });
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    prefs.setValue("editor/game/resources", QVariantMap{{"modDir", root.path()}});
+    Window window;
+    openRoom(window);
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    ASSERT_TRUE(studio->importFgds({fgd}));
+    auto* draft = studio->activeDraft();
+    auto entity = draft->createPoint(draft->revision(), {{"classname", "picker"}, {"origin", "16 0 32"}});
+    ASSERT_TRUE(entity);
+    studio->refreshDraft();
+    editor->locateEntity(entity.value(), true);
+    const auto before = draft->revision();
+    for (bool accept : {false, true}) {
+        inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+            auto* table = dialog.findChild<QTableWidget*>("mapFields");
+            ASSERT_TRUE(table);
+            auto browse = [&](const QString& key, const QString& file, const QString& expectedFolder,
+                              const QStringList& patterns, const QString& expectedValue) {
+                const auto keys = table->findItems(key, Qt::MatchExactly);
+                ASSERT_EQ(keys.size(), 1);
+                const int row = keys.first()->row();
+                auto* button = qobject_cast<QToolButton*>(table->cellWidget(row, 2));
+                ASSERT_TRUE(button && button->isVisible());
+                QTimer::singleShot(0, &dialog, [&] {
+                    auto* picker = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                    ASSERT_TRUE(picker);
+                    EXPECT_EQ(picker->directory().canonicalPath(), QDir(root.filePath(expectedFolder)).canonicalPath());
+                    for (const auto& pattern : patterns) EXPECT_TRUE(picker->nameFilters().first().contains(pattern));
+                    if (file.isEmpty()) picker->reject();
+                    else {
+                        picker->selectFile(root.filePath(file));
+                        QMetaObject::invokeMethod(picker, "accept");
+                    }
+                });
+                button->click();
+                EXPECT_EQ(table->item(row, 1)->text(), expectedValue);
+            };
+            const auto notes = table->findItems("note", Qt::MatchExactly);
+            ASSERT_EQ(notes.size(), 1);
+            EXPECT_FALSE(table->cellWidget(notes.first()->row(), 2));
+            browse("piece", model, "models", {"*.mdl", "*.spr"}, model);
+            browse("piece", sprite, "models/props", {"*.mdl", "*.spr"}, sprite);
+            browse("piece", {}, "sprites/fx", {"*.mdl", "*.spr"}, sprite);
+            browse("beam", sprite, "sprites/fx", {"*.spr"}, sprite);
+            browse("noise", "sound/" + sound, "sound", {"*.wav"}, sound);
+            EXPECT_EQ(draft->revision(), before);
+            dialog.findChild<QDialogButtonBox*>()->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        });
+        if (!accept) EXPECT_EQ(draft->revision(), before);
+    }
+    EXPECT_EQ(draft->firstValue(entity.value(), "piece"), sprite);
+    EXPECT_EQ(draft->firstValue(entity.value(), "beam"), sprite);
+    EXPECT_EQ(draft->firstValue(entity.value(), "noise"), sound);
+    EXPECT_EQ(draft->revision(), before + 1);
+}
+
 TEST_F(EditorLayoutTest, OpeningPlayerPropertiesKeepsMissingAnglesImplicit) {
     Window window;
     openRoom(window);
@@ -4308,6 +4462,110 @@ TEST_F(EditorLayoutTest, ClosingTheWorkspaceChecksEveryDirtyMapBeforeExiting) {
     EXPECT_TRUE(host.isVisible());
     EXPECT_EQ(host.documents().size(), 2);
     EXPECT_TRUE(original->draft()->dirty() && second->draft()->dirty());
+}
+
+TEST_F(EditorLayoutTest, ExternalClosePromptsAbovePropertiesAndRestoresStagedValueOnCancel) {
+    MapWorkspace host;
+    host.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&host));
+    auto* doc = host.activeDocument();
+    auto* studio = static_cast<EntityStudio*>(doc->findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(static_cast<QTabWidget*>(doc->centralWidget())->currentWidget());
+    auto* draft = studio->activeDraft();
+    auto entity = draft->createPoint(draft->revision(), {{"classname", "cycler"}, {"origin", "0 0 0"}});
+    ASSERT_TRUE(entity);
+    studio->refreshDraft();
+    editor->locateEntity(entity.value(), true);
+    const auto revision = draft->revision();
+    for (const auto choice : {QMessageBox::Cancel, QMessageBox::Discard}) {
+        bool answered = false;
+        QTimer::singleShot(0, &host, [&] {
+            auto* properties = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(properties);
+            EXPECT_EQ(properties->objectName(), "objectProperties");
+            auto* table = properties->findChild<QTableWidget*>("mapFields");
+            ASSERT_TRUE(table);
+            auto rows = table->findItems("origin", Qt::MatchExactly);
+            ASSERT_EQ(rows.size(), 1);
+            auto* value = table->item(rows.first()->row(), 1);
+            value->setText("12 24 36");
+
+            auto* reply = new QTimer(properties);
+            QObject::connect(reply, &QTimer::timeout, properties, [&, properties, value, reply] {
+                auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if (!prompt) return;
+                reply->stop();
+                EXPECT_EQ(prompt->parentWidget(), properties);
+                EXPECT_TRUE(properties->isVisible());
+                EXPECT_EQ(value->text(), "12 24 36");
+                EXPECT_EQ(prompt->defaultButton(), prompt->button(QMessageBox::Cancel));
+#ifdef Q_OS_WIN
+                if (QGuiApplication::platformName() == "windows") {
+                    const auto hwnd = reinterpret_cast<HWND>(prompt->winId());
+                    EXPECT_EQ(GetWindow(hwnd, GW_OWNER), reinterpret_cast<HWND>(properties->winId()));
+                    EXPECT_TRUE(IsWindowEnabled(hwnd));
+                }
+#endif
+                answered = true;
+                prompt->button(choice)->click();
+                if (choice == QMessageBox::Cancel) {
+                    QTimer::singleShot(0, properties, [&, properties, value] {
+                        EXPECT_EQ(QApplication::activeModalWidget(), properties);
+                        EXPECT_TRUE(host.isVisible());
+                        EXPECT_EQ(value->text(), "12 24 36");
+                        EXPECT_EQ(draft->revision(), revision);
+                        properties->reject();
+                    });
+                }
+            });
+            reply->start(15);
+            QTimer::singleShot(3000, properties, [properties] {
+                ADD_FAILURE() << "The external close did not complete";
+                if (auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) prompt->reject();
+                properties->reject();
+            });
+#ifdef Q_OS_WIN
+            if (QGuiApplication::platformName() == "windows") {
+                const auto hwnd = reinterpret_cast<HWND>(host.winId());
+                if (choice == QMessageBox::Cancel) PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                else PostMessageW(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0);
+                return;
+            }
+#endif
+            host.close();
+        });
+        trigger(*doc, "selectionProperties");
+        EXPECT_TRUE(answered);
+    }
+    EXPECT_TRUE(QTest::qWaitFor([&] { return !host.isVisible(); }, 2000));
+}
+TEST_F(EditorLayoutTest, ExternalCloseKeepsNestedDialogOpenOnCleanDraftUntilConfirmed) {
+    MapWorkspace host;
+    host.show();
+    auto* page = host.activeDocument();
+    ASSERT_FALSE(static_cast<EntityStudio*>(page->findChild<QWidget*>("mapStudio"))->draft()->dirty());
+    QDialog outer(page), inner(&outer);
+    outer.setModal(true);
+    outer.show();
+    inner.setModal(true);
+    inner.show();
+    ASSERT_EQ(QApplication::activeModalWidget(), &inner);
+    for (auto choice : {QMessageBox::Cancel, QMessageBox::Close}) {
+        QTimer::singleShot(0, &host, [&, choice] {
+            auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(prompt);
+            EXPECT_EQ(prompt->parentWidget(), &inner);
+            EXPECT_TRUE(outer.isVisible() && inner.isVisible());
+            prompt->button(choice)->click();
+        });
+        host.close();
+        if (choice == QMessageBox::Cancel) {
+            EXPECT_EQ(QApplication::activeModalWidget(), &inner);
+            EXPECT_TRUE(host.isVisible());
+        }
+    }
+    EXPECT_TRUE(QTest::qWaitFor([&] { return !host.isVisible(); }, 2000));
+    EXPECT_FALSE(outer.isVisible() || inner.isVisible());
 }
 
 TEST_F(EditorLayoutTest, PendingPlacementDoesNotFollowNewMapOrUndo) {

@@ -4,6 +4,9 @@
 #include "game_fgd_profiles.h"
 #include "mcp_service_dialog.h"
 #include <QDesktopServices>
+#include <QComboBox>
+#include <QPushButton>
+#include <QUrlQuery>
 #include <QStackedWidget>
 #include "compile_options.h"
 #include "asset_manager.h"
@@ -51,6 +54,49 @@ Result<bool> readableEditorWad(const QString& path) {
     if (std::none_of(entries.cbegin(), entries.cend(), [](const auto& item) { return item.previewable(); }))
         return Error{"wad.preview", uiText("WAD 中没有可预览的纹理。"), path};
     return true;
+}
+
+void showFeedback(QWidget* parent) {
+    auto* dialog = new QDialog(parent);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(uiText("反馈"));
+    auto* layout = new QFormLayout(dialog);
+    auto* category = new QComboBox(dialog);
+    category->setObjectName("feedbackCategory");
+    category->addItem(uiText("编译器问题"), uiText("在哪个编译阶段报错？（CSG / BSP / VIS / RAD）\n\n请粘贴该阶段的报错日志：\n"));
+    category->addItem(uiText("功能问题"), uiText("复现步骤：\n1. \n2. \n\n预期结果：\n\n实际结果：\n"));
+    category->addItem(uiText("功能提议"), uiText("希望增加什么功能？\n\n你会在什么情况下使用它？\n"));
+    category->addItem(uiText("其他"), uiText("请描述你想反馈的事情：\n"));
+    layout->addRow(uiText("反馈类型"), category);
+
+    auto* github = new QPushButton(uiText("在 GitHub Issues 中反馈"), dialog);
+    const QUrl mailto("mailto:q529545453@gmail.com");
+    auto* email = new QPushButton(uiText("写邮件给 %1").arg(mailto.path()), dialog);
+    github->setObjectName("feedbackGitHub");
+    email->setObjectName("feedbackEmail");
+    layout->addRow(github);
+    layout->addRow(email);
+    const auto openDraft = [dialog, category](QUrl url, const QString& titleKey) {
+        QUrlQuery query;
+        query.addQueryItem(titleKey, QStringLiteral("[%1]").arg(category->currentText()));
+        QString body = category->currentData().toString();
+        if (url.scheme() == "mailto")
+            body.replace(u'\n', QStringLiteral("\r\n"));
+        query.addQueryItem("body", body);
+        url.setQuery(query);
+        if (QDesktopServices::openUrl(url))
+            dialog->accept();
+        else
+            QMessageBox::warning(dialog, dialog->windowTitle(),
+                uiText("无法打开反馈草稿。请手动前往 %1").arg(url.toDisplayString(QUrl::RemoveQuery)));
+    };
+    QObject::connect(github, &QPushButton::clicked, dialog, [openDraft] {
+        openDraft(QUrl("https://github.com/Und77c/GoldSrc_AI_Map_Studio/issues/new"), "title");
+    });
+    QObject::connect(email, &QPushButton::clicked, dialog, [openDraft, mailto] {
+        openDraft(mailto, "subject");
+    });
+    dialog->open();
 }
 
 void showReferenceManual(QWidget* parent) {
@@ -1053,6 +1099,9 @@ void Window::setupEditor(QMenu* file) {
     manual->setObjectName("openReferenceManual");
     manual->setShortcut(QKeySequence::HelpContents);
     connect(manual, &QAction::triggered, this, [this] { showReferenceManual(this); });
+    auto* feedback = help->addAction(uiText("反馈…"));
+    feedback->setObjectName("openFeedback");
+    connect(feedback, &QAction::triggered, this, [this] { showFeedback(this); });
     for (const auto& [name, address] : {std::pair{"The303", "https://www.the303.org/"},
                                        std::pair{"TWHL", "https://twhl.info/"}}) {
         auto* website = help->addAction(name);

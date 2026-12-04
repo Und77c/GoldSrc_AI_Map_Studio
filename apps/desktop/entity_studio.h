@@ -40,7 +40,7 @@ class EntityStudio final : public QWidget {
     bool reviewMapCopy(const QString& newPath = {});
     std::function<void()> copySaved;
     bool backupOnSave{};
-    bool allowDiscard();
+    bool allowDiscard(QWidget* promptParent = nullptr);
     const std::optional<MapDraft>& draft() const { return draft_; }
     const FgdCatalog& catalog() const {return fgd_;}
     void placeAsset(const QString& relativeName);

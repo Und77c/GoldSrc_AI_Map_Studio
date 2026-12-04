@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+  </PropertyGroup>
+  <!-- Use the same x64 apphost pack as the input release. Only the path to the managed entry point changes. -->
+  <Target Name="BindImporter">
+    <PropertyGroup>
+      <HostTemplate>$(NetCoreTargetingPackRoot)/Microsoft.NETCore.App.Host.win-x64/$(HostPackVersion)/runtimes/win-x64/native/apphost.exe</HostTemplate>
+    </PropertyGroup>
+    <CreateAppHost AppHostSourcePath="$(HostTemplate)" AppHostDestinationPath="$(HostOutput)"
+                   AppBinaryName="../mcp-http/Gams.MapImport.dll" IntermediateAssembly="$(ImportAssembly)" />
+  </Target>
+</Project>

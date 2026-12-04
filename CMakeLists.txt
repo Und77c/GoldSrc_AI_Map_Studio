@@ -48,7 +48,7 @@ target_link_libraries(gams_qa PUBLIC gams_bsp)
 add_library(gams_compiler services/compiler/adapter.cpp services/compiler/build.cpp services/compiler/history.cpp services/compiler/map2curve.cpp services/compiler/map2prop.cpp services/compiler/snapshot.cpp)
 target_link_libraries(gams_compiler PUBLIC gams_project gams_map gams_qa gams_assets PRIVATE Qt6::CorePrivate)
 add_library(gams_ui apps/desktop/problem_location.cpp apps/desktop/map_workspace.cpp apps/desktop/window.cpp apps/desktop/editor_window.cpp apps/desktop/compile_options.cpp apps/desktop/compiler_parameters.cpp apps/desktop/compile_profiles.cpp apps/desktop/compile_file_copies.cpp apps/desktop/map_editor.cpp apps/desktop/pattern_dialog.cpp apps/desktop/surface_mapping.cpp apps/desktop/surface_dialog.cpp apps/desktop/brush_stamp.cpp apps/desktop/brush_selection.cpp apps/desktop/brush_clipboard.cpp apps/desktop/brush_rotation.cpp apps/desktop/brush_reshape.cpp apps/desktop/selection_curve.cpp apps/desktop/stroke_extension.cpp apps/desktop/selection_curve_panel.cpp apps/desktop/preview_walk.cpp apps/desktop/walk_entities.cpp apps/desktop/walk_lighting.cpp
-  apps/desktop/editor_sky.cpp apps/desktop/editor_command_bar.cpp apps/desktop/map_models.cpp apps/desktop/map_reports.cpp apps/desktop/object_properties.cpp apps/desktop/configuration.cpp apps/desktop/game_textures.cpp apps/desktop/viewport_layout.cpp apps/desktop/map_import.cpp apps/desktop/brush_scene.cpp apps/desktop/editor_materials.cpp apps/desktop/material_browser.cpp apps/desktop/editor_render.cpp apps/desktop/model_browser.cpp apps/desktop/wad_browser.cpp apps/desktop/entity_browser.cpp apps/desktop/entity_studio.cpp
+  apps/desktop/editor_sky.cpp apps/desktop/editor_command_bar.cpp apps/desktop/map_models.cpp apps/desktop/map_reports.cpp apps/desktop/object_properties.cpp apps/desktop/resource_file_dialog.cpp apps/desktop/configuration.cpp apps/desktop/game_textures.cpp apps/desktop/viewport_layout.cpp apps/desktop/map_import.cpp apps/desktop/brush_scene.cpp apps/desktop/editor_materials.cpp apps/desktop/material_browser.cpp apps/desktop/editor_render.cpp apps/desktop/model_browser.cpp apps/desktop/wad_browser.cpp apps/desktop/entity_browser.cpp apps/desktop/entity_studio.cpp
   apps/desktop/map_review.cpp apps/desktop/sprite_browser.cpp apps/desktop/asset_manager.cpp apps/desktop/inspector_view.cpp apps/desktop/explanation_view.cpp apps/desktop/repair_view.cpp apps/desktop/repair_history_view.cpp apps/desktop/point_plan_view.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/manual_search.cpp apps/desktop/ui_language.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/zhlt_texture_help.cpp)
@@ -95,7 +95,7 @@ qt_add_resources(gams gams_icon PREFIX "/icons" BASE "resources/icons" FILES res
 if(WIN32)
   target_sources(gams PRIVATE resources/icons/gams.rc)
 endif()
-set(GAMS_RELEASE_REVISION 7)
+set(GAMS_RELEASE_REVISION 8)
 set(GAMS_RELEASE_VERSION "${PROJECT_VERSION}-beta.${GAMS_RELEASE_REVISION}")
 target_sources(gams_compiler PRIVATE services/updates/compiler_install.cpp)
 target_link_libraries(gams_compiler PRIVATE Qt6::Network)

@@ -1,7 +1,9 @@
 #include "map_workspace.h"
 #include "map_editor.h"
 #include "viewport_layout.h"
+#include <QApplication>
 #include <QCloseEvent>
+#include <QMessageBox>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
@@ -9,6 +11,9 @@
 #include <QStackedWidget>
 #include <QTimer>
 #include <memory>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 
 namespace gams {
 MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this)) {
@@ -149,6 +154,33 @@ void MapWorkspace::requestClose(Window* document) {
     document->deleteLater();
 }
 
+QDialog* MapWorkspace::activeDialog() const {
+    auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    for (QWidget* owner = dialog; owner; owner = owner->parentWidget())
+        if (owner == this) return dialog;
+    return nullptr;
+}
+
+#ifdef Q_OS_WIN
+bool MapWorkspace::nativeEvent(const QByteArray& type, void* message, qintptr* result) {
+    const auto* msg = static_cast<const MSG*>(message);
+    if (msg->message == WM_CLOSE || (msg->message == WM_SYSCOMMAND && (msg->wParam & 0xfff0) == SC_CLOSE)) {
+        if (auto* modal = activeDialog()) {
+            // Windows can send a taskbar close to the owner while Qt has disabled it.
+            if (confirmingExit) {
+                modal->raise();
+                modal->activateWindow();
+            } else {
+                QTimer::singleShot(0, this, &QWidget::close);
+            }
+            *result = 0;
+            return true;
+        }
+    }
+    return QMainWindow::nativeEvent(type, message, result);
+}
+#endif
+
 void MapWorkspace::closeEvent(QCloseEvent* event) {
     closing = true;
     for (auto* page : documents()) {
@@ -158,16 +190,46 @@ void MapWorkspace::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
-    for (auto* page : documents()) {
-        if (!page->studio.draft() || !page->studio.draft()->dirty()) continue;
-        activate(page);
-        if (!page->studio.allowDiscard()) {
+    auto* modal = activeDialog();
+    if (!exitApproved) {
+        if (confirmingExit) {
+            event->ignore();
+            return;
+        }
+        QScopedValueRollback guard(confirmingExit, true);
+        bool asked = false;
+        bool approved = true;
+        if (isMinimized()) setWindowState(windowState() & ~Qt::WindowMinimized);
+        for (auto* page : documents()) {
+            if (!page->studio.draft() || !page->studio.draft()->dirty()) continue;
+            if (!modal) activate(page);
+            asked = true;
+            if (!page->studio.allowDiscard(modal)) {
+                approved = false;
+                break;
+            }
+        }
+        if (modal && !asked) {
+            approved = QMessageBox::question(modal, uiText("关闭编辑器？"), uiText("关闭编辑器并放弃对话框中尚未应用的更改？"),
+                                             QMessageBox::Close | QMessageBox::Cancel, QMessageBox::Cancel)
+                       == QMessageBox::Close;
+        }
+        if (!approved) {
             closing = false;
             for (auto* doc : documents()) doc->closePending_ = false;
             event->ignore();
             return;
         }
     }
+    if (modal) {
+        // Let each nested exec() return before deleting its owning workspace.
+        exitApproved = true;
+        event->ignore();
+        modal->reject();
+        QTimer::singleShot(0, this, &QWidget::close);
+        return;
+    }
+    exitApproved = false;
     auto* current = activeDocument();
     current->settings.setValue("editor/layout/windowGeometry", saveGeometry());
     current->editor->saveSessionLayout();

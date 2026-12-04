@@ -38,7 +38,7 @@ int wrap(int value, int n) { return ((value % n) + n) % n; }
 } // namespace
 class ModelViewport final : public QWidget {
   public:
-    const mdl::Model* model = nullptr;
+    std::optional<mdl::Model> model;
     QList<int> choices;
     bool bones = false, bounds = false;
     int sequence = -1, blend = 0, skin = 0;
@@ -223,6 +223,13 @@ class ModelViewport final : public QWidget {
     float extent = 1, zoom = 1, yaw = -32, pitch = 18;
 };
 
+QWidget* createModelFilePreview(mdl::Model snapshot, QWidget* parent) {
+    auto* view = new ModelViewport(parent);
+    view->model = std::move(snapshot);
+    view->fit();
+    return view;
+}
+
 ModelBrowser::ModelBrowser(QWidget* parent) : QWidget(parent) {
     auto layout = new QVBoxLayout(this);
     auto top = new QHBoxLayout;
@@ -403,8 +410,8 @@ bool ModelBrowser::openModel(const QString& path,const QString& expectedHash) {
     }
     timer.stop();
     play->setText(uiText("播放"));
-    model = result.value();
-    view->model = &*model;
+    view->model = result.value();
+    model = &*view->model;
     view->choices = QList<int>(model->parts.size(), 0);
     QFileInfo current(path);
     {

@@ -280,9 +280,9 @@ EntityStudio::EntityStudio(QWidget* parent) : QWidget(parent) {
     rebuild({});
 }
 void EntityStudio::feedback(const Error& err) { message_.setText(err.location + " — " + err.message); }
-bool EntityStudio::allowDiscard() {
+bool EntityStudio::allowDiscard(QWidget* promptParent) {
     return !draft_ || !draft_->dirty() ||
-           QMessageBox::question(this, uiText("放弃 MAP 草稿？"), uiText("放弃以下草稿中未保存的改动？\n") + path_ + "?",
+           QMessageBox::question(promptParent ? promptParent : this, uiText("放弃 MAP 草稿？"), uiText("放弃以下草稿中未保存的改动？\n") + path_ + "?",
                                  QMessageBox::Discard | QMessageBox::Cancel,
                                  QMessageBox::Cancel) == QMessageBox::Discard;
 }

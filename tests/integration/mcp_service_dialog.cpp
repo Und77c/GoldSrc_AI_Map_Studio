@@ -2,6 +2,7 @@
 #include <QAction>
 #include <QApplication>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDialog>
 #include <QJsonDocument>
 #include <QMenu>
@@ -16,6 +17,8 @@
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrlQuery>
+#include "apps/desktop/ui_language.h"
 #include <QDesktopServices>
 #include <QSignalSpy>
 #include <QScopeGuard>
@@ -118,5 +121,55 @@ TEST(EditorHelp, MappingWebsitesOpenInDefaultBrowser) {
         (*action)->trigger();
         ASSERT_EQ(opened.size(), 1);
         EXPECT_EQ(opened.takeFirst().first().toUrl(), QUrl(address));
+    }
+}
+
+TEST(EditorHelp, FeedbackOpensCategorizedIssueOrEmailDraft) {
+    gams::Window editor;
+    auto* manual = editor.findChild<QAction*>("openReferenceManual");
+    ASSERT_TRUE(manual);
+    auto* help = qobject_cast<QMenu*>(manual->parent());
+    ASSERT_TRUE(help);
+    auto* feedback = help->findChild<QAction*>("openFeedback");
+    ASSERT_TRUE(feedback && help->actions().contains(feedback));
+
+    QTextBrowser receiver;
+    QSignalSpy opened(&receiver, &QTextBrowser::anchorClicked);
+    QDesktopServices::setUrlHandler("https", &receiver, "anchorClicked");
+    QDesktopServices::setUrlHandler("mailto", &receiver, "anchorClicked");
+    const auto restore = qScopeGuard([] {
+        QDesktopServices::unsetUrlHandler("https");
+        QDesktopServices::unsetUrlHandler("mailto");
+    });
+    const QList<QPair<QString, QString>> templates{
+        {gams::uiText("编译器问题"), gams::uiText("在哪个编译阶段报错？（CSG / BSP / VIS / RAD）\n\n请粘贴该阶段的报错日志：\n")},
+        {gams::uiText("功能问题"), gams::uiText("复现步骤：\n1. \n2. \n\n预期结果：\n\n实际结果：\n")},
+        {gams::uiText("功能提议"), gams::uiText("希望增加什么功能？\n\n你会在什么情况下使用它？\n")},
+        {gams::uiText("其他"), gams::uiText("请描述你想反馈的事情：\n")}
+    };
+    for (const auto& [category, body] : templates) {
+        for (const bool email : {false, true}) {
+            feedback->trigger();
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto* combo = dialog->findChild<QComboBox*>("feedbackCategory");
+            auto* button = dialog->findChild<QPushButton*>(email ? "feedbackEmail" : "feedbackGitHub");
+            ASSERT_TRUE(combo && button);
+            ASSERT_EQ(combo->count(), templates.size());
+            combo->setCurrentText(category);
+            ASSERT_EQ(combo->currentText(), category);
+            ASSERT_TRUE(opened.isEmpty());
+            button->click();
+            ASSERT_EQ(opened.size(), 1);
+            const auto url = opened.takeFirst().first().toUrl();
+            EXPECT_EQ(url.adjusted(QUrl::RemoveQuery), email ? QUrl("mailto:q529545453@gmail.com")
+                : QUrl("https://github.com/Und77c/GoldSrc_AI_Map_Studio/issues/new"));
+            const QUrlQuery query(QUrl::fromEncoded(url.toEncoded()));
+            EXPECT_EQ(query.queryItemValue(email ? "subject" : "title", QUrl::FullyDecoded),
+                      QStringLiteral("[%1]").arg(category));
+            const auto expectedBody = email ? QString(body).replace(u'\n', QStringLiteral("\r\n")) : body;
+            EXPECT_EQ(query.queryItemValue("body", QUrl::FullyDecoded), expectedBody);
+            EXPECT_FALSE(dialog->isVisible());
+        }
     }
 }
