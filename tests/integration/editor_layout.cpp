@@ -1,13 +1,14 @@
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/ui_language.h"
 #include "apps/desktop/compile_options.h"
-#include "apps/desktop/tutorial_library.h"
 #include "apps/desktop/window.h"
+#include "apps/desktop/map_workspace.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/game_fgd_profiles.h"
 #include <QDirIterator>
 #include <QDataStream>
+#include <QClipboard>
 #include <QtMath>
 #include <cmath>
 #include "core/map_core/map_copy.h"
@@ -27,6 +28,8 @@
 #include <QRegularExpression>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenuBar>
+#include <QStyleOptionComplex>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenu>
@@ -45,13 +48,6 @@
 
 namespace gams {
 namespace {
-Window* otherMapWindow(Window& original) {
-    for (auto* widget : QApplication::topLevelWidgets()) {
-        auto* window = dynamic_cast<Window*>(widget);
-        if (window && window != &original && window->isVisible()) return window;
-    }
-    return nullptr;
-}
 class EditorLayoutTest : public testing::Test {
   protected:
     QSettings prefs{QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio"};
@@ -86,6 +82,100 @@ class EditorLayoutTest : public testing::Test {
         if (!dir.isEmpty()) EXPECT_TRUE(window.grab().save(QDir(dir).filePath(name)));
     }
 };
+TEST_F(EditorLayoutTest, FourViewsRestoreTogetherFromMenuBarAndKeepTheSameDraft) {
+    Window window;
+    openRoom(window);
+    auto* child = window.findChild<QMdiSubWindow*>("mapDocumentWindow");
+    auto* area = window.findChild<QMdiArea*>("mapWindowArea");
+    auto* dock = window.findChild<QDockWidget*>("mapPropertiesDock");
+    auto* messages = window.findChild<QDockWidget*>("editorMessages");
+    auto* studio = dynamic_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(child && area && dock && messages && studio && studio->activeDraft());
+    const auto* draft = studio->activeDraft();
+    const auto bytes = draft->document().originalBytes();
+    const auto revision = draft->revision();
+    window.resize(1400, 920);
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    QApplication::processEvents();
+    const auto frame = window.geometry();
+    const auto panelRect = dock->geometry(), messagesRect = messages->geometry();
+    ASSERT_TRUE(child->isMaximized());
+    ASSERT_EQ(child->mdiArea(), area);
+    ASSERT_TRUE(child->windowTitle().contains("room.map"));
+    auto* buttons = window.menuBar()->cornerWidget(Qt::TopRightCorner);
+    ASSERT_TRUE(buttons && buttons->isVisible());
+    QStyleOptionComplex option;
+    option.initFrom(buttons);
+    option.subControls = QStyle::SC_MdiMinButton | QStyle::SC_MdiNormalButton | QStyle::SC_MdiCloseButton;
+    const auto restore = buttons->style()->subControlRect(QStyle::CC_MdiControls, &option,
+                                                          QStyle::SC_MdiNormalButton, buttons);
+    ASSERT_TRUE(restore.isValid());
+    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
+    ASSERT_TRUE(tabs);
+    auto* editor = tabs->currentWidget();
+    tabs->setCurrentWidget(studio);
+    QApplication::processEvents();
+    EXPECT_FALSE(buttons->isVisible());
+    tabs->setCurrentWidget(editor);
+    QApplication::processEvents();
+    ASSERT_TRUE(buttons->isVisible());
+    capture(window, "map-window-maximized.png");
+    QTest::mouseClick(buttons, Qt::LeftButton, {}, restore.center());
+    ASSERT_FALSE(child->isMaximized());
+    ASSERT_TRUE(child->isVisible());
+    EXPECT_LT(child->width(), area->viewport()->width());
+    EXPECT_LT(child->height(), area->viewport()->height());
+    for (auto name : {"cameraView", "topView", "sideView", "frontView"}) {
+        auto* pane = child->findChild<QWidget*>(name);
+        ASSERT_TRUE(pane && pane->isVisible()) << name;
+    }
+    capture(window, "map-window-restored.png");
+    child->setGeometry(19, 21, 510, 297);
+    const auto restored = child->geometry();
+    const QPoint titleBar(child->width() / 2, child->widget()->geometry().top() / 2);
+    QTest::mouseMove(child, titleBar);
+    QTest::mouseClick(child, Qt::LeftButton, {}, titleBar);
+    QTest::mouseDClick(child, Qt::LeftButton, {}, titleBar);
+    ASSERT_TRUE(child->isMaximized());
+    trigger(window, "toggleMapWindow");
+    EXPECT_EQ(child->geometry(), restored);
+    EXPECT_EQ(window.geometry(), frame);
+    EXPECT_TRUE(dock->isVisible() && !dock->isFloating());
+    EXPECT_EQ(dock->geometry().topLeft(), panelRect.topLeft());
+    EXPECT_EQ(dock->width(), panelRect.width());
+    EXPECT_TRUE(messages->isVisible() && !messages->isFloating());
+    EXPECT_EQ(window.dockWidgetArea(messages), Qt::BottomDockWidgetArea);
+    EXPECT_EQ(messages->geometry().bottomLeft(), messagesRect.bottomLeft());
+    EXPECT_EQ(studio->activeDraft(), draft);
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->document().originalBytes(), bytes);
+}
+
+TEST_F(EditorLayoutTest, MapWindowCanBeRecoveredAndRestoresSavedGeometry) {
+    Window window;
+    openRoom(window);
+    auto* child = window.findChild<QMdiSubWindow*>("mapDocumentWindow");
+    ASSERT_TRUE(child);
+    trigger(window, "toggleMapWindow");
+    child->setGeometry(31, 24, 480, 283);
+    const auto saved = child->geometry();
+    trigger(window, "saveViewLayout");
+    child->showMinimized();
+    ASSERT_TRUE(child->isMinimized());
+    trigger(window, "toggleMapWindow");
+    ASSERT_TRUE(child->isMaximized());
+    child->close();
+    EXPECT_TRUE(child->isHidden());
+    EXPECT_TRUE(window.isVisible());
+    trigger(window, "toggleMapWindow");
+    ASSERT_TRUE(child->isVisible() && child->isMaximized());
+    trigger(window, "loadViewLayout");
+    EXPECT_FALSE(child->isMaximized());
+    EXPECT_EQ(child->geometry(), saved);
+    trigger(window, "resetViewLayout");
+    EXPECT_TRUE(child->isMaximized());
+}
+
 TEST_F(EditorLayoutTest, MappingToolOptionsLoadFgdAcrossWindowsAndKeepManualFiles) {
     QTemporaryDir temp;
     const auto fgd = temp.filePath("map2prop.fgd");
@@ -575,6 +665,23 @@ TEST(FreehandStrokeTest, StoredRidgesReloadAndReplaceOnlyThePickedRun) {
     StoredRidge first;
     ASSERT_TRUE(draft.readRidge(owner,2,first));
     EXPECT_EQ(first.stroke,ridge);
+    BrushKeys members;
+    for (int i = 0; i < first.count; ++i) members.insert({owner,i});
+    const auto bound = draft.convertBrushes(members,"func_wall");
+    ASSERT_TRUE(bound);
+    const int hill = bound.value().cbegin()->first;
+    StoredRidge grouped;
+    ASSERT_TRUE(draft.readRidge(hill,2,grouped));
+    auto taller = ridge;
+    taller.depth += 16;
+    ASSERT_TRUE(draft.replaceRidge(grouped,taller));
+    const auto groupedScene = BrushScene::build(draft);
+    ASSERT_FALSE(groupedScene.brushes.isEmpty());
+    const auto group = groupedScene.brushes.first().group;
+    EXPECT_FALSE(group.isNull());
+    for (const auto& b : groupedScene.brushes) EXPECT_EQ(b.group,group);
+    ASSERT_TRUE(draft.undo());
+    ASSERT_TRUE(draft.undo());
     ridge.terrain=StrokeTerrain::Cliff; ridge.closed=true; ridge.axis=2;
     ridge.points={{-96,-64},{96,-64},{96,64},{-96,64}}; ridge.pointHeights={28,92,0,44};
     ASSERT_TRUE(draft.addFreehand(ridge,"CLIFF",false,.25));
@@ -1257,7 +1364,6 @@ TEST_F(EditorLayoutTest, InvalidToolPreferencesFallBackAndWindowsOnlyWriteChange
     EXPECT_EQ(next.findChild<QSpinBox*>("stageTimeout")->value(), 500);
 }
 TEST_F(EditorLayoutTest, DialogDisplayPreferencesSurviveCancelAndReopen) {
-    QTemporaryDir library;
     for (bool reopened : {false, true}) {
         Window window;
         inspectDialog(window, "chooseEditorMaterial", [&](QDialog& dialog) {
@@ -1286,15 +1392,6 @@ TEST_F(EditorLayoutTest, DialogDisplayPreferencesSurviveCancelAndReopen) {
             if (!reopened) hidden->setChecked(false);
             EXPECT_FALSE(hidden->isChecked());
         });
-        TutorialLibrary reader(&window, library.path());
-        auto* section = reader.findChild<QComboBox*>("tutorialSection");
-        auto* original = reader.findChild<QCheckBox*>("tutorialOriginal");
-        if (!reopened) {
-            section->setCurrentIndex(1);
-            original->setChecked(true);
-        }
-        EXPECT_EQ(section->currentIndex(), 1);
-        EXPECT_TRUE(original->isChecked());
     }
 }
 TEST_F(EditorLayoutTest, NormalCloseRestoresLastLayoutAndPreservesExplicitDefault) {
@@ -1624,9 +1721,6 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
     studio->refreshDraft();
     const auto revision = draft->revision();
     const auto bytes = draft->document().originalBytes();
-    auto* input = window.findChild<QPlainTextEdit*>("assistantInput");
-    ASSERT_TRUE(input);
-    input->setPlainText(QStringLiteral("工程与工具"));
     mainPages->setCurrentWidget(studio);
     auto* manual = window.findChild<QAction*>("openReferenceManual");
     ASSERT_TRUE(manual);
@@ -1663,7 +1757,6 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
                       buttons->button(QDialogButtonBox::Apply)->fontMetrics().horizontalAdvance(uiText("应用")));
             EXPECT_EQ(mainPages->tabText(1), uiText("实体工作台"));
             EXPECT_EQ(mainPages->currentWidget(), studio);
-            EXPECT_EQ(input->toPlainText(), QStringLiteral("工程与工具"));
             EXPECT_EQ(QCoreApplication::translate("QPlatformTheme", "Cancel"), uiText("取消"));
             EXPECT_EQ(window.findChild<QAction*>("configureStudio")->text(), options[i]);
             EXPECT_EQ(dialog->windowTitle(), uiText("GAMS 参考手册"));
@@ -1702,8 +1795,8 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
     EXPECT_EQ(uiLanguage(), "en");
     loadUiLanguage(prefs);
     EXPECT_EQ(uiLanguage(), "en");
-    const QStringList phrases{"sample room", "project.gams", "Ctrl+Shift+G", "Ctrl+Tab",
-                              "gams_textures", "cordon", "-onlyents", "Ctrl+Shift+P"};
+    const QStringList phrases{"sample room", "MCP server", "Ctrl+Shift+G", "Ctrl+Tab",
+                              "Shift+T", "cordon", "-onlyents", "Ctrl+Shift+P"};
     ASSERT_EQ(tabs->count(), phrases.size());
     for (int i = 0; i < phrases.size(); ++i) {
         auto* page = qobject_cast<QTextBrowser*>(tabs->widget(i));
@@ -1783,8 +1876,8 @@ TEST_F(EditorLayoutTest, HelpMenuAndF1OpenBundledManual) {
     auto* chapters = dialog->findChild<QTabWidget*>();
     ASSERT_TRUE(chapters);
     const QList<QPair<QString, QString>> sections{
-        {"使用入门", "示例房间"}, {"工程与工具", "再次导出 MAP 副本"}, {"对象编辑", "按编号定位固体"},
-        {"视图与窗口", "恢复初始四视图布局"}, {"纹理与资源", "导入图片为地图纹理"},
+        {"使用入门", "示例房间"}, {"工程与工具", "再次导出 MAP 副本"}, {"对象编辑", "按编号或坐标定位"},
+        {"视图与窗口", "恢复初始四视图布局"}, {"纹理与资源", "自动转换并添加"},
         {"工具栏", "制图工具栏"}, {"编译器手册", "manifest.json"}, {"快捷键速查", "Ctrl+Shift+P"}};
     ASSERT_EQ(chapters->count(), sections.size());
     EXPECT_EQ(chapters->currentIndex(), 0);
@@ -1805,7 +1898,7 @@ TEST_F(EditorLayoutTest, HelpMenuAndF1OpenBundledManual) {
         auto* page = qobject_cast<QTextBrowser*>(chapters->currentWidget());
         ASSERT_TRUE(page && page->isVisible());
         EXPECT_EQ(page->source().scheme(), "qrc");
-        EXPECT_TRUE(page->toPlainText().contains(phrase));
+        EXPECT_TRUE(page->toPlainText().contains(phrase)) << phrase.toStdString();
     }
     dialog->close();
     action->trigger();
@@ -2259,7 +2352,7 @@ TEST_F(EditorLayoutTest, ToolRailSwitchesObjectAndTextureControls) {
     EXPECT_FALSE(point->isVisible());
     shape->setCurrentIndex(2);
     capture(window, "tool-solid.png");
-    select("给面贴纹理");
+    select("纹理应用模式");
     auto* palette = window.findChild<QDockWidget*>("mapTextureDock");
     ASSERT_TRUE(palette && palette->isVisible());
     EXPECT_TRUE(dock->findChild<QLabel*>("toolMaterialPreview")->isVisible());
@@ -2386,7 +2479,12 @@ TEST_F(EditorLayoutTest, FgdPropertiesFollowClassAndCommitOnlyEditedValues) {
             EXPECT_EQ(value("scratch")->text(), "staged");
             value("newkey")->setText("64");
             dialog.findChild<QTabWidget*>()->setCurrentIndex(1);
-            EXPECT_EQ(dialog.findChild<QLineEdit*>("objectSpawnflags")->text(), "5");
+            auto* flagA = dialog.findChild<QCheckBox*>("spawnFlag1");
+            auto* flagB = dialog.findChild<QCheckBox*>("spawnFlag4");
+            ASSERT_TRUE(flagA && flagB);
+            EXPECT_EQ(flagA->text(), "A");
+            EXPECT_EQ(flagB->text(), "B");
+            EXPECT_TRUE(flagA->isChecked() && flagB->isChecked());
             dialog.findChild<QDialogButtonBox*>()->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
         });
         if (!accept) EXPECT_EQ(draft->document().originalBytes(), before);
@@ -2401,6 +2499,67 @@ TEST_F(EditorLayoutTest, FgdPropertiesFollowClassAndCommitOnlyEditedValues) {
     EXPECT_EQ(draft->document().originalBytes(), before);
 }
 
+TEST_F(EditorLayoutTest, ObjectPropertyChoicesDisplayLabelsAndStoreMapValues) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("choices.fgd");
+    ASSERT_TRUE(writeFile(path, R"(@BaseClass = RenderFields [
+        rendermode(choices) : "Render Mode" : 0 = [0 : "Normal - no light" 5 : "Additive"]
+        renderfx(choices) : "Render FX" : 0 = [0 : "Normal" 1 : "Pulse"]
+    ]
+    @PointClass base(RenderFields) = cycler_sprite [])"));
+    Window w;
+    openRoom(w);
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({path}));
+    auto* d = studio->activeDraft();
+    auto entity = d->createPoint(d->revision(), {{"classname","cycler_sprite"},{"origin","0 0 16"},{"rendermode","27"}});
+    ASSERT_TRUE(entity);
+    studio->refreshDraft();
+    editor->locateEntity(entity.value(), true);
+    for (bool accept : {false,true}) {
+        inspectDialog(w,"selectionProperties",[&](QDialog& dialog) {
+            auto* table = dialog.findChild<QTableWidget*>("mapFields");
+            ASSERT_TRUE(table);
+            const auto keys = table->findItems("rendermode",Qt::MatchExactly);
+            ASSERT_EQ(keys.size(),1);
+            const auto row = keys.first()->row();
+            const auto fx = table->findItems("renderfx",Qt::MatchExactly);
+            ASSERT_EQ(fx.size(),1);
+            const auto fxRow = fx.first()->row();
+            auto* smart = dialog.findChild<QPushButton*>("objectSmart");
+            ASSERT_TRUE(smart);
+            smart->click();
+            EXPECT_EQ(table->cellWidget(row, 1), nullptr);
+            EXPECT_EQ(table->item(row, 1)->text(), "27");
+            smart->click();
+            auto* choices = qobject_cast<QComboBox*>(table->cellWidget(row, 1));
+            auto* effect = qobject_cast<QComboBox*>(table->cellWidget(fxRow, 1));
+            ASSERT_TRUE(choices && effect);
+            table->setCurrentCell(fxRow, 0);
+            EXPECT_EQ(choices->currentData().toString(),"27");
+            QTest::mouseClick(choices, Qt::LeftButton, {}, QPoint(choices->width()-8, choices->height()/2));
+            ASSERT_TRUE(choices->view()->isVisible());
+            auto* list = choices->view();
+            const auto option = list->model()->index(choices->findText("Additive"), 0);
+            ASSERT_TRUE(option.isValid());
+            // Allow the native popup to finish opening before measuring its item.
+            QTest::qWait(QApplication::doubleClickInterval() + 10);
+            list->scrollTo(option);
+            QTRY_VERIFY(list->viewport()->rect().contains(list->visualRect(option).center()));
+            const auto position = list->visualRect(option).center();
+            QTest::mouseMove(list->viewport(), position);
+            QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, position);
+            QTRY_VERIFY(!list->isVisible());
+            EXPECT_EQ(choices->currentText(), "Additive");
+            EXPECT_EQ(table->item(row,1)->text(),"5") << choices->currentData().toString().toStdString();
+            EXPECT_EQ(effect->currentData().toString(),"0");
+            EXPECT_EQ(table->currentRow(), row);
+            dialog.findChild<QDialogButtonBox*>()->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        });
+        EXPECT_EQ(d->firstValue(entity.value(),"rendermode"),accept ? "5" : "27");
+    }
+}
 TEST_F(EditorLayoutTest, ObjectPropertiesStagesYawFlagsAndVisibility) {
     Window window;
     openRoom(window);
@@ -2436,10 +2595,20 @@ TEST_F(EditorLayoutTest, ObjectPropertiesStagesYawFlagsAndVisibility) {
             yaw->setValue(90);
             EXPECT_EQ(yaw->text(), QStringLiteral("90°"));
             pages->setCurrentIndex(1);
-            auto* mask = dialog.findChild<QLineEdit*>("objectSpawnflags");
-            ASSERT_TRUE(mask);
-            EXPECT_EQ(mask->text(), "1024");
-            mask->setText("1025");
+            auto* flagPage = pages->currentWidget();
+            EXPECT_TRUE(flagPage->findChildren<QLineEdit*>().isEmpty());
+            auto flag = [&](quint32 bit) { return flagPage->findChild<QCheckBox*>(QString("spawnFlag%1").arg(bit)); };
+            for (int i = 0; i < 24; ++i) ASSERT_TRUE(flag(1u << i));
+            QApplication::processEvents();
+            EXPECT_EQ(flag(1)->y(), flag(256)->y());
+            EXPECT_EQ(flag(1)->y(), flag(65536)->y());
+            EXPECT_LT(flag(1)->x(), flag(256)->x());
+            EXPECT_LT(flag(256)->x(), flag(65536)->x());
+            EXPECT_LT(flag(1)->y(), flag(128)->y());
+            EXPECT_TRUE(flag(1024)->isChecked());
+            EXPECT_FALSE(flag(1)->isChecked());
+            QTest::mouseClick(flag(1), Qt::LeftButton, {}, QPoint(6, flag(1)->height()/2));
+            EXPECT_TRUE(flag(1)->isChecked());
             pages->setCurrentIndex(2);
             auto* visible = pages->currentWidget()->findChild<QCheckBox*>();
             ASSERT_TRUE(visible);
@@ -2455,6 +2624,48 @@ TEST_F(EditorLayoutTest, ObjectPropertiesStagesYawFlagsAndVisibility) {
     EXPECT_EQ(draft->firstValue(created.value(), "spawnflags"), "1025");
     ASSERT_TRUE(draft->undo());
     EXPECT_EQ(draft->document().originalBytes(), before);
+}
+TEST_F(EditorLayoutTest, UnnamedSpawnFlagsKeepHighBitsAndUntouchedDefaults) {
+    Window w;
+    openRoom(w);
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
+    auto* draft = studio->activeDraft();
+    for (bool hasFlags : {false, true}) {
+        PointFields fields{{"classname", "custom_flag_entity"}, {"origin", "0 0 0"}};
+        if (hasFlags) fields.emplaceBack("spawnflags", "-2147483648");
+        const auto entity = draft->createPoint(draft->revision(), fields);
+        ASSERT_TRUE(entity);
+        studio->refreshDraft();
+        editor->locateEntity(entity.value(), true);
+        const auto before = draft->document().originalBytes();
+        inspectDialog(w, "selectionProperties", [&](QDialog& dialog) {
+            auto* pages = dialog.findChild<QTabWidget*>();
+            pages->setCurrentIndex(1);
+            auto* page = pages->currentWidget();
+            EXPECT_EQ(page->findChildren<QCheckBox*>().size(), hasFlags ? 25 : 24);
+            auto* first = page->findChild<QCheckBox*>("spawnFlag1");
+            ASSERT_TRUE(first && first->text().isEmpty());
+            QTRY_VERIFY(first->isVisibleTo(&dialog) && first->width() > 0);
+            EXPECT_FALSE(first->toolTip().isEmpty());
+            const auto screenshots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+            if (!hasFlags && !screenshots.isEmpty())
+                EXPECT_TRUE(dialog.grab().save(QDir(screenshots).filePath("entity-flags.png")));
+            first->click();
+            if (hasFlags) {
+                auto* high = page->findChild<QCheckBox*>("spawnFlag2147483648");
+                ASSERT_TRUE(high && high->isChecked());
+            } else {
+                first->click();
+            }
+            dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        if (hasFlags) {
+            EXPECT_EQ(draft->firstValue(entity.value(), "spawnflags"), "2147483649");
+            ASSERT_TRUE(draft->undo());
+        }
+        EXPECT_EQ(draft->document().originalBytes(), before);
+    }
 }
 TEST_F(EditorLayoutTest, ObjectPropertiesPicksModelAndSpriteAsRelativeReferences) {
     QTemporaryDir assets, outside;
@@ -3394,6 +3605,126 @@ TEST_F(EditorLayoutTest, NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone)
     EXPECT_EQ(draft->revision(), revision);
     EXPECT_EQ(draft->document().originalBytes(), bytes);
 }
+TEST(ProblemLocation, DistinguishesBrushNumbersCoordinatesAndUnrelatedText) {
+    const auto line = parseProblemLocation("[CSG] Error: Entity 2, Brush 17, Side 3: at (-2.5, 0, 16)");
+    ASSERT_TRUE(line.sourceNumbers && line.point);
+    EXPECT_EQ(line.sourceNumbers->first, 2);
+    EXPECT_EQ(line.sourceNumbers->second, 17);
+    EXPECT_EQ(*line.point, QVector3D(-2.5,0,16));
+    for (const auto& text : {"-2.5 0 16", "[-2.5, 0, 16]", "X=-2.5 Y=0 Z=16"})
+        EXPECT_EQ(parseProblemLocation(text).point, line.point);
+    for (const auto& text : {"", "12:34:56", "CSG processed 2 3 4 brushes", "1 2 3 4", "1 2 1e90"})
+        EXPECT_FALSE(parseProblemLocation(text));
+}
+TEST_F(EditorLayoutTest, PastedCoordinateSuggestsBrushesWithoutSelectingOrChangingCompileInput) {
+    Window w;
+    openRoom(w);
+    auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* d = studio->activeDraft();
+    auto before = editor->visibleCompileMap().value().sha256();
+    inspectDialog(w, "goToBrush", [](QDialog& dialog) {
+        dialog.findChild<QLineEdit*>("problemLocationInput")->setText("(16, -32, 48)");
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(editor->selectedEntity(), -1);
+    auto* choices = w.findChild<QComboBox*>("problemCandidates");
+    ASSERT_TRUE(choices && choices->count() > 0);
+    EXPECT_EQ(choices->currentIndex(), -1);
+    auto* dock = w.findChild<QDockWidget*>("problemLocator");
+    ASSERT_TRUE(dock && dock->isVisible());
+    EXPECT_FALSE(dock->findChild<QPushButton*>("deleteLocatedBrush")->isEnabled());
+    capture(w, "compiler-error-coordinate.png");
+    const auto first = choices->itemData(0).toPoint();
+    choices->activated(0);
+    EXPECT_EQ(editor->selectedEntity(), d->entityIdAt(first.x()));
+    EXPECT_EQ(editor->visibleCompileMap().value().sha256(), before);
+    dock->close();
+    EXPECT_TRUE(dock->isHidden());
+    EXPECT_EQ(editor->visibleCompileMap().value().sha256(), before);
+    QApplication::clipboard()->setText("-8 32 64");
+    auto* top = w.findChild<QWidget*>("topView");
+    w.activateWindow();
+    top->setFocus();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return top->hasFocus() && w.findChild<QAction*>("pasteBrush")->isEnabled(); }));
+    QTest::keyClick(top, Qt::Key_V, Qt::ControlModifier);
+    EXPECT_TRUE(dock->isVisible());
+    EXPECT_EQ(editor->selectedEntity(), -1);
+}
+TEST_F(EditorLayoutTest, DoubleClickBuildErrorLocatesUnrenderableSourceAndUndoRestoresExactBytes) {
+    Window w;
+    w.show();
+    QTemporaryDir root;
+    const QByteArray map = "{\n\"classname\" \"worldspawn\"\n{\n( bad face\n}\n}\n";
+    const auto path = root.filePath("bad.map");
+    ASSERT_TRUE(writeFile(path, map));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio->openMap(path));
+    auto* draft = studio->activeDraft();
+    ASSERT_EQ(draft->document().entities().first().brushes.size(), 1);
+    const auto hash = draft->document().sha256();
+    QJsonObject manifest{{"map_revision", QJsonObject{{"map_sha256", hash}}}};
+    ASSERT_TRUE(writeFile(root.filePath("manifest.json"), QJsonDocument(manifest).toJson()));
+    ASSERT_TRUE(writeFile(root.filePath("build.log"), "Error: Entity 0, Brush 0: plane with no normal\n"));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* item = new QListWidgetItem("Synthetic", history);
+    item->setData(Qt::UserRole, root.path());
+    history->setCurrentItem(item);
+    history->itemActivated(item);
+    auto* output = w.findChild<QDockWidget*>("editorMessages")->findChild<QPlainTextEdit*>();
+    ASSERT_TRUE(output && output->toPlainText().contains("Brush 0"));
+    QTest::mouseDClick(output->viewport(), Qt::LeftButton, {}, output->cursorRect(QTextCursor(output->document())).center());
+    auto* dock = w.findChild<QDockWidget*>("problemLocator");
+    ASSERT_TRUE(dock && dock->isVisible());
+    auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
+    EXPECT_EQ(editor->selectedEntity(), draft->entityIdAt(0));
+    capture(w, "compiler-error-broken-brush.png");
+    dock->findChild<QPushButton*>("deleteLocatedBrush")->click();
+    ASSERT_TRUE(draft->document().entities().first().brushes.isEmpty());
+    EXPECT_TRUE(dock->isHidden());
+    editor->undo(false);
+    EXPECT_EQ(draft->document().originalBytes(), map);
+    editor->listUnrenderableBrushes();
+    EXPECT_EQ(dock->findChild<QComboBox*>("problemCandidates")->count(), 1);
+    auto& choices = *dock->findChild<QComboBox*>("problemCandidates");
+    choices.activated(0);
+    const auto room = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
+    ASSERT_TRUE(room);
+    const auto source = room.value().view(room.value().entities().first().brushes.first().span).toByteArray();
+    QTimer::singleShot(0, &w, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        auto* field = dialog->findChild<QPlainTextEdit*>("problemBrushSource");
+        ASSERT_TRUE(field);
+        EXPECT_TRUE(field->toPlainText().contains("bad face"));
+        field->selectAll();
+        field->insertPlainText(QString::fromUtf8(source));
+        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+    });
+    auto* editSource = dock->findChild<QPushButton*>("editLocatedBrush");
+    ASSERT_TRUE(editSource);
+    editSource->click();
+    ASSERT_EQ(draft->document().region(), MapRegion::Known);
+    SceneBrush repaired{};
+    EXPECT_TRUE(SceneBrush::mesh(draft->document(), draft->document().entities().first().brushes.first(), repaired));
+    dock->close();
+    // The same log must not select a different revision.
+    QTest::mouseDClick(output->viewport(), Qt::LeftButton, {}, output->cursorRect(QTextCursor(output->document())).center());
+    EXPECT_TRUE(dock->isHidden());
+    EXPECT_EQ(editor->selectedEntity(), -1);
+}
+TEST(ProblemLocation, RejectsAmbiguousBoundariesAndMultiBrushReplacement) {
+    auto broken = MapDocument::parse("{\n{\n( bad\n}");
+    ASSERT_TRUE(broken);
+    MapDraft draft(broken.value());
+    EXPECT_FALSE(draft.repairBrushSource(draft.entityIdAt(0), 0, {}));
+    auto clean = MapDocument::parse("{\n{\n}\n}\n");
+    ASSERT_TRUE(clean);
+    MapDraft another(clean.value());
+    EXPECT_FALSE(another.repairBrushSource(another.entityIdAt(0), 0, "{}\n{}"));
+    EXPECT_EQ(another.document().sha256(), clean.value().sha256());
+}
 TEST_F(EditorLayoutTest, GoToSourceBrushByNumberAndClearSelection) {
     Window window;
     openRoom(window);
@@ -3946,8 +4277,44 @@ TEST(EditorWalkControls, AddingCrouchPreservesExistingCtrlAndCBindings) {
             assigned.insert(key);
         }
 }
+TEST_F(EditorLayoutTest, ClosingTheWorkspaceChecksEveryDirtyMapBeforeExiting) {
+    MapWorkspace host;
+    host.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&host));
+    auto* area = host.findChild<QMdiArea*>("mapWindowArea");
+    ASSERT_TRUE(area && area->subWindowList().size() == 1);
+    EXPECT_TRUE(area->subWindowList().first()->isMaximized());
+    auto* first = host.activeDocument();
+    auto* original = static_cast<EntityStudio*>(first->findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(original->activeDraft()->addBox({0, 0, 0}, {16, 16, 16}, "GRID"));
+    original->refreshDraft();
+    trigger(*first, "newEditorMap");
+    auto* next = host.activeDocument();
+    ASSERT_NE(next, first);
+    auto* second = static_cast<EntityStudio*>(next->findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(second->activeDraft()->addBox({0, 0, 0}, {32, 32, 32}, "GRID"));
+    second->refreshDraft();
+    QTimer::singleShot(0, &host, [&host] {
+        auto* firstPrompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(firstPrompt);
+        firstPrompt->button(QMessageBox::Discard)->click();
+        QTimer::singleShot(0, &host, [] {
+            auto* secondPrompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(secondPrompt);
+            secondPrompt->button(QMessageBox::Cancel)->click();
+        });
+    });
+    EXPECT_FALSE(host.close());
+    EXPECT_TRUE(host.isVisible());
+    EXPECT_EQ(host.documents().size(), 2);
+    EXPECT_TRUE(original->draft()->dirty() && second->draft()->dirty());
+}
+
 TEST_F(EditorLayoutTest, PendingPlacementDoesNotFollowNewMapOrUndo) {
-    Window window;
+    MapWorkspace host;
+    host.resize(1400, 920);
+    host.show();
+    Window& window = *host.activeDocument();
     openRoom(window);
     auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
     auto* top = window.findChild<QWidget*>("topView");
@@ -3958,9 +4325,9 @@ TEST_F(EditorLayoutTest, PendingPlacementDoesNotFollowNewMapOrUndo) {
     QTest::mousePress(top, Qt::LeftButton, {}, at);
     QTest::keySequence(top, QKeySequence::New);
     QApplication::processEvents();
-    auto* other = otherMapWindow(window);
+    auto* other = host.activeDocument();
+    ASSERT_NE(other, &window);
     ASSERT_TRUE(other);
-    const auto cleanup = qScopeGuard([other] { delete other; });
     auto* draft = studio->activeDraft();
     ASSERT_EQ(draft->documentId(), oldId);
     const auto freshBytes = draft->document().originalBytes();
@@ -3969,7 +4336,7 @@ TEST_F(EditorLayoutTest, PendingPlacementDoesNotFollowNewMapOrUndo) {
     EXPECT_EQ(draft->revision(), freshRevision);
     EXPECT_EQ(draft->document().originalBytes(), freshBytes);
 
-    window.activateWindow();
+    host.activate(&window);
     top->setFocus();
     QApplication::processEvents();
     QTest::mouseClick(top, Qt::LeftButton, {}, at);
@@ -3982,7 +4349,10 @@ TEST_F(EditorLayoutTest, PendingPlacementDoesNotFollowNewMapOrUndo) {
     EXPECT_TRUE(draft->canRedo());
 }
 TEST_F(EditorLayoutTest, NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap) {
-    Window window;
+    MapWorkspace host;
+    host.resize(1400, 920);
+    host.show();
+    Window& window = *host.activeDocument();
     openRoom(window);
     auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
     auto* draft = studio->activeDraft();
@@ -3991,13 +4361,34 @@ TEST_F(EditorLayoutTest, NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap) {
     ASSERT_TRUE(draft->addBox({0, 0, 0}, {16, 16, 16}, "GRID"));
     studio->refreshDraft();
     const auto revision = draft->revision();
-    trigger(window, "newViewWindow");
+    trigger(window, "toggleMapWindow");
     EXPECT_EQ(studio->activeDraft()->documentId(), original);
     EXPECT_EQ(studio->activeDraft()->revision(), revision);
     trigger(window, "newEditorMap");
-    auto* other = otherMapWindow(window);
+    auto* other = host.activeDocument();
+    ASSERT_NE(other, &window);
     ASSERT_TRUE(other);
-    const auto cleanup = qScopeGuard([other] { delete other; });
+    ASSERT_EQ(other->window(), &host);
+    ASSERT_EQ(window.window(), &host);
+    auto* area = host.findChild<QMdiArea*>("mapWindowArea");
+    ASSERT_TRUE(area);
+    ASSERT_EQ(area->subWindowList().size(), 2);
+    auto* secondSub = area->activeSubWindow();
+    ASSERT_TRUE(secondSub);
+    ASSERT_FALSE(secondSub->isMaximized());
+    auto* firstSub = area->subWindowList().first();
+    ASSERT_NE(firstSub, secondSub);
+    EXPECT_TRUE(firstSub->isVisible() && secondSub->isVisible());
+    EXPECT_NE(firstSub->pos(), secondSub->pos());
+    secondSub->move(area->viewport()->width() / 3, area->viewport()->height() / 4);
+    QTest::mouseClick(firstSub, Qt::LeftButton, {}, QPoint(64, 10));
+    QApplication::processEvents();
+    EXPECT_EQ(host.activeDocument(), &window);
+    QTest::mouseClick(secondSub, Qt::LeftButton, {}, QPoint(64, 10));
+    QApplication::processEvents();
+    EXPECT_EQ(host.activeDocument(), other);
+    if (const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"); !dir.isEmpty())
+        EXPECT_TRUE(host.grab().save(QDir(dir).filePath("two-map-windows.png")));
     auto* second = static_cast<EntityStudio*>(other->findChild<QWidget*>("mapStudio"));
     ASSERT_NE(second->draft()->documentId(), original);
     EXPECT_FALSE(second->draft()->dirty());
@@ -4023,7 +4414,11 @@ TEST_F(EditorLayoutTest, NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap) {
             else prompt->reject();
             EXPECT_NE(button, nullptr);
         });
-        EXPECT_EQ(window.close(), choice == QMessageBox::Discard);
+        auto* current = area->activeSubWindow();
+        ASSERT_TRUE(current);
+        current->close();
+        QApplication::processEvents();
+        EXPECT_EQ(host.documents().size(), choice == QMessageBox::Discard ? 1 : 2);
         ASSERT_TRUE(prompted);
         if (choice == QMessageBox::Cancel) {
             EXPECT_EQ(studio->activeDraft()->documentId(), original);
@@ -4031,6 +4426,7 @@ TEST_F(EditorLayoutTest, NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap) {
             EXPECT_TRUE(studio->activeDraft()->dirty());
         }
     }
+    EXPECT_EQ(host.activeDocument(), other);
     EXPECT_TRUE(other->isVisible());
     EXPECT_FALSE(second->draft()->dirty());
     maps->aboutToShow();
@@ -4043,7 +4439,10 @@ TEST_F(EditorLayoutTest, MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow
     for (const auto* name : {"first.map", "second.map"})
         ASSERT_TRUE(QFile::copy(fixture + "room.map", dir.filePath(name)));
     ASSERT_TRUE(QFile::copy(fixture + "grid.wad", dir.filePath("grid.wad")));
-    Window window;
+    MapWorkspace host;
+    host.resize(1400, 920);
+    host.show();
+    Window& window = *host.activeDocument();
     window.show();
     const bool previous = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
     QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
@@ -4058,17 +4457,20 @@ TEST_F(EditorLayoutTest, MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow
             static_cast<QDialog*>(dialog)->accept();
             if (dialog->isVisible()) dialog->reject();
         });
-        trigger(window, "openEditorMap");
+        trigger(*host.activeDocument(), "openEditorMap");
     };
     pick("\"first.map\" \"second.map\"");
-    auto* other = otherMapWindow(window);
+    auto* other = host.activeDocument();
+    ASSERT_NE(other, &window);
     ASSERT_TRUE(other);
-    const auto cleanup = qScopeGuard([other] { delete other; });
-    auto* first = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_EQ(host.documents().size(), 3);
+    auto* firstWindow = host.documents().at(1);
+    auto* first = static_cast<EntityStudio*>(firstWindow->findChild<QWidget*>("mapStudio"));
     auto* second = static_cast<EntityStudio*>(other->findChild<QWidget*>("mapStudio"));
     EXPECT_NE(first->openedPath(), second->openedPath());
     EXPECT_TRUE(other->windowTitle().contains(QFileInfo(second->openedPath()).fileName()));
     auto* draft = second->activeDraft();
+    const auto firstHash = first->draft()->document().sha256();
     ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname","info_target"}, {"targetname","second_window"}}));
     second->refreshDraft();
     const auto id = draft->documentId();
@@ -4076,7 +4478,33 @@ TEST_F(EditorLayoutTest, MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow
     EXPECT_EQ(second->draft()->documentId(), id);
     auto* list = window.findChild<QMenu*>("openMapWindows");
     list->aboutToShow();
-    EXPECT_EQ(list->actions().size(), 2);
+    EXPECT_EQ(list->actions().size(), 3);
+    host.activateWindow();
+    QApplication::processEvents();
+    auto* currentSub = host.findChild<QMdiArea*>("mapWindowArea")->currentSubWindow();
+    ASSERT_TRUE(currentSub);
+    auto* viewport = currentSub->findChild<QWidget*>("topView");
+    ASSERT_TRUE(viewport);
+    host.activateWindow();
+    viewport->setFocus();
+    QApplication::processEvents();
+    QTest::keySequence(viewport, QKeySequence::Undo);
+    EXPECT_TRUE(draft->canRedo());
+    QTest::keySequence(viewport, QKeySequence::Redo);
+    EXPECT_EQ(first->draft()->document().sha256(), firstHash);
+    const auto copyPath = dir.filePath("active-export.map");
+    QTimer::singleShot(0, &host, [copyPath] {
+        auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        dialog->selectFile(copyPath);
+        static_cast<QDialog*>(dialog)->accept();
+    });
+    QTest::keySequence(viewport, QKeySequence::Save);
+    QApplication::processEvents();
+    auto saved = MapDocument::read(copyPath);
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(saved.value().sha256(), draft->document().sha256());
+    EXPECT_NE(saved.value().sha256(), firstHash);
     other->findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
     other->findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
     QTimer::singleShot(0, other, [] {

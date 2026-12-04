@@ -188,17 +188,18 @@ TEST(BrushCarve, FourViewContextActionAndShortcutCarveSelectedTool) {
         w.activateWindow();
         top->setFocus();
         QApplication::processEvents();
-        QTest::mouseClick(top, Qt::LeftButton, {}, pos(0, 20));
+        // J.A.C.K.-style 2D selection picks edges or a center cross.
+        QTest::mouseClick(top, Qt::LeftButton, {}, pos(0, 24));
         ASSERT_TRUE(action->isEnabled());
-        QTest::mouseClick(top, Qt::LeftButton, Qt::ControlModifier, pos(80, 0));
+        QTest::mouseClick(top, Qt::LeftButton, Qt::ControlModifier, pos(80, 8));
         EXPECT_FALSE(action->isEnabled());
-        QTest::mouseClick(top, Qt::LeftButton, Qt::ControlModifier, pos(80, 0));
+        QTest::mouseClick(top, Qt::LeftButton, Qt::ControlModifier, pos(80, 8));
         ASSERT_TRUE(action->isEnabled());
         auto rev = d.revision();
         if (shortcut) {
             QTest::keyClick(top, Qt::Key_C, Qt::ControlModifier | Qt::ShiftModifier);
         } else {
-            QTest::mouseClick(top, Qt::RightButton, {}, pos(0, 20));
+            QTest::mouseClick(top, Qt::RightButton, {}, pos(0, 24));
             auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
             ASSERT_TRUE(menu && menu->actions().contains(action));
             menu->setActiveAction(action);

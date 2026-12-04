@@ -414,7 +414,7 @@ QVariantMap Window::compilerUpdateContext() const {
 bool Window::activateCompilerUpdate(const QVariantMap& context, Family next, const QString& path, bool preserveOverrides) {
     if (context != compilerUpdateContext() || QApplication::activeModalWidget()) return false;
     QList<Window*> windows;
-    for (auto* widget : QApplication::topLevelWidgets())
+    for (auto* widget : QApplication::allWidgets())
         if (auto* w = dynamic_cast<Window*>(widget)) {
             if (w->busy()) return false;
             windows << w;
@@ -1188,7 +1188,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         toolDir.setText(mainDir->text());
         refreshCompilerResources();
         if (definition != previousProp) {
-            for (auto* top : QApplication::topLevelWidgets())
+            for (auto* top : QApplication::allWidgets())
                 if (auto* window = dynamic_cast<Window*>(top); window && window != this)
                     window->refreshCompilerResources();
         }

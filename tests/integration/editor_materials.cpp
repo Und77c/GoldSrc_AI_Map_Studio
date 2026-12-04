@@ -8,6 +8,8 @@
 #include <QSlider>
 #include <QTabBar>
 #include <QInputDialog>
+#include <QPainter>
+#include <QtEndian>
 #include <QDockWidget>
 #include <QGroupBox>
 #include <QScrollArea>
@@ -15,6 +17,7 @@
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/surface_mapping.h"
 #include <QDoubleSpinBox>
+#include <QElapsedTimer>
 #include <cmath>
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
@@ -27,6 +30,38 @@
 #include <gtest/gtest.h>
 
 namespace gams {
+TEST(InstalledGameModels, SharedModelIsResolvedAgainAfterFileAppears) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    MapModels models;
+    for (int i = 0; i < 6; ++i) {
+        const auto root = dir.filePath(QString::number(i));
+        ASSERT_TRUE(QDir().mkpath(root + "/models"));
+        models.roots << root;
+    }
+    constexpr int instances = 3000;
+    const QByteArray entity = "{\n\"classname\" \"cycler\"\n\"origin\" \"0 0 16\"\n\"model\" \"models/fan.mdl\"\n}\n";
+    const auto document = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n" + entity.repeated(instances));
+    ASSERT_TRUE(document);
+    MapDraft draft(document.value(), dir.filePath("scene.map"));
+    const auto points = BrushScene::build(draft).points;
+    ASSERT_EQ(points.size(), instances);
+    QElapsedTimer timer;
+    timer.start();
+    models.refresh(draft, points);
+    RecordProperty("missing_refresh_ms", int(timer.elapsed()));
+    EXPECT_EQ(models.loadReport().unresolved, instances);
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),
+                            models.roots.last() + "/models/fan.mdl"));
+    timer.restart();
+    models.refresh(draft, points);
+    RecordProperty("present_refresh_ms", int(timer.elapsed()));
+    ASSERT_TRUE(models.get(points.first().entity));
+    ASSERT_TRUE(models.get(points.last().entity));
+    EXPECT_EQ(models.get(points.first().entity)->mesh, models.get(points.last().entity)->mesh);
+    EXPECT_EQ(models.loadReport().unresolved, 0);
+}
+
 TEST(InstalledGameModels, LocalizedModAndSecondarySteamLibraryRespectSearchOrder) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -296,6 +331,158 @@ TEST(EditorMaterials, SelectedZhltHelpFollowsTheEntryAcrossTextureViews) {
     ASSERT_TRUE(browser.openWads({other}));
     EXPECT_FALSE(details->text().contains(help));
 }
+TEST(EditorMaterials, BrowserConvertsImageToSelectedWadWithoutCreatingBrushes) {
+    QTemporaryDir dir;
+    QImage source(803,300,QImage::Format_ARGB32);
+    source.fill(Qt::red);
+    { QPainter p(&source); p.setCompositionMode(QPainter::CompositionMode_Source);
+      p.fillRect(400,0,403,300,Qt::transparent); }
+    const auto path=dir.filePath("sample.png");
+    ASSERT_TRUE(source.save(path));
+    // The image reader can reject this oversized BMP from its header alone.
+    const auto oversized=dir.filePath("too-large.bmp");
+    ASSERT_TRUE(source.save(oversized));
+    QFile header(oversized);
+    ASSERT_TRUE(header.open(QIODevice::ReadWrite) && header.seek(18));
+    char dimensions[8];
+    qToLittleEndian<qint32>(8001,dimensions);
+    qToLittleEndian<qint32>(4000,dimensions+4);
+    ASSERT_EQ(header.write(dimensions,sizeof(dimensions)),sizeof(dimensions));
+    header.close();
+    Window window;
+    auto* editor=static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio=static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(editor && studio && studio->activeDraft());
+    const auto previous=studio->activeDraft()->document().originalBytes();
+    auto* browse=editor->findChild<QPushButton*>("browseMaterial");
+    ASSERT_TRUE(browse);
+    QTimer::singleShot(0,&window,[&] {
+        auto* picker=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(picker);
+        const auto close=qScopeGuard([&]{ if (picker->isVisible()) picker->reject(); });
+        picker->findChild<QLineEdit*>("materialSearch")->setText("missing_texture");
+        picker->findChild<QCheckBox*>("usedMaterialsOnly")->setChecked(true);
+        auto* add=picker->findChild<QPushButton*>("addTextureImage");
+        ASSERT_TRUE(add && add->isVisible());
+        for (bool commit : {false,true}) {
+            QTimer::singleShot(0,picker,[&,commit] {
+                auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                ASSERT_TRUE(dialog);
+                const auto closeForm=qScopeGuard([&]{ if (dialog->isVisible()) dialog->reject(); });
+                auto* ok=dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+                auto* input=dialog->findChild<QLineEdit*>("textureImagePath");
+                input->setText(dir.filePath("invalid.png"));
+                EXPECT_FALSE(ok->isEnabled());
+                input->setText(oversized);
+                EXPECT_FALSE(ok->isEnabled());
+                EXPECT_TRUE(dialog->findChild<QLabel*>("textureImportStatus")->text().contains("3200"));
+                input->setText(path);
+                EXPECT_EQ(dialog->findChild<QLineEdit*>("textureImageName")->text(),"{SAMPLE");
+                const auto size=dialog->findChild<QLabel*>("textureConversionSize")->text();
+                EXPECT_TRUE(size.contains("803 × 300") && size.contains("512 × 192"));
+                ASSERT_TRUE(ok->isEnabled());
+                if (commit) ok->click();
+            });
+            add->click();
+            if (!commit) EXPECT_EQ(studio->activeDraft()->document().originalBytes(),previous);
+        }
+        auto* tiles=picker->findChild<QListView*>("materialTiles");
+        EXPECT_EQ(tiles->currentIndex().data().toString(),"{SAMPLE");
+        EXPECT_TRUE(picker->findChild<QTabBar*>("materialPack")->currentIndex()>0);
+        picker->accept();
+    });
+    browse->click();
+    auto* draft=studio->activeDraft();
+    EXPECT_TRUE(draft->document().entities().first().brushes.isEmpty());
+    EXPECT_TRUE(editor->hasMaterial("{SAMPLE"));
+    const auto ref=draft->firstValue(draft->entityIdAt(0),"wad");
+    const auto archive=wad::Archive::open(ref);
+    ASSERT_TRUE(archive) << ref.toStdString();
+    const auto pixels=archive.value().image(0,0);
+    ASSERT_TRUE(pixels);
+    EXPECT_EQ(pixels.value().size(),QSize(512,192));
+    EXPECT_EQ(pixels.value().pixelColor(8,8),QColor(Qt::red));
+    EXPECT_EQ(pixels.value().pixelColor(500,8).alpha(),0);
+    EXPECT_TRUE(draft->undo());
+    EXPECT_EQ(draft->document().originalBytes(),previous);
+}
+TEST(EditorMaterials, MissingMapTexturesUseFourSquaresUntilTheirWadIsLoaded) {
+    const QString room = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    const auto map = MapDocument::read(room + "room.map");
+    ASSERT_TRUE(map);
+    const auto scene = BrushScene::build(MapDraft(map.value(), {}));
+    EditorMaterials materials;
+    materials.updateUsed({{"GRID", 1}});
+    const auto tile = materials.renderImages().value("GRID");
+    ASSERT_EQ(tile.size(), QSize(32, 32));
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x)
+            ASSERT_EQ(tile.pixel(x, y), (x < 16) == (y < 16) ? qRgb(255, 0, 255) : qRgb(0, 0, 0));
+    EXPECT_EQ(materials.previewImage("grid", {192, 192}).toImage().convertToFormat(tile.format()), tile);
+    EXPECT_TRUE(materials.previewImage("").isNull());
+    EXPECT_EQ(materials.find("GRID"), -1);
+    EXPECT_EQ(materials.unavailableUsedTextures(), QStringList{"GRID"});
+
+    EditorCamera camera;
+    camera.eye = {0, 0, 40};
+    auto draw = [&] {
+        return renderMap(scene, camera, {320, 240}, materials.renderImages(), -1, -1, 0, {}, {}, RenderStyle::Textured);
+    };
+    const auto missing = draw();
+    int magenta = 0, black = 0;
+    for (int y = 0; y < missing.height(); ++y)
+        for (int x = 0; x < missing.width(); ++x) {
+            const auto pixel = missing.pixel(x, y);
+            magenta += pixel == qRgb(255, 0, 255);
+            black += pixel == qRgb(0, 0, 0);
+        }
+    EXPECT_GT(magenta, 100);
+    EXPECT_GT(black, 100);
+
+    auto animatedScene = scene;
+    for (auto& brush : animatedScene.brushes)
+        for (auto& face : brush.faces) face.texture = "+0PANEL";
+    QImage realFrame(32, 32, QImage::Format_ARGB32);
+    realFrame.fill(Qt::green);
+    camera.animationFrame = 1;
+    EXPECT_EQ(renderMap(animatedScene, camera, missing.size(), {{"+0PANEL", tile}, {"+1PANEL", realFrame}},
+                        -1, -1, 0, {}, {}, RenderStyle::Textured), missing);
+
+    ASSERT_TRUE(materials.load({room + "grid.wad"}).isEmpty());
+    materials.updateUsed({{"GRID", 1}});
+    EXPECT_TRUE(materials.unavailableUsedTextures().isEmpty());
+    EXPECT_NE(draw(), missing);
+}
+
+TEST(EditorMaterials, SurfacePropertiesShowMissingPreviewWithoutRenamingTheTexture) {
+    Window window;
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* name = window.findChild<QLineEdit*>("faceMaterialName");
+    auto* swatch = window.findChild<QLabel*>("toolMaterialPreview");
+    ASSERT_TRUE(editor && name && swatch);
+    editor->setWads({});
+    editor->selectMaterial("GAMS_RELAY");
+    ASSERT_EQ(name->text(), "GAMS_RELAY");
+    ASSERT_FALSE(name->actions().isEmpty());
+    const auto icon = name->actions().first()->icon().pixmap(32, 32).toImage();
+    ASSERT_EQ(icon.size(), QSize(32, 32));
+    EXPECT_EQ(icon.pixelColor(2, 2), QColor(Qt::magenta));
+    EXPECT_EQ(icon.pixelColor(20, 2), QColor(Qt::black));
+    ASSERT_FALSE(swatch->pixmap().isNull());
+    EXPECT_EQ(swatch->pixmap().toImage().pixelColor(0, 0), QColor(Qt::magenta));
+    auto* panel = window.findChild<QGroupBox*>("faceMappingPanel");
+    ASSERT_TRUE(panel);
+    const auto labels = panel->findChildren<QLabel*>();
+    EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](auto* label) { return label->text() == "32 × 32"; }));
+    EXPECT_FALSE(editor->hasMaterial("GAMS_RELAY"));
+    const auto screenshot = qEnvironmentVariable("GAMS_MISSING_TEXTURE_PANEL");
+    if (!screenshot.isEmpty()) EXPECT_TRUE(panel->grab().save(screenshot));
+    editor->setWads({sample("workshop.wad")});
+    EXPECT_EQ(name->text(), "GAMS_RELAY");
+    EXPECT_TRUE(editor->hasMaterial("GAMS_RELAY"));
+    EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](auto* label) { return label->text() == "128 × 96"; }));
+}
+
 TEST(EditorMaterials, NamesRespectWadOrderAndOnlyUsedFacesOccupyRenderCache) {
     EditorMaterials model;
     auto primary = sample("workshop.wad"), secondary = sample("alternate.wad");
@@ -1003,9 +1190,24 @@ TEST(SurfaceProperties, DockedSelectionApplyMarkersCancelAndReplaceFromViewport)
     EXPECT_EQ(combo->itemText(0), "GAMS_RELAY");
     combo->hidePopup();
     footer->button(QDialogButtonBox::Cancel)->click();
+    // Follow a texture near the end of the list without staging a paint operation.
+    {
+        const QSignalBlocker followingFace(texture);
+        combo->setCurrentIndex(combo->count() - 1);
+    }
+    const auto displayed = combo->currentText();
+    combo->view()->setMaximumHeight(50);
     combo->showPopup();
+    QApplication::processEvents();
+    ASSERT_GT(combo->view()->verticalScrollBar()->maximum(), 0);
     EXPECT_EQ(combo->itemText(0), "{VENT_GRID");
     EXPECT_EQ(combo->itemText(1), "CAUTION_STRIP");
+    EXPECT_EQ(combo->currentText(), displayed);
+    EXPECT_EQ(combo->view()->indexAt(QPoint(5, 5)).row(), 0);
+    const auto rowHeight = combo->view()->visualRect(combo->model()->index(0, 0)).height();
+    EXPECT_GE(rowHeight, 22);
+    EXPECT_LE(rowHeight, std::max(22, combo->fontMetrics().height()) + 6);
+    EXPECT_EQ(combo->itemIcon(0).actualSize(combo->iconSize()), QSize(22, 22));
     combo->hidePopup();
     editor->undo(false);
     EXPECT_EQ(d.document().originalBytes(), originalPair);
@@ -1316,7 +1518,10 @@ TEST(EditorMaterials, PickFilterCancelPaintOneFaceOrPaintTheWholeBrush) {
     editor->undo(false);
     EXPECT_EQ(d.document().originalBytes(), before);
     editor->setWads({});
-    EXPECT_TRUE(open->icon().isNull());
+    const auto fallback = open->icon().pixmap(32, 32).toImage();
+    ASSERT_FALSE(fallback.isNull());
+    EXPECT_EQ(fallback.pixelColor(0, 0), QColor(Qt::magenta));
+    EXPECT_EQ(fallback.pixelColor(31, 0), QColor(Qt::black));
 }
 } // namespace
 } // namespace gams

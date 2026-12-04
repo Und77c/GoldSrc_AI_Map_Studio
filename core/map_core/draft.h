@@ -71,8 +71,9 @@ struct FieldChange {
 class MapDraft {
   public:
     explicit MapDraft(MapDocument source, QString sourcePath = {});
-    MapDraft(const MapDraft&) = delete;
     MapDraft& operator=(const MapDraft&) = delete;
+    std::shared_ptr<MapDraft> forkForBrushEdit() const;
+    Result<bool> commitBrushEdit(quint64 expectedRevision, MapDraft& prepared);
     const MapDocument& document() const { return current_.document; }
     const MapDocument& original() const { return original_; }
     quint64 revision() const { return revision_; }
@@ -113,6 +114,7 @@ class MapDraft {
                                 const std::array<double, 3>& scale, const std::array<double, 3>& delta,
                                 const QString& newTexture = {});
     Result<bool> removeBrush(int entityId, int index);
+    Result<bool> repairBrushSource(int entityId, int index, const QByteArray& replacement);
     bool undo();
     bool redo();
     QList<FieldChange> changes() const;
@@ -141,6 +143,7 @@ class MapDraft {
     void setHistorySink(HistorySink sink) { history_ = std::move(sink); }
 
   private:
+    MapDraft(const MapDraft&) = default;
     friend class PendingMapCopy;
     friend class BrushReshape;
     friend class BrushSelection;

@@ -2,7 +2,6 @@
 #include "entity_studio.h"
 #include "game_fgd_profiles.h"
 #include "user_preferences.h"
-#include "ai_proposal.h"
 #include "explanation_view.h"
 #include "inspector_view.h"
 #include "core/map_core/source.h"
@@ -65,25 +64,6 @@ EntityStudio::EntityStudio(QWidget* parent) : QWidget(parent) {
     layout->addLayout(history);
     for (auto* button : {&undo_, &redo_, &diff_, &saveCopy_})
         tools->addWidget(button);
-    auto* assistant = new QPushButton(uiText("AI 建议…"));
-    assistant->setObjectName("mapAiProposal");
-    history->addWidget(assistant);
-    connect(assistant, &QPushButton::clicked, this, [this] {
-        if (!draft_ || selected().isEmpty()) {
-            message_.setText(uiText("请先打开 MAP 并选中要交给本机助手的实体。"));
-            return;
-        }
-        const auto keep = selected();
-        QList<int> ids;
-        for (const int row : keep)
-            ids.append(draft_->entityIdAt(row));
-        AiProposalDialog dialog(*draft_, ids, this, {fgd_, assetEvidence ? assetEvidence() : std::optional<assets::Index>{}});
-        if (dialog.exec() == QDialog::Accepted) {
-            index_ = EntityIndex(*draft_, fgd_);
-            rebuild(keep);
-            message_.setText(uiText("已将确认的建议应用到草稿，可撤销。"));
-        }
-    });
     auto* inspectorButton = new QPushButton(uiText("检查所选实体…"));
     inspectorButton->setObjectName("mapInspector");
     history->addWidget(inspectorButton);

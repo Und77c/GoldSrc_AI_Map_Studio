@@ -22,6 +22,10 @@ bool write(const QString& path, const QByteArray& b) {
 int number(const QByteArray& b, int at) { return qFromLittleEndian<qint32>(b.constData() + at); }
 void put(QByteArray& b, int at, int value) { qToLittleEndian<qint32>(value, b.data() + at); }
 TEST(Wad, ImageImportRoundTripsMaskedPixelsAndAllMips) {
+    EXPECT_EQ(gams::wad::imageTextureSize({1080,1080}),QSize(512,512));
+    EXPECT_EQ(gams::wad::imageTextureSize({1,8192}),QSize(16,512));
+    EXPECT_EQ(gams::wad::imageTextureSize({31,17}),QSize(32,32));
+    EXPECT_FALSE(gams::wad::validImageTextureName("{123456789012345"));
     QImage image(17, 31, QImage::Format_ARGB32);
     image.fill(qRgb(20, 75, 125));
     for (int y = 0; y < image.height(); ++y)

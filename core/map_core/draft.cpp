@@ -55,6 +55,23 @@ MapDraft::MapDraft(MapDocument source, QString sourcePath)
         if (diagnostic.code == "map.unexpected_close" || diagnostic.code == "map.nul")
             rootLocked_ = true;
 }
+std::shared_ptr<MapDraft> MapDraft::forkForBrushEdit() const {
+    auto prepared = std::shared_ptr<MapDraft>(new MapDraft(*this));
+    prepared->history_ = {};
+    prepared->undo_.clear();
+    prepared->redo_.clear();
+    prepared->undoLimit_ = 0;
+    return prepared;
+}
+Result<bool> MapDraft::commitBrushEdit(quint64 expected, MapDraft& prepared) {
+    if (documentId_ != prepared.documentId_ || revision_ != expected ||
+        prepared.revision_ < expected || prepared.revision_ > expected + 1)
+        return reject("草稿已变化，请重新执行操作。");
+    if (prepared.revision_ == expected) return false;
+    nextEntityId_ = prepared.nextEntityId_;
+    publish(std::move(prepared.current_), prepared.nextId_, prepared.revisionReason_);
+    return true;
+}
 int MapDraft::rowOfEntity(int id) const {
     const auto& ids = current_.entityIds;
     if (id >= 0 && id < ids.size() && ids[id] == id)

@@ -1,4 +1,5 @@
 #include "draft.h"
+#include "core/map_core/brush_group.h"
 #include "freehand.h"
 #include "pattern.h"
 #include "entity_link.h"
@@ -26,7 +27,7 @@ bool validBrushTexture(const QString& name) {
 namespace {
 Result<int> appendSolids(QByteArray& block, const QList<PrimitiveSolid>& solids, const char* tag,
                          const QString& texture, bool valve220, bool faceAxes, double textureScale, quint32 seed = 0,
-                         const QByteArray& ridgeSource = {}) {
+                         const QByteArray& ridgeSource = {}, QUuid group = {}) {
     if (!std::isfinite(textureScale) || textureScale <= 0)
         return invalid("新固体纹理比例必须是有限正数。");
     const auto scale = QByteArray::number(textureScale, 'g', 15);
@@ -86,7 +87,7 @@ Result<int> appendSolids(QByteArray& block, const QList<PrimitiveSolid>& solids,
     };
     int part = 0;
     for (const auto& solid : solids) {
-        block += "{\n";
+        block += "{" + brushGroupComment(group) + "\n";
         if (!ridgeSource.isEmpty()) {
             block += "// GAMS-RIDGE-PART " + QByteArray::number(part++) + '\n';
             if (part==1) block += "// GAMS-RIDGE-V1 " + ridgeSource + '\n';
@@ -185,14 +186,14 @@ bool decodeRidge(const QByteArray& json, StoredRidge& ridge) {
     return validBrushTexture(ridge.texture);
 }
 
-Result<int> writeFreehand(QByteArray& block, const StoredRidge& ridge) {
+Result<int> writeFreehand(QByteArray& block, const StoredRidge& ridge, QUuid group = {}) {
     const auto& stroke = ridge.stroke;
     const auto geometry = freehandGeometry(stroke);
     if (!geometry) return geometry.error();
     const char* tag = stroke.terrain==StrokeTerrain::Mountain ? "freehand-mountain" :
                       stroke.terrain==StrokeTerrain::Cliff ? "freehand-cliff" : "freehand";
     return appendSolids(block,geometry.value(),tag,ridge.texture,ridge.valve220,ridge.faceAxes,ridge.textureScale,
-                        0,stroke.terrain==StrokeTerrain::None ? QByteArray{} : ridgeSource(ridge));
+                        0,stroke.terrain==StrokeTerrain::None ? QByteArray{} : ridgeSource(ridge), group);
 }
 } // namespace
 Result<bool> MapDraft::addBox(const Point& low, const Point& high, const QString& texture) {
@@ -240,7 +241,7 @@ bool MapDraft::readRidge(int owner, int brush, StoredRidge& ridge) const {
     const auto& bytes = document().originalBytes();
     auto fragment = [&](int index,int limit) {
         const auto span = brushes[index].span;
-        return bytes.mid(span.begin,std::min<qsizetype>(span.end-span.begin,limit)).replace("\r\n","\n");
+        return withBrushGroup(bytes.mid(span.begin,std::min<qsizetype>(span.end-span.begin,limit + 64)), {}).replace("\r\n","\n");
     };
     const QByteArray prefix = "{\n// GAMS-RIDGE-PART ";
     const auto header = fragment(brush,80);
@@ -256,7 +257,7 @@ bool MapDraft::readRidge(int owner, int brush, StoredRidge& ridge) const {
     StoredRidge found;
     if (end<0 || !decodeRidge(source.mid(sourcePrefix.size(),end-sourcePrefix.size()),found)) return false;
     QByteArray expected;
-    const auto count = writeFreehand(expected,found);
+    const auto count = writeFreehand(expected,found,brushGroup(document().view(brushes[first].span)));
     if (!count || part>=count.value() || count.value()>brushes.size()-first) return false;
     // Only replace a complete, unmodified run. Preserve independently edited geometry and face materials.
     const auto begin = brushes[first].span.begin;
@@ -276,7 +277,8 @@ Result<bool> MapDraft::replaceRidge(const StoredRidge& original, const FreehandS
     if (ridge.stroke==stroke) return true;
     ridge.stroke=stroke;
     QByteArray block;
-    const auto count=writeFreehand(block,ridge);
+    const auto span = document().entities()[rowOfEntity(ridge.owner)].brushes[ridge.first].span;
+    const auto count=writeFreehand(block,ridge,brushGroup(document().view(span)));
     if (!count) return count.error();
     return patchBrush(ridge.owner,ridge.first,block.chopped(1),count.value()-ridge.count,ridge.count);
 }
@@ -487,6 +489,11 @@ Result<BrushKeys> MapDraft::convertBrushes(const BrushKeys& selected, const QStr
     auto pairCounter = nextId_;
     MapReplacements changes;
     QList<MapSpan> moved;
+    const QUuid newGroup = !toWorld && selected.size() > 1 ? QUuid::createUuid() : QUuid{};
+    auto movedBytes = [&](MapSpan span) {
+        auto bytes = doc.view(span).toByteArray();
+        return newGroup.isNull() ? bytes : withBrushGroup(std::move(bytes), newGroup);
+    };
     QSet<int> removedOwners;
     BrushKeys result;
     QByteArray insertion = toWorld ? QByteArray("\n") : "\n{\n\"classname\" \"" + dest.toLatin1() + "\"\n";
@@ -507,7 +514,7 @@ Result<BrushKeys> MapDraft::convertBrushes(const BrushKeys& selected, const QStr
             const auto span = owner.brushes[i].span;
             result.insert({target, firstIndex + int(moved.size())});
             moved.append(span);
-            insertion.append(doc.view(span));
+            insertion.append(movedBytes(span));
             insertion += '\n';
             if (!removeOwner)
                 changes.insert(span.begin, {span, {}});
@@ -542,13 +549,46 @@ Result<BrushKeys> MapDraft::convertBrushes(const BrushKeys& selected, const QStr
     if (owner.region != MapRegion::Known || owner.brushes.size() != firstIndex + moved.size())
         return invalid("转换后的实体无法完整读取。");
     for (int i = 0; i < moved.size(); ++i)
-        if (parsed.value().view(owner.brushes[firstIndex + i].span) != doc.view(moved[i]))
+        if (parsed.value().view(owner.brushes[firstIndex + i].span) != movedBytes(moved[i]))
             return invalid("转换后的固体与原固体不一致。");
     next.document = parsed.value();
     if (!toWorld)
         ++nextEntityId_;
     publish(std::move(next), pairCounter, "convert_brush");
     return result;
+}
+// A compiler can identify a brush even when its faces cannot form a mesh.
+Result<bool> MapDraft::repairBrushSource(int id, int index, const QByteArray& replacement) {
+    const int row = rowOfEntity(id);
+    if (rootLocked_ || row < 0 || index < 0 || index >= document().entities()[row].brushes.size())
+        return invalid("无法确认源固体。");
+    const auto& owner = document().entities()[row];
+    const auto span = owner.brushes[index].span;
+    if (span.end >= owner.span.end || !document().view(span).endsWith('}'))
+        return invalid("固体缺少可靠的结束边界。");
+    for (const auto& issue : document().diagnostics()) {
+        if (issue.code.startsWith("map.unclosed") && issue.span.begin < owner.span.end &&
+            issue.span.end > owner.span.begin)
+            return invalid("实体括号、注释或引号未闭合，无法安全修改固体。");
+    }
+    if (!replacement.isEmpty()) {
+        auto sample = MapDocument::parse("{\n" + replacement + "\n}");
+        if (!sample || sample.value().region() != MapRegion::Known || sample.value().entities().size() != 1 ||
+            sample.value().entities().first().brushes.size() != 1 ||
+            sample.value().view(sample.value().entities().first().brushes.first().span) != replacement)
+            return invalid("请输入一个完整固体，只包含包围它的花括号和有效的面。");
+    }
+    auto bytes = document().originalBytes();
+    bytes.replace(span.begin, span.end - span.begin, replacement);
+    auto parsed = MapDocument::parse(bytes);
+    if (!parsed || parsed.value().entities().size() != document().entities().size() ||
+        parsed.value().entities()[row].brushes.size() != owner.brushes.size() - int(replacement.isEmpty()) ||
+        parsed.value().entities()[row].pairs.size() != owner.pairs.size())
+        return invalid("修改后实体或固体边界发生变化。");
+    auto next = current_;
+    next.document = parsed.value();
+    publish(std::move(next), nextId_, "edit_brush");
+    return true;
 }
 Result<bool> MapDraft::removeBrush(int entityId, int index) {
     if (index < 0)

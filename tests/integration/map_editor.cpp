@@ -1,4 +1,6 @@
 #include "apps/desktop/map_editor.h"
+#include <QWheelEvent>
+#include "core/map_core/brush_group.h"
 #include "apps/desktop/compile_options.h"
 #include "apps/desktop/brush_scene.h"
 #include "apps/desktop/brush_selection.h"
@@ -9,7 +11,6 @@
 #include "apps/desktop/wad_browser.h"
 #include "core/map_core/source.h"
 #include "core/map_core/map_copy.h"
-#include "services/ai/offline_run.h"
 #include "core/map_core/primitive_profile.h"
 #include "core/assets/index.h"
 #include "core/mdl_core/model.h"
@@ -21,6 +22,9 @@
 #include <QMenuBar>
 #include <QMenu>
 #include <QRadioButton>
+#include <QProgressDialog>
+#include <QSemaphore>
+#include <QThreadPool>
 #include <QPainter>
 #include <QDoubleSpinBox>
 #include <QScopeGuard>
@@ -198,9 +202,13 @@ TEST(BrushOwnership, BindManyToOneAndDetachAcrossOwnersAreSingleHistoryEntries) 
         const auto bound = d.document();
         ASSERT_EQ(bound.entities().size(), 2);
         ASSERT_EQ(bound.entities().last().brushes.size(), 3);
-        for (int i = 0; i < 3; ++i)
-            EXPECT_EQ(bound.view(bound.entities().last().brushes[i].span),
-                      original.view(world.brushes[i].span));
+        const auto entityGroup = brushGroup(bound.view(bound.entities().last().brushes.first().span));
+        ASSERT_FALSE(entityGroup.isNull());
+        for (int i = 0; i < 3; ++i) {
+            const auto actual = bound.view(bound.entities().last().brushes[i].span);
+            EXPECT_EQ(brushGroup(actual), entityGroup);
+            EXPECT_EQ(actual, withBrushGroup(original.view(world.brushes[i].span).toByteArray(), entityGroup));
+        }
         ASSERT_TRUE(d.undo());
         EXPECT_EQ(d.document().originalBytes(), original.originalBytes());
         ASSERT_TRUE(d.redo());
@@ -221,10 +229,10 @@ TEST(BrushOwnership, BindManyToOneAndDetachAcrossOwnersAreSingleHistoryEntries) 
         EXPECT_EQ(d.pairId(door, 1), field);
         ASSERT_EQ(d.document().entities()[d.rowOfEntity(door)].brushes.size(), 1);
         EXPECT_EQ(d.document().view(d.document().entities()[d.rowOfEntity(door)].brushes[0].span),
-                  original.view(world.brushes[1].span));
+                  bound.view(bound.entities().last().brushes[1].span));
         auto scene = BrushScene::build(d);
-        EXPECT_EQ(scene.brushes[0].group, group);
-        EXPECT_EQ(scene.brushes[1].group, group);
+        EXPECT_EQ(scene.brushes[0].group, entityGroup);
+        EXPECT_EQ(scene.brushes[1].group, entityGroup);
         const auto afterDetach = d.document().originalBytes();
         ASSERT_TRUE(d.undo());
         EXPECT_EQ(d.document().originalBytes(), beforeDetach);
@@ -609,6 +617,120 @@ void dragPreview(QWidget* view, QPoint from, QPoint to) {
     QTest::mouseMove(view, to);
     QTest::mouseRelease(view, Qt::LeftButton, {}, to);
 }
+TEST(MapEditor, PreparedBrushesRequireTheSameDocumentAndRevision) {
+    MapDraft draft(MapDocument::parse(emptyMap()).value());
+    auto saved = draft.forkForBrushEdit();
+    ASSERT_TRUE(saved->addBox({0,0,0}, {16,16,16}, "GRID"));
+    EXPECT_FALSE(draft.canUndo());
+    MapDraft other(draft.document());
+    EXPECT_FALSE(other.commitBrushEdit(0, *saved));
+    ASSERT_TRUE(draft.createPoint(0, {{"classname","info_target"}}));
+    EXPECT_FALSE(draft.commitBrushEdit(0, *saved));
+    EXPECT_TRUE(draft.document().entities().first().brushes.isEmpty());
+}
+
+TEST(MapEditor, CancelPendingEntityConversionKeepsOriginalBrushes) {
+    Window window;
+    window.show();
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft->addBox({0,0,0}, {16,16,16}, "GRID"));
+    studio->refreshDraft();
+    editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(0);
+    editor->locateEntity(draft->entityIdAt(0), false);
+    auto* bind = window.findChild<QAction*>("bindBrushSelection");
+    ASSERT_TRUE(bind && bind->isEnabled());
+    const auto before = draft->document().originalBytes();
+    const auto revision = draft->revision();
+    // Hold the worker so even fast machines exercise the actual progress dialog.
+    QSemaphore started, release;
+    auto* pool = QThreadPool::globalInstance();
+    const int previous = pool->maxThreadCount();
+    pool->setMaxThreadCount(1);
+    pool->start([&] { started.release(); release.acquire(); });
+    const auto cleanup = qScopeGuard([&] {
+        release.release();
+        pool->waitForDone();
+        pool->setMaxThreadCount(previous);
+    });
+    ASSERT_TRUE(started.tryAcquire(1, 5000));
+    bool cancelled = false;
+    QTimer modal;
+    QObject::connect(&modal, &QTimer::timeout, &window, [&] {
+        auto* progress = window.findChild<QProgressDialog*>("brushEditProgress");
+        if (!progress || !progress->isVisible()) return;
+        if (auto* cancel = progress->findChild<QPushButton*>()) {
+            cancelled = true;
+            cancel->click();
+        }
+    });
+    modal.start(10);
+    QTimer deadline;
+    deadline.setSingleShot(true);
+    QObject::connect(&deadline, &QTimer::timeout, &window, [&] { release.release(); });
+    deadline.start(5000);
+    bind->trigger();
+    EXPECT_TRUE(cancelled);
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+
+TEST(MapEditor, LargeBrushGenerationAndConversionDispatchUiEventsBeforeCommit) {
+    QTemporaryDir dir;
+    MapDraft one(MapDocument::parse(emptyMap()).value());
+    ASSERT_TRUE(one.addBox({-32,-32,-16}, {32,32,16}, "GRID"));
+    const auto brush = one.document().view(one.document().entities().first().brushes.first().span).toByteArray();
+    constexpr int count = 8000;
+    const auto path = dir.filePath("many.map");
+    ASSERT_TRUE(writeFile(path, "{\n\"classname\" \"worldspawn\"\n" + (brush + '\n').repeated(count) + "}\n"));
+    Window window;
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->openMap(path));
+    window.resize(1000, 720);
+    window.show();
+    QApplication::processEvents();
+    auto* draft = studio->activeDraft();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* tool = editor->findChild<QComboBox*>("editorTool");
+    tool->setCurrentIndex(1);
+    dragPreview(top, top->rect().center()+QPoint(25,25), top->rect().center()+QPoint(95,85));
+    auto measure = [&](const char* name, auto perform) {
+        const auto revision = draft->revision();
+        int ticks = 0;
+        bool sawProgress = false;
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QTimer timer;
+        timer.setTimerType(Qt::PreciseTimer);
+        QObject::connect(&timer, &QTimer::timeout, &window, [&] {
+            if (draft->revision() == revision) ++ticks;
+            auto* progress = window.findChild<QWidget*>("brushEditProgress");
+            if (progress && progress->isVisible()) sawProgress = true;
+        });
+        timer.start(5);
+        perform();
+        RecordProperty(std::string(name) + "_ms", int(elapsed.elapsed()));
+        RecordProperty(std::string(name) + "_ui_ticks", ticks);
+        RecordProperty(std::string(name) + "_progress_visible", int(sawProgress));
+        EXPECT_GT(ticks, 0);
+        EXPECT_EQ(draft->revision(), revision + 1);
+    };
+    measure("generate", [&] { QTest::keyClick(top, Qt::Key_Return); });
+    ASSERT_EQ(draft->document().entities().first().brushes.size(), count + 1);
+    tool->setCurrentIndex(0);
+    editor->locateEntity(draft->entityIdAt(0), false);
+    auto* bind = window.findChild<QAction*>("bindBrushSelection");
+    ASSERT_TRUE(bind && bind->isEnabled());
+    const auto before = draft->document().originalBytes();
+    measure("convert", [&] { bind->trigger(); });
+    ASSERT_EQ(draft->document().entities().last().brushes.size(), count + 1);
+    ASSERT_TRUE(draft->undo());
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+
 TEST(MapEditor, StrokeExtensionKeepsTheSelectedBrushEntityAndLeftEnd) {
     MapDraft draft(MapDocument::parse(emptyMap()).value());
     ASSERT_TRUE(draft.addBox({-40,-8,7},{40,8,31},"BRICK"));
@@ -1415,6 +1537,10 @@ TEST(MapEditor, FreehandDeleteReconnectsPeakNeighboursAndKeepsTheirHeights) {
             QTest::mouseClick(top,Qt::LeftButton,{},p);
             height->setValue(h);
         }
+        // Keep the 84-unit peak inside the elevation view before picking its topmost handle.
+        const auto zoomAnchor = side->rect().center();
+        QWheelEvent zoomOut(zoomAnchor, side->mapToGlobal(zoomAnchor), {}, {0,-240}, {}, {}, Qt::NoScrollPhase, false);
+        QApplication::sendEvent(side, &zoomOut);
         const auto sideDots=terrainHandles(side);
         ASSERT_FALSE(sideDots.isEmpty());
         QTest::mouseClick(side,Qt::LeftButton,{},sideDots.first());
@@ -1468,6 +1594,28 @@ TEST(MapEditor, FreehandDeleteReconnectsPeakNeighboursAndKeepsTheirHeights) {
         editor->undo(false);
         EXPECT_EQ(draft.document().originalBytes(),before);
     }
+}
+
+TEST(MapEditor, FreehandPerspectiveDragLeavesDraftEmpty) {
+    Window window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.show();
+    QApplication::processEvents();
+    auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
+    auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
+    auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    editor->findChild<QComboBox*>("brushPrimitive")->setCurrentText("自由画线");
+    QApplication::processEvents();
+    editor->frame();
+    const auto original=draft.document().originalBytes();
+    auto* camera=editor->findChild<QWidget*>("cameraView");
+    const auto center=camera->rect().center();
+    QTest::mousePress(camera,Qt::LeftButton,{},center-QPoint(45,0));
+    QTest::mouseMove(camera,center+QPoint(0,15));
+    QTest::mouseRelease(camera,Qt::LeftButton,{},center+QPoint(45,0));
+    EXPECT_TRUE(terrainHandles(editor->findChild<QWidget*>("topView")).isEmpty());
+    QTest::keyClick(camera,Qt::Key_Return);
+    EXPECT_EQ(draft.document().originalBytes(),original);
 }
 
 TEST(MapEditor, FreehandPreviewUndoRestoresDeletedPeakAndGroupsDrags) {
@@ -3150,200 +3298,7 @@ TEST(MapEditor, DrawFromStartupMoveUndoPlaceAndPreviewWithoutCompiler) {
     EXPECT_FALSE(window.busy());
     editor->stopPreview();
     EXPECT_TRUE(top->isVisible());
-    auto* dock = window.findChild<QDockWidget*>("editorAiDock");
-    ASSERT_TRUE(dock);
-    dock->toggleViewAction()->trigger();
-    EXPECT_TRUE(dock->isVisible());
-    bool shown = false;
-    QTimer::singleShot(0, [&] {
-        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
-            shown = dialog->objectName() == "aiProposalDialog";
-            dialog->reject();
-        }
-    });
-    window.findChild<QPushButton*>("editorSuggest")->click();
-    EXPECT_TRUE(shown);
-    dock->hide();
-}
-TEST(MapEditor, AssistantDockPreservesComposerWhenChoosingProvider) {
-    Window window;
-    auto* dock = window.findChild<QDockWidget*>("editorAiDock");
-    ASSERT_TRUE(dock);
-    window.show();
-    dock->show();
-    auto* input = dock->findChild<QPlainTextEdit*>("assistantInput");
-    auto* settings = dock->findChild<QPushButton*>("assistantProvider");
-    ASSERT_TRUE(input && settings);
-    input->setPlainText("Build a platform at the origin");
-    QTimer::singleShot(0, [] {
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        ASSERT_TRUE(dialog);
-        auto* provider = dialog->findChild<QComboBox*>("assistantProviderChoice");
-        EXPECT_EQ(provider->currentData().toString(), "chatgpt-account");
-        EXPECT_FALSE(dialog->findChild<QLineEdit*>("assistantBuildKey")->isVisible());
-        provider->setCurrentIndex(provider->findData("openai"));
-        EXPECT_EQ(dialog->findChild<QLineEdit*>("assistantBuildEndpoint")->text(), "https://api.openai.com/v1/chat/completions");
-        dialog->reject();
-    });
-    settings->click();
-    EXPECT_TRUE(input->isVisible());
-    EXPECT_EQ(input->toPlainText(), "Build a platform at the origin");
-    EXPECT_FALSE(dock->findChild<QPushButton*>("assistantBuildApply")->isEnabled());
-    dock->hide();
-}
-TEST(MapEditor, AssistantDockQueriesLiveContextAndKeepsSeparateChats) {
-    Window window;
-    auto* dock = window.findChild<QDockWidget*>("editorAiDock");
-    ASSERT_TRUE(dock);
-    window.show();
-    dock->show();
-    const auto close = qScopeGuard([dock] { dock->hide(); });
-    QApplication::processEvents();
-    ASSERT_EQ(window.dockWidgetArea(dock), Qt::RightDockWidgetArea);
-    auto* input = dock->findChild<QPlainTextEdit*>("assistantInput");
-    auto* transcript = dock->findChild<QTextBrowser*>("assistantTranscript");
-    auto* submit = dock->findChild<QToolButton*>("assistantSend");
-    auto* fresh = dock->findChild<QToolButton*>("assistantNewChat");
-    auto* history = dock->findChild<QToolButton*>("assistantHistory");
-    ASSERT_TRUE(input && transcript && submit && fresh && history);
-
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    ASSERT_TRUE(studio->openMap(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/ai/proposal.map")));
-    const auto revision = studio->draft()->revision();
-    input->setPlainText("   ");
-    EXPECT_FALSE(submit->isEnabled());
-    input->setPlainText("查看地图概况");
-    input->moveCursor(QTextCursor::End);
-    QTest::keyClick(input, Qt::Key_Return, Qt::ShiftModifier);
-    EXPECT_TRUE(input->toPlainText().endsWith('\n'));
-    QTest::keyClick(input, Qt::Key_Return);
-    EXPECT_TRUE(transcript->toPlainText().contains("实体 3 个"));
-    EXPECT_TRUE(transcript->toPlainText().contains("固体 0 个"));
-    EXPECT_TRUE(input->toPlainText().isEmpty());
-    input->setPlainText("稍后继续");
-    fresh->click();
-    EXPECT_TRUE(input->toPlainText().isEmpty());
-    EXPECT_TRUE(transcript->toPlainText().isEmpty());
-
-    editor->locateEntity(studio->draft()->entityIdAt(1), false);
-    input->setPlainText("查看当前选区 <b>test</b>");
-    submit->click();
-    EXPECT_TRUE(transcript->toPlainText().contains("info_teleport_destination"));
-    EXPECT_TRUE(transcript->toPlainText().contains("<b>test</b>"));
-    history->menu()->popup(history->mapToGlobal(QPoint{}));
-    const auto actions = history->menu()->actions();
-    ASSERT_EQ(actions.size(), 2);
-    actions.last()->trigger();
-    history->menu()->hide();
-    EXPECT_EQ(input->toPlainText(), "稍后继续");
-    EXPECT_TRUE(transcript->toPlainText().contains("proposal.map"));
-    EXPECT_FALSE(transcript->toPlainText().contains("info_teleport_destination"));
-    EXPECT_EQ(studio->draft()->revision(), revision);
-}
-TEST(MapEditor, AssistantReviewsAndFixesBlockedSpawnInRelayAtrium) {
-    QTemporaryDir temporary;
-    ASSERT_TRUE(temporary.isValid());
-    // A fresh evidence directory can retain both MAP files and the review screenshots.
-    const QString evidence = qEnvironmentVariable("GAMS_RELAY_QA_DIR");
-    const QDir dir(evidence.isEmpty() ? temporary.path() : evidence);
-    ASSERT_EQ(QProcess::execute(ai::offlinePython(), {"-I",
-        QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/ai/relay_atrium.py"), dir.absolutePath()}), 0);
-    const auto source = dir.filePath("relay_atrium.map");
-    const auto output = dir.filePath("relay_atrium_fixed.map");
-    Window window;
-    window.resize(1440, 900);
-    window.show();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    ASSERT_TRUE(studio->openMap(source));
-    auto* draft = studio->activeDraft();
-    ASSERT_TRUE(draft);
-    const auto original = draft->document().originalBytes();
-    const auto before = BrushScene::build(*draft);
-    ASSERT_EQ(before.omitted, 0);
-    ASSERT_EQ(before.brushes.size(), 93);
-    ASSERT_EQ(draft->document().entities().size(), 15);
-    const auto spawn = std::find_if(before.points.cbegin(), before.points.cend(),
-                                    [](const auto& p) { return p.classname == "info_player_start"; });
-    ASSERT_NE(spawn, before.points.cend());
-    ASSERT_TRUE(before.blocksCamera(spawn->position));
-
-    auto* dock = window.findChild<QDockWidget*>("editorAiDock");
-    ASSERT_TRUE(dock);
-    dock->show();
-    const auto hideDock = qScopeGuard([dock] { dock->hide(); });
-    editor->frame();
-    editor->locateEntity(spawn->entity, false);
-    auto* input = dock->findChild<QPlainTextEdit*>("assistantInput");
-    auto* transcript = dock->findChild<QTextBrowser*>("assistantTranscript");
-    auto* suggest = dock->findChild<QPushButton*>("editorSuggest");
-    ASSERT_TRUE(input && transcript && suggest);
-    for (const auto* message : {"查看地图概况", "查看当前选区"}) {
-        input->setPlainText(message);
-        QTest::keyClick(input, Qt::Key_Return);
-    }
-    ASSERT_TRUE(transcript->toPlainText().contains("实体 15 个"));
-    ASSERT_TRUE(transcript->toPlainText().contains("固体 93 个"));
-    ASSERT_TRUE(transcript->toPlainText().contains("info_player_start"));
-    if (!evidence.isEmpty())
-        ASSERT_TRUE(window.grab().save(dir.filePath("assistant-map.png")));
-
-    bool approved = false;
-    QTimer::singleShot(0, &window, [&] {
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        ASSERT_TRUE(dialog);
-        const auto close = qScopeGuard([dialog] { if (dialog->isVisible()) dialog->reject(); });
-        ASSERT_EQ(dialog->objectName(), "aiProposalDialog");
-        auto* provider = dialog->findChild<QComboBox*>("aiProvider");
-        auto* delta = dialog->findChild<QDoubleSpinBox*>("aiDeltaZ");
-        auto* generate = dialog->findChild<QPushButton*>("aiGenerate");
-        auto* apply = dialog->findChild<QPushButton*>("aiApply");
-        auto* diff = dialog->findChild<QTableWidget*>("aiDiff");
-        ASSERT_TRUE(provider && delta && generate && apply && diff);
-        provider->setCurrentIndex(0);
-        delta->setValue(44);
-        generate->click();
-        ASSERT_TRUE(QTest::qWaitFor([&] { return diff->rowCount() == 1; }, 7000));
-        ASSERT_EQ(diff->item(0, 1)->text(), "origin");
-        ASSERT_EQ(diff->item(0, 2)->text(), "0 0 -8");
-        ASSERT_EQ(diff->item(0, 3)->text(), "0 0 36");
-        ASSERT_EQ(draft->document().originalBytes(), original);
-        if (auto* ack = dialog->findChild<QCheckBox*>("aiAcknowledge"); ack && ack->isVisible())
-            ack->setChecked(true);
-        ASSERT_TRUE(apply->isEnabled());
-        if (!evidence.isEmpty())
-            ASSERT_TRUE(dialog->grab().save(dir.filePath("assistant-review.png")));
-        apply->click();
-        approved = dialog->result() == QDialog::Accepted;
-    });
-    suggest->click();
-    ASSERT_TRUE(approved);
-    const auto after = BrushScene::build(*draft);
-    const auto fixed = std::find_if(after.points.cbegin(), after.points.cend(),
-                                    [&](const auto& p) { return p.entity == spawn->entity; });
-    ASSERT_NE(fixed, after.points.cend());
-    EXPECT_EQ(fixed->position, QVector3D(0, 0, 36));
-    EXPECT_FALSE(after.blocksCamera(fixed->position));
-    EXPECT_TRUE(after.blocksCamera(fixed->position - QVector3D(0, 0, 1)));
-    auto expected = original;
-    ASSERT_EQ(expected.count("\"origin\" \"0 0 -8\""), 1);
-    expected.replace("\"origin\" \"0 0 -8\"", "\"origin\" \"0 0 36\"");
-    ASSERT_EQ(draft->document().originalBytes(), expected);
-    const auto copy = PendingMapCopy::prepare(*draft, draft->revision(), output);
-    ASSERT_TRUE(copy);
-    ASSERT_TRUE(copy.value()->publish(*draft));
-    ASSERT_TRUE(draft->undo());
-    EXPECT_EQ(draft->document().originalBytes(), original);
-    ASSERT_TRUE(draft->redo());
-    EXPECT_EQ(draft->document().originalBytes(), expected);
-    const auto diskSource = readMapBytes(source);
-    const auto diskCopy = readMapBytes(output);
-    ASSERT_TRUE(diskSource && diskCopy);
-    EXPECT_EQ(diskSource.value(), original);
-    EXPECT_EQ(diskCopy.value(), expected);
+    EXPECT_FALSE(window.findChild<QDockWidget*>("editorAiDock"));
 }
 TEST(MapEditor, NewProjectCreatesAnEditableSourceAndPreservesExistingFiles) {
     QTemporaryDir root;
@@ -3628,6 +3583,7 @@ TEST(MapEditor, CounterStrikeHostageProfileCompilesWithLocalVhlt) {
     prefs.clear();
     prefs.setValue("editor/build/stageArguments", QVariantMap{{"CSG", "-nowadtextures"}});
     const QString profile = "Counter-Strike";
+    prefs.setValue("editor/game/profile", "Half-Life");
     prefs.setValue("editor/game/profiles", QVariantMap{{profile, QVariantMap{
         {"family", "VHLT"}, {"tools", tools}, {"fgds", QStringList{fgd}}, {"enabled", true}}}});
     Window w;
@@ -3645,7 +3601,7 @@ TEST(MapEditor, CounterStrikeHostageProfileCompilesWithLocalVhlt) {
     w.findChild<QAction*>("configureStudio")->trigger();
     ASSERT_EQ(prefs.value("editor/game/profile").toString(), profile);
     auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
-    ASSERT_EQ(studio->fgdPaths(), QStringList{fgd});
+    ASSERT_EQ(studio->gameFgdPaths(), QStringList{fgd});
     ASSERT_EQ(w.findChild<QComboBox*>("family")->currentIndex(), int(Family::VHLT));
     ASSERT_EQ(w.findChild<QLineEdit*>("toolDir")->text(), tools);
     confirmEditorBuild(w);
@@ -4136,6 +4092,71 @@ TEST(CompileOptions, NormalAndExpertShareTheActualRunPlan) {
     dialog.reject();
     EXPECT_EQ(prefs.allKeys(), QStringList{"editor/build/expertView"});
     EXPECT_TRUE(prefs.value("editor/build/expertView").toBool());
+}
+TEST(CompileOptions, ExpertCommandRowsEditInsertRemoveAndRestore) {
+    QTemporaryDir dir;
+    QSettings prefs(dir.filePath("commands.ini"), QSettings::IniFormat);
+    prefs.setValue("editor/build/expertView", true);
+    CompileOptions dialog(prefs, "normal", "normal", nullptr, {}, CompileAction::SaveOptions, {}, {}, {},
+                          [] { return QMap<Stage, Family>{{Stage::CSG, Family::SDHLT}}; });
+    dialog.show();
+    auto* list = dialog.findChild<QListWidget*>("compileCommands");
+    auto* field = dialog.findChild<QLineEdit*>("stageArgumentsCSG");
+    auto* variables = dialog.findChild<QPushButton*>("compileParameterMenu")->menu();
+    auto* remove = dialog.findChild<QPushButton*>("compileCommandDelete");
+    auto* create = dialog.findChild<QPushButton*>("compileCommandNew")->menu();
+    field->setText("-wadinclude \"old room\"");
+    field->setSelection(field->text().indexOf("old"), 3);
+    for (auto* action : variables->actions())
+        if (action->data() == "$file") action->trigger();
+    EXPECT_EQ(field->text(), "-wadinclude \"$file room\"");
+    variables->actions().first()->trigger();
+    variables->actions().first()->trigger();
+    dialog.findChild<QComboBox*>("compilerParameterOption")->setCurrentText("-verbose");
+    dialog.findChild<QPushButton*>("compilerParameterAdd")->click();
+    EXPECT_EQ(field->text(), "-wadinclude \"$file room\" -verbose " + stageMapOperand);
+    EXPECT_EQ(list->item(0)->text(), "$csg_exe " + field->text());
+    const auto evidence = qEnvironmentVariable("GAMS_RUN_MAP_SCREENSHOTS");
+    if (!evidence.isEmpty()) {
+        QApplication::processEvents();
+        dialog.adjustSize();
+        EXPECT_TRUE(dialog.grab().save(QDir(evidence).filePath("command-parameters.png")));
+    }
+    list->setCurrentRow(2);
+    QTimer::singleShot(0, &dialog, [&] {
+        auto* copies = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(copies);
+        const auto close = qScopeGuard([&] { copies->reject(); });
+        auto* rows = copies->findChild<QTableWidget*>("copyFileRows");
+        ASSERT_TRUE(rows);
+        ASSERT_EQ(rows->rowCount(), 1);
+        EXPECT_EQ(rows->item(0, 0)->text(), "$file.bsp");
+    });
+    create->actions().last()->trigger();
+    remove->click();
+    EXPECT_TRUE(list->item(2)->isHidden());
+    EXPECT_EQ(dialog.visMode(), "off");
+    auto* insertVis = create->actions().at(2);
+    ASSERT_TRUE(insertVis->isEnabled());
+    insertVis->trigger();
+    EXPECT_EQ(dialog.visMode(), "normal");
+    EXPECT_FALSE(list->item(2)->isHidden());
+    EXPECT_EQ(list->currentRow(), 2);
+    dialog.findChild<QPushButton*>("compileCommandDown")->click();
+    EXPECT_EQ(dialog.findChild<QLineEdit*>("compileProgram")->text(), "$vis_exe");
+    remove->click();
+    dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+    CompileOptions reopened(prefs, "off", "normal", nullptr);
+    auto* saved = reopened.findChild<QListWidget*>("compileCommands");
+    EXPECT_TRUE(saved->item(3)->isHidden());
+    EXPECT_EQ(saved->item(0)->text(), list->item(0)->text());
+    auto* del = reopened.findChild<QPushButton*>("compileCommandDelete");
+    for (int i = 0; i < 3; ++i) del->click();
+    EXPECT_EQ(saved->currentRow(), -1);
+    EXPECT_FALSE(del->isEnabled());
+    EXPECT_FALSE(reopened.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->isEnabled());
+    reopened.reject();
+    EXPECT_EQ(prefs.value("editor/build/removedCommands").toStringList(), QStringList{"VIS"});
 }
 TEST(CompileOptions, HltoolsPickerExplainsAndSavesStageArguments) {
     QTemporaryDir root;

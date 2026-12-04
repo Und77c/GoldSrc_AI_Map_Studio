@@ -18,7 +18,7 @@ GoldSrc AI Map Studio（GAMS）把地图源文件、纹理和编译工具放在�
 | 视图 | [视图与窗口](views.md)／[纹理与资源](materials.md) | 居中选区、行走预览、载入纹理和导入图片 |
 | 编译 | [编译器手册](compiler.md) | 运行地图、保存编译选项、取消和导出消息 |
 | 工具 | [工程与工具](projects.md)／[纹理与资源](materials.md) | 配置 GAMS、编译与检查、各类资源浏览器 |
-| 扩展 | [工程与工具](projects.md) | 显示或收起 AI 地图助手面板 |
+| 扩展 | [工程与工具](projects.md) | 连接 MCP 服务 |
 | 窗口 | [视图与窗口](views.md) | 切换视图、找回面板、保存布局 |
 | 帮助 | [工程与工具](projects.md) | 打开手册、查看操作统计 |
 

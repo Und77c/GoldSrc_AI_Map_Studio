@@ -1,17 +1,10 @@
 #include "services/tutorials/reading.h"
-#include "services/ai/local_run.h"
 #include <QJsonDocument>
 #include <algorithm>
 #include <gtest/gtest.h>
 
 namespace {
 using namespace gams;
-using namespace gams::ai;
-QJsonObject payload(const LocalRequest& req) {
-    const auto messages = QJsonDocument::fromJson(req.body).object()["messages"].toArray();
-    return QJsonDocument::fromJson(messages.last().toObject()["content"].toString().toUtf8()).object();
-}
-
 TEST(TutorialReading, CompoundDesignReadsBothSitesAndRetainsSpecificEvidence) {
     const auto found = tutorials::study("创建一张有按钮门和铁丝网的地图", "zh-CN");
     QSet<QString> ids;
@@ -64,30 +57,4 @@ TEST(TutorialReading, AdditionalSourcesSupportSpecificQuestionsAndRespectGameSco
     EXPECT_FALSE(std::any_of(ordinary.cbegin(), ordinary.cend(), [](const auto& r) {return r.site == "Sven Co-op Wiki";}));
 }
 
-TEST(TutorialReading, ProposalAndCreationRequestsContainReadingsBeforeAnyTransport) {
-    const auto map = MapDocument::parse("{\"classname\" \"worldspawn\"}\n{\"classname\" \"func_button\" "
-                                        "\"target\" \"hall_door\"}\n{\"classname\" \"info_target\" \"secret\" \"OTHER_PRIVATE\"}");
-    ASSERT_TRUE(map);
-    MapDraft draft(map.value());
-    Broker broker(draft, {1});
-    LocalConfig cfg{"http://127.0.0.1:8080/v1/chat/completions", "test-model", "优化按钮和门的触发关系"};
-    const auto edit = prepareLocalRequest(broker, cfg);
-    ASSERT_TRUE(edit.problem.isEmpty()) << edit.problem.toStdString();
-    auto refs = payload(edit)["tutorialReferences"].toArray();
-    ASSERT_FALSE(refs.isEmpty());
-    EXPECT_FALSE(edit.body.contains("OTHER_PRIVATE"));
-    EXPECT_EQ(edit.body, prepareLocalRequest(broker,cfg).body);
-    cfg.task = LocalTask::CreatePoints;
-    cfg.instruction = "为房间创建环境音 ambient_generic";
-    PointPlan plan(draft);
-    const auto creation = prepareLocalPointRequest(plan,cfg,"zone");
-    ASSERT_TRUE(creation.problem.isEmpty()) << creation.problem.toStdString();
-    const auto input = payload(creation);
-    ASSERT_FALSE(input["tutorialReferences"].toArray().isEmpty());
-    EXPECT_TRUE(creation.body.contains("ambient_generic"));
-    EXPECT_FALSE(creation.body.contains("OTHER_PRIVATE"));
-    EXPECT_FALSE(creation.body.contains("hall_door"));
-    EXPECT_TRUE(input["context"].toObject().contains("contextHash"));
-    EXPECT_EQ(draft.revision(),0);
-}
 } // namespace

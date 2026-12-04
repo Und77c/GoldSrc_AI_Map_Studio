@@ -28,6 +28,9 @@ struct Command {
     QString program;
     QStringList args;
 };
+// The adapter supplies the final map operand for the selected compiler family.
+inline const QString stageMapOperand = QStringLiteral("\"$bspdir/$file\"");
+QString stageOptionText(const QString& commandParameters);
 Result<QStringList> parseStageArguments(const QString& text, std::optional<Stage> stage = {});
 struct ProcessExit {
     int code;

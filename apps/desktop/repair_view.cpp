@@ -5,7 +5,6 @@
 #include "services/ai/repair.h"
 #include <QCheckBox>
 #include <QDialogButtonBox>
-#include <QFormLayout>
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
@@ -54,13 +53,10 @@ RepairDialog::RepairDialog(MapDraft& draft, const QList<int>& selection, const Q
                      .arg(field.value("entityId").toInt())
                      .arg(field.value("pairId").toString(), field.value("key").toString(),
                           finding.value("rule").toString()));
-    auto* local = new QCheckBox(uiText("可选：让本机模型提出候选值"));
-    local->setObjectName("repairLocal");
-    layout->addWidget(local);
     auto* value = new QLineEdit(field.value("value").toString());
     value->setObjectName("repairValue");
     value->setMaxLength(4096);
-    auto* manualLabel = note(uiText("手填新值（先生成差异，不直接写入）："));
+    note(uiText("手填新值（先生成差异，不直接写入）："));
     layout->addWidget(value);
     auto* values = new QTableWidget(int(fields.size()), 4);
     values->setObjectName("repairValues");
@@ -79,25 +75,6 @@ RepairDialog::RepairDialog(MapDraft& draft, const QList<int>& selection, const Q
         values->setCellWidget(r, 3, input);
     }
     layout->addWidget(values);
-    auto* settings = new QWidget;
-    auto* form = new QFormLayout(settings);
-    form->setContentsMargins(0, 0, 0, 0);
-    auto* endpoint = new QLineEdit("http://127.0.0.1:1234/v1/chat/completions");
-    endpoint->setObjectName("repairEndpoint");
-    endpoint->setMaxLength(256);
-    auto* model = new QLineEdit;
-    model->setObjectName("repairModel");
-    model->setMaxLength(128);
-    auto* instruction = new QLineEdit(
-        batch ? uiText("请为本批每个字段提出候选新值，并检查所有选中问题。证据不足时说明，不要猜测玩法。")
-              : uiText("请提出这个字段的候选新值。证据不足时保留原值并说明，不要猜测玩法。"));
-    instruction->setObjectName("repairInstruction");
-    instruction->setMaxLength(4096);
-    form->addRow(uiText("本机服务"), endpoint);
-    form->addRow(uiText("模型名"), model);
-    form->addRow(uiText("任务"), instruction);
-    layout->addWidget(settings);
-    settings->hide();
     auto* tabs = new QTabWidget;
     layout->addWidget(tabs, 1);
     auto* source = new QPlainTextEdit;
@@ -105,23 +82,12 @@ RepairDialog::RepairDialog(MapDraft& draft, const QList<int>& selection, const Q
     source->setReadOnly(true);
     source->setPlainText(QString::fromUtf8(QJsonDocument(context).toJson(QJsonDocument::Indented)));
     tabs->addTab(source, uiText("原始诊断与字段"));
-    auto* preview = new QPlainTextEdit;
-    preview->setObjectName("repairRequest");
-    preview->setReadOnly(true);
-    const int requestTab = tabs->addTab(preview, uiText("发送预览"));
-    tabs->setTabVisible(requestTab, false);
     auto* diff = new QTableWidget(0, 3);
     diff->setObjectName("repairDiff");
     diff->setHorizontalHeaderLabels({uiText("字段"), uiText("原值"), uiText("候选新值")});
     diff->setEditTriggers(QAbstractItemView::NoEditTriggers);
     diff->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     tabs->addTab(diff, uiText("修复差异"));
-    auto* share = new QCheckBox(uiText("我同意把发送预览中的诊断、对应字段及任务共享给这个本机服务"));
-    share->setObjectName("repairShare");
-    share->hide();
-    layout->addWidget(share);
-    auto* info = note("", "repairRequestInfo");
-    info->hide();
     auto* generate = new QPushButton(uiText("预览修复差异"));
     generate->setObjectName("repairGenerate");
     generate->setAutoDefault(false);
@@ -140,57 +106,19 @@ RepairDialog::RepairDialog(MapDraft& draft, const QList<int>& selection, const Q
     apply->setEnabled(false);
     apply->setAutoDefault(false);
     layout->addWidget(buttons);
-    auto config = [=] {
-        return ai::LocalConfig{endpoint->text(), model->text(), instruction->text(),
-                               batch ? ai::LocalTask::RepairBatch : ai::LocalTask::RepairFinding, findingIds};
-    };
-    auto refresh = [=, this] {
-        share->setChecked(false);
-        const bool remote = local->isChecked();
-        settings->setVisible(remote);
-        share->setVisible(remote);
-        info->setVisible(remote);
-        value->setVisible(!remote && !batch);
-        values->setVisible(!remote && batch);
-        manualLabel->setVisible(!remote);
-        tabs->setTabVisible(requestTab, remote);
-        generate->setText(remote ? uiText("生成修复提案") : uiText("预览修复差异"));
-        const auto request = ai::prepareLocalRequest(broker_, config());
-        share->setEnabled(checked && request.problem.isEmpty());
-        preview->setPlainText(
-            request.problem.isEmpty()
-                ? QString::fromUtf8(QJsonDocument::fromJson(request.body).toJson(QJsonDocument::Indented))
-                : uiText("请填写本机服务、模型和任务。"));
-        info->setText(request.problem.isEmpty()
-                          ? uiText("%1 · %2 · %3 字节。服务可能保存或转发内容，请使用可信服务。")
-                                .arg(request.endpoint, request.model)
-                                .arg(request.body.size())
-                          : request.problem);
-        generate->setEnabled(checked && broker_.valid() && !remote);
-    };
-    connect(local, &QCheckBox::toggled, this, refresh);
-    connect(endpoint, &QLineEdit::textChanged, this, refresh);
-    connect(model, &QLineEdit::textChanged, this, refresh);
-    connect(instruction, &QLineEdit::textChanged, this, refresh);
-    connect(share, &QCheckBox::toggled, this, [=, this](bool enabled) {
-        generate->setEnabled(checked && broker_.valid() && local->isChecked() && enabled && share->isEnabled());
-    });
+    value->setVisible(!batch);
+    values->setVisible(batch);
+    generate->setEnabled(checked && broker_.valid());
     connect(acknowledge, &QCheckBox::toggled, this, [=](bool enabled) {
         apply->setEnabled(enabled && !apply->property("proposalId").toString().isEmpty());
     });
     connect(generate, &QPushButton::clicked, this, [=, this] {
-        const bool remote = local->isChecked();
-        if (!checked || (remote && !share->isChecked()))
-            return;
         generate->setEnabled(false);
-        local->setEnabled(false);
-        settings->setEnabled(false);
-        share->setEnabled(false);
         value->setEnabled(false);
         values->setEnabled(false);
         auto review = [=, this](bool ok, const QString& result) {
             if (!ok) {
-                const bool retry = !remote && broker_.valid() &&
+                const bool retry = broker_.valid() &&
                                    (result == "NO_CHANGE" || result == "SEMANTIC_REJECTED" ||
                                     result == "REPAIR_NOT_RESOLVED" || result == "INVALID_OP");
                 status->setText(uiText("未应用：") + result +
@@ -231,35 +159,28 @@ RepairDialog::RepairDialog(MapDraft& draft, const QList<int>& selection, const Q
             apply->setEnabled(!warnings);
             status->setText(
                 uiText("候选快照已不再报告所选规则。其他风险和玩法仍需人工判断；审阅差异后再应用。\n") +
-                (remote ? uiText("模型说明（未验证）：") + proposal.value("reason").toString() : uiText("来源：手填候选值。")));
+                uiText("来源：手填候选值。"));
         };
-        if (remote) {
-            status->setText(uiText("正在等待本机模型，最多 60 秒。取消会终止等待，已发送内容无法收回。"));
-            run_ = std::make_unique<ai::LocalRun>(broker_, config());
-            run_->finished = review;
-            run_->start(true);
-        } else {
-            QJsonArray replacements;
-            if (batch)
-                for (int r = 0; r < fields.size(); ++r)
-                    replacements.append(
-                        QJsonObject{{"fieldId", fields[r].toObject().value("fieldId")},
-                                    {"value", qobject_cast<QLineEdit*>(values->cellWidget(r, 3))->text()}});
-            const auto proposed =
-                batch ? ai::proposeRepairBatch(broker_, context,
-                                               {{"evidenceHash", context.value("evidenceHash")},
-                                                {"reason", "User-entered batch replacements"},
-                                                {"values", replacements}})
-                      : ai::proposeRepair(broker_, context,
-                                          {{"findingId", findingId},
-                                           {"evidenceHash", context.value("evidenceHash")},
-                                           {"reason", "User-entered replacement for selected finding"},
-                                           {"value", value->text()}});
-            review(!proposed.contains("error"),
-                   proposed.contains("error")
-                       ? proposed.value("error").toObject().value("code").toString()
-                       : proposed.value("result").toObject().value("proposalId").toString());
-        }
+        QJsonArray replacements;
+        if (batch)
+            for (int r = 0; r < fields.size(); ++r)
+                replacements.append(
+                    QJsonObject{{"fieldId", fields[r].toObject().value("fieldId")},
+                                {"value", qobject_cast<QLineEdit*>(values->cellWidget(r, 3))->text()}});
+        const auto proposed =
+            batch ? ai::proposeRepairBatch(broker_, context,
+                                           {{"evidenceHash", context.value("evidenceHash")},
+                                            {"reason", "User-entered batch replacements"},
+                                            {"values", replacements}})
+                  : ai::proposeRepair(broker_, context,
+                                      {{"findingId", findingId},
+                                       {"evidenceHash", context.value("evidenceHash")},
+                                       {"reason", "User-entered replacement for selected finding"},
+                                       {"value", value->text()}});
+        review(!proposed.contains("error"),
+               proposed.contains("error")
+                   ? proposed.value("error").toObject().value("code").toString()
+                   : proposed.value("result").toObject().value("proposalId").toString());
     });
     connect(apply, &QPushButton::clicked, this, [=, this] {
         if (applied_)
@@ -309,17 +230,10 @@ RepairDialog::RepairDialog(MapDraft& draft, const QList<int>& selection, const Q
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(this, &QDialog::finished, this, [this] {
-        if (run_)
-            run_->cancel();
         broker_.revoke();
     });
-    refresh();
 }
 RepairDialog::~RepairDialog() {
-    if (run_) {
-        run_->finished = {};
-        run_.reset();
-    }
     broker_.revoke();
 }
 void RepairDialog::done(int result) { QDialog::done(applied_ ? QDialog::Accepted : result); }

@@ -24,6 +24,8 @@ Result<QByteArray> readPackedWad(const QString& pak, const QString& name);
 Result<Miptex> inspectMip(QByteArrayView bytes);
 Result<QList<Entry>> directory(QByteArrayView bytes);
 // Encode one editor image as a portable WAD3 with four mip levels and a shared palette.
+QSize imageTextureSize(QSize source);
+bool validImageTextureName(const QString& name);
 Result<QByteArray> fromImage(const QImage& image, const QString& name);
 
 class Archive {

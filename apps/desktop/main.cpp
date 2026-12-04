@@ -1,4 +1,5 @@
 #include "window.h"
+#include "map_workspace.h"
 #include "ui_language.h"
 #include <QAction>
 #include <QApplication>
@@ -18,7 +19,7 @@ int main(int argc, char** argv) {
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
     gams::loadUiLanguage(settings);
     app.setProperty("gamsAutomaticUpdateChecks", !app.arguments().contains("--smoke-test"));
-    auto* window = new gams::Window;
+    auto* window = new gams::MapWorkspace;
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->show();
     if (app.arguments().contains("--run-map"))

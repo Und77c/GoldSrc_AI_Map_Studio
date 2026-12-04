@@ -1,5 +1,7 @@
 # AI 建议窗口的 HTTPS 接口
 
+历史版本记录。当前版本通过[扩展菜单中的 MCP 服务](../services/mcp/README.md)连接外部客户端。
+
 ## 使用
 
 1. 在实体工作台选择一个实体，打开「AI 建议…」。要试高度调整，可用项目自带的合成地图 `tests/fixtures/ai/proposal.map`，选择含 `origin` 的实体。

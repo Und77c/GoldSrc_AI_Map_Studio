@@ -7,7 +7,7 @@
 3. Press Shift+A for the face texture tool. Right-click a face in 3D to apply the current texture. Left-click an existing face to sample its texture.
 4. Shift-click a face to adjust offset, scale and rotation in Surface Properties. Apply commits the current values. Cancel returns to the last applied state.
 
-To make a texture from an image, choose View → Import Image as Map Texture. Select a PNG, JPG or BMP and enter a texture name. GAMS creates a WAD under `gams_textures` beside the MAP. An untitled map prompts for a destination. Apply the imported texture with the face tool.
+Press Shift+T, choose Add Image, then select a PNG, JPEG or BMP up to 32 megapixels. Check the output dimensions and choose Convert and add. Each side is rounded to a multiple of 16 within 16–512 pixels. The WAD supports 256 colors, including one reserved for transparency when needed. The browser selects the new texture.
 
 ## Browse models, sprites and sounds
 

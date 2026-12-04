@@ -8,7 +8,8 @@ F5 starts a walk through the current draft. Use WASD to move, the mouse to look,
 
 | Task | How |
 | --- | --- |
-| Open several maps | Press Ctrl+O and select multiple files. Each map opens in its own window. Use Window → Open maps to switch. F9 compiles the draft in that window. |
+| Restore the map window | Click Restore at the right end of the menu bar to put all four views in one window. Drag its title bar to move it or its border to resize it. Double-click the title bar to maximize it. After minimizing the view, use Window → Maximize / Restore Map Window to show it again. |
+| Open several maps | Press Ctrl+O and select multiple files. Each map opens in its own child window inside the same application window. Use Window → Open maps to switch. F9 compiles the draft in that window. |
 | Enlarge one view | Click it and press Shift+Z. Press again to restore. Drag splitters to resize views. Ctrl+4 makes all four equal. |
 | Add a view | New Window uses the current projection. New Independent View lets you choose one. The windows show the same map and can be tiled, cascaded or closed individually. |
 | Switch windows | Ctrl+Tab moves forward and Ctrl+Shift+Tab moves back. Switch to Window also lists open views by name. |

@@ -423,6 +423,7 @@ TEST(BrushStamp, GridCommandsPasteCancelDuplicateRotateAndRespectTextFocus) {
     auto* front = editor->findChild<QWidget*>("frontView");
     auto scale = std::clamp(0.82f * std::min(top->width() / 256.f, top->height() / 128.f), 0.01f, 2.f);
     QPoint target(qRound(top->width() / 2. + 64 * scale), qRound(top->height() / 2. + 48 * scale));
+    const QSize viewSize = top->size();
     QTest::mouseClick(top, Qt::LeftButton, {}, top->rect().center());
     QTest::keyClick(top, Qt::Key_C, Qt::ControlModifier);
     ASSERT_TRUE(QApplication::clipboard()->mimeData()->hasFormat("application/x-gams-map-brush"));
@@ -433,6 +434,7 @@ TEST(BrushStamp, GridCommandsPasteCancelDuplicateRotateAndRespectTextFocus) {
     QTest::keyClick(top, Qt::Key_Escape);
     EXPECT_EQ(d.revision(), before);
     QTest::keyClick(top, Qt::Key_V, Qt::ControlModifier);
+    EXPECT_EQ(top->size(), viewSize);
     QTest::mouseClick(top, Qt::LeftButton, {}, target);
     ASSERT_EQ(d.revision(), before + 1);
     auto scene = BrushScene::build(d);

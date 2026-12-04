@@ -52,7 +52,9 @@ TEST(MapMcp, ReadOnlyStdioWorkflow) {
     EXPECT_EQ(data(2)["missing_wads"].toArray(),QJsonArray{"missing.wad"});
     EXPECT_EQ(data(3)["benchmark"].toObject()["views"].toArray().size(),8);
     EXPECT_TRUE(msg(4)["result"].toObject()["isError"].toBool());
-    EXPECT_TRUE(data(5)["readings"].isArray());
+    const auto readings = data(5)["readings"].toArray();
+    ASSERT_FALSE(readings.isEmpty());
+    EXPECT_FALSE(readings.first().toObject()["text"].toString().isEmpty());
     EXPECT_EQ(msg(6)["error"].toObject()["code"].toInt(),-32602);
     EXPECT_TRUE(msg(7)["result"].isObject());
     ASSERT_TRUE(map.open(QIODevice::ReadOnly));

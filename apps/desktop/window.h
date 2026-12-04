@@ -27,6 +27,7 @@
 namespace gams {
 class AssetManager;
 class MapEditor;
+class MapWorkspace;
 enum class CompileAction;
 struct JobView {
     QString kind, status, path, details;
@@ -34,7 +35,7 @@ struct JobView {
 };
 class Window final : public QMainWindow {
   public:
-    Window();
+    explicit Window(MapWorkspace* workspace = nullptr);
     Result<bool> openProject(const QString&);
     Result<QString> importTextureImage(const QString& path, QString name, const QString& directory);
     Result<bool> createProject(const Project&);
@@ -47,8 +48,13 @@ class Window final : public QMainWindow {
 
   protected:
     void closeEvent(QCloseEvent* event) override;
+    void changeEvent(QEvent* event) override;
 
   private:
+    friend class MapWorkspace;
+    MapWorkspace* mapWorkspace;
+    QList<Window*> mapWindows() const;
+    bool mapDirty{};
     MapEditor* editor{};
     QDockWidget* compileMessages{};
     QTemporaryDir untitled, packedResources;
@@ -76,6 +82,8 @@ class Window final : public QMainWindow {
     Project editorAssetProject() const;
     void rememberWads(const QStringList& paths);
     Result<bool> addMapWad(const QString& path);
+    QString chooseTextureImage(QWidget* parent);
+    Result<QString> storeTextureImage(const QImage& image,const QString& name,const QString& directory);
     void syncEditorWads(bool reload=false);
     QUuid wadDocument;
     bool saveEditorCopy(bool repeat=false);
@@ -99,7 +107,7 @@ class Window final : public QMainWindow {
     void saveLastWindow();
     void chooseMapFiles(bool entityPage);
     Window* showMapFile(const QString& path, const QString& filter, bool entityPage);
-    Result<Window*> openInMapWindow(const std::function<Result<bool>(Window&)>& load, bool forceNew = false);
+    Result<Window*> openInMapWindow(const std::function<Result<bool>(Window&)>& load);
     void activateMapWindow();
     void updateMapWindowTitle();
     void newDialog();
@@ -109,8 +117,12 @@ class Window final : public QMainWindow {
     void historyDetails();
     void viewFrozenMap();
     void showStageLogs();
+    void bindProblemLog(QPlainTextEdit& view, const QString& archive = {}, QDialog* dialog = nullptr);
+    bool locateLogLine(const QString& line, const QString& archive);
+    QString logArchive, liveMapHash;
     void openBuildAssets(const QString& path);
     AssetManager* assetsPanel{};
+    QDialog* mcpDialog{};
     void setBusy(bool);
     void launch(std::function<JobView()> job);
     QMap<Stage, QString> stagePaths(const QString& key) const;

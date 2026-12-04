@@ -7,6 +7,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QLocale>
+#include <QMenu>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSignalBlocker>
@@ -283,7 +284,35 @@ CompilerParameters::CompilerParameters(QStackedWidget* fields, std::function<voi
     help->setWordWrap(true);
     body->addWidget(help);
     layout->addRow(picker);
-    layout->addRow(uiText("附加参数"), arguments);
+    auto* parameterRow = new QHBoxLayout;
+    parameterRow->addWidget(arguments, 1);
+    variables = new QPushButton(uiText("参数"));
+    variables->setObjectName("compileParameterMenu");
+    variables->setAutoDefault(false);
+    auto* menu = new QMenu(variables);
+    auto* input = menu->addAction(uiText("地图输入") + "  " + stageMapOperand);
+    connect(input, &QAction::triggered, this, [this] {
+        auto* field = qobject_cast<QLineEdit*>(arguments->currentWidget());
+        const auto options = stageOptionText(field->text());
+        field->setText(options.isEmpty() ? stageMapOperand : options + ' ' + stageMapOperand);
+        field->setFocus();
+    });
+    menu->addSeparator();
+    const QList<QPair<QString, QString>> operands{
+        {uiText("地图名（无扩展名）"), "$file"}, {uiText("地图名（含扩展名）"), "$file.$ext"},
+        {uiText("地图所在目录"), "$path"}, {uiText("编译输出目录"), "$bspdir"}};
+    for (const auto& [label, token] : operands) {
+        auto* action = menu->addAction(label + "  " + token);
+        action->setData(token);
+        connect(action, &QAction::triggered, this, [this, token = token] {
+            auto* field = qobject_cast<QLineEdit*>(arguments->currentWidget());
+            field->insert(token);
+            field->setFocus();
+        });
+    }
+    variables->setMenu(menu);
+    parameterRow->addWidget(variables);
+    layout->addRow(uiText("附加参数"), parameterRow);
     connect(stages, &QComboBox::currentIndexChanged, this, &CompilerParameters::selectStage);
     connect(options, &QComboBox::currentIndexChanged, this, &CompilerParameters::selectOption);
     connect(add, &QPushButton::clicked, this, &CompilerParameters::appendOption);
@@ -291,6 +320,7 @@ CompilerParameters::CompilerParameters(QStackedWidget* fields, std::function<voi
 
 void CompilerParameters::setContext(const QMap<Stage, Family>& available, std::optional<Stage> expertStage) {
     families = available;
+    variables->setVisible(expertStage.has_value());
     const bool offer = expertStage ? available.contains(*expertStage) : !available.isEmpty();
     setVisible(offer || expertStage.has_value());
     picker->setVisible(offer);
@@ -361,7 +391,8 @@ void CompilerParameters::appendOption() {
         return;
     }
     auto* field = qobject_cast<QLineEdit*>(arguments->currentWidget());
-    const auto current = field->text().trimmed();
+    const auto original = field->text().trimmed();
+    const auto current = stageOptionText(original);
     const auto parsed = parseStageArguments(current, stage);
     if (!parsed) {
         help->setText(options->currentData().toString() + "\n" + parsed.error().message);
@@ -417,7 +448,8 @@ void CompilerParameters::appendOption() {
         flag += " ";
         flag += text.contains(QRegularExpression("\\s")) ? '"' + text + '"' : text;
     }
-    const auto updated = current.isEmpty() ? flag : current + " " + flag;
+    auto updated = current.isEmpty() ? flag : current + " " + flag;
+    if (current != original) updated += ' ' + stageMapOperand;
     const auto valid = parseStageArguments(updated, stage);
     if (!valid) {
         help->setText(options->currentData().toString() + "\n" + valid.error().message);

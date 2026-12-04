@@ -1,5 +1,7 @@
 #include "editor_render.h"
+#include <set>
 #include "editor_sky.h"
+#include "missing_texture.h"
 #include "walk_lighting.h"
 #include "walk_gpu.h"
 #include "map_models.h"
@@ -441,8 +443,11 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
         return std::sin(t * rate) + std::sin(t * rate * 1.71) >= -0.35 ? base : 0;
     };
     BrushKeys overlayBrushes;
-    if (selectedFaces)
+    std::set<FaceKey> markedFaces;
+    if (selectedFaces) {
         for (const auto& key : *selectedFaces) overlayBrushes.insert({key[0], key[1]});
+        markedFaces.insert(selectedFaces->begin(), selectedFaces->end());
+    }
     if (camera.surfacePreview)
         for (const auto& [key, surface] : *camera.surfacePreview) overlayBrushes.insert({key[0], key[1]});
     if (gpu && !gpu->begin(size, camera.focalRatio, camera.filter, camera.masked, camera.gridStep, camera.uvGrid))
@@ -491,13 +496,17 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
                     normalAxis = axis;
             const bool marked =
                 highlightSelection &&
-                (selectedFaces ? selectedFaces->contains(keyFace) : selected);
-            const bool deferred = (marked && selectedFaces) || (camera.dynamicSky && name == "SKY");
+                (selectedFaces ? markedFaces.contains(keyFace) : selected);
+            const bool dynamicSky = camera.dynamicSky && name == "SKY";
+            const bool markersOnly = marked && selectedFaces && !showFaceMask && !dynamicSky;
+            const bool deferred = (marked && selectedFaces) || dynamicSky;
             if (deferredOnly && !deferred) continue;
             if (gpu && deferred) {
                 if (deferredBrushes.isEmpty() || deferredBrushes.last() != &solid)
                     deferredBrushes.append(&solid);
-                continue;
+                // With the mask hidden, keep the original GPU texels when the user
+                // selects another face. Only its depth-tested markers need readback.
+                if (!markersOnly) continue;
             }
             const bool maskedSelection = marked && selectedFaces && showFaceMask;
             if (wire.isActive())
@@ -558,6 +567,10 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
                 drawFaceMarkers(image,depth,wire,outline,corners,{center.x,center.y},
                                 axis(face.u,face.v),axis(face.v,face.u),center.inv,gradient);
             };
+            if (deferredOnly && markersOnly) {
+                markers();
+                continue;
+            }
             if (style == RenderStyle::Wireframe) {
                 QPolygonF outline;
                 for (const auto& vertex : poly) {
@@ -574,15 +587,18 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
                 style == RenderStyle::Textured
                     ? 1.0f
                     : 0.65f + 0.32f * QVector3D::dotProduct(-face.inward, QVector3D(-0.3f, -0.4f, 0.86f));
-            auto key = face.texture.toUpper();
-            if (camera.animationFrame >= 0 && key.size() >= 2 && key[0] == '+' && key[1].isDigit()) {
+            auto tex = textures.constFind(name);
+            if (camera.animationFrame >= 0 && name.size() >= 2 && name[0] == '+' && name[1].isDigit() &&
+                tex != textures.cend() && tex->cacheKey() != missingMapTexture().cacheKey()) {
                 int frames = 0;
-                while (frames < 10 && textures.contains("+" + QString::number(frames) + key.mid(2)))
+                const auto suffix = name.mid(2);
+                while (frames < 10) {
+                    const auto frame = textures.constFind("+" + QString::number(frames) + suffix);
+                    if (frame == textures.cend() || frame->cacheKey() == missingMapTexture().cacheKey()) break;
                     ++frames;
-                if (frames)
-                    key[1] = QChar('0' + camera.animationFrame % frames);
+                }
+                if (frames) tex = textures.constFind("+" + QString::number(camera.animationFrame % frames) + suffix);
             }
-            const auto tex = textures.constFind(key);
             const auto* lighting = camera.lighting && style == RenderStyle::Shaded && name != "SKY"
                 ? camera.lighting->surface(solid, faceIndex, normalAxis) : nullptr;
             const auto tint = maskedSelection ? SelectionTint::Face :

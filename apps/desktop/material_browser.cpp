@@ -195,7 +195,8 @@ QWidget* EditorMaterials::createPalette(QWidget* parent, QLineEdit* active) {
 }
 
 std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, const QString& current,
-                                                             bool brushSelected, std::optional<int> group, bool mapActions) {
+                                                             bool brushSelected, std::optional<int> group, bool mapActions,
+                                                             const std::function<QString(QWidget*)>& addImage) {
     QDialog dialog(parent);
     dialog.setObjectName("materialPicker");
     dialog.setWindowTitle(uiText("纹理浏览器"));
@@ -209,11 +210,16 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
     packs.setExpanding(false);
     packs.setUsesScrollButtons(true);
     packs.setElideMode(Qt::ElideMiddle);
-    packs.addTab(uiText("所有纹理"));
-    for (const auto& path : sourcePaths()) {
-        const int tab = packs.addTab(groupTitle(path));
-        packs.setTabToolTip(tab, path);
-    }
+    auto refillPacks = [&] {
+        const QSignalBlocker block(packs);
+        while (packs.count()) packs.removeTab(packs.count()-1);
+        packs.addTab(uiText("所有纹理"));
+        for (const auto& path : sourcePaths()) {
+            const int tab = packs.addTab(groupTitle(path));
+            packs.setTabToolTip(tab,path);
+        }
+    };
+    refillPacks();
     layout.addWidget(&packs);
     const auto [list, filter, tiles] = createGallery(this, &dialog, false);
     layout.addWidget(list, 1);
@@ -253,6 +259,9 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
         b->setAutoDefault(false);
     }
     QDialogButtonBox buttons;
+    auto* add = buttons.addButton(uiText("添加图片…"),QDialogButtonBox::ActionRole);
+    add->setObjectName("addTextureImage");
+    add->setVisible(bool(addImage));
     auto* choose = buttons.addButton(uiText("选用纹理"), QDialogButtonBox::AcceptRole);
     auto* whole = buttons.addButton(uiText("贴到选中固体"), QDialogButtonBox::ActionRole);
     whole->setVisible(brushSelected);
@@ -350,8 +359,21 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
     const auto packPaths = sourcePaths();
     const auto savedPack = userPreferences::store().value("browser/materials/pickerPack").toString();
     packs.setCurrentIndex(qBound(0, group.value_or(int(packPaths.indexOf(savedPack))) + 1, packs.count() - 1));
-    connect(&packs, &QTabBar::currentChanged, &events, [packPaths](int tab) {
-        userPreferences::store().setValue("browser/materials/pickerPack", packPaths.value(tab - 1));
+    connect(&packs, &QTabBar::currentChanged, &events, [this](int tab) {
+        userPreferences::store().setValue("browser/materials/pickerPack", sourcePaths().value(tab - 1));
+    });
+    connect(add,&QPushButton::clicked,&events,[&] {
+        const auto name = addImage(&dialog);
+        if (name.isEmpty()) return;
+        refillPacks();
+        const auto src = index(find(name));
+        packs.setCurrentIndex(src.data(SourceRole).toInt()+1);
+        { const QSignalBlocker block(used); used.setChecked(false); }
+        search.clear();
+        refilter();
+        list->setCurrentIndex(filter->mapFromSource(src));
+        list->scrollTo(list->currentIndex());
+        load->setVisible(mapActions && !rowCount());
     });
     refilter();
     const auto initial = filter->mapFromSource(index(find(current)));

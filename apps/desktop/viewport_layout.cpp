@@ -20,9 +20,16 @@ const QList<const char*> titles{"透视 · 带阴影纹理", "顶视 · XY", "�
                          "透视 · 线框", "透视 · 实色", "透视 · 纹理"};
 const QString layoutKey = "editor/layout/defaultV1";
 const QString sessionKey = "editor/layout/lastSessionV1";
-Qt::WindowFlags subFlags() {
-    return Qt::SubWindow | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowMinMaxButtonsHint |
-           Qt::WindowCloseButtonHint;
+QMdiSubWindow* addViewSubWindow(QMdiArea* area, QWidget* view) {
+    auto* sub = area->addSubWindow(view, Qt::SubWindow | Qt::WindowTitleHint | Qt::WindowSystemMenuHint |
+                                        Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+    // Ctrl+W belongs to the editor's Detach Entity action.
+    for (auto* action : sub->systemMenu()->actions()) {
+        auto shortcuts = action->shortcuts();
+        if (shortcuts.removeAll(QKeySequence(Qt::CTRL | Qt::Key_W)))
+            action->setShortcuts(shortcuts);
+    }
+    return sub;
 }
 }
 QString ViewportLayout::modeTitle(int mode) { return uiText(titles.value(mode, "")); }
@@ -37,8 +44,20 @@ ViewportLayout::ViewportLayout(Factory factory, ChangeMode change, QWidget* pare
     rows = new QSplitter(Qt::Vertical);
     upper = new QSplitter(Qt::Horizontal);
     lower = new QSplitter(Qt::Horizontal);
-    gridPage = rows;
-    pages->addWidget(rows);
+    gridPage = new QWidget;
+    auto* gridLayout = new QVBoxLayout(gridPage);
+    gridLayout->setContentsMargins(0, 0, 0, 0);
+    mapArea = new QMdiArea(gridPage);
+    mapArea->setObjectName("mapWindowArea");
+    gridLayout->addWidget(mapArea);
+    gridPage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    pages->addWidget(gridPage);
+    documentWindow = addViewSubWindow(mapArea, rows);
+    documentWindow->setObjectName("mapDocumentWindow");
+    documentWindow->setAttribute(Qt::WA_DeleteOnClose, false);
+    documentWindow->installEventFilter(this);
+    documentWindow->resize(640, 360);
+    documentWindow->showMaximized();
     rows->addWidget(upper);
     rows->addWidget(lower);
     for (auto* splitter : {rows, upper, lower})
@@ -50,6 +69,7 @@ ViewportLayout::ViewportLayout(Factory factory, ChangeMode change, QWidget* pare
         (i < 2 ? upper : lower)->addWidget(pane);
         fixed << pane;
     }
+    gridPage->setMinimumSize(rows->minimumSizeHint());
     connect(upper, &QSplitter::splitterMoved, this, [this] { lower->setSizes(upper->sizes()); });
     connect(lower, &QSplitter::splitterMoved, this, [this] { upper->setSizes(lower->sizes()); });
     mdi = new QMdiArea;
@@ -91,6 +111,7 @@ void ViewportLayout::selectView(QWidget* pane) {
         if (window->isMinimized()) window->showNormal();
         mdi->setActiveSubWindow(window);
     } else {
+        revealDocument();
         current = int(fixed.indexOf(pane));
         if (solo >= 0) maximizeGrid(current);
     }
@@ -151,7 +172,7 @@ void ViewportLayout::tileInDirection(Qt::Orientation direction) {
 }
 QMdiSubWindow* ViewportLayout::addWindow(int mode) {
     auto* pane = create(mode);
-    auto* window = mdi->addSubWindow(pane, subFlags());
+    auto* window = addViewSubWindow(mdi, pane);
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->installEventFilter(this);
     window->setWindowTitle(modeTitle(mode));
@@ -181,6 +202,7 @@ void ViewportLayout::previewCamera(bool start) {
         priorCurrent = current;
         priorMode = fixed.first()->property("viewMode").toInt();
         pages->setCurrentWidget(gridPage);
+        revealDocument();
         changeMode(fixed.first(), 0);
         maximizeGrid(0);
         fixed.first()->setFocus();
@@ -220,6 +242,14 @@ void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* 
     auto* previous = action(uiText("上一个窗口"), "previousView", [this] { cycleView(-1); });
     previous->setShortcuts({QKeySequence("Ctrl+Shift+Tab"), QKeySequence("Ctrl+Shift+F6")});
     menu->addSeparator();
+    action(uiText("最大化 / 还原地图窗口"), "toggleMapWindow", [this] {
+        const bool restore = documentWindow->isMaximized() && !documentWindow->isMinimized() && !documentWindow->isHidden();
+        setIndependent(false);
+        mapArea->setActiveSubWindow(documentWindow);
+        if (documentWindow->isMinimized() || restore) documentWindow->showNormal();
+        if (!restore) documentWindow->showMaximized();
+        fixed[current]->setFocus();
+    });
     independentAction = action(uiText("独立视图窗口"), "independentLayout", [this](bool on) { setIndependent(on); });
     independentAction->setCheckable(true);
     auto* size = action(uiText("均分四视图"), "equalizeViews", [this] { setIndependent(false); equalize(); });
@@ -271,12 +301,12 @@ void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* 
     });
     auto* close = action(uiText("关闭当前独立窗口"), "closeLayoutView", [this] { mdi->closeActiveSubWindow(); });
     fullScreenAction = action(uiText("全屏"), "fullScreenLayout", [outer](bool on) {
-        outer->setWindowState(outer->windowState().setFlag(Qt::WindowFullScreen, on));
+        outer->window()->setWindowState(outer->window()->windowState().setFlag(Qt::WindowFullScreen, on));
     });
     fullScreenAction->setCheckable(true);
-    fullScreenAction->setChecked(outer->isFullScreen());
+    fullScreenAction->setChecked(outer->window()->isFullScreen());
     fullScreenAction->setShortcut(Qt::Key_F11);
-    outer->installEventFilter(this);
+    outer->window()->installEventFilter(this);
     auto updateWindowActions = [this, tile, across, down, cascade, close, switchTo, maximize, next, previous] {
         const bool hasView = activeView() != nullptr;
         for (auto* a : {tile, across, down, cascade, close})
@@ -323,7 +353,49 @@ void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* 
     pendingSession = prefs->contains(sessionKey);
     if (!pendingSession) documentOpened();
 }
+void ViewportLayout::setDocumentTitle(const QString& title, bool modified) {
+    documentWindow->setWindowTitle(title + "[*]");
+    documentWindow->setWindowModified(modified);
+}
+void ViewportLayout::attachMapArea(QMdiArea* area) {
+    auto* previous = mapArea;
+    const bool maximized = documentWindow->isMaximized();
+    QRect geometry = maximized ? documentWindow->property("normalViewRect").toRect() : documentWindow->geometry();
+    if (!geometry.isValid()) geometry = QRect(QPoint(), QSize(640, 360));
+    const auto flags = documentWindow->windowFlags();
+    previous->removeSubWindow(documentWindow);
+    mapArea = area;
+    area->addSubWindow(documentWindow, flags);
+    documentWindow->setGeometry(geometry);
+    if (maximized) documentWindow->showMaximized();
+    else documentWindow->showNormal();
+    delete previous;
+}
+
+void ViewportLayout::detachMapArea() {
+    mapArea->removeSubWindow(documentWindow);
+    documentWindow->hide();
+    documentWindow->setParent(gridPage);
+}
+
+void ViewportLayout::displayMapArea() {
+    if (mapArea->parentWidget() != gridPage) {
+        gridPage->layout()->addWidget(mapArea);
+        mapArea->show();
+    }
+    mapArea->setActiveSubWindow(documentWindow);
+}
+
+void ViewportLayout::revealDocument() {
+    if (independent && !previewing) return;
+    if (documentWindow->isHidden() || documentWindow->isMinimized()) {
+        if (documentWindow->isMinimized()) documentWindow->showNormal();
+        documentWindow->showMaximized();
+        mapArea->setActiveSubWindow(documentWindow);
+    }
+}
 void ViewportLayout::documentOpened() {
+    revealDocument();
     if (!prefs || !autoLoad->isChecked() || !prefs->contains(layoutKey) || previewing) return;
     pendingSession = false;
     if (!isVisible()) {
@@ -349,8 +421,14 @@ void ViewportLayout::showEvent(QShowEvent* event) {
     }
 }
 bool ViewportLayout::eventFilter(QObject* watched, QEvent* event) {
-    if (watched == mainFrame && event->type() == QEvent::WindowStateChange)
-        fullScreenAction->setChecked(mainFrame->isFullScreen());
+    if (watched == documentWindow && event->type() == QEvent::Close) {
+        if (closeMap) closeMap();
+        else documentWindow->hide();
+        event->ignore();
+        return true;
+    }
+    if (event->type() == QEvent::WindowStateChange && mainFrame && watched == mainFrame->window())
+        fullScreenAction->setChecked(mainFrame->window()->isFullScreen());
     if (event->type() == QEvent::Move || event->type() == QEvent::Resize) {
         if (auto* sub = qobject_cast<QMdiSubWindow*>(watched); sub && !sub->isMaximized() && !sub->isMinimized())
             sub->setProperty("normalViewRect", sub->geometry());
@@ -362,9 +440,12 @@ QVariantMap ViewportLayout::layoutState() const {
     state["chrome"] = saveState();
     state["outer"] = mainFrame->saveState();
     state["status"] = !mainFrame->statusBar()->isHidden();
-    state["fullscreen"] = mainFrame->isFullScreen();
+    state["fullscreen"] = mainFrame->window()->isFullScreen();
     state["independent"] = independent;
     state["seeded"] = seeded;
+    state["mapWindowMaximized"] = documentWindow->isMaximized() || documentWindow->isMinimized();
+    state["mapWindowRect"] = documentWindow->isMaximized() || documentWindow->isMinimized()
+        ? documentWindow->property("normalViewRect").toRect() : documentWindow->geometry();
     state["solo"] = solo;
     state["current"] = current;
     QVariantList split, types, windows;
@@ -402,13 +483,23 @@ void ViewportLayout::applyLayout(const QVariantMap& state) {
     if (types.size() != 4) return;
     restoreState(state.value("chrome").toByteArray());
     mainFrame->restoreState(state.value("outer").toByteArray());
-    mainFrame->setWindowState(mainFrame->windowState().setFlag(Qt::WindowFullScreen, state.value("fullscreen").toBool()));
+    mainFrame->window()->setWindowState(mainFrame->window()->windowState().setFlag(Qt::WindowFullScreen, state.value("fullscreen").toBool()));
     mainFrame->statusBar()->setVisible(state.value("status", true).toBool());
     maximizeGrid(-1);
     for (int i = 0; i < 4; ++i) changeMode(fixed[i], qBound(0, types[i].toInt(), 6));
     QList<QByteArray> split;
     for (const auto& part : state.value("split").toList()) split << part.toByteArray();
     restoreSplits(split);
+    documentWindow->showNormal();
+    auto mapRect = state.value("mapWindowRect").toRect();
+    if (mapRect.isValid()) {
+        const auto area = mapArea->viewport()->size();
+        mapRect.setSize(mapRect.size().boundedTo(area).expandedTo(documentWindow->minimumSizeHint()));
+        mapRect.moveLeft(qBound(0, mapRect.left(), qMax(0, area.width() - mapRect.width())));
+        mapRect.moveTop(qBound(0, mapRect.top(), qMax(0, area.height() - mapRect.height())));
+        documentWindow->setGeometry(mapRect);
+    }
+    if (state.value("mapWindowMaximized", true).toBool()) documentWindow->showMaximized();
     for (auto* sub : mdi->subWindowList()) delete sub;
     seeded = state.value("seeded").toBool();
     setIndependent(state.value("independent").toBool());
@@ -434,11 +525,12 @@ void ViewportLayout::applyLayout(const QVariantMap& state) {
 }
 void ViewportLayout::reset() {
     setIndependent(false);
+    documentWindow->showMaximized();
     for (auto* sub : mdi->subWindowList()) delete sub;
     seeded = false;
     restoreState(originalChrome);
     mainFrame->restoreState(originalOuter);
-    mainFrame->setWindowState(mainFrame->windowState().setFlag(Qt::WindowFullScreen, false));
+    mainFrame->window()->setWindowState(mainFrame->window()->windowState().setFlag(Qt::WindowFullScreen, false));
     mainFrame->statusBar()->show();
     for (int i = 0; i < 4; ++i) changeMode(fixed[i], i);
     equalize();

@@ -1,7 +1,6 @@
 #pragma once
-#include "services/ai/local_run.h"
+#include "services/ai/point_plan.h"
 #include <QDialog>
-#include <memory>
 class QTableWidget;
 namespace gams {
 class PointPlanDialog final : public QDialog {
@@ -16,7 +15,6 @@ class PointPlanDialog final : public QDialog {
   private:
     void addRow();
     ai::PointPlan session_;
-    std::unique_ptr<ai::LocalRun> run_;
     QTableWidget* points_{};
     bool applied_{};
 };

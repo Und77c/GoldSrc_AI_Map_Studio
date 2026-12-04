@@ -1,4 +1,5 @@
 #pragma once
+#include "problem_location.h"
 #include "brush_clipboard.h"
 #include "selection_curve.h"
 #include "core/map_core/freehand.h"
@@ -35,7 +36,6 @@ class QScrollArea;
 class QPushButton;
 
 namespace gams {
-struct AssistantBuildContext;
 class EntityStudio;
 class EditorMaterials;
 class MapViewport;
@@ -49,6 +49,10 @@ class MapEditor final : public QWidget {
     void addBrushActions(QMenu*);
     void installLayoutMenu(QMenu*, QSettings&, QMainWindow*);
     void saveSessionLayout();
+    void revealDocument();
+    bool locateProblem(const ProblemLocation& location);
+    void listUnrenderableBrushes();
+    ViewportLayout* viewportLayout() const { return workspace; }
     void restoreConfiguration(const QSettings&);
     void refreshPointClasses();
     void refreshFgd();
@@ -58,6 +62,7 @@ class MapEditor final : public QWidget {
     Result<MapDocument> visibleCompileMap() const;
     Result<MapDocument> withSelectionCurves(const MapDocument& input, bool visibleOnly) const;
     std::function<void()> requestWads;
+    std::function<QString(QWidget*)> addTextureImage;
     std::function<Result<bool>(const QString&)> useMaterialSource;
     QStringList setWads(const QStringList& paths);
     bool hasMaterial(const QString& name) const;
@@ -80,10 +85,8 @@ class MapEditor final : public QWidget {
     void showFgdAssetReport();
     void stopPreview();
     std::optional<QVector3D> walkingPosition() const;
-    std::function<void(QString)> selectionChanged;
     std::function<void()> previewChanged;
-    void suggest();
-    AssistantBuildContext assistantBuildContext() const;
+    void interruptHeldGestures();
     void undo(bool forward);
     void erase();
     std::function<void()> properties;
@@ -94,6 +97,8 @@ class MapEditor final : public QWidget {
     bool eventFilter(QObject* watched, QEvent* event) override;
     EntityStudio& studio;
     BrushScene scene;
+    BrushScene* preparedBrushScene{};
+    template<class Edit> auto runBrushEdit(const QString& label, Edit edit) -> std::invoke_result_t<Edit, MapDraft&>;
     QElapsedTimer editNavigationClock;
     bool lastNavigationInCamera{};
     QString previewRadPath;
@@ -243,6 +248,7 @@ class MapEditor final : public QWidget {
     Result<bool> attachMaterial(const QString& name);
     void browseMaterial();
     QList<FaceKey> textureFaces;
+    bool selectionForFacePaint{};
     SurfacePreview surfacePreview;
     void repaintSurfaceViews();
     bool hideFaceMask{};
@@ -292,8 +298,21 @@ class MapEditor final : public QWidget {
     void openSelectionMenu(const QPoint& globalPosition);
     void openSelectionProperties();
     void goToBrush();
+    void ensureProblemPanel();
+    void selectProblemBrush(int row, int index, std::optional<QVector3D> point = {});
+    void editProblemSource();
+    void centerProblem(QVector3D point, float distance);
+    void clearProblem();
+    QDockWidget* problemPanel{};
+    QComboBox* problemCandidates{};
+    QLabel* problemDetails{};
+    QPushButton *problemSoloButton{}, *problemSourceButton{};
+    std::optional<QPair<int,int>> problemTarget;
+    std::optional<QVector3D> problemMarker;
+    QHash<QPair<int,int>,QPair<QVector3D,QVector3D>> renderedBrushBounds;
+    bool problemSolo{};
+    int viewportHiddenGroups() const { return problemSolo ? 0 : hiddenGroups; }
     QList<MapViewport*> views;
-    void interruptHeldGestures();
     ViewportLayout* workspace{};
     void focusPlane(int plane);
     struct CutLine {

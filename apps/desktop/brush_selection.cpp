@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "core/map_core/brush_group.h"
 #include "brush_selection.h"
 #include "brush_stamp.h"
 #include <cmath>
@@ -126,12 +127,7 @@ Result<bool> BrushSelection::setGroup(MapDraft& d, const BrushScene& scene, cons
         if (b->group == group)
             continue;
         auto span = spanOf(d, *b);
-        auto raw = d.document().view(span).toByteArray();
-        if (!b->group.isNull())
-            raw.remove(1, raw.indexOf('\n'));
-        if (!group.isNull())
-            raw.insert(1, " // GAMS-GROUP " + group.toByteArray(QUuid::WithoutBraces) + "\n");
-        changes.insert(span.begin, {span, raw});
+        changes.insert(span.begin, {span, withBrushGroup(d.document().view(span).toByteArray(), group)});
     }
     return commit(d, changes, group.isNull() ? "ungroup_brushes" : "group_brushes");
 }

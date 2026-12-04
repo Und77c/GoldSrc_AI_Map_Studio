@@ -22,8 +22,8 @@ The toolbar on a tool page shows the page name. Back to Map or F2 returns to the
 
 ## Extensions and help
 
-Extensions → AI Map Assistant opens the side panel. Enter `/map` for local entity and solid counts or `/selection` for the selected object. Enter sends a message and Shift+Enter inserts a line break. Use + to start a conversation and History to return to a conversation or unsent draft from this session. Closing GAMS clears these conversations. Entity Suggestions opens the review window.
+Extensions → MCP server lets you start the local service or copy the stdio configuration.
 
 Help → GAMS Reference Manual (F1) reopens the last chapter you read during this session. Operation Statistics lists successful local operations such as creating paths, placing decals and exporting MAP copies.
 
-Open Tutorial library at the top of the assistant to read mapping lessons in five languages. Search in any included language. For illustrations, choose Install HD illustrations and select the separately distributed `.gamsart` file.
+Choose The303 or TWHL from Help to open the site in your default browser.

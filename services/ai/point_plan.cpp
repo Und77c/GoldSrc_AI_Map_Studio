@@ -59,8 +59,6 @@ Result<QJsonObject> PointPlan::propose(const QJsonObject& plan) {
         return fail(problem, "Reopen the point plan for the current draft.");
     if (!view_.isEmpty())
         return fail("PROPOSAL_EXISTS", "This immutable plan is already ready for review.");
-    if (!modelContext_.isEmpty() && plan.value("prefix") != modelContext_.value("prefix"))
-        return fail("POINT_SCOPE_VIOLATION", "The authorized name prefix cannot change.");
     if (QJsonDocument(plan).toJson(QJsonDocument::Compact).size() > 32768 ||
         draft_.document().originalBytes().size() > 16 * 1024 * 1024 ||
         draft_.document().entities().size() > 9992)
@@ -179,9 +177,8 @@ Result<QJsonObject> PointPlan::propose(const QJsonObject& plan) {
                      {"beforeHash", beforeHash_},
                      {"afterHash", candidate.document().sha256()},
                      {"reason", plan.value("reason")},
-                     {"evidenceKind", provider_.isEmpty() ? "manual_point_plan" : "local_model_point_plan"},
-                     {"provider", provider_},
-                     {"modelContextHash", modelContext_.value("contextHash")},
+                     {"evidenceKind", "manual_point_plan"},
+                     {"provider", QJsonObject{}},
                      {"entities", changes},
                      {"candidateChecks", checks.value().json()},
                      {"acknowledgementRequired", true},
@@ -225,87 +222,6 @@ Result<QJsonObject> PointPlan::commitReviewed(const QString& proposalId, const Q
         post["errorCode"] = checks.error().code;
     return QJsonObject{
         {"entityIds", ids}, {"revision", QString::number(draft_.revision())}, {"postCheck", post}};
-}
-Result<QJsonObject> PointPlan::modelContext(const QString& prefix) const {
-    const auto problem = guard();
-    if (!problem.isEmpty())
-        return fail(problem, "Reopen the plan for the current draft.");
-    if (!identifier(prefix))
-        return fail("INVALID_PREFIX", "Choose a short ASCII name prefix.");
-    if (!view_.isEmpty())
-        return fail("PROPOSAL_EXISTS", "This session already contains a proposal.");
-    const auto classes = pointClasses();
-    if (classes.isEmpty() || classes.size() > 128)
-        return fail("LIMIT_EXCEEDED",
-                    "Model context allows at most 128 point classes. Manual input remains available.");
-    QJsonArray schemas;
-    for (const auto& cls : classes) {
-        QJsonArray fields;
-        const auto definition = inputs_.catalog.classes().constFind(cls);
-        if (definition != inputs_.catalog.classes().cend()) {
-            if (definition->fields.size() > 128)
-                return fail("LIMIT_EXCEEDED", "FGD field context is too large.");
-            for (auto it = definition->fields.cbegin(); it != definition->fields.cend(); ++it) {
-                if (it.key() == "classname" || it.key() == "origin" || it.key() == "angles" ||
-                    EntityIndex::role(it.key(), "x", &it.value()) != EntityIndex::None)
-                    continue;
-                if (it.key().size() > 256 || it->type.size() > 128 || it->options.size() > 128)
-                    return fail("LIMIT_EXCEEDED", "FGD constraint context is too large.");
-                QJsonArray options;
-                for (const auto& option : it->options) {
-                    if (option.value.size() > 256)
-                        return fail("LIMIT_EXCEEDED", "FGD option exceeds context budget.");
-                    options.append(option.value);
-                }
-                fields.append(QJsonObject{
-                    {"key", it.key()}, {"type", it->type}, {"ambiguous", it->ambiguous}, {"choices", options}});
-            }
-        }
-        schemas.append(QJsonObject{{"classname", cls}, {"additionalFields", fields}});
-        if (QJsonDocument(schemas).toJson(QJsonDocument::Compact).size() > 28672)
-            return fail("LIMIT_EXCEEDED",
-                        "Reduce the FGD context before sharing; manual input remains available.");
-    }
-    QJsonObject context{
-        {"workflow", "point_plan_model_v1"},
-        {"documentId", documentId_.toString(QUuid::WithoutBraces)},
-        {"revision", QString::number(revision_)},
-        {"inputHash", beforeHash_},
-        {"prefix", prefix},
-        {"classes", schemas},
-        {"commonFields", QJsonArray{"classname", "origin", "angles"}},
-        {"linkKeys", QJsonArray{"target", "master", "killtarget"}},
-        {"maxEntities", 8},
-        {"maxFieldsPerEntity", 32},
-        {"maxPlanBytes", 32768},
-        {"scope",
-         "New point entities only. No existing entity values, occupied names, assets or geometry are shared. "
-         "Origin and angles require three finite numbers. Host will reject occupied names and invalid "
-         "fields."}};
-    context["contextHash"] = digest(context);
-    return context;
-}
-bool PointPlan::bindModelContext(const QJsonObject& context, const QString& endpoint, const QString& model,
-                                 const QString& requestHash) {
-    const auto frozen = modelContext(context.value("prefix").toString());
-    if (!frozen || frozen.value() != context || !provider_.isEmpty() || !view_.isEmpty())
-        return false;
-    modelContext_ = context;
-    provider_ = {{"endpoint", endpoint}, {"model", model}, {"requestHash", requestHash}};
-    return true;
-}
-Result<QJsonObject> PointPlan::proposeModel(const QJsonObject& context, const QJsonObject& response) {
-    const auto problem = guard();
-    if (!problem.isEmpty())
-        return fail(problem, "The authorized draft changed or expired.");
-    if (provider_.isEmpty() || context != modelContext_)
-        return fail("POINT_SCOPE_VIOLATION", "No matching model context is authorized.");
-    if (!keys(response, {"contextHash", "reason", "entities"}) ||
-        response.value("contextHash") != context.value("contextHash"))
-        return fail("POINT_CONTEXT_MISMATCH", "Model output must reference the exact shared context.");
-    return propose({{"prefix", context.value("prefix")},
-                    {"reason", response.value("reason")},
-                    {"entities", response.value("entities")}});
 }
 void PointPlan::revoke() {
     active_ = false;

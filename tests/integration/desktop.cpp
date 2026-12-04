@@ -1302,7 +1302,7 @@ TEST(Desktop, RunMapUsesConfiguredProgramsAndOpensFailedStageLogs) {
         run->findChild<QPushButton*>("compileModeSwitch")->click();
         auto* stages = run->findChild<QListWidget*>("compileCommands");
         stages->setCurrentRow(0);
-        run->findChild<QLineEdit*>("stageArgumentsCSG")->setText("-threads 2 -verbose -label \"expert run\"");
+        run->findChild<QLineEdit*>("stageArgumentsCSG")->setText(R"(-threads 2 -verbose -label "$file expert run" "$bspdir/$file")");
         run->findChild<QLineEdit*>("expectedOutputCSG")->setText("$bspdir/$file.p0");
         EXPECT_TRUE(run->findChild<QLabel*>("editorBuildPlan")->text().contains("附加参数：CSG"));
         QTimer::singleShot(0, run, [&] {
@@ -1361,7 +1361,7 @@ TEST(Desktop, RunMapUsesConfiguredProgramsAndOpensFailedStageLogs) {
         auto* viewer = d->findChild<QPlainTextEdit*>("stageLogText");
         auto* files = d->findChild<QComboBox*>("stageLogFiles");
         EXPECT_TRUE(viewer->toPlainText().contains("absent.prt"));
-        EXPECT_TRUE(viewer->toPlainText().contains(R"("-threads","2","-verbose","-label","expert run","level")"));
+        EXPECT_TRUE(viewer->toPlainText().contains(R"("-threads","2","-verbose","-label","level expert run","level")"));
         files->setCurrentIndex(files->findData("BSP.stdout.log"));
         EXPECT_TRUE(viewer->toPlainText().contains("Starting bsp"));
         capture(d, "stage-log.png");

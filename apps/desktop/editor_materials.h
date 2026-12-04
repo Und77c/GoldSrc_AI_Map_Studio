@@ -5,6 +5,7 @@
 #include <QPixmap>
 #include <QSet>
 #include <optional>
+#include <functional>
 
 class QLineEdit;
 namespace gams {
@@ -29,11 +30,13 @@ class EditorMaterials final : public QAbstractListModel {
     QStringList unavailableUsedTextures() const;
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex&, int role) const override;
-    std::optional<Choice> pick(QWidget* parent, const QString& current, bool brushSelected, std::optional<int> group = {}, bool mapActions = false);
+    std::optional<Choice> pick(QWidget* parent, const QString& current, bool brushSelected, std::optional<int> group = {},
+                               bool mapActions = false, const std::function<QString(QWidget*)>& addImage = {});
     QStringList sourcePaths() const;
     QPixmap galleryImage(int row, QSize target, int frame = 0) const;
     QWidget* createPalette(QWidget* parent, QLineEdit* active);
     QPixmap thumbnail(int row) const;
+    QPixmap previewImage(const QString& name, QSize target = {}, QSize* textureDimensions = nullptr) const;
 
   private:
     struct Source {

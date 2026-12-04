@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "core/map_core/brush_group.h"
 #include "brush_stamp.h"
 #include "core/map_core/source.h"
 #include <cmath>
@@ -187,12 +188,7 @@ Result<QByteArray> BrushStamp::placedBytes(const MapDraft& d, int owner, QVector
                          !rotation.isIdentity());
     if (!raw)
         return raw.error();
-    auto copy = raw.value();
-    if (!mesh_.group.isNull())
-        copy.remove(1, copy.indexOf('\n'));
-    if (!newGroup.isNull())
-        copy.insert(1, " // GAMS-GROUP " + newGroup.toByteArray(QUuid::WithoutBraces) + "\n");
-    return copy;
+    return withBrushGroup(raw.value(), newGroup);
 }
 Result<BrushReshape> BrushStamp::place(const MapDraft& d, int owner, QVector3D displacement) const {
     auto bytes = placedBytes(d, owner, displacement, {});

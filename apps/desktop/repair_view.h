@@ -1,7 +1,6 @@
 #pragma once
-#include "services/ai/local_run.h"
+#include "services/ai/broker.h"
 #include <QDialog>
-#include <memory>
 
 namespace gams {
 class RepairDialog final : public QDialog {
@@ -19,7 +18,6 @@ class RepairDialog final : public QDialog {
     RepairDialog(MapDraft& draft, const QList<int>& selection, const QStringList& findingIds, QWidget* parent,
                  inspector::Inputs inputs, bool batch);
     ai::Broker broker_;
-    std::unique_ptr<ai::LocalRun> run_;
     bool applied_{};
 };
 } // namespace gams

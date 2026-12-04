@@ -16,14 +16,20 @@
 #include <QTcpServer>
 #include <QTemporaryDir>
 #include <QTest>
-#include <QToolButton>
+#include <QDesktopServices>
+#include <QSignalSpy>
+#include <QScopeGuard>
+#include <algorithm>
 #include <gtest/gtest.h>
 
-TEST(McpExtension, MenuAndAssistantShareWorkingService) {
+TEST(McpExtension, ExtensionsMenuOpensAndResumesWorkingService) {
     gams::Window editor;
     auto* action = editor.findChild<QAction*>("openMcpService");
-    auto* button = editor.findChild<QToolButton*>("assistantMcpService");
-    ASSERT_TRUE(action && button);
+    ASSERT_TRUE(action);
+    EXPECT_FALSE(editor.findChild<QWidget*>("editorAiDock"));
+    EXPECT_FALSE(editor.findChild<QWidget*>("assistantTutorials"));
+    EXPECT_FALSE(editor.findChild<QWidget*>("mapAiProposal"));
+    EXPECT_FALSE(QFile::exists(":/tutorials/catalog.json"));
     bool inMenu = false;
     for (auto* menu : editor.menuBar()->findChildren<QMenu*>()) inMenu |= menu->actions().contains(action);
     ASSERT_TRUE(inMenu);
@@ -54,7 +60,7 @@ TEST(McpExtension, MenuAndAssistantShareWorkingService) {
     ASSERT_TRUE(QTest::qWaitFor([&]{ return stop->isEnabled(); }, 15000));
     const QUrl url(address->text());
     dialog->close();
-    button->click();
+    action->trigger();
     EXPECT_TRUE(dialog->isVisible() && dialog->findChild<QLineEdit*>("mcpEndpoint")->text() == url.toString());
     QNetworkAccessManager net;
     net.setProxy(QNetworkProxy::NoProxy);
@@ -90,4 +96,27 @@ TEST(McpExtension, MenuAndAssistantShareWorkingService) {
     ASSERT_TRUE(QTest::qWaitFor([&]{return start->isEnabled();},15000));
     EXPECT_TRUE(address->text().isEmpty());
     EXPECT_TRUE(reserved.listen(QHostAddress::LocalHost, quint16(port->value())));
+}
+
+TEST(EditorHelp, MappingWebsitesOpenInDefaultBrowser) {
+    gams::Window editor;
+    auto* manual = editor.findChild<QAction*>("openReferenceManual");
+    ASSERT_TRUE(manual);
+    auto* help = qobject_cast<QMenu*>(manual->parent());
+    ASSERT_TRUE(help);
+    QTextBrowser receiver;
+    QSignalSpy opened(&receiver, &QTextBrowser::anchorClicked);
+    QDesktopServices::setUrlHandler("https", &receiver, "anchorClicked");
+    const auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+    for (const auto& [name, address] : {std::pair{"The303", "https://www.the303.org/"},
+                                       std::pair{"TWHL", "https://twhl.info/"}}) {
+        const auto actions = help->actions();
+        const auto action = std::find_if(actions.begin(), actions.end(), [name](QAction* item) {
+            return item->text() == name;
+        });
+        ASSERT_NE(action, actions.end());
+        (*action)->trigger();
+        ASSERT_EQ(opened.size(), 1);
+        EXPECT_EQ(opened.takeFirst().first().toUrl(), QUrl(address));
+    }
 }

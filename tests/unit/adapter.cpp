@@ -65,6 +65,20 @@ TEST(Adapter, ExpertArgumentsPreserveQuotedValuesAndWindowsPaths) {
     EXPECT_EQ(cmd.value().args, (QStringList{"-threads", "2", "level"}));
     EXPECT_FALSE(parseStageArguments("another.map"));
 }
+TEST(Adapter, ExpertMapTemplateUsesOneFamilySpecificInput) {
+    const auto parsed = parseStageArguments(R"(-label "$file suffix" -path "$path/$file.$ext" "$bspdir/$file")");
+    ASSERT_TRUE(parsed);
+    EXPECT_EQ(parsed.value(), (QStringList{"-label", "level suffix", "-path", "./level.map"}));
+    const auto plain = parseStageArguments("$bspdir/$file");
+    ASSERT_TRUE(plain);
+    EXPECT_TRUE(plain.value().isEmpty());
+    const Probe probe{Stage::CSG, "tool"};
+    const auto command = UnifiedHLToolsAdapter().buildCommand(probe, {}, false, parsed.value());
+    ASSERT_TRUE(command);
+    EXPECT_EQ(command.value().args, (QStringList{"csg", "-label", "level suffix", "-path", "./level.map", "level.map"}));
+    EXPECT_FALSE(parseStageArguments("-threads " + stageMapOperand));
+    EXPECT_FALSE(parseStageArguments("-label \"incomplete " + stageMapOperand));
+}
 TEST(Adapter, MissingAndUnrecognized) {
     QTemporaryDir d;
     MockAdapter a;

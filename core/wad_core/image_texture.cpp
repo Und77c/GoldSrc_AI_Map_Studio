@@ -4,15 +4,21 @@
 #include <algorithm>
 
 namespace gams::wad {
-Result<QByteArray> fromImage(const QImage& image, const QString& name) {
-    static const QRegularExpression valid(R"(^\{?[A-Za-z0-9_+-]{1,15}$)");
-    if (name.size() > 15 || !valid.match(name).hasMatch() || image.isNull())
-        return Error{"wad.image", "请输入 1–15 位英文纹理名，可用数字、下划线、加减号或透明纹理前缀 {。", name};
-    QSize size = image.size();
+QSize imageTextureSize(QSize size) {
+    if (size.isEmpty()) return {};
     if (size.width() > 512 || size.height() > 512)
         size.scale(512, 512, Qt::KeepAspectRatio);
     auto dimension = [](int n) { return std::clamp((n + 15) / 16 * 16, 16, 512); };
-    size = {dimension(size.width()), dimension(size.height())};
+    return {dimension(size.width()), dimension(size.height())};
+}
+bool validImageTextureName(const QString& name) {
+    static const QRegularExpression valid(R"(\A\{?[A-Za-z0-9_+-]{1,15}\z)");
+    return name.size() <= 15 && valid.match(name).hasMatch();
+}
+Result<QByteArray> fromImage(const QImage& image, const QString& name) {
+    if (!validImageTextureName(name) || image.isNull())
+        return Error{"wad.image", "请输入 1–15 位英文纹理名，可用数字、下划线、加减号或透明纹理前缀 {。", name};
+    const auto size = imageTextureSize(image.size());
     std::array<QImage, 4> levels;
     levels[0] = image.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
                     .convertToFormat(QImage::Format_ARGB32);

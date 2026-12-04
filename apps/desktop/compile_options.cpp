@@ -170,9 +170,25 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         profiles->setItemData(i, savedCommands.value(profiles->itemText(i)), Qt::UserRole + 1);
     const QList<QComboBox*> modes{&csg, &bsp, &vis, &rad};
     const QStringList names{"CSG", "BSP", "VIS", "LIGHT（RAD）"};
+    const QStringList programs{"$csg_exe", "$bsp_exe", "$vis_exe", "$light_exe"};
     auto* commands = new QListWidget;
     commands->setObjectName("compileCommands");
-    commands->setMaximumHeight(commands->fontMetrics().height() * 7);
+    commands->setUniformItemSizes(true);
+    commands->setMinimumHeight(commands->fontMetrics().height() * 5);
+    commands->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored);
+    auto* properties = new QGroupBox(uiText("命令属性"));
+    auto* details = new QFormLayout(properties);
+    form->addRow(properties);
+    auto* command = new QLineEdit;
+    command->setObjectName("compileProgram");
+    command->setReadOnly(true);
+    auto* choose = new QPushButton(uiText("指令"));
+    auto* programMenu = new QMenu(choose);
+    choose->setMenu(programMenu);
+    auto* programRow = new QHBoxLayout;
+    programRow->addWidget(command, 1);
+    programRow->addWidget(choose);
+    details->addRow(uiText("命令"), programRow);
     auto* params = new QStackedWidget;
     auto* arguments = new QStackedWidget;
     auto* checks = new QStackedWidget;
@@ -210,20 +226,28 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         params->addWidget(modes[stage]);
     }
     auto* arrows = new QVBoxLayout;
+    auto* newCommand = new QPushButton(uiText("新建"));
+    auto* newMenu = new QMenu(newCommand);
+    newCommand->setObjectName("compileCommandNew");
+    newCommand->setMenu(newMenu);
+    auto* deleteCommand = new QPushButton(uiText("删除"));
+    deleteCommand->setObjectName("compileCommandDelete");
     auto* up = new QPushButton(uiText("上移"));
     auto* down = new QPushButton(uiText("下移"));
     up->setObjectName("compileCommandUp");
     down->setObjectName("compileCommandDown");
+    arrows->addWidget(newCommand);
+    arrows->addWidget(deleteCommand);
+    arrows->addSpacing(4);
     arrows->addWidget(up);
     arrows->addWidget(down);
     arrows->addStretch();
-    auto* order = new QHBoxLayout;
+    auto* commandBox = new QGroupBox(uiText("编译/运行命令"));
+    auto* order = new QHBoxLayout(commandBox);
     order->addWidget(commands, 1);
     order->addLayout(arrows);
-    form->addRow(uiText("编译命令"), order);
     params->setMaximumHeight(vis.sizeHint().height());
     form->setFormAlignment(Qt::AlignTop);
-    form->addRow(uiText("所选命令的参数"), params);
     auto* guide = new CompilerParameters(arguments, [modes](Stage stage, const QString& mode) {
         auto* setting = modes[int(stage)];
         setting->setCurrentIndex(setting->findData(mode));
@@ -232,7 +256,8 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     stages->addLayout(normalParameters, 2, 0, 1, 2);
     normalParameters->addWidget(guide);
     auto* expertParameters = new QVBoxLayout;
-    form->addRow(expertParameters);
+    details->addRow(expertParameters);
+    details->addRow(uiText("阶段模式"), params);
     auto syncParameters = [=] {
         const auto* item = commands->currentItem();
         std::optional<Stage> selected;
@@ -255,12 +280,13 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     }
     files->setMenu(choices);
     outputRow->addWidget(files);
-    form->addRow(uiText("完成后检查文件"), outputRow);
+    details->addRow(uiText("完成后检查文件"), outputRow);
     copyPlans = settings.value("editor/build/fileCopies").toMap();
     auto* copies = new QPushButton;
     copies->setObjectName("editStageFileCopies");
     copies->setAutoDefault(false);
-    form->addRow(uiText("阶段完成后"), copies);
+    details->addRow(uiText("阶段完成后"), copies);
+    form->addRow(commandBox);
     auto syncCopies = [=, this] {
         const auto count = copyPlans.value(stageNames[checks->currentIndex()]).toList().size();
         copies->setText(count ? uiText("复制文件…（%1 条命令）").arg(count) : uiText("复制文件…"));
@@ -281,18 +307,58 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     };
     if (settings.value("editor/build/lightFirst", false).toBool())
         commands->insertItem(2, commands->takeItem(3));
+    QMap<int, QAction*> insertStages, selectStages;
+    for (int row = 0; row < commands->count(); ++row) {
+        auto* item = commands->item(row);
+        const int stage = item->data(Qt::UserRole).toInt();
+        auto* select = programMenu->addAction(names[stage], this, [commands, item] { commands->setCurrentItem(item); });
+        auto* insert = newMenu->addAction(names[stage], this, [=] {
+            item->setHidden(false);
+            modes[stage]->setCurrentIndex(modes[stage]->findData("normal"));
+            commands->setCurrentItem(item);
+            argumentFields[stage]->setFocus();
+        });
+        insertStages.insert(stage, insert);
+        selectStages.insert(stage, select);
+    }
+    newMenu->addSeparator();
+    auto* newCopy = newMenu->addAction(uiText("复制文件…"));
+    const auto deleted = settings.value("editor/build/removedCommands").toStringList();
+    for (int row = 0; row < commands->count(); ++row) {
+        auto* item = commands->item(row);
+        const int stage = item->data(Qt::UserRole).toInt();
+        item->setHidden(deleted.contains(stageNames[stage]) && modes[stage]->currentData() == "off");
+    }
+    auto selectVisible = [commands] {
+        if (commands->currentItem() && !commands->currentItem()->isHidden()) return;
+        for (int row = 0; row < commands->count(); ++row) {
+            if (!commands->item(row)->isHidden()) {
+                commands->setCurrentRow(row);
+                return;
+            }
+        }
+        commands->setCurrentRow(-1);
+    };
+    auto syncCommandButtons = [=](int row) {
+        properties->setEnabled(row >= 0);
+        deleteCommand->setEnabled(row >= 0);
+        newCopy->setEnabled(row >= 0);
+        up->setEnabled(row == 3 && !commands->item(2)->isHidden());
+        down->setEnabled(row == 2 && commands->count() == 4 && !commands->item(3)->isHidden());
+    };
     connect(commands, &QListWidget::currentRowChanged, this, [=](int row) {
+        syncCommandButtons(row);
+        command->clear();
         if (row >= 0) {
             const auto stage = commands->item(row)->data(Qt::UserRole).toInt();
+            command->setText(programs[stage]);
             params->setCurrentIndex(stage);
             syncParameters();
             checks->setCurrentIndex(stage);
             syncCopies();
         }
-        up->setEnabled(row == 3);
-        down->setEnabled(row == 2);
     });
-    commands->setCurrentRow(0);
+    selectVisible();
     auto* summary = new QLabel;
     summary->setTextFormat(Qt::PlainText);
     summary->setWordWrap(true);
@@ -354,10 +420,15 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     auto showAdvanced = [=, this](bool advanced) {
         auto* position = advanced ? expertParameters : normalParameters;
         if (position->indexOf(guide) < 0) position->addWidget(guide);
+        normal->setSizePolicy(advanced ? QSizePolicy::Ignored : QSizePolicy::Preferred,
+                              advanced ? QSizePolicy::Ignored : QSizePolicy::Preferred);
+        expert->setSizePolicy(advanced ? QSizePolicy::Preferred : QSizePolicy::Ignored,
+                              advanced ? QSizePolicy::Preferred : QSizePolicy::Ignored);
         pages->setCurrentIndex(advanced ? 1 : 0);
         syncParameters();
         switchMode->setText(advanced ? uiText("普通模式(&N)") : uiText("专家模式(&E)…"));
         setWindowTitle(advanced ? dialogTitle + uiText(" [专家]") : dialogTitle);
+        if (isVisible()) adjustSize();
     };
     showAdvanced(settings.value("editor/build/expertView", false).toBool());
     connect(switchMode, &QPushButton::clicked, this, [pages, showAdvanced, &settings] {
@@ -400,7 +471,6 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         QStringList stages;
         if (csg.currentData() != "off") stages << (entities ? uiText("CSG（仅实体）") : "CSG");
         if (bsp.currentData() != "off") stages << "BSP";
-        const QSignalBlocker commandBlock(commands);
         QString error;
         QStringList customised;
         int copyCount = 0;
@@ -408,13 +478,30 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
             auto* item = commands->item(i);
             const int stage = item->data(Qt::UserRole).toInt();
             const bool run = modes[stage]->currentData() != "off";
+            if (run) item->setHidden(false);
+            insertStages[stage]->setEnabled(!run && (stage != int(Stage::BSP) || !entities));
+            selectStages[stage]->setEnabled(!item->isHidden());
             if (run) {
                 const auto rows = stageFileCopies(copyPlans.value(stageNames[stage]).toList());
                 const auto issue = fileCopyError(rows);
                 if (!issue.isEmpty()) error = names[stage] + " · " + issue;
                 for (const auto& copy : rows) if (copy.enabled) ++copyCount;
             }
-            item->setCheckState(run ? Qt::Checked : Qt::Unchecked);
+            {
+                const QSignalBlocker commandBlock(commands);
+                item->setCheckState(run ? Qt::Checked : Qt::Unchecked);
+                QStringList preview{programs[stage]};
+                const auto mode = modes[stage]->currentData().toString();
+                if (mode == "entities") preview << "-onlyents";
+                if (mode == "fast") preview << "-fast";
+                if (mode == "extra") preview << "-extra";
+                const auto extra = stageOptionText(argumentFields[stage]->text());
+                if (!extra.isEmpty()) preview << extra;
+                preview << stageMapOperand;
+                if (mode == "full") preview << ("[" + modes[stage]->currentText() + "]");
+                item->setText(preview.join(' '));
+                item->setToolTip(item->text());
+            }
             if (run && !validStageOutputPath(outputs[stage]->text()))
                 error = names[stage] + uiText(" 的检查文件须填写构建目录内的相对文件名。");
             if (run && !argumentFields[stage]->text().trimmed().isEmpty()) {
@@ -424,6 +511,8 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
             }
             if (run && stage >= 2) stages << (stage == 2 ? "VIS" : "RAD");
         }
+        selectVisible();
+        syncCommandButtons(commands->currentRow());
         const bool needsSeed = entities || csg.currentData() == "off" ||
             (bsp.currentData() == "off" && (visMode() != "off" || radMode() != "off"));
         seedBox->setVisible(needsSeed && !stages.isEmpty());
@@ -457,6 +546,15 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     };
     connect(up, &QPushButton::clicked, this, [moveCommand] { moveCommand(-1); });
     connect(down, &QPushButton::clicked, this, [moveCommand] { moveCommand(1); });
+    connect(deleteCommand, &QPushButton::clicked, this, [=] {
+        auto* item = commands->currentItem();
+        if (!item) return;
+        const int stage = item->data(Qt::UserRole).toInt();
+        item->setHidden(true);
+        modes[stage]->setCurrentIndex(modes[stage]->findData("off"));
+        profiles->setCurrentIndex(0);
+        refresh();
+    });
     connect(profiles, &QComboBox::currentIndexChanged, this, [=, this](int index) {
         if (index > 0) {
             const auto modes = profiles->itemData(index).toStringList();
@@ -487,6 +585,11 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
                 }
                 if ((commands->item(2)->data(Qt::UserRole).toInt() == 3) != plan.value("lightFirst").toBool())
                     commands->insertItem(2, commands->takeItem(3));
+                const auto removed = plan.value("removedCommands").toStringList();
+                for (int row = 0; row < commands->count(); ++row) {
+                    auto* item = commands->item(row);
+                    item->setHidden(removed.contains(stageNames[item->data(Qt::UserRole).toInt()]));
+                }
             }
         }
         refresh();
@@ -495,29 +598,39 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         profiles->setCurrentIndex(0);
         refresh();
     };
-    connect(copies, &QPushButton::clicked, this, [=, this] {
+    auto editCopies = [=, this](bool addNew) {
         const int stage = checks->currentIndex();
         const auto name = stageNames[stage];
         const auto before = copyPlans.value(name).toList();
         const auto defaultSource = stage == int(Stage::CSG) && csg.currentData() != "entities" ? "$file.p0" : "$file.bsp";
-        const auto rows = editStageFileCopies(this, Stage(stage), before, defaultSource);
+        const auto rows = editStageFileCopies(this, Stage(stage), before, defaultSource, addNew);
         if (!rows || *rows == before) return;
         if (rows->isEmpty()) copyPlans.remove(name);
         else copyPlans.insert(name, *rows);
         syncCopies();
         edited();
-    });
+    };
+    connect(copies, &QPushButton::clicked, this, [editCopies] { editCopies(false); });
+    connect(newCopy, &QAction::triggered, this, [editCopies] { editCopies(true); });
     for (auto* field : outputs) connect(field, &QLineEdit::textChanged, this, edited);
     for (auto* mode : outputModes) connect(mode, &QComboBox::currentIndexChanged, this, edited);
     for (auto* field : argumentFields) connect(field, &QLineEdit::textChanged, this, edited);
     connect(&vis, &QComboBox::currentIndexChanged, this, edited);
     connect(&rad, &QComboBox::currentIndexChanged, this, edited);
     connect(name, &QLineEdit::textChanged, this, refresh);
+    auto removedCommands = [commands] {
+        QStringList removed;
+        for (int row = 0; row < commands->count(); ++row) {
+            auto* item = commands->item(row);
+            if (item->isHidden()) removed << stageNames[item->data(Qt::UserRole).toInt()];
+        }
+        return removed;
+    };
     auto currentPlan = [=, this] {
         return QVariantMap{{"csg", csg.currentData()}, {"bsp", bsp.currentData()},
             {"outputs", fieldValues(outputs)}, {"arguments", fieldValues(argumentFields)},
             {"requireUpdatedOutputs", updatedOutputs()},
-            {"fileCopies", copyPlans}, {"embedTextures", embed->isChecked()},
+            {"fileCopies", copyPlans}, {"removedCommands", removedCommands()}, {"embedTextures", embed->isChecked()},
             {"visibleOnly", visible->isChecked()}, {"lightFirst", commands->item(2)->data(Qt::UserRole).toInt() == 3}};
     };
     connect(edit, &QPushButton::clicked, this, [=, this] {
@@ -550,12 +663,13 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         if (!prepareBuild || prepareBuild()) accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(this, &QDialog::accepted, this, [this, profiles, firstUserProfile, visible, embed, commands, fieldValues, outputs, updatedOutputs, argumentFields, &settings] {
+    connect(this, &QDialog::accepted, this, [this, profiles, firstUserProfile, visible, embed, commands, fieldValues, outputs, updatedOutputs, argumentFields, removedCommands, &settings] {
         settings.setValue("editor/build/embedTextures", embed->isChecked());
         settings.setValue("editor/build/expectedOutputs", fieldValues(outputs));
         settings.setValue("editor/build/requireUpdatedOutputs", updatedOutputs());
         settings.setValue("editor/build/stageArguments", fieldValues(argumentFields));
         settings.setValue("editor/build/fileCopies", copyPlans);
+        settings.setValue("editor/build/removedCommands", removedCommands());
         settings.setValue("editor/build/lightFirst", commands->item(2)->data(Qt::UserRole).toInt() == 3);
         settings.setValue("editor/build/csgMode", csg.currentData());
         settings.setValue("editor/build/bspMode", bsp.currentData());

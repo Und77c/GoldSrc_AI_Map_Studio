@@ -1,6 +1,7 @@
 #include "release_updates.h"
 #include "ui_language.h"
 #include "window.h"
+#include "map_workspace.h"
 #include "services/updates/compiler_install.h"
 #include "services/updates/feed.h"
 #include <QAction>
@@ -111,6 +112,7 @@ class UpdateChecks final : public QObject {
                 for (auto* widget : QApplication::topLevelWidgets())
                     if (auto* main = qobject_cast<QMainWindow*>(widget); main && main->isVisible()) { window = main; break; }
         }
+        if (auto* workspace = dynamic_cast<MapWorkspace*>(window.data())) window = workspace->activeDocument();
         if (!window) return;
         if (panel && byUser) {
             panel->raise();
@@ -148,7 +150,9 @@ class UpdateChecks final : public QObject {
 
     void show(const updates::Feed& feed, bool requested) {
         const auto seen = [&](const updates::Release& r) { return settings.value("updates/seen/" + r.name).toInt(); };
-        const bool newApp = updates::shouldNotify(feed.app.revision, GAMS_RELEASE_REVISION, seen(feed.app));
+        // The signed software feed currently distributes the Windows x64 package.
+        constexpr bool acceptsAppPackage = sizeof(void*) == 8;
+        const bool newApp = acceptsAppPackage && updates::shouldNotify(feed.app.revision, GAMS_RELEASE_REVISION, seen(feed.app));
         QPointer<Window> owner = dynamic_cast<Window*>(window.data());
         const auto context = owner ? owner->compilerUpdateContext() : QVariantMap{};
         const auto profile = context.value("profile").toString();
@@ -173,7 +177,7 @@ class UpdateChecks final : public QObject {
         panel->setAttribute(Qt::WA_DeleteOnClose);
         panel->setWindowTitle(uiText("软件和编译器更新"));
         auto* layout = new QVBoxLayout(panel);
-        if (feed.app.revision > GAMS_RELEASE_REVISION) {
+        if (acceptsAppPackage && feed.app.revision > GAMS_RELEASE_REVISION) {
             layout->addWidget(new QLabel(uiText("GAMS 新版 %1").arg(feed.app.version)));
             auto* save = new QPushButton(uiText("保存新版软件包"));
             auto* status = new QLabel;
@@ -188,7 +192,8 @@ class UpdateChecks final : public QObject {
                 downloadZip(panel, save, status, progress, &network, app);
             });
         } else if (requested) {
-            layout->addWidget(new QLabel(uiText("GAMS 已是当前发布版本。")));
+            layout->addWidget(new QLabel(acceptsAppPackage ? uiText("GAMS 已是当前发布版本。")
+                                                          : uiText("请从项目发布页下载 Windows x86 更新包。")));
         }
         auto* tools = new QWidget;
         auto* rows = new QVBoxLayout(tools);

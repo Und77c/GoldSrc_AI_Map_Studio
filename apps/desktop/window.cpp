@@ -2,6 +2,7 @@
 #include "game_resources.h"
 #include "game_fgd_profiles.h"
 #include "window.h"
+#include "map_workspace.h"
 #include "user_preferences.h"
 #include "compile_options.h"
 #include "compile_file_copies.h"
@@ -25,6 +26,7 @@
 #include <QJsonDocument>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSplitter>
@@ -85,15 +87,32 @@ QByteArray readSmall(const QString& p, qint64 limit) {
     QFile f(p);
     return f.open(QIODevice::ReadOnly) ? f.read(limit) : QByteArray();
 }
+class LogDoubleClick final : public QObject {
+public:
+    LogDoubleClick(QPlainTextEdit& view, std::function<bool(const QString&)> locate)
+        : QObject(&view), view(view), locate(std::move(locate)) { view.viewport()->installEventFilter(this); }
+protected:
+    bool eventFilter(QObject*, QEvent* event) override {
+        if (event->type() != QEvent::MouseButtonDblClick) return false;
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        return mouse->button() == Qt::LeftButton &&
+               locate(view.cursorForPosition(mouse->position().toPoint()).block().text());
+    }
+private:
+    QPlainTextEdit& view;
+    std::function<bool(const QString&)> locate;
+};
 void alert(QWidget* w, const Error& e) { QMessageBox::warning(w, e.code, e.message + "\n" + e.location); }
 } // namespace
-Window::Window() : settings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio") {
+Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt::Widget : Qt::Window),
+    mapWorkspace(workspace), settings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio") {
+    if (workspace) setWindowFlags(Qt::Widget);
     applyAppearance();
     connect(QApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Window::updateAppearanceStyle,
             Qt::QueuedConnection);
     setWindowTitle("GoldSrc AI Map Studio");
     resize(1110, 730);
-    restoreGeometry(settings.value("editor/layout/windowGeometry").toByteArray());
+    if (!workspace) restoreGeometry(settings.value("editor/layout/windowGeometry").toByteArray());
     setCentralWidget(&tabs);
     auto* file = menuBar()->addMenu(uiText("文件(&F)"));
     createAction = file->addAction(uiText("新建工程…"));
@@ -590,8 +609,10 @@ Window::Window() : settings(QSettings::defaultFormat(), QSettings::UserScope, "G
         auto pos = item->data(Qt::UserRole).toInt();
         if (pos <= 0)
             return;
+        const auto block = console.document()->findBlockByNumber(pos - 1);
+        if (locateLogLine(item->data(Qt::UserRole + 3).toString(), logArchive)) return;
         tabs.setCurrentWidget(&console);
-        QTextCursor cursor(console.document()->findBlockByNumber(pos - 1));
+        QTextCursor cursor(block);
         cursor.select(QTextCursor::BlockUnderCursor);
         console.setTextCursor(cursor);
         console.centerCursor();
@@ -600,7 +621,10 @@ Window::Window() : settings(QSettings::defaultFormat(), QSettings::UserScope, "G
         flushLog();
         auto v = watcher.result();
         setBusy(false);
-        if (v.kind == "build") v.status = buildStatus(v.status);
+        if (v.kind == "build") {
+            v.status = buildStatus(v.status);
+            logArchive = v.path;
+        }
         status.setText(v.status);
         statusBar()->showMessage(v.status + " " + v.path);
         if (v.kind == "probe")
@@ -671,6 +695,11 @@ void Window::closeEvent(QCloseEvent* event) {
         if (adapter)
             adapter->cancel();
         event->ignore();
+        return;
+    }
+    if (mapWorkspace) {
+        event->ignore();
+        mapWorkspace->requestClose(this);
         return;
     }
     if (studio.allowDiscard()) {
@@ -763,6 +792,8 @@ Result<bool> Window::openProject(const QString& path) {
     historyRoot = project.root;
     knownWads.clear();
     rememberWads(project.wads);
+    logArchive.clear();
+    liveMapHash.clear();
     console.clear();
     syncEditorWads(true);
     tabs.setCurrentWidget(editor);
@@ -939,6 +970,9 @@ void Window::launchBuild(BuildRequest req, Family toolFamily) {
     adapter->architecture = ToolArchitecture(settings.value("editor/compiler/architecture").toInt());
     auto a = adapter;
     ++resourceCheckGeneration;
+    logArchive.clear();
+    liveMapHash = req.draft && req.snapshotBuild.isEmpty() && !req.useMap2Prop && !req.map2Curve
+                      ? req.draft->map.sha256() : QString();
     console.clear();
     applyReport({});
     launch([this, req, a] {
@@ -990,8 +1024,10 @@ void Window::applyReport(const Report& rep) {
     for (auto f : rep.items)
         if (f.severity != "INFO") {
             auto* item = new QListWidgetItem(f.severity + "  " + f.description + "  " + f.location, &issues);
-            if (f.location.startsWith("build.log:"))
+            if (f.location.startsWith("build.log:")) {
                 item->setData(Qt::UserRole, f.location.section(':', 1).toInt());
+                item->setData(Qt::UserRole + 3, f.description);
+            }
             if (f.rule_id == "bsp.entity_target" && !digest.isEmpty()) {
                 static const QRegularExpression entityLocation(
                     R"(^Entities\[(\d+)\]\.(target|master|killtarget)$)");
@@ -1289,6 +1325,49 @@ void Window::openBuildAssets(const QString& path) {
     assetsPanel->setContext(p, m["build_id"].toString(dir.dirName()),fingerprints);
     tabs.setCurrentWidget(assetsPanel);
 }
+void Window::bindProblemLog(QPlainTextEdit& view, const QString& archive, QDialog* dialog) {
+    view.setToolTip(uiText("双击含实体和固体编号或坐标的编译消息，可定位到地图。"));
+    new LogDoubleClick(view, [this, archive, dialog](const QString& line) {
+        if (!locateLogLine(line, archive.isEmpty() ? logArchive : archive)) return false;
+        if (dialog) dialog->accept();
+        return true;
+    });
+}
+bool Window::locateLogLine(const QString& line, const QString& archive) {
+    const auto issue = parseProblemLocation(line);
+    if (!issue) return false;
+    QString sourceHash = liveMapHash, stagedHash;
+    if (!archive.isEmpty()) {
+        const auto manifest = QJsonDocument::fromJson(readSmall(QDir(archive).filePath("manifest.json"),
+                                                                4 * 1024 * 1024)).object();
+        stagedHash = manifest["staged_map_sha256"].toString();
+        // Rewriting worldspawn WAD paths preserves every brush number. Geometry generators may renumber them.
+        const auto options = manifest["options"].toObject();
+        sourceHash = options["use_map2prop"].toBool() || options.contains("map2curve") ? QString()
+                     : manifest["map_revision"].toObject()["map_sha256"].toString();
+    }
+    auto navigate = [&](Window* target) {
+        const auto* d = target ? target->studio.activeDraft() : nullptr;
+        if (!d || (d->document().sha256() != sourceHash && d->document().sha256() != stagedHash)) return false;
+        if (!target->editor->locateProblem(issue)) return false;
+        target->tabs.setCurrentWidget(target->editor);
+        target->activateMapWindow();
+        return true;
+    };
+    if (navigate(this)) return true;
+    for (auto* window : mapWindows())
+        if (window != this && navigate(window)) return true;
+    if (!archive.isEmpty() && !stagedHash.isEmpty()) {
+        const auto path = QDir(archive).filePath("level.map");
+        auto hash = hashFile(path);
+        if (hash && hash.value() == stagedHash && QMessageBox::question(this, uiText("定位编译问题"),
+            uiText("当前地图与编译输入不同，或其中找不到这个编号。打开当次编译的 MAP 查看？")) == QMessageBox::Yes) {
+            if (navigate(showMapFile(path, {}, false))) return true;
+        }
+    }
+    statusBar()->showMessage(uiText("未找到与编译输入匹配的问题位置。可用 Ctrl+Shift+G 手动核对坐标或编号。"), 12000);
+    return false;
+}
 void Window::showStageLogs() {
     const auto selected = history.selectedItems();
     if (selected.size() != 1) return;
@@ -1302,6 +1381,7 @@ void Window::showStageLogs() {
     layout.addWidget(&files);
     QPlainTextEdit viewer;
     viewer.setObjectName("stageLogText");
+    bindProblemLog(viewer, dir.absolutePath(), &dialog);
     viewer.setReadOnly(true);
     viewer.setLineWrapMode(QPlainTextEdit::NoWrap);
     layout.addWidget(&viewer, 1);
@@ -1397,6 +1477,8 @@ void Window::showHistory() {
     applyReport(r);
     inspected.setText(dir);
     seedDir.setText(dir);
+    logArchive = dir;
+    liveMapHash.clear();
     console.setPlainText(QString::fromUtf8(readSmall(dir + "/build.log", 32 * 1024 * 1024)));
     tabs.setCurrentWidget(qa.parentWidget());
     statusBar()->showMessage(dir);

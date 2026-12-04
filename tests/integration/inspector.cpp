@@ -1,4 +1,4 @@
-#include "apps/desktop/ai_proposal.h"
+#include <QTemporaryDir>
 #include "apps/desktop/asset_manager.h"
 #include "apps/desktop/inspector_view.h"
 #include "apps/desktop/window.h"
@@ -66,55 +66,6 @@ TEST(InspectorDesktop, LocatesDuplicateFieldWithoutChangingSource) {
     EXPECT_EQ(studio.draft()->revision(), 0);
     EXPECT_EQ(hashFile(map).value(), hash);
 }
-TEST(InspectorDesktop, WarningsNeedSeparateAcknowledgementAndCancelPreservesDraft) {
-    for (bool confirm : {false, true}) {
-        const QByteArray bytes = "{\"classname\" \"node\" \"origin\" \"1 2 3\" \"target\" \"missing\"}";
-        MapDraft draft(MapDocument::parse(bytes).value());
-        AiProposalDialog dialog(draft, {0});
-        dialog.show();
-        auto* apply = dialog.findChild<QPushButton*>("aiApply");
-        auto* ack = dialog.findChild<QCheckBox*>("aiAcknowledge");
-        dialog.findChild<QPushButton*>("aiGenerate")->click();
-        ASSERT_TRUE(QTest::qWaitFor([&] { return !apply->property("proposalId").toString().isEmpty(); }, 7000));
-        ASSERT_TRUE(ack->isVisible());
-        EXPECT_FALSE(apply->isEnabled());
-        auto* checks = dialog.findChild<QTableWidget*>("aiSemantic");
-        ASSERT_TRUE(checks);
-        EXPECT_GT(checks->rowCount(), 0);
-        apply->click();
-        EXPECT_EQ(draft.document().originalBytes(), bytes);
-        const auto png = qEnvironmentVariable("GAMS_P52_REVIEW_IMAGE");
-        if (!confirm && !png.isEmpty()) {
-            auto* tabs = dialog.findChild<QTabWidget*>();
-            ASSERT_TRUE(tabs);
-            tabs->setCurrentWidget(checks);
-            QTest::qWait(40);
-            EXPECT_TRUE(dialog.grab().save(png));
-        }
-        if (!confirm)
-            dialog.findChild<QPushButton*>("aiCancel")->click();
-        else {
-            ack->setChecked(true);
-            ASSERT_TRUE(apply->isEnabled());
-            apply->click();
-            EXPECT_EQ(draft.firstValue(0, "origin"), "1 2 11");
-            ASSERT_TRUE(draft.undo());
-        }
-        EXPECT_EQ(draft.document().originalBytes(), bytes);
-    }
-}
-TEST(InspectorDesktop, ProcessProposalCannotBypassLoadedFgdConstraint) {
-    MapDraft draft(MapDocument::parse("{\"classname\" \"node\" \"origin\" \"1 2 3\"}").value());
-    const auto catalog = FgdCatalog::parse("@PointClass = node [origin(choices) = [\"1 2 3\" : \"Fixed\"]]");
-    ASSERT_TRUE(catalog);
-    AiProposalDialog dialog(draft, {0}, nullptr, {catalog.value(), {}});
-    dialog.show();
-    dialog.findChild<QPushButton*>("aiGenerate")->click();
-    auto* status = dialog.findChild<QLabel*>("aiStatus");
-    ASSERT_TRUE(QTest::qWaitFor([&] { return status->text().contains("SEMANTIC_REJECTED"); }, 7000));
-    EXPECT_FALSE(dialog.findChild<QPushButton*>("aiApply")->isEnabled());
-    EXPECT_EQ(draft.revision(), 0);
-}
 TEST(InspectorDesktop, AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity) {
     const QString root = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/");
     Window window;
@@ -167,47 +118,4 @@ TEST(InspectorDesktop, AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
     ASSERT_TRUE(studio->openMap(other));
     EXPECT_FALSE(studio->assetEvidence());
     EXPECT_EQ(hashFile(root + "beacon.map").value(), sourceHash);
-}
-TEST(InspectorProcess, NewReadToolsCrossTheProcessBoundaryBeforeProposal) {
-    QTemporaryDir dir;
-    const auto script = dir.filePath("read_tools.py");
-    ASSERT_TRUE(write(script, R"PY(import json,sys
-initial=json.loads(sys.stdin.readline());seed=initial['seed'];serial=0
-def call(method,params):
-    global serial
-    serial+=1
-    r=dict(seed,requestId=str(serial),method=method,params=params)
-    print(json.dumps({'type':'tool','request':r}),flush=True)
-    reply=json.loads(sys.stdin.readline())
-    assert reply['requestId']==r['requestId'] and 'error' not in reply
-    return reply['result']
-qa=call('qa.list',{'cursor':0,'limit':16});assert qa['items']
-refs=call('entity.references',{'entityId':0,'direction':'outgoing','cursor':0,'limit':16})
-assert refs['items'][0]['status']=='Missing'
-assets=call('asset.lookup',{'name':'missing.spr','cursor':0,'limit':16})
-assert assets['items'][0]['status']=='Unavailable'
-entity=call('entity.get',{'entityId':0})
-pair=next(p for p in entity['orderedPairs'] if p['key']=='origin')
-proposal=call('map.propose',{'baseRevision':seed['revision'],'reason':'synthetic process test',
-  'ops':[{'op':'SetValue','entityId':0,'pairId':pair['pairId'],'expected':pair['value'],'value':'1 2 11'}]})
-assert proposal['semantic']['acknowledgementRequired']
-print(json.dumps({'type':'done','proposalId':proposal['proposalId']}),flush=True)
-)PY"));
-    MapDraft draft(
-        MapDocument::parse("{\"origin\" \"1 2 3\" \"target\" \"missing\" \"model\" \"missing.spr\"}").value());
-    ai::Broker broker(draft, {0});
-    ai::OfflineRun run(broker, ai::offlinePython(), script);
-    bool completed = false, success = false;
-    QString id;
-    run.finished = [&](bool ok, const QString& result) {
-        success = ok;
-        completed = true;
-        id = result;
-    };
-    run.start(8);
-    ASSERT_TRUE(QTest::qWaitFor([&] { return completed; }, 7000));
-    ASSERT_TRUE(success) << id.toStdString();
-    EXPECT_EQ(draft.revision(), 0);
-    const auto view = broker.proposal(id).value("result").toObject();
-    EXPECT_TRUE(broker.commitReviewed(id, view.value("diffDigest").toString(), true).contains("result"));
 }

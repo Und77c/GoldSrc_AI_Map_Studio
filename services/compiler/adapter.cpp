@@ -330,11 +330,18 @@ Result<bool> CompilerAdapter::validateConfiguration(const Probe& p, const Option
         return Error{"compiler.option", "Unsupported or invalid option: " + missing, p.program};
     return true;
 }
+QString stageOptionText(const QString& commandParameters) {
+    auto options = commandParameters.trimmed();
+    static const QRegularExpression finalMap(R"re((?:^|\s+)(?:"\$bspdir/\$file"|\$bspdir/\$file)$)re");
+    const auto match = finalMap.match(options);
+    if (match.hasMatch()) options.truncate(match.capturedStart());
+    return options;
+}
 Result<QStringList> parseStageArguments(const QString& text, std::optional<Stage> stage) {
     QStringList arguments;
     QString word;
     bool quoted = false, started = false;
-    for (const QChar ch : text) {
+    for (const QChar ch : stageOptionText(text)) {
         if (ch == '"') {
             quoted = !quoted;
             started = true;
@@ -349,6 +356,10 @@ Result<QStringList> parseStageArguments(const QString& text, std::optional<Stage
     }
     if (quoted) return Error{"compiler.option", "附加参数缺少右侧双引号。", text};
     if (started) arguments << word;
+    static const QRegularExpression directory(R"(\$(?:bspdir|path)\b)");
+    static const QRegularExpression filename(R"(\$file\b)"), extension(R"(\$ext\b)");
+    for (auto& arg : arguments)
+        arg.replace(directory, ".").replace(filename, "level").replace(extension, "map");
     if (!arguments.isEmpty() && !arguments.first().startsWith('-'))
         return Error{"compiler.option", "请从编译开关开始填写，地图输入会自动添加。", text};
     static const QStringList managed{"-onlyents", "-full", "-level", "-extra", "-lights"};

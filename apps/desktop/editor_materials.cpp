@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "editor_materials.h"
+#include "missing_texture.h"
 #include "zhlt_texture_help.h"
 #include <QFileInfo>
 #include <QPainter>
@@ -151,6 +152,21 @@ QPixmap EditorMaterials::galleryImage(int row, QSize target, int frame) const {
     return pix;
 }
 
+QPixmap EditorMaterials::previewImage(const QString& name, QSize target, QSize* textureDimensions) const {
+    const auto key = name.trimmed();
+    const int row = find(key);
+    auto pix = target.isValid() ? galleryImage(row, target) : thumbnail(row);
+    QSize size;
+    if (!pix.isNull()) {
+        size = rows[row].size;
+    } else if (!key.isEmpty()) {
+        pix = QPixmap::fromImage(missingMapTexture());
+        size = pix.size();
+    }
+    if (textureDimensions) *textureDimensions = size;
+    return pix;
+}
+
 QVariant EditorMaterials::data(const QModelIndex& ix, int role) const {
     if (!ix.isValid() || ix.row() < 0 || ix.row() >= rows.size())
         return {};
@@ -203,19 +219,22 @@ void EditorMaterials::updateUsed(QHash<QString, int> counts) {
     if (animate_) {
         for (const auto& key : wanted.keys()) {
             if (key.size() < 2 || key[0] != '+' || !key[1].isDigit()) continue;
-            for (int frame = 0; frame < 10; ++frame)
-                wanted.insert("+" + QString::number(frame) + key.mid(2), 1);
+            for (int frame = 0; frame < 10; ++frame) {
+                const auto name = "+" + QString::number(frame) + key.mid(2);
+                if (find(name) >= 0) wanted.insert(name, 1);
+            }
         }
     }
     textures.removeIf([&](auto it) { return (onDemand_ || changed) && !wanted.contains(it.key()); });
     qsizetype budget = qsizetype(budgetMiB) * 1024 * 1024;
     for (const auto& pixels : std::as_const(textures))
-        budget -= pixels.sizeInBytes();
+        if (pixels.cacheKey() != missingMapTexture().cacheKey()) budget -= pixels.sizeInBytes();
     QList<int> needed;
     for (auto it = wanted.cbegin(); it != wanted.cend(); ++it) {
         int row = find(it.key());
-        if (row >= 0 && !textures.contains(it.key()))
-            needed << row;
+        if (textures.contains(it.key())) continue;
+        if (row >= 0) needed << row;
+        else if (!it.key().isEmpty()) textures.insert(it.key(), missingMapTexture());
     }
     std::sort(needed.begin(), needed.end()); // Decode each WAD's requested entries together.
     if (!onDemand_) {
@@ -229,8 +248,10 @@ void EditorMaterials::updateUsed(QHash<QString, int> counts) {
         if (qint64(m.size.width()) * m.size.height() * 4 > budget)
             continue;
         auto pixels = image(row, 0).convertToFormat(QImage::Format_ARGB32);
-        if (pixels.isNull())
+        if (pixels.isNull()) {
+            if (wanted.contains(m.name.toUpper())) textures.insert(m.name.toUpper(), missingMapTexture());
             continue;
+        }
         budget -= pixels.sizeInBytes();
         textures.insert(m.name.toUpper(), std::move(pixels));
     }

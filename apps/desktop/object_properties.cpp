@@ -8,9 +8,11 @@
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QHeaderView>
+#include <QGridLayout>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QScreen>
+#include <QScrollArea>
 #include <QStyledItemDelegate>
 #include <QtMath>
 #include <cmath>
@@ -225,6 +227,37 @@ void Window::showMapProperties(int id) {
         name->setFlags(name->flags() & ~Qt::ItemIsEditable);
         name->setData(implicitDefaultRole, value);
     };
+    auto syncChoice = [](QComboBox& box, const QString& value) {
+        const QSignalBlocker block(box);
+        int index = box.findData(value);
+        if (index < 0) {
+            index = box.count();
+            box.addItem(value, value);
+        }
+        box.setCurrentIndex(index);
+    };
+    auto refreshChoiceEditor = [&](int row) {
+        const auto* key = table.item(row, 0);
+        const auto* value = table.item(row, 1);
+        const auto* field = key && smart.isChecked() ? studio.catalog().field(classes.currentText(), key->text()) : nullptr;
+        if (!value || !field || field->type != "choices" || !(value->flags() & Qt::ItemIsEditable)) {
+            if (table.cellWidget(row, 1)) table.removeCellWidget(row, 1);
+            return;
+        }
+        auto* box = new QComboBox;
+        box->setAccessibleName(field->label.isEmpty() ? key->text() : field->label);
+        box->setToolTip(value->toolTip());
+        for (const auto& option : field->options)
+            box->addItem(option.label.isEmpty() ? option.value : option.label, option.value);
+        syncChoice(*box, value->text());
+        const QPersistentModelIndex target(table.model()->index(row, 1));
+        table.setCellWidget(row, 1, box);
+        connect(box, &QComboBox::activated, bindings.get(), [&, box, target](int index) {
+            if (index < 0 || !target.isValid() || table.cellWidget(target.row(), 1) != box) return;
+            table.item(target.row(), 1)->setText(box->itemData(index).toString());
+            table.setCurrentCell(target.row(), 1);
+        });
+    };
     QVBoxLayout direction;
     body.addLayout(&direction);
     QDoubleSpinBox yaw;
@@ -268,8 +301,15 @@ void Window::showMapProperties(int id) {
         }
     });
     connect(&table, &QTableWidget::itemChanged, bindings.get(), [&](QTableWidgetItem* item) {
-        if (item->column() == 1)
+        if (item->column() == 0) {
+            refreshChoiceEditor(item->row());
+        } else {
             syncYaw();
+            if (auto* box = qobject_cast<QComboBox*>(table.cellWidget(item->row(), 1)))
+                syncChoice(*box, item->text());
+            else
+                refreshChoiceEditor(item->row());
+        }
     });
     auto selectedValue = [&]() { return table.item(table.currentRow(), 1); };
     connect(&clear, &QPushButton::clicked, bindings.get(), [&] {
@@ -332,6 +372,7 @@ void Window::showMapProperties(int id) {
             const auto tip = description.isEmpty() ? key : key + "\n" + description;
             item->setToolTip(tip);
             table.item(row, 1)->setToolTip(tip);
+            refreshChoiceEditor(row);
         }
         table.viewport()->update();
         syncYaw();
@@ -370,7 +411,10 @@ void Window::showMapProperties(int id) {
             table.item(row, 0)->setData(implicitDefaultRole, {});
         }
         table.setCurrentCell(row, key.isEmpty() ? 0 : 1);
-        table.editItem(table.currentItem());
+        if (auto* box = qobject_cast<QComboBox*>(table.cellWidget(row, table.currentColumn())))
+            box->showPopup();
+        else
+            table.editItem(table.currentItem());
     });
     connect(&remove, &QPushButton::clicked, bindings.get(), [&] {
         const int row = table.currentRow();
@@ -380,17 +424,32 @@ void Window::showMapProperties(int id) {
         refreshLabels();
     });
     QVBoxLayout flagLayout(&flags);
-    QLineEdit mask;
-    mask.setObjectName("objectSpawnflags");
-    flagLayout.addWidget(new QLabel(uiText("spawnflags（十进制）")));
-    flagLayout.addWidget(&mask);
+    QScrollArea flagScroll;
+    flagScroll.setFrameShape(QFrame::NoFrame);
+    flagScroll.setWidgetResizable(true);
+    flagLayout.addWidget(&flagScroll);
     QWidget options;
-    QVBoxLayout checks(&options);
-    flagLayout.addWidget(&options);
-    flagLayout.addStretch();
-    auto syncChecks = [&] {
-        bool ok = false;
-        const auto bits = mask.text().toUInt(&ok);
+    QGridLayout checks(&options);
+    flagScroll.setWidget(&options);
+    options.setAutoFillBackground(false);
+    flagScroll.viewport()->setAutoFillBackground(false);
+    options.setStyleSheet(QStringLiteral("QCheckBox::indicator:unchecked { width: 12px; height: 12px; "
+                                         "border: 1px solid palette(window-text); background: transparent; }"));
+    checks.setAlignment(Qt::AlignTop);
+    checks.setContentsMargins(2, 2, 2, 2);
+    checks.setVerticalSpacing(3);
+    for (int column = 0; column < 3; ++column) checks.setColumnStretch(column, 1);
+    auto flagBits = [&](bool* ok) {
+        const int row = rowFor("spawnflags");
+        const auto text = row < 0 ? QString{} : table.item(row, 1)->text().trimmed();
+        if (!text.isEmpty()) {
+            if (text.startsWith('-')) return quint32(text.toInt(ok));
+            return text.toUInt(ok);
+        }
+        *ok = true;
+        return 0u;
+    };
+    auto syncChecks = [&](quint32 bits, bool ok) {
         for (auto* check : options.findChildren<QCheckBox*>()) {
             const QSignalBlocker block(check);
             const auto bit = check->property("mask").toUInt();
@@ -399,40 +458,60 @@ void Window::showMapProperties(int id) {
         }
     };
     auto refreshFlags = [&] {
-        const QSignalBlocker block(mask);
-        const int row = rowFor("spawnflags");
-        mask.setText(row < 0 ? "0" : table.item(row, 1)->text());
         qDeleteAll(options.findChildren<QCheckBox*>());
+        bool valid;
+        const auto bits = flagBits(&valid);
+        QMap<quint32, QString> labelsByMask;
         const auto* field = studio.catalog().field(classes.currentText(), "spawnflags");
-        if (field)
+        if (field && field->type == "flags")
             for (const auto& option : field->options) {
-                bool ok = false;
-                const auto bit = option.value.toUInt(&ok);
-                if (!ok || !bit)
-                    continue;
-                auto* check = new QCheckBox(option.label, &options);
-                check->setProperty("mask", bit);
-                checks.addWidget(check);
-                connect(check, &QCheckBox::toggled, bindings.get(), [&, bit](bool on) {
-                    const auto bits = mask.text().toUInt();
-                    mask.setText(QString::number(on ? bits | bit : bits & ~bit));
-                });
+                const auto mask = option.value.toUInt();
+                if (mask) labelsByMask.insert(mask, option.label);
             }
-        syncChecks();
+        QList<quint32> masks;
+        for (int bit = 0; bit < 32; ++bit) {
+            const auto mask = quint32(1) << bit;
+            if (bit < 24 || (bits & mask) || labelsByMask.contains(mask)) masks.append(mask);
+        }
+        // Keep compound FGD choices accessible after the individual flag bits.
+        for (auto mask : labelsByMask.keys())
+            if (mask & (mask - 1)) masks.append(mask);
+        for (int i = 0; i < masks.size(); ++i) {
+            const auto mask = masks[i];
+            const auto label = labelsByMask.value(mask);
+            auto* check = new QCheckBox(label, &options);
+            check->setObjectName(QString("spawnFlag%1").arg(mask));
+            const auto description = label.isEmpty() ? QString("spawnflags %1").arg(mask)
+                                                     : QString("%1 (%2)").arg(label).arg(mask);
+            check->setAccessibleName(description);
+            check->setToolTip(description);
+            check->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            check->setMinimumHeight(18);
+            check->setProperty("mask", mask);
+            const int row = i < 24 ? i % 8 : 8 + (i - 24) / 3;
+            const int column = i < 24 ? i / 8 : (i - 24) % 3;
+            checks.addWidget(check, row, column);
+            connect(check, &QCheckBox::toggled, bindings.get(), [&, mask](bool on) {
+                bool ok;
+                const auto old = flagBits(&ok);
+                if (!ok) return;
+                const auto updated = on ? old | mask : old & ~mask;
+                int row = rowFor("spawnflags");
+                if (row < 0) {
+                    row = table.rowCount();
+                    addImplicit("spawnflags", "0");
+                }
+                table.item(row, 1)->setText(QString::number(updated));
+                syncChecks(updated, true);
+            });
+        }
+        syncChecks(bits, valid);
     };
     connect(&pages, &QTabWidget::currentChanged, bindings.get(), [&](int index) {
         if (index == 1)
             refreshFlags();
         if (index == 0)
             refreshLabels();
-    });
-    connect(&mask, &QLineEdit::textChanged, bindings.get(), [&](const QString& text) {
-        const int row = rowFor("spawnflags");
-        if (row < 0)
-            append("spawnflags", text, 0);
-        else
-            table.item(row, 1)->setText(text);
-        syncChecks();
     });
     QVBoxLayout groupLayout(&groups);
     groupLayout.addWidget(new QLabel(editor->visibilityGroupText(id)));

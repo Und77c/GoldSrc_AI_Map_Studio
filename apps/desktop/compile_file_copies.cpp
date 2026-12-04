@@ -20,7 +20,7 @@ QList<StageFileCopy> stageFileCopies(const QVariantList& rows) {
     return result;
 }
 std::optional<QVariantList> editStageFileCopies(QWidget* parent, Stage stage, const QVariantList& rows,
-                                               const QString& defaultSource) {
+                                               const QString& defaultSource, bool addNew) {
     QDialog dialog(parent);
     const auto stageName = stageNames[int(stage)];
     dialog.setWindowTitle(stageName + uiText(" · 复制文件"));
@@ -44,6 +44,7 @@ std::optional<QVariantList> editStageFileCopies(QWidget* parent, Stage stage, co
         table->setCurrentCell(row, 0);
     };
     for (const auto& copy : stageFileCopies(rows)) append(copy);
+    if (addNew) append({defaultSource, defaultSource});
     auto* actions = new QHBoxLayout;
     layout->addLayout(actions);
     auto button = [&](const QString& name, const QString& id) {

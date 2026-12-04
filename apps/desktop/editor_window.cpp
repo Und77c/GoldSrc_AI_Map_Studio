@@ -2,8 +2,8 @@
 #include "game_resources.h"
 #include "installed_game_models.h"
 #include "game_fgd_profiles.h"
-#include "assistant_panel.h"
-#include "assistant_build.h"
+#include "mcp_service_dialog.h"
+#include <QDesktopServices>
 #include <QStackedWidget>
 #include "compile_options.h"
 #include "asset_manager.h"
@@ -19,6 +19,7 @@
 #include <QStyle>
 #include <QCryptographicHash>
 #include "window.h"
+#include "map_workspace.h"
 #include "release_updates.h"
 #include <QActionGroup>
 #include <QApplication>
@@ -30,7 +31,8 @@
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QImageReader>
-#include <QInputDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QTemporaryFile>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -42,17 +44,6 @@
 
 namespace gams {
 namespace {
-QList<Window*> visibleMapWindows() {
-    QList<Window*> result;
-    for (auto* widget : QApplication::topLevelWidgets()) {
-        auto* window = dynamic_cast<Window*>(widget);
-        if (window && window->isVisible()) result << window;
-    }
-    std::sort(result.begin(), result.end(), [](Window* left, Window* right) {
-        return left->windowTitle().localeAwareCompare(right->windowTitle()) < 0;
-    });
-    return result;
-}
 Result<bool> readableEditorWad(const QString& path) {
     const auto archive = wad::Archive::open(path);
     if (!archive) return archive.error();
@@ -215,26 +206,54 @@ Result<bool> Window::addMapWad(const QString& path) {
     }
     return Error{"wad.attach", uiText("地图缺少 worldspawn。"), path};
 }
-Result<QString> Window::importTextureImage(const QString& path, QString name, const QString& directory) {
-    if (!studio.activeDraft() || !QFileInfo(directory).isDir() ||
-        gameTree(QFileInfo(directory).canonicalFilePath()))
-        return Error{"wad.import", uiText("请选择游戏目录之外的工程文件夹。"), directory};
+namespace {
+struct TextureInput {
+    QImage image;
+    QSize original;
+    bool masked{};
+};
+Result<TextureInput> readTextureInput(const QString& path) {
     QImageReader reader(path);
+    reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
+    const auto format = reader.format().toLower();
+    if (format!="png" && format!="jpeg" && format!="bmp")
+        return Error{"wad.image",uiText("请选择有效的 PNG、JPEG 或 BMP 图片。"),path};
+    const auto size = reader.size();
+    if (size.isEmpty() || qint64(size.width())*size.height()>32000000)
+        return Error{"wad.image",uiText("原图最多 3200 万像素，请先缩小图片。"),path};
     auto image = reader.read();
     if (image.isNull())
         return Error{"wad.image", reader.errorString(), path};
-    name = name.trimmed().toUpper();
-    if (image.hasAlphaChannel() && !name.startsWith('{')) {
-        image = image.convertToFormat(QImage::Format_ARGB32);
+    const auto original = image.size();
+    image = image.scaled(wad::imageTextureSize(original),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+    if (image.hasAlphaChannel()) {
+        image=image.convertToFormat(QImage::Format_ARGB32);
         for (int y = 0; y < image.height(); ++y) {
             const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
-            if (std::any_of(line, line + image.width(), [](QRgb p) { return qAlpha(p) < 128; })) {
-                name.prepend('{');
-                break;
-            }
+            if (std::any_of(line,line+image.width(),[](QRgb p){return qAlpha(p)<128;}))
+                return TextureInput{image,original,true};
         }
     }
+    return TextureInput{image,original,false};
+}
+QString textureName(QString name,bool masked) {
+    name=name.trimmed().toUpper();
+    if (masked && !name.startsWith('{')) name.prepend('{');
+    return name;
+}
+}
+Result<QString> Window::importTextureImage(const QString& path, QString name, const QString& directory) {
+    const auto input=readTextureInput(path);
+    if (!input) return input.error();
+    name=textureName(name,input.value().masked);
+    const auto result=storeTextureImage(input.value().image,name,directory);
+    if (result) editor->selectMaterial(name);
+    return result;
+}
+Result<QString> Window::storeTextureImage(const QImage& image,const QString& name,const QString& directory) {
+    if (!studio.activeDraft() || !QFileInfo(directory).isDir() || gameTree(QFileInfo(directory).canonicalFilePath()))
+        return Error{"wad.import",uiText("请选择游戏目录之外的工程文件夹。"),directory};
     if (editor->hasMaterial(name))
         return Error{"wad.name", uiText("地图已加载同名纹理，请更换纹理名。"), name};
     auto bytes = wad::fromImage(image, name);
@@ -256,8 +275,114 @@ Result<QString> Window::importTextureImage(const QString& path, QString name, co
     if (!added)
         return added.error();
     file.setAutoRemove(false);
-    editor->selectMaterial(name);
     return output;
+}
+QString Window::chooseTextureImage(QWidget* parent) {
+    const auto* draft=studio.activeDraft();
+    if (!draft) return {};
+    const auto document=draft->documentId();
+    const auto revision=draft->revision();
+    QDialog dialog(parent);
+    dialog.setObjectName("textureImageImport");
+    dialog.setWindowTitle(uiText("添加图片纹理"));
+    QFormLayout form(&dialog);
+    QLabel limits(uiText("支持 PNG、JPEG、BMP，原图最多 3200 万像素。纹理宽高会自动调整为 16 的倍数，每边 16–512 像素。最多 256 色；透明纹理使用 255 色加 1 个透明色。"));
+    limits.setWordWrap(true);
+    form.addRow(&limits);
+    QHBoxLayout files,folders;
+    QLineEdit file,name,folder;
+    file.setObjectName("textureImagePath");
+    name.setObjectName("textureImageName");
+    folder.setReadOnly(true);
+    QPushButton browse(uiText("选择图片…")),destination(uiText("浏览…"));
+    files.addWidget(&file);
+    files.addWidget(&browse);
+    form.addRow(uiText("图片"),&files);
+    QLabel conversion;
+    conversion.setObjectName("textureConversionSize");
+    form.addRow(&conversion);
+    form.addRow(uiText("纹理名"),&name);
+    QLabel naming(uiText("名称最多 15 位，可用英文字母、数字、下划线和加减号。透明图片会自动加上 { 前缀，计入长度。"));
+    naming.setWordWrap(true);
+    form.addRow(&naming);
+    const auto mapDir=QFileInfo(studio.openedPath()).absolutePath();
+    const bool useImageDir=mapDir==untitled.path() || gameTree(mapDir);
+    if (!useImageDir) folder.setText(mapDir);
+    folders.addWidget(&folder);
+    folders.addWidget(&destination);
+    form.addRow(uiText("纹理保存目录"),&folders);
+    QLabel message;
+    message.setObjectName("textureImportStatus");
+    message.setTextFormat(Qt::PlainText);
+    message.setWordWrap(true);
+    form.addRow(&message);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+    auto* add=buttons.button(QDialogButtonBox::Ok);
+    add->setText(uiText("自动转换并添加"));
+    form.addRow(&buttons);
+    TextureInput input;
+    QString readError, added;
+    auto validate=[&] {
+        const auto label=textureName(name.text(),input.masked);
+        QString problem=readError;
+        if (!input.image.isNull()) {
+            if (!wad::validImageTextureName(label)) problem=uiText("请输入符合限制的纹理名。");
+            else if (editor->hasMaterial(label) || QFileInfo::exists(QDir(folder.text()).filePath("gams_textures/gams_"+label+".wad")))
+                problem=uiText("已有同名纹理，请换一个名称。");
+            else if (folder.text().isEmpty() || !QFileInfo(folder.text()).isDir() || gameTree(folder.text()))
+                problem=uiText("请选择游戏目录之外的工程文件夹。");
+        }
+        message.setText(problem);
+        add->setEnabled(!input.image.isNull() && problem.isEmpty());
+    };
+    auto read=[&] {
+        input={};
+        conversion.clear();
+        readError.clear();
+        if (!file.text().isEmpty()) {
+            const auto result=readTextureInput(file.text());
+            if (!result) readError=result.error().message;
+            else {
+                input=result.value();
+                conversion.setText(uiText("原图 %1 × %2 → WAD3 纹理 %3 × %4")
+                    .arg(input.original.width()).arg(input.original.height()).arg(input.image.width()).arg(input.image.height()));
+                QString base=QFileInfo(file.text()).completeBaseName().toUpper();
+                base.replace(QRegularExpression("[^A-Z0-9_+-]+"),"_");
+                if (base.isEmpty() || base=="_") base="TEXTURE";
+                name.setText(textureName(base.left(input.masked ? 14 : 15),input.masked));
+                if (useImageDir && folder.text().isEmpty()) folder.setText(QFileInfo(file.text()).absolutePath());
+            }
+        }
+        validate();
+    };
+    connect(&file,&QLineEdit::textChanged,&dialog,read);
+    connect(&name,&QLineEdit::textChanged,&dialog,validate);
+    connect(&folder,&QLineEdit::textChanged,&dialog,validate);
+    connect(&browse,&QPushButton::clicked,&dialog,[&] {
+        const auto path=QFileDialog::getOpenFileName(&dialog,uiText("选择纹理图片"),file.text(),uiText("图片 (*.png *.jpg *.jpeg *.bmp)"));
+        if (!path.isEmpty()) file.setText(path);
+    });
+    connect(&destination,&QPushButton::clicked,&dialog,[&] {
+        const auto path=QFileDialog::getExistingDirectory(&dialog,uiText("选择保存纹理的工程目录"),folder.text());
+        if (!path.isEmpty()) folder.setText(path);
+    });
+    connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    connect(&buttons,&QDialogButtonBox::accepted,&dialog,[&] {
+        auto* current=studio.activeDraft();
+        if (!current || current->documentId()!=document || current->revision()!=revision) {
+            message.setText(uiText("草稿已改变，请重新选择纹理。"));
+            return;
+        }
+        const auto label=textureName(name.text(),input.masked);
+        const auto result=storeTextureImage(input.image,label,folder.text());
+        if (!result) { message.setText(result.error().message); return; }
+        added=label;
+        dialog.accept();
+    });
+    validate();
+    dialog.resize(500,dialog.sizeHint().height());
+    dialog.exec();
+    return added;
 }
 Project Window::editorAssetProject() const {
     if (!studio.draft())
@@ -434,47 +559,51 @@ void Window::syncEditorWads(bool reload) {
         }));
     }
 }
+QList<Window*> Window::mapWindows() const {
+    return mapWorkspace ? mapWorkspace->documents() : QList<Window*>{const_cast<Window*>(this)};
+}
 void Window::saveLastWindow() {
-    if (!isVisible() || visibleMapWindows().size() > 1) return;
+    if (!isVisible() || mapWindows().size() > 1) return;
     settings.setValue("editor/layout/windowGeometry", saveGeometry());
     tabs.setCurrentWidget(editor);
     editor->saveSessionLayout();
 }
 void Window::activateMapWindow() {
+    if (mapWorkspace) {
+        mapWorkspace->activate(this);
+        return;
+    }
+    editor->revealDocument();
     setWindowState(windowState() & ~Qt::WindowMinimized);
     show();
     raise();
     activateWindow();
 }
 
-void Window::updateMapWindowTitle() {
-    auto name = QFileInfo(studio.openedPath()).fileName();
-    if (!project.root.isEmpty()) name += " · " + QDir(project.root).dirName();
-    auto title = name + "[*] — GoldSrc AI Map Studio";
-    const auto version = QCoreApplication::applicationVersion();
-    if (!version.isEmpty()) title += ' ' + version;
-    setWindowTitle(title);
-    setWindowModified(studio.draft() && studio.draft()->dirty());
+void Window::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    // Qt resets the main window's modified flag when a maximized MDI child loses its menu buttons.
+    if (event->type() == QEvent::ModifiedChange && isWindowModified() != mapDirty)
+        setWindowModified(mapDirty);
 }
 
-Result<Window*> Window::openInMapWindow(const std::function<Result<bool>(Window&)>& load, bool forceNew) {
-    const bool unused = !busy_ && project.root.isEmpty() && studio.openedPath() == untitledMapPath &&
-                        studio.draft() && studio.draft()->revision() == 0 && studio.draft()->lastCopy().isEmpty();
-    std::unique_ptr<Window> created;
-    if (forceNew || !unused) {
-        created = std::make_unique<Window>();
-        created->resize(isMaximized() && normalGeometry().isValid() ? normalGeometry().size() : size());
-    }
-    auto* target = created ? created.get() : this;
-    auto result = load(*target);
+void Window::updateMapWindowTitle() {
+    auto name = QFileInfo(studio.openedPath()).fileName();
+    QString title = "GoldSrc AI Map Studio";
+    const auto version = QCoreApplication::applicationVersion();
+    if (!version.isEmpty()) title += ' ' + version;
+    if (!project.root.isEmpty()) title += " · " + QDir(project.root).dirName();
+    setWindowTitle(title + " - [" + name + "[*]]");
+    mapDirty = studio.draft() && studio.draft()->dirty();
+    setWindowModified(mapDirty);
+    if (mapWorkspace && mapWorkspace->activeDocument() == this) mapWorkspace->setWindowModified(mapDirty);
+}
+
+Result<Window*> Window::openInMapWindow(const std::function<Result<bool>(Window&)>& load) {
+    if (mapWorkspace) return mapWorkspace->open(load);
+    auto result = load(*this);
     if (!result) return result.error();
-    if (created) {
-        target->setAttribute(Qt::WA_DeleteOnClose);
-        created.release();
-        if (isMaximized()) target->showMaximized();
-    }
-    target->activateMapWindow();
-    return target;
+    return this;
 }
 
 void Window::chooseMapFiles(bool entityPage) {
@@ -486,7 +615,7 @@ void Window::chooseMapFiles(bool entityPage) {
 }
 
 Window* Window::showMapFile(const QString& path, const QString& filter, bool entityPage) {
-    auto windows = visibleMapWindows();
+    auto windows = mapWindows();
     windows.removeAll(this);
     windows.prepend(this);
     const QFileInfo source(path);
@@ -567,7 +696,7 @@ void Window::setupEditor(QMenu* file) {
         const auto result = openInMapWindow([](Window& target) -> Result<bool> {
             if (!target.studio.draft()) return Error{"map.new", target.statusBar()->currentMessage(), {}};
             return true;
-        }, true);
+        });
         if (!result) QMessageBox::warning(this, uiText("新建地图"), result.error().message);
     });
     connect(openMap, &QAction::triggered, this, [this] { chooseMapFiles(false); });
@@ -646,24 +775,10 @@ void Window::setupEditor(QMenu* file) {
     });
     auto* importImage=view->addAction(uiText("导入图片为地图纹理…"));
     importImage->setObjectName("importImageTexture");
+    editor->addTextureImage=[this](QWidget* parent) { return chooseTextureImage(parent); };
     connect(importImage,&QAction::triggered,this,[this] {
-        auto* draft=studio.activeDraft();
-        if(!draft) return;
-        const auto path=QFileDialog::getOpenFileName(this,uiText("选择纹理图片"),project.root,uiText("图片 (*.png *.jpg *.jpeg *.bmp)"));
-        if(path.isEmpty()) return;
-        QString initial=QFileInfo(path).completeBaseName().toUpper().left(14);
-        initial.replace(QRegularExpression("[^A-Z0-9_+-]"),"_");
-        bool ok=false;
-        const auto name=QInputDialog::getText(this,uiText("导入地图纹理"),uiText("纹理名（最多 15 个英文字符，透明图片自动加 {）"),
-                                              QLineEdit::Normal,initial,&ok);
-        if(!ok) return;
-        QString directory=QFileInfo(studio.openedPath()).absolutePath();
-        if(directory==untitled.path())
-            directory=QFileDialog::getExistingDirectory(this,uiText("选择保存纹理的工程目录"),project.root);
-        if(directory.isEmpty()) return;
-        const auto result=importTextureImage(path,name,directory);
-        if(!result) QMessageBox::warning(this,uiText("导入纹理"),result.error().message);
-        else statusBar()->showMessage(uiText("图片纹理已选中，可以贴到地图表面。"),6000);
+        const auto name=chooseTextureImage(this);
+        if (!name.isEmpty()) editor->selectMaterial(name);
     });
     editor->useMaterialSource = [this](const QString& path) -> Result<bool> {
         if (editorWads.contains(path, Qt::CaseInsensitive) || !paletteWads.contains(path, Qt::CaseInsensitive)) return true;
@@ -772,51 +887,14 @@ void Window::setupEditor(QMenu* file) {
         addToolPage(resourceTools, id);
     editor->properties = [this] { showMapProperties(editor->selectedEntity()); };
     auto* extensions = menuBar()->addMenu(uiText("扩展(&X)"));
-    auto* dock = new QDockWidget(uiText("AI 地图助手"), this);
-    dock->setObjectName("editorAiDock");
-    dock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
-    auto* panel = new AssistantPanel([this]() -> QString {
-        const auto* draft = studio.activeDraft();
-        if (!draft)
-            return uiText("请先打开一张地图。");
-        const auto& entities = draft->document().entities();
-        qsizetype brushes = 0;
-        for (const auto& entity : entities)
-            brushes += entity.brushes.size();
-        return uiText("%1\n实体 %2 个（含 worldspawn）\n固体 %3 个")
-            .arg(QFileInfo(draft->sourcePath()).fileName()).arg(entities.size()).arg(brushes);
-    }, [this] { editor->suggest(); }, dock, [this] {
-        TutorialMapContext facts;
-        const auto* draft = studio.activeDraft();
-        if (!draft) return facts;
-        facts.name = QFileInfo(draft->sourcePath()).fileName();
-        const auto selected = editor->selectedEntity();
-        if (selected >= 0) {
-            facts.selectedClass = draft->firstValue(selected, "classname");
-            facts.target = draft->firstValue(selected, "target");
-        }
-        const auto& entities = draft->document().entities();
-        facts.entities = entities.size();
-        for (int i = 0; i < entities.size(); ++i) {
-            facts.brushes += entities[i].brushes.size();
-            if (!facts.target.isEmpty()) {
-                const auto& pairs = entities[i].pairs;
-                if (std::any_of(pairs.begin(), pairs.end(), [&](const auto& pair) {
-                    return draft->document().view(pair.key) == "targetname" && draft->display(pair.value) == facts.target;
-                })) ++facts.targetMatches;
-            }
-        }
-        return facts;
-    });
-    panel->buildContext = [this] { return editor->assistantBuildContext(); };
-    panel->draftChanged = [this] { studio.refreshDraft(); };
-    dock->setWidget(panel);
-    addDockWidget(Qt::RightDockWidgetArea, dock);
-    auto* toggle = dock->toggleViewAction();
-    extensions->addAction(toggle);
     auto* mcpService = extensions->addAction(uiText("MCP 服务"));
     mcpService->setObjectName("openMcpService");
-    connect(mcpService, &QAction::triggered, panel, &AssistantPanel::showMcpService);
+    connect(mcpService, &QAction::triggered, this, [this] {
+        if (!mcpDialog) mcpDialog = new McpServiceDialog(this);
+        mcpDialog->show();
+        mcpDialog->raise();
+        mcpDialog->activateWindow();
+    });
     auto* rendererMenu = extensions->addMenu(uiText("3D 渲染器"));
     auto* renderers = new QActionGroup(rendererMenu);
     const auto preferred = settings.value("extensions/viewRenderer", "auto").toString();
@@ -852,12 +930,6 @@ void Window::setupEditor(QMenu* file) {
         settings.setValue("extensions/staticBrushCache", enabled);
     });
     editor->reportWalkRenderer = [this](const QString& message) { console.appendPlainText(message); };
-    connect(dock, &QDockWidget::visibilityChanged, this, [this, dock](bool) {
-        if (isVisible())
-            settings.setValue("editor/assistant", !dock->isHidden());
-    });
-    dock->setVisible(settings.value("editor/assistant", false).toBool());
-    editor->selectionChanged = [panel](const QString& info) { panel->setSelection(info); };
     auto* bar = addToolBar(uiText("地图"));
     bar->setObjectName("mapFileBar");
     bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -915,6 +987,8 @@ void Window::setupEditor(QMenu* file) {
     // The dock outlives the console member and may still receive focus events during shutdown.
     console.document()->setParent(output);
     output->setDocument(console.document());
+    bindProblemLog(*output);
+    bindProblemLog(console);
     output->setLineWrapMode(QPlainTextEdit::NoWrap);
     output->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     output->setPlaceholderText(console.placeholderText());
@@ -950,7 +1024,7 @@ void Window::setupEditor(QMenu* file) {
     maps->setObjectName("openMapWindows");
     connect(maps, &QMenu::aboutToShow, maps, [this, maps] {
         maps->clear();
-        for (auto* window : visibleMapWindows()) {
+        for (auto* window : mapWindows()) {
             const auto source = window->studio.openedPath();
             auto label = source == window->untitledMapPath ? QFileInfo(source).fileName() : QDir::toNativeSeparators(source);
             if (window->isWindowModified()) label += " *";
@@ -971,7 +1045,6 @@ void Window::setupEditor(QMenu* file) {
     fileButton(undo,QStyle::SP_ArrowBack);
     fileButton(redo,QStyle::SP_ArrowForward);
     fileButton(home,QStyle::SP_DesktopIcon);
-    fileButton(toggle,QStyle::SP_MessageBoxInformation);
     auto* help = menuBar()->addMenu(uiText("帮助(&H)"));
     auto* checkUpdates = help->addAction(uiText("检查更新…"));
     checkUpdates->setObjectName("checkReleaseUpdates");
@@ -980,6 +1053,14 @@ void Window::setupEditor(QMenu* file) {
     manual->setObjectName("openReferenceManual");
     manual->setShortcut(QKeySequence::HelpContents);
     connect(manual, &QAction::triggered, this, [this] { showReferenceManual(this); });
+    for (const auto& [name, address] : {std::pair{"The303", "https://www.the303.org/"},
+                                       std::pair{"TWHL", "https://twhl.info/"}}) {
+        auto* website = help->addAction(name);
+        connect(website, &QAction::triggered, this, [this, url = QUrl(address)] {
+            if (!QDesktopServices::openUrl(url))
+                statusBar()->showMessage(url.toString(), 10000);
+        });
+    }
     auto* statistics = help->addAction(uiText("操作统计…"));
     statistics->setObjectName("operationStatistics");
     connect(statistics, &QAction::triggered, this, &Window::showOperationStatistics);

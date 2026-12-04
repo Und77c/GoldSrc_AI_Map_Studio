@@ -34,7 +34,7 @@
 | Shift+S／Shift+G／Shift+C | 选择与移动／放大镜／相机 |
 | Shift+B／Shift+E／Shift+P | 绘制固体／放置点实体／绘制路径 |
 | Shift+X／Shift+V | 裁切固体／编辑顶点 |
-| Shift+A／Shift+T／Shift+D | 给面贴纹理／打开纹理浏览器／放置贴花 |
+| Shift+A／Shift+T／Shift+D | 纹理应用模式／打开纹理浏览器／放置贴花 |
 | Shift+L／Ctrl+Shift+L／Ctrl+Alt+L | 切换移动和旋转／缩放／移动顶点时的纹理锁定 |
 
 ## 选区和对象
@@ -42,7 +42,7 @@
 | 按键 | 作用 |
 | --- | --- |
 | Ctrl+Q 或 Shift+Q／Alt+Enter | 清除选择／打开所选对象属性 |
-| Ctrl+C／Ctrl+X／Ctrl+V | 复制／剪切／粘贴到网格 |
+| Ctrl+C／Ctrl+X／Ctrl+V | 复制／剪切／粘贴到网格。粘贴坐标或一行编译报错时跳转到问题位置 |
 | Ctrl+D／Ctrl+Shift+V | 向右复制一格／特殊粘贴 |
 | Del／Ctrl+Z／Ctrl+Y | 删除选中对象／撤销／重做 |
 | Ctrl+G／Ctrl+U | 组合／取消组合 |
@@ -50,5 +50,5 @@
 | Ctrl+L／Ctrl+I | 水平／垂直翻转选区 |
 | Ctrl+H／Ctrl+Shift+C | 制作空心房间／用选中固体雕刻 |
 | Ctrl+T／Ctrl+W／Ctrl+K | 绑定到所选实体类／分离实体／连接实体 |
-| Ctrl+Shift+G | 按日志中的实体、固体编号定位 |
+| Ctrl+Shift+G | 按实体和固体编号、XYZ 坐标或整行报错定位 |
 | Enter／Esc | 绘制固体、路径或裁切时，确认／放弃本次操作 |

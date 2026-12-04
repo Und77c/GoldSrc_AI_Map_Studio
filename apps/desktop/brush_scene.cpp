@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "core/map_core/brush_group.h"
 #include "brush_scene.h"
 #include <QtMath>
 #include <algorithm>
@@ -25,16 +26,7 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
     if (brush.region != MapRegion::Known || brush.faces.size() < 4 || brush.faces.size() > 128)
         return false;
     solid.sourceDigest = doc.sha256();
-    const auto raw = doc.view(brush.span);
-    constexpr QByteArrayView tag("{ // GAMS-GROUP ");
-    if (raw.startsWith(tag)) {
-        const auto end = raw.first(std::min<qsizetype>(raw.size(), tag.size() + 38)).indexOf('\n');
-        if (end >= tag.size()) {
-            const auto value = raw.sliced(tag.size(), end - tag.size()).trimmed();
-            if (value.size() == 36)
-                solid.group = QUuid::fromString(QString::fromLatin1(value));
-        }
-    }
+    solid.group = brushGroup(doc.view(brush.span));
     QList<BrushPolygon> polygons;
     if (!meshBrushPlanes(brush, polygons, solid.low, solid.high)) return false;
     for (qsizetype i = 0; i < polygons.size(); ++i) {

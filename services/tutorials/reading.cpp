@@ -168,12 +168,6 @@ const QJsonObject& catalog() {
     return data;
 }
 
-QStringList originalParagraphs(const QString& url) {
-    for (const auto& article : library().docs)
-        if (article.url == url) return article.paragraphs;
-    return {};
-}
-
 bool planningQuestion(const QString& question) {
     const auto q = fold(question);
     static const QStringList intent{"制图","建图","做地图","做一张","做一个","设计","创建","新建","生成","优化","规划","制作",
@@ -256,13 +250,4 @@ QList<Reading> study(const QString& question, const QString& language, const QSt
     return readings;
 }
 
-QJsonArray modelReferences(const QString& question, const QString& selectedClass) {
-    QJsonArray out;
-    for (const auto& r : study(question, "en", selectedClass)) {
-        out.append(QJsonObject{{"source",r.sourceTitle},{"url",r.url},{"articleSha256",r.digest},
-            {"paragraph",r.paragraph},{"basis",r.fromLocalArticle ? "local_source_paragraph" : "indexed_excerpt"},
-            {"passage",r.passage},{"practiceNotes",QJsonArray::fromStringList(r.steps)}});
-    }
-    return out;
-}
 } // namespace gams::tutorials

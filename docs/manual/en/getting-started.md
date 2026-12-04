@@ -16,7 +16,7 @@ Press F1 to open this offline manual. Use Ctrl+F to search for a menu item, tool
 | View | [Views and windows](views.md) · [Textures and assets](materials.md) | Center the selection, walk through a draft, load textures |
 | Build | [Compiler guide](compiler.md) | Compile, set options, cancel a build or export messages |
 | Tools | [Projects and tools](projects.md) · [Textures and assets](materials.md) | Configure GAMS, inspect builds and browse assets |
-| Extensions | [Projects and tools](projects.md) | Show the map assistant |
+| Extensions | [Projects and tools](projects.md) | Connect an MCP client |
 | Window | [Views and windows](views.md) | Arrange views, restore panels and save layouts |
 | Help | [Projects and tools](projects.md) | Read the manual and view operation counts |
 

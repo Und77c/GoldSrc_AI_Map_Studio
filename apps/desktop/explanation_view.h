@@ -1,7 +1,6 @@
 #pragma once
-#include "services/ai/local_run.h"
+#include "services/ai/broker.h"
 #include <QDialog>
-#include <memory>
 
 namespace gams {
 class ExplanationDialog final : public QDialog {
@@ -15,7 +14,5 @@ class ExplanationDialog final : public QDialog {
 
   private:
     ai::Broker broker_;
-    std::unique_ptr<ai::LocalRun> run_;
-    bool started_{};
 };
 } // namespace gams

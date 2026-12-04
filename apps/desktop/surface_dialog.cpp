@@ -24,6 +24,7 @@
 #include <QPainter>
 #include <QTabWidget>
 #include <QLineEdit>
+#include <QListView>
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QScrollArea>
@@ -60,7 +61,7 @@ class TextureNameList final : public QStringListModel {
     QVariant data(const QModelIndex& index, int role) const override {
         if (role == Qt::DecorationRole) {
             const auto name = QStringListModel::data(index, Qt::DisplayRole).toString();
-            return materials.thumbnail(materials.find(name));
+            return QIcon(materials.previewImage(name));
         }
         return QStringListModel::data(index, role);
     }
@@ -69,10 +70,17 @@ class TextureNameList final : public QStringListModel {
 };
 class FaceTextureCombo final : public QComboBox {
   public:
+    FaceTextureCombo() {
+        setIconSize({22, 22});
+        auto* list = new QListView;
+        list->setUniformItemSizes(true);
+        setView(list);
+    }
     std::function<void()> refreshItems;
     void showPopup() override {
         refreshItems();
         QComboBox::showPopup();
+        view()->scrollToTop();
     }
 };
 class TexturePreview final : public QFrame {
@@ -356,11 +364,23 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
         refreshPreview();
     });
     connect(&browse, &QPushButton::clicked, this, [this] {
-        if (!materials->rowCount()) {
-            message.setText(uiText("请先通过视图菜单载入 WAD 纹理。"));
-            return;
-        }
-        if (auto choice = materials->pick(this, name.text(), false, packs.currentIndex() - 1)) {
+        auto import = [&](QWidget* parent) -> QString {
+            if (!editor.addTextureImage) return {};
+            QString added;
+            {
+                QScopedValueRollback guard(committing,true);
+                added=editor.addTextureImage(parent);
+            }
+            auto* draft=editor.studio.activeDraft();
+            if (!added.isEmpty() && draft && draft->documentId()==doc && draft->revision()==expected+1) {
+                // Adding a WAD changes only worldspawn fields. Keep the pending edits on these faces.
+                expected=draft->revision();
+                editor.textureFaces=keys;
+            }
+            followSelection(false);
+            return added;
+        };
+        if (auto choice = materials->pick(this, name.text(), false, packs.currentIndex() - 1,false,import)) {
             if (packs.currentIndex())
                 packs.setCurrentIndex(
                     materials->index(materials->find(choice->name)).data(EditorMaterials::SourceRole).toInt() +
@@ -582,13 +602,12 @@ void SurfacePanel::populate() {
     names.setEditText(text);
 }
 void SurfacePanel::refreshPreview() {
-    const int row = materials->find(name.text());
-    const auto size = materials->textureSize(name.text());
-    preview.image = materials->galleryImage(row, QSize(192, 192));
+    QSize size;
+    preview.image = materials->previewImage(name.text(), QSize(192, 192), &size);
     preview.update();
     textureIcon->setIcon(QIcon(preview.image));
     textureIcon->setVisible(!preview.image.isNull());
-    details.setText(size.isValid() ? QString("%1 × %2").arg(size.width()).arg(size.height()) : QString{});
+    details.setText(!size.isEmpty() ? QString("%1 × %2").arg(size.width()).arg(size.height()) : QString{});
     const auto path = materials->sourcePath(name.text());
     preview.setToolTip(path);
     const auto help = zhltTextureHelp(path, name.text());
@@ -834,12 +853,14 @@ void SurfacePanel::followSelection(bool reload) {
     keys = editor.textureFaces;
     faces.clear();
     applied.clear();
+    QHash<QPair<int,int>, const SceneBrush*> byNumber;
+    if (!keys.isEmpty())
+        for (const auto& brush : editor.scene.brushes) byNumber.insert({brush.entity, brush.index}, &brush);
     for (const auto& key : keys) {
         const auto [id, index, f] = key;
-        const auto it = std::find_if(editor.scene.brushes.cbegin(), editor.scene.brushes.cend(),
-                                     [&](const SceneBrush& b) { return b.entity == id && b.index == index; });
+        const auto* it = byNumber.value({id, index});
         const int row = draft->rowOfEntity(id);
-        if (it == editor.scene.brushes.cend() || row < 0 || index < 0 ||
+        if (!it || row < 0 || index < 0 ||
             index >= draft->document().entities()[row].brushes.size() || f < 0 || f >= it->faces.size() ||
             f >= draft->document().entities()[row].brushes[index].faces.size()) {
             clearEdits();

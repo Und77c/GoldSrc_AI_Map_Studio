@@ -20,6 +20,14 @@ class ViewportLayout final : public QMainWindow {
     void focused(QWidget* view);
     void installMenu(QMenu* menu, QSettings& settings, QMainWindow* outer);
     void documentOpened();
+    void setDocumentTitle(const QString& title, bool modified);
+    void revealDocument();
+    QMdiSubWindow* mapWindow() const { return documentWindow; }
+    void attachMapArea(QMdiArea* area);
+    void displayMapArea();
+    void detachMapArea();
+    void showFourViews() { if (independent && !previewing) setIndependent(false); }
+    std::function<void()> closeMap;
     void saveSession();
     void previewCamera(bool start);
     void setEditorActive(bool active);
@@ -29,6 +37,8 @@ class ViewportLayout final : public QMainWindow {
     Factory create;
     ChangeMode changeMode;
     QWidget* gridPage;
+    QMdiArea* mapArea;
+    QMdiSubWindow* documentWindow;
     QStackedWidget* pages;
     QSplitter *rows, *upper, *lower;
     QMdiArea* mdi;

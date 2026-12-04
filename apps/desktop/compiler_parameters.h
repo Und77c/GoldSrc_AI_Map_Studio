@@ -35,5 +35,6 @@ class CompilerParameters final : public QWidget {
     QComboBox* choices;
     QLabel* help;
     QPushButton* add;
+    QPushButton* variables;
 };
 } // namespace gams

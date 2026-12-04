@@ -173,6 +173,8 @@ void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, 
     QStringList directories = roots + installedRoots;
     directories.prepend(QFileInfo(draft.sourcePath()).absolutePath());
     directories.removeDuplicates();
+    // Restrict hits and misses to this refresh so changes on disk are picked up on the next one.
+    QHash<QPair<QString, QString>, QString> resolvedPaths;
     for (const auto& point : points) {
         auto name = draft.firstValue(point.entity, "model");
         const auto cls = catalog.classes().constFind(point.classname.toLower());
@@ -192,16 +194,27 @@ void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, 
             name.split('/').contains(".."))
             continue;
         QString path = fromFgd ? QString{} : pickedFiles.value({point.entity, name});
-        if (!QFileInfo(path).isFile()) path.clear();
-        auto searchRoots = directories;
+        if (!path.isEmpty() && !QFileInfo(path).isFile()) path.clear();
+        QString extraRoot;
         QString bundledKey;
         if (fromFgd && !visual->directory.isEmpty()) {
             if (visual->directory.startsWith(":/fgd/"))
                 bundledKey = QDir::cleanPath(QDir(visual->directory).filePath(name)).toCaseFolded();
             else
-                searchRoots.append(visual->directory);
+                extraRoot = visual->directory;
         }
-        if (path.isEmpty()) path = findAsset(searchRoots, name);
+        if (path.isEmpty()) {
+            const auto key = qMakePair(extraRoot, name);
+            auto found = resolvedPaths.constFind(key);
+            if (found != resolvedPaths.cend()) {
+                path = found.value();
+            } else {
+                auto searchRoots = directories;
+                if (!extraRoot.isEmpty()) searchRoots.append(extraRoot);
+                path = findAsset(searchRoots, name);
+                resolvedPaths.insert(key, path);
+            }
+        }
         if (sprite) {
             if (!path.isEmpty() && !retainedSprites.contains(path)) {
                 const auto key = assetKey(path);

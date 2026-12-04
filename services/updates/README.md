@@ -6,6 +6,8 @@
 
 ## 发布后续软件版本
 
+2026-12-04 已发布 Windows x64 便携版 **0.1.0-beta.7**，软件序号 **7**。本版包含 F9 专家命令表、多地图窗口及实体标志等桌面更新。已从公开地址完整下载并校验签名清单、104,805,248 字节的 ZIP 和 SHA-256 `55c2546773546924342f46b945f65a05a0f87b5c7a94ea4076359dc7f37b95fe`。[下载 beta.7](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.7-win-x64.zip)
+
 2026-12-03 已发布 Windows x64 便携版 0.1.0-beta.6，软件发布序号为 6。已实测完整解压启动、合成 RMF 导入及 MCP 初始化。公网回读的签名清单和完整 ZIP 校验通过，包大小为 104,645,242 字节，SHA-256 为 `7a8f1f8b8cf9d994c1b8822e5c583c99257cfe1228e4db0eba0ec65b3ade6d82`。[下载 beta.6](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.6-win-x64.zip)
 
 1. 在根 CMakeLists.txt 提高 `GAMS_RELEASE_REVISION`（跨版本保持递增），确认 `GAMS_RELEASE_VERSION` 与准备发布的 ZIP 版本相同。构建 Windows x64 便携包，验证完整解压后能启动。

@@ -4,7 +4,6 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
-#include <QFormLayout>
 #include <QHeaderView>
 #include <QJsonDocument>
 #include <QLabel>
@@ -28,34 +27,12 @@ PointPlanDialog::PointPlanDialog(MapDraft& draft, QWidget* parent, inspector::In
         layout->addWidget(result);
         return result;
     };
-    label(uiText("一次准备 1–8 个点实体。名称由前缀和局部名称组成；target 填本表另一行的局部名称，留空则不创建引用。\n"
-          "默认离线手填，也可单独授权本机模型生成候选；不创建 brush，资源、碰撞和玩法需另行验证。"));
+    label(uiText("一次准备 1–8 个点实体。名称由前缀和局部名称组成；target 填本表另一行的局部名称，留空则不创建引用。"));
     auto* prefix = new QLineEdit("gams_group");
     prefix->setObjectName("pointPlanPrefix");
     prefix->setMaxLength(32);
     label(uiText("名称前缀（英文字母、数字、下划线，以字母或下划线开头）："));
     layout->addWidget(prefix);
-    auto* local = new QCheckBox(uiText("可选：用本机模型生成组合候选"));
-    local->setObjectName("pointPlanLocal");
-    layout->addWidget(local);
-    auto* settings = new QWidget;
-    auto* form = new QFormLayout(settings);
-    form->setContentsMargins(0, 0, 0, 0);
-    auto* endpoint = new QLineEdit("http://127.0.0.1:1234/v1/chat/completions");
-    endpoint->setObjectName("pointPlanEndpoint");
-    endpoint->setMaxLength(256);
-    auto* model = new QLineEdit;
-    model->setObjectName("pointPlanModel");
-    model->setMaxLength(128);
-    auto* instruction = new QLineEdit(uiText("准备两个点实体：info_target 位于 0 0 0，target 指向位于 128 0 32 的 "
-                                      "info_teleport_destination。只提出候选，不声称已实现传送玩法。"));
-    instruction->setObjectName("pointPlanInstruction");
-    instruction->setMaxLength(4096);
-    form->addRow(uiText("本机服务"), endpoint);
-    form->addRow(uiText("模型名"), model);
-    form->addRow(uiText("需求描述"), instruction);
-    layout->addWidget(settings);
-    settings->hide();
     points_ = new QTableWidget(0, 5);
     points_->setObjectName("pointPlanRows");
     points_->setHorizontalHeaderLabels(
@@ -93,18 +70,6 @@ PointPlanDialog::PointPlanDialog(MapDraft& draft, QWidget* parent, inspector::In
     source->setReadOnly(true);
     source->setObjectName("pointPlanSource");
     tabs->addTab(source, uiText("提案详情"));
-    auto* request = new QPlainTextEdit;
-    request->setReadOnly(true);
-    request->setObjectName("pointPlanRequest");
-    const int requestTab = tabs->addTab(request, uiText("发送预览"));
-    tabs->setTabVisible(requestTab, false);
-    auto* share = new QCheckBox(uiText("我同意把发送预览中的任务、前缀及类约束共享给这个本机服务"));
-    share->setObjectName("pointPlanShare");
-    share->hide();
-    layout->addWidget(share);
-    auto* requestInfo = label("");
-    requestInfo->setObjectName("pointPlanRequestInfo");
-    requestInfo->hide();
     auto* status = label(uiText("填写组合内容后预览。预览不会改变草稿，取消不添加实体。"));
     status->setObjectName("pointPlanStatus");
     auto* acknowledge = new QCheckBox(uiText("我已审阅全部新增字段，知晓资源、碰撞和玩法尚未验证"));
@@ -124,46 +89,6 @@ PointPlanDialog::PointPlanDialog(MapDraft& draft, QWidget* parent, inspector::In
     connect(acknowledge, &QCheckBox::toggled, this, [=](bool checked) {
         apply->setEnabled(checked && !apply->property("proposalId").toString().isEmpty());
     });
-    auto config = [=] {
-        return ai::LocalConfig{
-            endpoint->text(), model->text(), instruction->text(), ai::LocalTask::CreatePoints, {}};
-    };
-    auto refresh = [=, this] {
-        share->setChecked(false);
-        const bool remote = local->isChecked();
-        settings->setVisible(remote);
-        share->setVisible(remote);
-        requestInfo->setVisible(remote);
-        points_->setVisible(!remote);
-        add->setVisible(!remote);
-        remove->setVisible(!remote);
-        tabs->setTabVisible(requestTab, remote);
-        if (remote)
-            tabs->setCurrentWidget(request);
-        else
-            tabs->setCurrentWidget(diff);
-        const auto prepared = ai::prepareLocalPointRequest(session_, config(), prefix->text());
-        share->setEnabled(prepared.problem.isEmpty());
-        request->setPlainText(
-            prepared.problem.isEmpty()
-                ? QString::fromUtf8(QJsonDocument::fromJson(prepared.body).toJson(QJsonDocument::Indented))
-                : uiText("请填写有效的本机服务、模型名、任务和前缀。"));
-        requestInfo->setText(
-            prepared.problem.isEmpty()
-                ? QString(
-                      uiText("%1 · %2 · %3 "
-                      "字节。现有地图字段、名称列表和手填表格不发送。服务可能保存或转发内容，请使用可信服务。"))
-                      .arg(prepared.endpoint, prepared.model)
-                      .arg(prepared.body.size())
-                : prepared.problem);
-        preview->setText(remote ? uiText("请求模型组合候选") : uiText("预览整批新增"));
-        preview->setEnabled(!remote);
-    };
-    connect(local, &QCheckBox::toggled, this, refresh);
-    for (auto* input : {endpoint, model, instruction, prefix})
-        connect(input, &QLineEdit::textChanged, this, refresh);
-    connect(share, &QCheckBox::toggled, this,
-            [=](bool checked) { preview->setEnabled(local->isChecked() && checked && share->isEnabled()); });
     auto review = [=, this](const Result<QJsonObject>& result) {
         if (!result) {
             status->setText(uiText("未添加：") + result.error().code + " · " + result.error().message);
@@ -187,9 +112,6 @@ PointPlanDialog::PointPlanDialog(MapDraft& draft, QWidget* parent, inspector::In
             }
         }
         tabs->addTab(evidenceView(view.value("candidateChecks").toObject(), tabs), uiText("候选检查（未应用）"));
-        local->setEnabled(false);
-        settings->setEnabled(false);
-        share->setEnabled(false);
         points_->setEnabled(false);
         prefix->setEnabled(false);
         add->setEnabled(false);
@@ -199,32 +121,9 @@ PointPlanDialog::PointPlanDialog(MapDraft& draft, QWidget* parent, inspector::In
         apply->setProperty("diffDigest", view.value("diffDigest").toString());
         acknowledge->setEnabled(true);
         status->setText(uiText("候选结构检查通过。请审阅全部新增字段，再确认添加。\n") +
-                        (view.value("evidenceKind") == "local_model_point_plan"
-                             ? uiText("模型理由（未验证）：") + view.value("reason").toString()
-                             : uiText("来源：手填组合。")));
+                        uiText("来源：手填组合。"));
     };
     connect(preview, &QPushButton::clicked, this, [=, this] {
-        if (local->isChecked()) {
-            if (!share->isChecked() || !share->isEnabled())
-                return;
-            local->setEnabled(false);
-            settings->setEnabled(false);
-            prefix->setEnabled(false);
-            share->setEnabled(false);
-            preview->setEnabled(false);
-            status->setText(uiText("正在等待本机模型，最多 60 秒。取消终止等待；已经发送的内容无法收回。"));
-            run_ = std::make_unique<ai::LocalRun>(session_, config(), prefix->text());
-            run_->finished = [=, this](bool ok, const QString& message) {
-                if (!ok) {
-                    status->setText(uiText("未添加：") + message + uiText("。请重新打开组合窗口。"));
-                    return;
-                }
-                review(run_->pointProposal());
-                tabs->setCurrentWidget(diff);
-            };
-            run_->start(true);
-            return;
-        }
         QJsonArray entities;
         for (int r = 0; r < points_->rowCount(); ++r) {
             auto text = [&](int c) { return points_->item(r, c)->text(); };
@@ -281,11 +180,8 @@ PointPlanDialog::PointPlanDialog(MapDraft& draft, QWidget* parent, inspector::In
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(this, &QDialog::finished, this, [this] {
-        if (run_)
-            run_->cancel();
         session_.revoke();
     });
-    refresh();
 }
 void PointPlanDialog::addRow() {
     const int row = points_->rowCount();
@@ -302,10 +198,6 @@ void PointPlanDialog::addRow() {
     points_->setCurrentCell(row, 0);
 }
 PointPlanDialog::~PointPlanDialog() {
-    if (run_) {
-        run_->finished = {};
-        run_.reset();
-    }
     session_.revoke();
 }
 void PointPlanDialog::done(int result) { QDialog::done(applied_ ? QDialog::Accepted : result); }

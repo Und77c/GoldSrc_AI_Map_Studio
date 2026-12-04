@@ -2,7 +2,7 @@
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
-#include "services/ai/offline_run.h"
+#include <QProcess>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QtMath>
@@ -357,7 +357,7 @@ TEST(WalkEntities, RelayAtriumServiceButtonRunsTimedLampAndGateSequence) {
     QTemporaryDir temporary;
     ASSERT_TRUE(temporary.isValid());
     const QDir output(qEnvironmentVariable("GAMS_ENTITY_SCRIPT_QA_DIR", temporary.path()));
-    ASSERT_EQ(QProcess::execute(ai::offlinePython(), {"-I",
+    ASSERT_EQ(QProcess::execute(QStringLiteral(GAMS_PYTHON_EXECUTABLE), {"-I",
         QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/ai/relay_atrium.py"),
         output.absolutePath(), "--entity-script"}), 0);
     const auto path = output.filePath("relay_atrium_scripted.map");

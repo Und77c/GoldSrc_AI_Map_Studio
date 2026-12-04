@@ -1,4 +1,7 @@
 #include "apps/desktop/brush_selection.h"
+#include <QGroupBox>
+#include <QDoubleSpinBox>
+#include <QDialogButtonBox>
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
@@ -517,6 +520,43 @@ TEST(BrushSelection, AppliedViewOptionsControlGridDragMarqueeAndVertexNudge) {
     solid = BrushScene::build(d).brushes.first();
     EXPECT_EQ(solid.low,QVector3D(16,0,0));
     EXPECT_EQ(solid.high,QVector3D(112,64,64));
+}
+TEST(BrushSelection, MarqueeToTextureApplicationSelectsAndEditsEveryFace) {
+    Window w;
+    w.show();
+    w.activateWindow();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addBox({-64, -16, 0}, {-32, 16, 32}, "LEFT"));
+    ASSERT_TRUE(d.addBox({32, -16, 0}, {64, 16, 32}, "RIGHT"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    const auto scale = std::clamp(0.82f * std::min(top->width() / 256.f, top->height() / 128.f), 0.01f, 2.f);
+    auto pos = [&](int x, int y) {
+        return QPoint(qRound(top->width() * 0.5 + x * scale), qRound(top->height() * 0.5 - y * scale));
+    };
+    QTest::mousePress(top, Qt::LeftButton, {}, pos(-80,32));
+    QTest::mouseMove(top, pos(80,-32));
+    QTest::mouseRelease(top, Qt::LeftButton, {}, pos(80,-32));
+    const auto before = d.document().originalBytes();
+    const auto rev = d.revision();
+    auto* tools = editor->findChild<QComboBox*>("editorTool");
+    tools->setCurrentText("纹理应用模式");
+    auto* panel = editor->findChild<QGroupBox*>("faceMappingPanel");
+    ASSERT_TRUE(panel && panel->isVisible());
+    EXPECT_TRUE(panel->title().contains("12 个面"));
+    EXPECT_EQ(d.revision(),rev);
+    panel->findChild<QDoubleSpinBox*>("faceMapping0")->setValue(31);
+    panel->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    EXPECT_EQ(d.revision(),rev+1);
+    for (const auto& brush : d.document().entities()[0].brushes)
+        for (const auto& face : brush.faces) EXPECT_EQ(face.shift[0],31);
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(),before);
 }
 TEST(BrushSelection, GridMarqueeToggleMenuGroupDragRotateAndUngroup) {
     Window w;
