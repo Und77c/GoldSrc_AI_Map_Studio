@@ -1,5 +1,6 @@
 #include "tests/fixtures/preview.h"
 #include "core/bsp_core/scene.h"
+#include "core/bsp_core/bsp.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
@@ -11,6 +12,21 @@ float component(const QByteArray& bytes, int i) {
     return std::bit_cast<float>(qFromLittleEndian<quint32>(bytes.constData() + 4 * i));
 }
 } // namespace
+TEST(PreviewImport, SmallInputUsesFileSizedBufferAndInspectorReadsSameBytes) {
+    QTemporaryDir dir;
+    QFile file(dir.filePath("small.bsp"));
+    const auto source = fixture::previewBsp();
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_EQ(file.write(source), source.size());
+    file.close();
+    const auto preview = gams::readPreviewInput(file.fileName());
+    ASSERT_TRUE(preview);
+    EXPECT_EQ(preview.value(), source);
+    EXPECT_LT(preview.value().capacity(), 4 * source.size());
+    const auto inspected = gams::readBsp(file.fileName());
+    ASSERT_TRUE(inspected);
+    EXPECT_EQ(inspected.value().sha256.toLatin1(), QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex());
+}
 TEST(PreviewImport, SignedEdgesClockwiseBasisUvAndStyleZeroAtlas) {
     const auto bytes = fixture::previewBsp();
     auto result = gams::importScene(bytes);

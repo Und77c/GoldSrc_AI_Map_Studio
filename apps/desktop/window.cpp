@@ -13,6 +13,7 @@
 #include "asset_manager.h"
 #include "core/map_core/source.h"
 #include "services/compiler/history.h"
+#include "services/compiler/bsp_capacity.h"
 #include <QApplication>
 #include <QCloseEvent>
 #include <QCryptographicHash>
@@ -21,6 +22,7 @@
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
+#include <QFutureWatcher>
 #include <QGroupBox>
 #include <QHeaderView>
 #include <QJsonDocument>
@@ -86,6 +88,52 @@ QWidget* picker(QLineEdit& field, QWidget* parent, bool directory, QString filte
 QByteArray readSmall(const QString& p, qint64 limit) {
     QFile f(p);
     return f.open(QIODevice::ReadOnly) ? f.read(limit) : QByteArray();
+}
+void showBuildCapacities(QWidget* parent, const QString& archive) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(uiText("BSP 容量") + " · " + QDir(archive).dirName());
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* source = new QLabel(uiText("正在读取编译日志…"));
+    source->setObjectName("capacitySource");
+    layout->addWidget(source);
+    auto* table = new QTableWidget(0, 6);
+    table->setObjectName("bspCapacityTable");
+    table->setHorizontalHeaderLabels({uiText("项目"), uiText("单位"), uiText("已用量"), uiText("上限"),
+                                      uiText("剩余量"), uiText("占用比例")});
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setAlternatingRowColors(true);
+    table->verticalHeader()->hide();
+    table->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    layout->addWidget(table);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    layout->addWidget(buttons);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QFutureWatcher<BuildCapacities> job;
+    QObject::connect(&job, &QFutureWatcherBase::finished, &dialog, [&] {
+        const auto report = job.result();
+        source->setText(report.rows.isEmpty() ? uiText("未报告") : report.stage + " · " + report.log);
+        table->setRowCount(int(report.rows.size()));
+        auto number = [](qint64 n, bool approximate) {
+            return (approximate ? QStringLiteral("≈") : QString()) + QString::number(n);
+        };
+        for (int i = 0; i < report.rows.size(); ++i) {
+            const auto& row = report.rows[i];
+            const bool approximate = row.approximateUsed || row.approximateLimit;
+            const QStringList cells{row.name, row.bytes ? uiText("字节") : uiText("个"),
+                number(row.used, row.approximateUsed), number(row.limit, row.approximateLimit),
+                number(row.limit - row.used, approximate),
+                (approximate ? QStringLiteral("≈") : QString()) + QString::number(100 * row.fraction(), 'g', 4) + '%'};
+            for (int j = 0; j < cells.size(); ++j) {
+                auto* cell = new QTableWidgetItem(cells[j]);
+                if (j >= 2) cell->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+                table->setItem(i, j, cell);
+            }
+        }
+    });
+    job.setFuture(QtConcurrent::run(readBuildCapacities, archive));
+    dialog.resize(720, 560);
+    dialog.exec();
 }
 class LogDoubleClick final : public QObject {
 public:
@@ -396,6 +444,17 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     auto* filesRow = new QHBoxLayout;
     filesRow->addWidget(&frozenMap);
     filesRow->addWidget(&historyLogs);
+    auto* capacities = new QPushButton(uiText("BSP 容量"));
+    capacities->setObjectName("viewBspCapacities");
+    capacities->setEnabled(false);
+    filesRow->addWidget(capacities);
+    connect(&history, &QListWidget::itemSelectionChanged, this, [this, capacities] {
+        capacities->setEnabled(history.selectedItems().size() == 1);
+    });
+    connect(capacities, &QPushButton::clicked, this, [this] {
+        const auto selected = history.selectedItems();
+        if (selected.size() == 1) showBuildCapacities(this, selected.first()->data(Qt::UserRole).toString());
+    });
     auto* openCopies = new QPushButton(uiText("打开副本目录"));
     openCopies->setObjectName("openBuildCopies");
     filesRow->addWidget(openCopies);
@@ -403,6 +462,12 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     filesRow->addWidget(historyAssets);
     filesRow->addStretch();
     auto* historyCommands = new QHBoxLayout;
+    compareVisibility.setObjectName("compareHistoryVisibility");
+    historyCommands->addWidget(&compareVisibility);
+    connect(&compareVisibility, &QPushButton::clicked, this, &Window::compareHistoryVisibility);
+    compareTextures.setObjectName("compareHistoryTextures");
+    historyCommands->addWidget(&compareTextures);
+    connect(&compareTextures, &QPushButton::clicked, this, &Window::compareHistoryTextures);
     historyCommands->addStretch();
     historyCommands->addWidget(&reuseQuality);
     restoreSettings.setObjectName("restoreBuildSettings");
@@ -626,7 +691,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             logArchive = v.path;
         }
         status.setText(v.status);
-        statusBar()->showMessage(v.status + " " + v.path);
+        statusBar()->showMessage(v.kind == "build" && !v.details.isEmpty() ? v.details : v.status + " " + v.path);
         if (v.kind == "probe")
             toolInfo.setPlainText(v.details);
         else {
@@ -937,7 +1002,9 @@ void Window::compile() {
         req.single = Stage(stage.currentIndex() - 1);
     startBuild(std::move(req));
 }
-void Window::startBuild(BuildRequest req) {
+void Window::startBuild(BuildRequest req, std::optional<GamePlaytest> playtest) {
+    req.packageForPlaytest = playtest.has_value();
+    req.smallBrushVolume = settings.value("editor/build/smallBrushVolume", defaultSmallBrushVolume).toDouble();
     req.embedTextures = settings.value("editor/build/embedTextures", true).toBool();
     req.useMap2Prop = settings.value("editor/build/useMap2Prop").toBool();
     req.map2PropProgram = settings.value("editor/build/map2PropProgram").toString();
@@ -961,9 +1028,9 @@ void Window::startBuild(BuildRequest req) {
     req.options = {threads.value(), runVis && vis == "full", runRad && extraRad.isChecked(),
                    runVis && vis == "fast", req.options.onlyEntities};
     req.timeoutMs = timeout.value() * 1000;
-    launchBuild(std::move(req), Family(family.currentIndex()));
+    launchBuild(std::move(req), Family(family.currentIndex()), playtest);
 }
-void Window::launchBuild(BuildRequest req, Family toolFamily) {
+void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<GamePlaytest> playtest) {
     req.fgd = studio.catalog();
     historyRoot = req.project.root;
     adapter = adapterFor(toolFamily);
@@ -975,12 +1042,20 @@ void Window::launchBuild(BuildRequest req, Family toolFamily) {
                       ? req.draft->map.sha256() : QString();
     console.clear();
     applyReport({});
-    launch([this, req, a] {
-        auto r = build(req, *a, [this](const QString& s) {
+    launch([this, req, a, playtest] {
+        auto log = [this](const QString& s) {
             QMutexLocker lock(&logMutex);
             pendingLog.append(s);
-        });
-        return JobView{"build", r.status, r.directory, {}, r.report};
+        };
+        auto r = build(req, *a, log);
+        QString message;
+        if (playtest && r.status == "succeeded" && !a->isCancelled()) {
+            const auto started = playtest->start(r, [a] { return a->isCancelled(); });
+            message = started ? uiText("已请求游戏加载地图 %1").arg(started.value())
+                              : uiText("编译成功，游戏测试启动失败：%1").arg(started.error().message + " " + started.error().location);
+            log(message);
+        }
+        return JobView{"build", r.status, r.directory, message, r.report};
     });
 }
 void Window::inspect(const QString& path) {
@@ -1070,6 +1145,7 @@ void Window::listHistory() {
             summary << f.fileName();
             auto* item = new QListWidgetItem(summary.join("   "), &history);
             item->setData(Qt::UserRole, f.filePath());
+            item->setData(Qt::UserRole + 1, QDateTime::fromString(obj["started_utc"].toString(), Qt::ISODate));
         }
     }
 }
@@ -1121,6 +1197,7 @@ void Window::restoreHistorySettings(bool rerun) {
     settings.setValue("editor/build/requireUpdatedOutputs", updated);
     settings.setValue("editor/build/fileCopies", copies);
     settings.setValue("editor/build/embedTextures", req.embedTextures);
+    settings.setValue("editor/build/smallBrushVolume", req.smallBrushVolume);
     settings.setValue("editor/build/visibleOnly", historical.visibleOnly);
     settings.setValue("editor/build/qualityProfile", QStringLiteral("自定义"));
     settings.setValue("editor/build/csgMode", req.includeCsg ? (req.options.onlyEntities ? "entities" : "normal") : "off");
@@ -1167,6 +1244,8 @@ void Window::historyDetails() {
     provenance.setColumnCount(0);
     frozenMap.setEnabled(false);
     historyLogs.setEnabled(selected.size() == 1);
+    compareVisibility.setEnabled(selected.size() == 2);
+    compareTextures.setEnabled(selected.size() == 2);
     reuseQuality.setEnabled(false);
     restoreSettings.setEnabled(false);
     rerunHistory.setEnabled(false);

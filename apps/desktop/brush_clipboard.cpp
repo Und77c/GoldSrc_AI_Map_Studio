@@ -43,7 +43,7 @@ Result<BrushClipboard> BrushClipboard::capture(const MapDraft& d, const BrushKey
         return invalid(uiText("草稿已改变，请重新选择固体。"));
     return read(world + "}\n" + entities);
 }
-Result<BrushClipboard> BrushClipboard::read(const QByteArray& bytes) {
+Result<BrushClipboard> BrushClipboard::read(const QByteArray& bytes, std::stop_token stop) {
     auto doc = MapDocument::parse(bytes);
     if (!doc || doc.value().region() != MapRegion::Known || doc.value().entities().isEmpty())
         return invalid(uiText("剪贴板中的固体选区无法读取。"));
@@ -69,7 +69,9 @@ Result<BrushClipboard> BrushClipboard::read(const QByteArray& bytes) {
         if (classes != 1 || (row > 0 && e.brushes.isEmpty()))
             return invalid(uiText("剪贴板只支持地图固体和固体实体。"));
         for (const auto& b : e.brushes) {
-            auto stamp = BrushStamp::read(clip.source.view(b.span).toByteArray());
+            if (stop.stop_requested())
+                return Error{"shape.cancelled", {}, {}};
+            auto stamp = BrushStamp::fromParsed(clip.source, b);
             if (!stamp)
                 return stamp.error();
             const auto& mesh = stamp.value().mesh_;
@@ -143,9 +145,9 @@ Result<PastedSelection> BrushClipboard::pasteSeries(MapDraft& d, const PasteSeri
 Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeries& options, bool movingFirst) const {
     if (options.copies < 1 || options.copies > PasteSeries::maxCopies)
         return invalid(uiText("副本数量超出范围。"));
-    if (stamps.isEmpty() &&
-        (d.document().region() == MapRegion::Damaged ||
-         (d.original().originalBytes().isValidUtf8() && !source.originalBytes().isValidUtf8())))
+    if (!d.acceptsFragmentEncoding(source.originalBytes()))
+        return invalid(uiText("选区含有无效的 UTF-8 字节，无法粘贴到当前地图。"));
+    if (stamps.isEmpty() && d.document().region() == MapRegion::Damaged)
         return invalid(uiText("当前地图无法安全插入这个点实体。"));
     for (int i = 0; i < 3; ++i)
         if (!std::isfinite(options.offset[i]) || !std::isfinite(options.degrees[i]))

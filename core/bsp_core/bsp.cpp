@@ -1,4 +1,6 @@
 #include "bsp.h"
+#include "visibility.h"
+#include <QSet>
 #include <QFile>
 #include <QCryptographicHash>
 #include <QtEndian>
@@ -6,6 +8,9 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <set>
+#include <tuple>
 #include <vector>
 
 namespace gams {
@@ -194,12 +199,54 @@ Result<bool> validateTree(Bytes records, int stride, bool clip) {
     }
     return true;
 }
+using Position = std::array<double, 3>;
+float fp(Bytes data, qint64 off) { return std::bit_cast<float>(number<quint32>(data, off)); }
+Position position(Bytes data, qint64 off) {
+    return {fp(data, off), fp(data, off + 4), fp(data, off + 8)};
+}
+Position faceCorner(const std::array<Bytes, 15>& l, qint64 surfIndex) {
+    const auto surf = number<qint32>(l[13], 4 * surfIndex);
+    const auto vertex = number<quint16>(l[12], 4 * std::abs(qint64(surf)) + (surf < 0 ? 2 : 0));
+    return position(l[3], 12LL * vertex);
+}
+
+class FaceGeometry {
+    Position normal, first{}, previous{};
+    double planeDist, normalLength, maxResidual = 0;
+    bool offPlane = false;
+
+  public:
+    bool zeroArea = true;
+    explicit FaceGeometry(Bytes plane)
+        : normal(position(plane, 0)), planeDist(fp(plane, 12)),
+          normalLength(std::hypot(normal[0], normal[1], normal[2])) {}
+
+    void addVertex(const Position& p, int index) {
+        // A convex face has zero area exactly when all triangles in its fan have zero area.
+        if (index == 0) first = p;
+        if (zeroArea) {
+            const Position edge{p[0] - first[0], p[1] - first[1], p[2] - first[2]};
+            zeroArea = previous[1] * edge[2] == previous[2] * edge[1] &&
+                       previous[2] * edge[0] == previous[0] * edge[2] &&
+                       previous[0] * edge[1] == previous[1] * edge[0];
+            previous = edge;
+        }
+        if (!(normalLength > 0) || !std::isfinite(normalLength) || !std::isfinite(planeDist)) return;
+        const double x = normal[0] * p[0], y = normal[1] * p[1], z = normal[2] * p[2];
+        const double residual = std::abs(x + y + z - planeDist);
+        // The independently stored BSP plane and coordinates are single precision.
+        const double scale = std::abs(x) + std::abs(y) + std::abs(z) + std::abs(planeDist);
+        offPlane |= residual > 2 * std::numeric_limits<float>::epsilon() * scale;
+        maxResidual = std::max(maxResidual, residual);
+    }
+    double maxPlaneDistance() const { return offPlane ? maxResidual / normalLength : 0.; }
+};
+
 Result<bool> validateGeometry(const std::array<Bytes, 15>& l, Bsp& b) {
     auto clips = validateTree(l[9],8,true);
     if (!clips) return clips.error();
     auto nodes = validateTree(l[5],24,false);
     if (!nodes) return nodes.error();
-    auto fp = [](Bytes data, qint64 off) { return std::bit_cast<float>(number<quint32>(data, off)); };
     qint64 budget = 0;
     for (int face = 0; face < b.lumps[7].count; ++face) {
         auto f = l[7].sliced(20LL * face, 20);
@@ -213,33 +260,35 @@ Result<bool> validateGeometry(const std::array<Bytes, 15>& l, Bsp& b) {
         if (number<qint32>(l[2], 4 + 4LL * mip) == -1)
             ++b.missingTextureFaces;
         // Before RAD, VHLT writes a zeroed style/offset record and an empty Lighting lump.
-        if (light == -1 || (l[8].empty() && light == 0 && number<quint32>(f, 12) == 0))
-            continue;
+        const bool hasLightRecord = light != -1 && !(l[8].empty() && light == 0 && number<quint32>(f, 12) == 0);
         int styles = 0;
-        for (int s = 0; s < 4; ++s) {
+        for (int s = 0; hasLightRecord && s < 4; ++s) {
             if (quint8(f[12 + s]) == 255)
                 continue;
             if (s != styles)
                 return issue("bsp.light_styles", "Style after terminator", location);
             ++styles;
         }
-        if (!styles) {
+        if (hasLightRecord && !styles) {
             // SDHLT can retain its current sample cursor on faces with no active styles.
             ++b.facesWithEmptyLightSpan;
-            continue;
         }
         budget += edges;
         if (budget > 32LL * 1024 * 1024)
             return issue("bsp.inspection_limit", "Face edge traversal exceeds inspection budget", location);
         double lo[2] = {INFINITY, INFINITY}, hi[2] = {-INFINITY, -INFINITY};
+        FaceGeometry geometry(l[1].sliced(20LL * number<quint16>(f, 0), 20));
         for (int e = 0; e < edges; ++e) {
-            const auto surf = number<qint32>(l[13], 4LL * (start + qint64(e)));
-            const auto vertex = number<quint16>(l[12], 4 * std::abs(qint64(surf)) + (surf < 0 ? 2 : 0));
+            const auto p = faceCorner(l, start + qint64(e));
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) {
+                if (styles) return issue("bsp.light_extent", "Non-finite lightmap coordinate", location);
+                return issue("bsp.vertex", "Non-finite face vertex", location);
+            }
+            geometry.addVertex(p, e);
+            if (!styles) continue;
             for (int axis = 0; axis < 2; ++axis) {
                 const int t = 16 * axis;
-                double coord = double(fp(l[3], 12LL * vertex)) * fp(tex, t) +
-                               double(fp(l[3], 12LL * vertex + 4)) * fp(tex, t + 4) +
-                               double(fp(l[3], 12LL * vertex + 8)) * fp(tex, t + 8) + fp(tex, t + 12);
+                double coord = p[0] * fp(tex, t) + p[1] * fp(tex, t + 4) + p[2] * fp(tex, t + 8) + fp(tex, t + 12);
                 // GoldSrc stores the projected coordinate as a float before rounding to the 16-unit grid.
                 coord = static_cast<float>(coord);
                 if (!std::isfinite(coord))
@@ -248,6 +297,12 @@ Result<bool> validateGeometry(const std::array<Bytes, 15>& l, Bsp& b) {
                 hi[axis] = std::max(hi[axis], coord);
             }
         }
+        const int texture = b.textureBySlot.at(mip);
+        const auto textureName = texture < 0 ? QString{} : b.textures.at(texture).name;
+        const double deviation = geometry.maxPlaneDistance();
+        if (geometry.zeroArea || deviation > 0)
+            b.faceGeometryIssues.append({face, textureName, geometry.zeroArea, deviation});
+        if (!styles) continue;
         qint64 samples = styles;
         for (int axis = 0; axis < 2; ++axis) {
             auto extent = std::ceil(hi[axis] / 16) - std::floor(lo[axis] / 16) + 1;
@@ -258,13 +313,142 @@ Result<bool> validateGeometry(const std::array<Bytes, 15>& l, Bsp& b) {
             b.largestLightmapAxis = std::max(b.largestLightmapAxis, qint64(extent));
         }
         ++b.litFaces;
+        if (styles == 4)
+            b.fullLightStyleFaces.append({face, textureName,
+                {quint8(f[12]), quint8(f[13]), quint8(f[14]), quint8(f[15])}});
         b.faceLuxels += samples / styles;
         b.faceLightSamples += samples;
         b.largestFaceSamples = std::max(b.largestFaceSamples, samples);
+        auto& top = b.topLightFaces;
+        constexpr int limit = 10;
+        if (top.size() == limit) {
+            if (samples <= top.last().rgbSamples)
+                continue;
+            top.removeLast();
+        }
+        // Faces arrive in BSP order. Insert after equal counts so lower face numbers win ties.
+        auto position = std::upper_bound(top.begin(), top.end(), samples,
+            [](qint64 count, const FaceLighting& entry) { return count > entry.rgbSamples; });
+        top.insert(position, FaceLighting{face, textureName, samples});
     }
     return true;
 }
+// Each position is indexed once per geometric plane, even if separate BSP vertex
+// records share it. An owner of -1 means more than one face uses this corner.
+using CornerOwners = std::map<Position, int>;
+using CornerIndex = std::array<std::vector<const CornerOwners::value_type*>, 3>;
+
+bool checkJunctionEdge(const Position& a, const Position& b, int face, const CornerIndex& index,
+                       qint64& remaining, std::set<Position>& hits) {
+    const Position d{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+    const int axis = int(std::max_element(d.begin(), d.end(), [](double x, double y) {
+        return std::abs(x) < std::abs(y);
+    }) - d.begin());
+    if (d[axis] == 0) return true;
+
+    // Query the narrowest coordinate range before testing collinearity in 3D.
+    auto first = index[0].begin(), last = index[0].end();
+    for (int k = 0; k < 3; ++k) {
+        const auto& entries = index[k];
+        const double min = std::min(a[k], b[k]), max = std::max(a[k], b[k]);
+        auto before = [k](auto entry, double x) { return entry->first[k] < x; };
+        auto after = [k](double x, auto entry) { return x < entry->first[k]; };
+        auto lo = k == axis ? std::upper_bound(entries.begin(), entries.end(), min, after)
+                            : std::lower_bound(entries.begin(), entries.end(), min, before);
+        auto hi = k == axis ? std::lower_bound(lo, entries.end(), max, before)
+                            : std::upper_bound(lo, entries.end(), max, after);
+        if (lo == hi) return true;
+        if (hi - lo < last - first) { first = lo; last = hi; }
+    }
+    remaining -= last - first;
+    if (remaining < 0) return false;
+    for (auto it = first; it != last; ++it) {
+        const auto& [p, owner] = **it;
+        if (owner == face || p[axis] <= std::min(a[axis], b[axis]) || p[axis] >= std::max(a[axis], b[axis]))
+            continue;
+        bool onEdge = true;
+        for (int k = 0; k < 3; ++k) {
+            const double left = (p[k] - a[k]) * d[axis], right = (p[axis] - a[axis]) * d[k];
+            onEdge &= std::abs(left - right) <= 8 * std::numeric_limits<double>::epsilon() *
+                                                (std::abs(left) + std::abs(right));
+        }
+        if (onEdge) hits.insert(p);
+    }
+    return true;
+}
+
+void findWorldTJunctions(const std::array<Bytes, 15>& l, Bsp& bsp) {
+    std::map<std::array<double, 4>, std::vector<int>> coplanar;
+    auto issue = bsp.faceGeometryIssues.cbegin();
+    for (int face = bsp.firstWorldFace; face < bsp.firstWorldFace + bsp.worldFaceCount; ++face) {
+        while (issue != bsp.faceGeometryIssues.cend() && issue->faceIndex < face) ++issue;
+        if (issue != bsp.faceGeometryIssues.cend() && issue->faceIndex == face) continue;
+        const auto plane = l[1].sliced(20LL * number<quint16>(l[7], 20LL * face), 20);
+        const auto n = position(plane, 0);
+        const double dist = fp(plane, 12);
+        if (!std::isfinite(n[0]) || !std::isfinite(n[1]) || !std::isfinite(n[2]) || !std::isfinite(dist)) continue;
+        const double scale = *std::max_element(n.begin(), n.end(), [](double a, double b) {
+            return std::abs(a) < std::abs(b);
+        });
+        if (scale != 0) coplanar[{n[0]/scale, n[1]/scale, n[2]/scale, dist/scale}].push_back(face);
+    }
+
+    qint64 remaining = 32LL * 1024 * 1024;
+    for (const auto& [plane, faces] : coplanar) {
+        if (faces.size() < 2) continue;
+        CornerOwners owners;
+        for (int face : faces) {
+            const int start = number<qint32>(l[7], 20LL * face + 4), count = number<qint16>(l[7], 20LL * face + 8);
+            for (int e = 0; e < count; ++e) {
+                auto [it, inserted] = owners.try_emplace(faceCorner(l, start + e), face);
+                if (!inserted && it->second != face) it->second = -1;
+            }
+        }
+        CornerIndex index;
+        for (int axis = 0; axis < 3; ++axis) {
+            auto& sorted = index[axis];
+            sorted.reserve(owners.size());
+            for (const auto& entry : owners) sorted.push_back(&entry);
+            std::sort(sorted.begin(), sorted.end(), [axis](auto a, auto b) { return a->first[axis] < b->first[axis]; });
+        }
+        for (int face : faces) {
+            const int start = number<qint32>(l[7], 20LL * face + 4), count = number<qint16>(l[7], 20LL * face + 8);
+            std::set<Position> hits;
+            for (int e = 0; e < count; ++e) {
+                // Test the stored segment itself. Winding direction does not affect its interior.
+                const auto surf = number<qint32>(l[13], 4LL * (start + e));
+                const auto edge = l[12].sliced(4 * std::abs(qint64(surf)), 4);
+                const auto a = position(l[3], 12LL * number<quint16>(edge, 0));
+                const auto b = position(l[3], 12LL * number<quint16>(edge, 2));
+                if (!std::all_of(a.begin(), a.end(), [](double x) { return std::isfinite(x); }) ||
+                    !std::all_of(b.begin(), b.end(), [](double x) { return std::isfinite(x); })) continue;
+                if (!checkJunctionEdge(a, b, face, index, remaining, hits)) {
+                    bsp.tJunctionSearchComplete = false;
+                    return;
+                }
+            }
+            for (const auto& p : hits) {
+                if (bsp.tJunctions.size() >= 65536) {
+                    bsp.tJunctionSearchComplete = false;
+                    return;
+                }
+                bsp.tJunctions.append({face, p});
+            }
+        }
+    }
+    std::sort(bsp.tJunctions.begin(), bsp.tJunctions.end(), [](const TJunction& a, const TJunction& b) {
+        return std::tie(a.faceIndex, a.point) < std::tie(b.faceIndex, b.point);
+    });
+}
 } // namespace
+bool isPlayerSpawn(const QString& classname) {
+    static const QSet<QString> spawnClasses{
+        "info_player_start", "info_player_deathmatch", "info_player_coop", "info_vip_start",
+        "info_player_teamspawn", "info_player_team1", "info_player_team2", "info_player_team3",
+        "info_player_team4", "info_player_axis", "info_player_allies", "info_player_dm2", "info_ctfspawn"
+    };
+    return spawnClasses.contains(classname);
+}
 Result<Bsp> inspectBsp(const QByteArray& data) {
     const Bytes bytes(data);
     if (bytes.size() < 124 || bytes.size() > maxBytes)
@@ -354,6 +538,27 @@ Result<Bsp> inspectBsp(const QByteArray& data) {
     auto deep = validateGeometry(view, b);
     if (!deep)
         return deep.error();
+    if (n(14)) {
+        b.firstWorldFace = number<qint32>(view[14], 56);
+        b.worldFaceCount = number<qint32>(view[14], 60);
+        findWorldTJunctions(view, b);
+        b.pvs = {view[4].toByteArray(), view[10].toByteArray(), view[11].toByteArray(),
+                 number<qint32>(view[14], 52), b.firstWorldFace, b.worldFaceCount};
+        const int root = number<qint32>(view[14], 36); // World model, point hull (hull 0).
+        for (int i = 0; i < b.entityRecords.size(); ++i) {
+            const auto& entity = b.entityRecords.at(i);
+            if (!isPlayerSpawn(entity.classname)) continue;
+            // The scene importer also uses the last value for a repeated origin key.
+            const auto it = std::find_if(entity.fields.crbegin(), entity.fields.crend(),
+                                         [](const EntityField& f) { return f.key == "origin"; });
+            if (it == entity.fields.crend()) continue;
+            const auto point = parseBspOrigin(it->value);
+            if (!point) continue;
+            const int leaf = leafAtPoint(root, view[5].data(), view[1].data(), *point);
+            if (leaf >= 0 && number<qint32>(view[10], 28LL * leaf) == -2)
+                b.solidPlayerSpawns.append({i, leaf, it->value.simplified()});
+        }
+    }
     b.faceTextureSlots.reserve(n(7));
     for(int i=0;i<n(7);++i){
         int ti=number<quint16>(view[7],20*i+10);
@@ -362,15 +567,37 @@ Result<Bsp> inspectBsp(const QByteArray& data) {
     b.sha256 = QString::fromLatin1(QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex());
     return b;
 }
-Result<Bsp> readBsp(const QString& path) {
+Result<QMap<QString, int>> Bsp::worldFacesByTexture() const {
+    if (!lumps[14].count)
+        return issue("bsp.world_model", "Missing BSP world model", "Models[0]");
+    QList<int> perSlot(textureBySlot.size(), 0);
+    for (int i = firstWorldFace; i < firstWorldFace + worldFaceCount; ++i)
+        ++perSlot[faceTextureSlots.at(i)];
+    QMap<QString, int> counts;
+    for (qsizetype slot = 0; slot < perSlot.size(); ++slot) {
+        if (perSlot.at(slot) == 0)
+            continue;
+        const int texture = textureBySlot.at(slot);
+        const QString name = texture < 0 ? QString{} : textures.at(texture).name.toUpper();
+        counts[name] += perSlot.at(slot);
+    }
+    return counts;
+}
+Result<QByteArray> readBspBytes(const QString& path) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return issue("bsp.file", file.errorString(), path);
-    if (file.size() > maxBytes)
+    const qint64 size = file.size();
+    if (size < 0 || size > maxBytes)
         return issue("bsp.header", "P1 file limit is 256 MiB", path);
-    const auto data = file.read(maxBytes + 1);
-    if (file.error() != QFileDevice::NoError || data.size() != file.size())
+    const auto data = file.read(size + 1);
+    if (file.error() != QFileDevice::NoError || data.size() != size || file.size() != size)
         return issue("bsp.file", "Incomplete read", path);
-    return inspectBsp(data);
+    return data;
+}
+Result<Bsp> readBsp(const QString& path) {
+    const auto bytes = readBspBytes(path);
+    if (!bytes) return bytes.error();
+    return inspectBsp(bytes.value());
 }
 } // namespace gams

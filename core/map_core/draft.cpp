@@ -211,7 +211,7 @@ Result<PointStamp> PointStamp::read(const QByteArray& raw) {
     return stamp;
 }
 Result<int> MapDraft::pastePoint(const PointStamp& stamp, const std::array<double, 3>& origin) {
-    if (document().region() == MapRegion::Damaged || (utf8_ && !stamp.raw_.isValidUtf8()))
+    if (document().region() == MapRegion::Damaged || !acceptsFragmentEncoding(stamp.raw_))
         return reject("当前地图无法安全插入这个实体。");
     QList<QByteArray> parts;
     for (double n : origin) {

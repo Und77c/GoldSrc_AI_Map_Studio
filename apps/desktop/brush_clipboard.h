@@ -1,5 +1,6 @@
 #pragma once
 #include "brush_stamp.h"
+#include <stop_token>
 
 namespace gams {
 struct PasteSeries {
@@ -16,7 +17,7 @@ struct PastedSelection {
 class BrushClipboard {
   public:
     static Result<BrushClipboard> capture(const MapDraft&, const BrushKeys&);
-    static Result<BrushClipboard> read(const QByteArray&);
+    static Result<BrushClipboard> read(const QByteArray&, std::stop_token stop = {});
     static Result<BrushClipboard> fromSingleBrush(const QByteArray&);
     static Result<BrushClipboard> fromPoint(const QByteArray&);
     Result<PastedSelection> pasteSeries(MapDraft&, const PasteSeries&) const;

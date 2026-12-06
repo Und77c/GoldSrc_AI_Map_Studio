@@ -124,6 +124,7 @@ class MapDraft {
     bool redo();
     QList<FieldChange> changes() const;
     bool editable(int entity) const;
+    bool acceptsFragmentEncoding(QByteArrayView bytes) const { return !utf8_ || bytes.isValidUtf8(); }
     int entityIdAt(int row) const { return current_.entityIds.value(row, -1); }
     int rowOfEntity(int id) const;
     Result<bool> removePoint(int id);

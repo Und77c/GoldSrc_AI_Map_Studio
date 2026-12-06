@@ -419,15 +419,34 @@ Result<Command> CompilerAdapter::buildCommand(const Probe& p, const Options& o, 
     args << (family() == Family::UnifiedHLTools && p.stage == Stage::CSG ? "level.map" : "level");
     return Command{p.program, args};
 }
-std::optional<Finding> CompilerAdapter::parseOutput(const QString& line, const QString& at) const {
+std::optional<Finding> CompilerAdapter::parseOutput(const QString& line, const QString& at, std::optional<Stage> stage) const {
+    static const QRegularExpression leak(R"(^\s*!!!\s+LEAK\s*-\s*map is not sealed\b)",
+                                         QRegularExpression::CaseInsensitiveOption);
+    if (leak.match(line).hasMatch())
+        return Finding{"compiler.leak", "ERROR", "地图泄漏，内部空间与外界连通。 " + line.trimmed(), at,
+                       "查看洞口坐标或编译器生成的点文件，封闭缺口后重新编译。"};
     static const QRegularExpression re(R"(^\s*(?:[0-9]{1,3}%\.{3}\s*)*)"
                                        R"((?:(?:(?:sd)?hl(?:csg|bsp|vis|rad)(?:_x64)?|qcsg|qbsp2|vis|qrad|hltools)(?:\.exe)?\s*:\s*)?[*\s]*(fatal(?:\s+error)?|error|warning)(?:\s*[:*]|\s*$))",
                                        QRegularExpression::CaseInsensitiveOption);
     const auto match = re.match(line);
+    const bool error = match.hasMatch() && match.captured(1).compare("warning", Qt::CaseInsensitive) != 0;
+    if (stage == Stage::RAD) {
+        const auto message = line.mid(match.hasMatch() ? match.capturedEnd() : 0).trimmed();
+        static const QRegularExpression excess(
+            R"(^(?:too many (?:direct )?(?:light\s*)?styles (?:on|for) (?:a |the )?face\b)"
+            R"(|total [1-9]\d* warnings? for too many styles$)"
+            R"(|(?:light\s*)?style overflow(?: detected)?(?:[.!]?$|(?:\s*:\s*|\s+(?:on|at)\s+)face\b)))",
+            QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression loss(
+            R"(^maximum brightness loss \(too many light styles on a face\)\s*=\s*([\d.]+)(?:\s|$))",
+            QRegularExpression::CaseInsensitiveOption);
+        if (excess.match(message).hasMatch() || loss.match(message).captured(1).toDouble() > 0)
+            return Finding{"compiler.rad_style_overflow", error ? "ERROR" : "WARNING",
+                           "RAD 报告光照样式溢出。 " + line.trimmed(), at, "查看本次 RAD 原文中的位置和样式信息。"};
+    }
     if (!match.hasMatch())
         return {};
-    return Finding{"compiler.output",
-                   match.captured(1).compare("warning", Qt::CaseInsensitive) == 0 ? "WARNING" : "ERROR",
-                   line.trimmed(), at, "Review the stage log and source input."};
+    return Finding{"compiler.output", error ? "ERROR" : "WARNING", line.trimmed(), at,
+                   "Review the stage log and source input."};
 }
 } // namespace gams

@@ -64,6 +64,11 @@ Result<HistoricalBuild> readHistoricalBuild(const QJsonObject& m) {
     if (req.options.threads < 0 || req.options.threads > 256 || (req.options.fastVis && req.options.fullVis) ||
         req.timeoutMs < 1000 || req.timeoutMs > 86400000 || req.timeoutMs % 1000) return incomplete;
     req.embedTextures = options["embed_textures"].toBool();
+    if (options.contains("small_brush_volume")) {
+        req.smallBrushVolume = options["small_brush_volume"].toDouble(-1);
+        if (req.smallBrushVolume < 0) return incomplete;
+    }
+    req.packageForPlaytest = options["package_for_playtest"].toBool();
     if (options.contains("map2curve")) {
         const auto curve = options["map2curve"].toObject();
         if (curve.contains("turn_right") && !curve["turn_right"].isBool()) return incomplete;

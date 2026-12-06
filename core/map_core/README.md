@@ -1,5 +1,13 @@
 # MAP Core
 
+几何封闭性检查使用 MAP 面的朝向和位置。只有确认笔刷有内部空间，且存在能向无穷远延伸的方向时，`hasUnboundedBrushInterior` 才返回真。五面三角柱可以封闭，缺顶的五面方块会被识别为开放。[合成 MAP](../../tests/fixtures/room/open-brush.map)
+
+`convexBrushVolume` 从 MAP 面平面裁剪出封闭凸笔刷的多边形，在局部坐标下用双精度累加各面三角形构成的四面体体积。面上的三个定义点可以在真实角点以外。无法重建封闭体时返回空值。[实现](brush_mesh.cpp) · [三种已知体积的合成笔刷](../../tests/fixtures/room/small-brush-volumes.map)
+
+四视图编辑器使用 MAP 行注释保存草稿的可见组和二维底图。文件头的 `GAMS-LAYERS-1` 记录组的显示状态，以及按视图保存的图像和定位参数。点实体和固体内的 `GAMS-VIS-1` 记录各自的组名。移动对象和删除前面的固体时，组名随对象保留。山脊校验会跳过成员标记，重新生成地形时按原笔刷的相对位置继承所属组。
+
+UTF-8 草稿在粘贴点实体、固体或固体选区前校验片段编码。拒绝的粘贴保留原始字节、修订号和撤销历史。旧编码草稿仍可接收同编码的原始片段。
+
 `MapDraft::appendGeneratedBrushes` 按文档 ID、版本、所属实体和笔刷数量校验，整批追加预览几何。环形和弯道写入 worldspawn，`appendStrokeExtension` 将笔画续建的几何写入原实体。一次撤销可恢复生成前的 MAP 字节。
 
 笔画山体和岩壁的第一块笔刷在 MAP 注释 `GAMS-RIDGE-V1` 中保存源参数，整组每块笔刷的 `GAMS-RIDGE-PART` 记录从零开始的序号。`readRidge` 从点中的笔刷定位源参数，重建整组并与当前字节核对（兼容 LF 和 CRLF）。分块缺失、单独调整过几何或纹理时不会覆盖现有修改。`replaceRidge` 检查文档及版本，在原位置一次替换整组，并保留绘制时的纹理、投影和比例。

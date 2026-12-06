@@ -5,3 +5,5 @@
 P1 不包含地图编辑、AI 调用和 Godot 预览器。报告必须区分实测、估算与未验证。
 
 为用户设计或优化地图方案时，先按需求检索 resources/tutorials/catalog.json 的制图主题，用 resources/tutorials/reading.json 的 URL 和哈希找到本机教程原文，阅读相关段落后再拟定做法。将教程经验与当前地图的实际证据分别说明，注明所用文章和验证方法。原文缓存位置和离线复现方法见 services/tutorials/README.md。
+
+测试地图遇到严重掉帧时，按 [arte_drift 的 HINT 与 VIS 排查方法](docs/qa/hint-vis.md) 检查掉帧视点。若潜在可见集包含本应被遮挡的高开销区域，在测试副本中尝试局部遮挡或 HINT 切分，并比较同一视点改动前后的结果。

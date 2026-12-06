@@ -1045,9 +1045,11 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     propPage->addStretch();
 
     int initialTab = compilerPage ? 3 : userPreferences::index("editor/configuration/tab", pages->count(), 0);
+    if (toolPage == "playtest") initialTab = 3;
     if (toolPage == "Map2Prop") initialTab = propTab;
     pages->setCurrentIndex(initialTab);
     sections->setCurrentIndex(compilerPage ? 3 : userPreferences::index("editor/configuration/gameTab", sections->count(), 0));
+    if (toolPage == "playtest") sections->setCurrentIndex(1);
     connect(pages, &QTabWidget::currentChanged, &dialog, [this](int i) { settings.setValue("editor/configuration/tab", i); });
     connect(sections, &QTabWidget::currentChanged, &dialog, [this](int i) { settings.setValue("editor/configuration/gameTab", i); });
 

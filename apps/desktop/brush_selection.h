@@ -27,6 +27,8 @@ class BrushSelection {
 
   private:
     friend class BrushClipboard;
+    friend struct EditorLayers;
+    friend class EditorPaths;
     friend class BrushReshape;
     using Replacements = MapReplacements;
     static Result<bool> stageTransform(const MapDraft&, const SceneBrush&, QVector3D delta,

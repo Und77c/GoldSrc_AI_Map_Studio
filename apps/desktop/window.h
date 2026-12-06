@@ -3,6 +3,7 @@
 #include "entity_browser.h"
 #include "entity_studio.h"
 #include "game_fgd_profiles.h"
+#include "game_playtest.h"
 #include "services/compiler/build.h"
 #include "services/ipc/preview.h"
 #include <array>
@@ -89,9 +90,9 @@ class Window final : public QMainWindow {
     QUuid wadDocument;
     bool saveEditorCopy(bool repeat=false);
     void buildEditor();
-    void startBuild(BuildRequest req);
+    void startBuild(BuildRequest req, std::optional<GamePlaytest> playtest = {});
     QMap<Stage, StageBackend> selectedStageBackends() const;
-    void launchBuild(BuildRequest req, Family toolFamily);
+    void launchBuild(BuildRequest req, Family toolFamily, std::optional<GamePlaytest> playtest = {});
     void applyEditorStages(BuildRequest& request) const;
     void restoreHistorySettings(bool rerun);
     void configureEditorBuild();
@@ -102,7 +103,7 @@ class Window final : public QMainWindow {
     QString untitledMapPath;
     static void updateAppearanceStyle();
     bool reviewEditorBuild(CompileAction action, const QString& visMode, const QString& radMode,
-                           const QString& historicalProfile = {});
+                           const QString& historicalProfile = {}, std::optional<GamePlaytest>* playtest = nullptr);
     QPair<QString, QString> editorBuildModes() const;
     void setupEditor(QMenu* file);
     void saveLastWindow();
@@ -116,6 +117,8 @@ class Window final : public QMainWindow {
     void listHistory();
     void showHistory();
     void historyDetails();
+    void compareHistoryVisibility();
+    void compareHistoryTextures();
     void viewFrozenMap();
     void showStageLogs();
     void bindProblemLog(QPlainTextEdit& view, const QString& archive = {}, QDialog* dialog = nullptr);
@@ -155,6 +158,8 @@ class Window final : public QMainWindow {
     QTableWidget lumps;
     QTextBrowser qa;
     QListWidget history, issues;
+    QPushButton compareVisibility{uiText("同视点比较 BSP…")};
+    QPushButton compareTextures{uiText("按纹理比较世界面…")};
     QTableWidget provenance;
     QPushButton frozenMap{uiText("查看快照 MAP…")}, historyLogs{uiText("查看阶段日志…")};
     QPushButton reuseQuality{uiText("复用 F9 设置…")};

@@ -17,13 +17,14 @@ struct Constants {
     float view[16]{};
     float lensX{}, lensY{}, farClip{}, worldSpace{};
     float focalPixels{}, gridStep{}, uvGrid{}, masked{};
+    float pickingColor[4]{}, modelTint{}, padding[3]{};
 };
-static_assert(sizeof(Constants) == 96);
+static_assert(sizeof(Constants) == 128);
 
 struct Targets {
     QSize size;
-    ComPtr<ID3D11Texture2D> color, depth, colorRead, depthRead;
-    ComPtr<ID3D11RenderTargetView> rtv;
+    ComPtr<ID3D11Texture2D> color, depth, colorRead, depthRead, ids, idsRead;
+    ComPtr<ID3D11RenderTargetView> rtv, idView;
     ComPtr<ID3D11DepthStencilView> dsv;
 };
 }
@@ -34,7 +35,7 @@ struct BrushD3d11::State {
     ComPtr<ID3D11VertexShader> vs;
     ComPtr<ID3D11PixelShader> ps;
     ComPtr<ID3D11InputLayout> layout;
-    ComPtr<ID3D11Buffer> constants, vertices;
+    ComPtr<ID3D11Buffer> constants, vertices, modelVertices;
     ComPtr<ID3D11DepthStencilState> depthTest;
     ComPtr<ID3D11RasterizerState> twoSided, frontOnly;
     ComPtr<ID3D11SamplerState> nearest, linear, lightSampler;
@@ -42,7 +43,7 @@ struct BrushD3d11::State {
     Constants params;
     Targets targets;
     QString adapter;
-    unsigned nextId{1}, white{}, vertexCapacity{};
+    unsigned nextId{1}, white{}, vertexCapacity{}, modelCapacity{};
     bool useLinear{};
 
     unsigned texture(int w, int h, DXGI_FORMAT format, const void* data, UINT pitch) {
@@ -140,23 +141,23 @@ struct BrushD3d11::State {
         targets = std::move(next);
         return true;
     }
-    bool upload(std::span<const BrushGpuVertex> data, bool cacheGeometry) {
+    bool upload(std::span<const BrushGpuVertex> data, bool cacheGeometry, ComPtr<ID3D11Buffer>& dest, unsigned& capacity) {
         if (data.empty()) return true;
         if (data.size_bytes() > std::numeric_limits<UINT>::max()) return false;
         const UINT bytes = UINT(data.size_bytes());
-        if (bytes > vertexCapacity || (cacheGeometry && bytes != vertexCapacity)) {
+        if (bytes > capacity || (cacheGeometry && bytes != capacity)) {
             D3D11_BUFFER_DESC desc{};
             desc.ByteWidth = bytes;
             desc.BindFlags = D3D11_BIND_VERTEX_BUFFER;
             desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
             desc.Usage = D3D11_USAGE_DYNAMIC;
-            if (FAILED(device->CreateBuffer(&desc, nullptr, vertices.ReleaseAndGetAddressOf()))) return false;
-            vertexCapacity = bytes;
+            if (FAILED(device->CreateBuffer(&desc, nullptr, dest.ReleaseAndGetAddressOf()))) return false;
+            capacity = bytes;
         }
         D3D11_MAPPED_SUBRESOURCE map{};
-        if (FAILED(ctx->Map(vertices.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) return false;
+        if (FAILED(ctx->Map(dest.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &map))) return false;
         std::memcpy(map.pData, data.data(), bytes);
-        ctx->Unmap(vertices.Get(), 0);
+        ctx->Unmap(dest.Get(), 0);
         return true;
     }
     bool read(ID3D11Texture2D* staging, uchar* dest, qsizetype stride) {
@@ -202,9 +203,10 @@ unsigned BrushD3d11::lightTexture(const WalkLightmap& light) {
 }
 void BrushD3d11::releaseTexture(unsigned id) { state->textures.erase(id); }
 bool BrushD3d11::render(std::span<const BrushGpuVertex> vertices, std::span<const BrushGpuBatch> batches,
-                        WalkGpu::BrushPass pass, QImage& image, QList<float>& depth) {
+                        WalkGpu::BrushPass pass, const ModelGpuFrame& models, float modelFarClip,
+                        QImage& image, QList<float>& depth, QImage* pointIds) {
     auto& s = *state;
-    if (pass != WalkGpu::BrushPass::Reuse && !s.upload(vertices, pass == WalkGpu::BrushPass::Upload)) return false;
+    if (pass != WalkGpu::BrushPass::Reuse && !s.upload(vertices, pass == WalkGpu::BrushPass::Upload, s.vertices, s.vertexCapacity)) return false;
     auto* ctx = s.ctx.Get();
     ctx->UpdateSubresource(s.constants.Get(), 0, nullptr, &s.params, 0, 0);
     ctx->VSSetShader(s.vs.Get(), nullptr, 0);
@@ -226,17 +228,55 @@ bool BrushD3d11::render(std::span<const BrushGpuVertex> vertices, std::span<cons
     const float clear[]{28 / 255.f, 34 / 255.f, 41 / 255.f, 1};
     ctx->ClearRenderTargetView(t.rtv.Get(), clear);
     ctx->ClearDepthStencilView(t.dsv.Get(), D3D11_CLEAR_DEPTH, 0, 0);
-    for (const auto& batch : batches) {
+    auto drawBatch = [&](const BrushGpuBatch& batch) {
         const auto diffuse = s.textures.find(batch.diffuse ? batch.diffuse : s.white);
         const auto light = s.textures.find(batch.light ? batch.light : s.white);
         if (diffuse == s.textures.end() || light == s.textures.end()) return false;
         ID3D11ShaderResourceView* views[]{diffuse->second.Get(), light->second.Get()};
         ctx->PSSetShaderResources(0, 2, views);
         ctx->Draw(batch.count, batch.first);
+        return true;
+    };
+    for (const auto& batch : batches)
+        if (!drawBatch(batch)) return false;
+    if (!models.draws.empty()) {
+        if (!s.upload(models.vertices, false, s.modelVertices, s.modelCapacity)) return false;
+        if (pointIds) {
+            if (!t.idView) {
+                D3D11_TEXTURE2D_DESC desc;
+                t.color->GetDesc(&desc);
+                if (FAILED(s.device->CreateTexture2D(&desc, nullptr, t.ids.ReleaseAndGetAddressOf())) ||
+                    FAILED(s.device->CreateRenderTargetView(t.ids.Get(), nullptr, t.idView.ReleaseAndGetAddressOf()))) return false;
+                t.colorRead->GetDesc(&desc);
+                if (FAILED(s.device->CreateTexture2D(&desc, nullptr, t.idsRead.ReleaseAndGetAddressOf()))) return false;
+            }
+            ID3D11RenderTargetView* targets[]{t.rtv.Get(), t.idView.Get()};
+            ctx->OMSetRenderTargets(2, targets, t.dsv.Get());
+            const float zero[4]{};
+            ctx->ClearRenderTargetView(t.idView.Get(), zero);
+        }
+        ctx->IASetVertexBuffers(0, 1, s.modelVertices.GetAddressOf(), &stride, &offset);
+        ctx->RSSetState(s.twoSided.Get());
+        auto params = s.params;
+        params.worldSpace = 1;
+        params.farClip = modelFarClip;
+        params.gridStep = params.uvGrid = 0;
+        for (const auto& draw : models.draws) {
+            draw.view.copyDataTo(params.view);
+            for (int i = 0; i < 4; ++i) params.pickingColor[i] = draw.pickingColor[i];
+            params.modelTint = draw.selectionTint;
+            ctx->UpdateSubresource(s.constants.Get(), 0, nullptr, &params, 0, 0);
+            for (int i = draw.firstBatch; i < draw.endBatch; ++i)
+                if (!drawBatch(models.batches[i])) return false;
+        }
     }
     ctx->OMSetRenderTargets(0, nullptr, nullptr);
     ctx->CopyResource(t.colorRead.Get(), t.color.Get());
     ctx->CopyResource(t.depthRead.Get(), t.depth.Get());
+    if (pointIds && !models.draws.empty()) {
+        ctx->CopyResource(t.idsRead.Get(), t.ids.Get());
+        if (!s.read(t.idsRead.Get(), pointIds->bits(), pointIds->bytesPerLine())) return false;
+    }
     auto* pixels = image.bits();
     return s.read(t.colorRead.Get(), pixels, image.bytesPerLine()) &&
            s.read(t.depthRead.Get(), reinterpret_cast<uchar*>(depth.data()), qsizetype(t.size.width()) * sizeof(float));

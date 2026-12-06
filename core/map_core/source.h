@@ -14,6 +14,7 @@ struct MapSourceInfo {
     QDateTime modified;
     std::optional<WadField> wad;
 };
+qsizetype sourceLineBreaks(QByteArrayView text);
 Result<QString> hashFile(const QString& path);
 inline constexpr qint64 maxMapBytes = 128LL * 1024 * 1024;
 Result<QByteArray> readMapBytes(const QString& path);

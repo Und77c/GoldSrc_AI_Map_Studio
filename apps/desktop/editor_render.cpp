@@ -377,7 +377,7 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
                  const QHash<QString, QImage>& textures, int entity, int brush, int hiddenGroups,
                  const BrushKeys& selection, QVector3D selectionDelta, RenderStyle style,
                  bool highlightSelection, const QList<FaceKey>* selectedFaces, bool showFaceMask,
-                 QPoint pixel = {}, MapSurfaceHit* hit = nullptr, WalkGpu* gpu = nullptr) {
+                 QPoint pixel = {}, MapSurfaceHit* hit = nullptr, WalkGpu* gpu = nullptr, std::stop_token stop = {}) {
     // For a placement click, rasterize only the pixel under the cursor with the usual projection.
     const QSize size = hit ? QSize(1, 1) : viewport;
     const float centerX = viewport.width() * .5f - pixel.x();
@@ -776,9 +776,29 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
     if (pass == WalkGpu::BrushPass::Reuse) {
         for (auto i : gpu->compositedBrushes()) submitBrush(scene.brushes[i]);
     } else {
-        for (const auto& solid : scene.brushes) submitBrush(solid);
+        for (const auto& solid : scene.brushes) {
+            if (stop.stop_requested()) return {};
+            submitBrush(solid);
+        }
     }
-    if (gpu && !gpu->resolve(image, depth)) return {};
+    QSet<int> gpuModels;
+    if (gpu && camera.models) {
+        QMatrix4x4 viewMatrix;
+        auto viewRow = [&](QVector3D axis) { return QVector4D(axis, -QVector3D::dotProduct(axis, camera.eye)); };
+        viewMatrix.setRow(0, viewRow(r));
+        viewMatrix.setRow(1, viewRow(up));
+        viewMatrix.setRow(2, viewRow(f));
+        for (const auto& point : scene.points) {
+            const auto* model = camera.models->get(point.entity);
+            if (!model || opacity(point) != 255 || camera.models->sprite(point.entity)) continue;
+            const float z = view(point.position).z();
+            if (z < 1 || (camera.farClip > 0 && z > camera.farClip) ||
+                (camera.modelDistance && (point.position - camera.eye).length() > camera.modelDistance)) continue;
+            gpu->model(*model, camera, viewMatrix, style, point.entity, highlightSelection && point.entity == entity);
+            gpuModels.insert(point.entity);
+        }
+    }
+    if (gpu && !gpu->resolve(image, depth, camera.pointIds)) return {};
     worldSpace = false;
     gpu = nullptr; // Transparent surfaces share depth with models and sprites.
     deferredOnly = true;
@@ -786,6 +806,7 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
     deferredOnly = false;
     for (const auto* solid : animatedOpaque) drawBrush(*solid, 255);
     for (const auto& point : scene.points) {
+        if (gpuModels.contains(point.entity)) continue;
         const int alpha = opacity(point);
         if (!alpha) continue;
         if (alpha < 255 || (camera.models && camera.models->sprite(point.entity)))
@@ -811,6 +832,10 @@ QImage renderMapGpu(WalkGpu& gpu, const BrushScene& scene, const EditorCamera& c
     if (style == RenderStyle::Wireframe) return {};
     return rasterizeMap(scene, camera, size, textures, entity, brush, hiddenGroups, selection, delta, style,
                         highlight, faces, faceMask, {}, nullptr, &gpu);
+}
+QImage renderShapeThumbnail(const BrushScene& scene, const EditorCamera& camera, QSize size, std::stop_token stop) {
+    return rasterizeMap(scene, camera, size, {}, -1, -1, 0, {}, {}, RenderStyle::Shaded,
+                        true, nullptr, true, {}, nullptr, nullptr, stop);
 }
 QImage renderMap(const BrushScene& scene, const EditorCamera& camera, QSize size,
                  const QHash<QString, QImage>& textures, int entity, int brush, int hiddenGroups,

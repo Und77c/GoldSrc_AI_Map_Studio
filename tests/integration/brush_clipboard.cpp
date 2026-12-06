@@ -14,6 +14,42 @@ QByteArray emptyWorld(bool valve = true) {
     return valve ? "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n"
                  : "{\n\"classname\" \"worldspawn\"\n}\n";
 }
+TEST(BrushClipboard, LegacyBrushBytesCannotEnterUtf8DraftOrConsumeUndoHistory) {
+    MapDraft dest(MapDocument::parse(emptyWorld()).value());
+    ASSERT_TRUE(dest.addBox({0, 0, 0}, {16, 16, 16}, "WOOD"));
+    const auto& doc = dest.document();
+    const auto box = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    const auto legacyE = QByteArray::fromHex("e9");
+    const auto owner = "{\n\"classname\" \"func_wall\"\n\"targetname\" \"caf" + legacyE + "\"\n";
+    const auto fragment = emptyWorld() + owner + box + "\n}\n";
+    auto clip = BrushClipboard::read(fragment);
+    ASSERT_TRUE(clip);
+    const auto before = doc.originalBytes();
+    const auto revision = dest.revision();
+    EXPECT_FALSE(clip.value().paste(dest, {}));
+    EXPECT_FALSE(clip.value().pasteCut(dest, {}, {{0, 0}}, -1));
+    auto legacyBox = box;
+    legacyBox.replace("WOOD", QByteArray("caf") + legacyE);
+    auto stamp = BrushStamp::read(legacyBox);
+    ASSERT_TRUE(stamp);
+    EXPECT_FALSE(stamp.value().place(dest, dest.entityIdAt(0), {}));
+    EXPECT_EQ(dest.revision(), revision);
+    EXPECT_EQ(dest.document().originalBytes(), before);
+    EXPECT_FALSE(dest.canRedo());
+    ASSERT_TRUE(dest.undo());
+    EXPECT_EQ(dest.document().originalBytes(), emptyWorld());
+    EXPECT_FALSE(dest.canUndo());
+    MapDraft legacy(MapDocument::parse(fragment).value());
+    ASSERT_TRUE(clip.value().paste(legacy, {32, 0, 0}));
+    EXPECT_TRUE(legacy.document().originalBytes().contains(owner));
+    auto utf8 = fragment;
+    utf8.replace(legacyE, QByteArray::fromHex("c3a9"));
+    auto utf8Clip = BrushClipboard::read(utf8);
+    ASSERT_TRUE(utf8Clip);
+    ASSERT_TRUE(utf8Clip.value().paste(dest, {}));
+    EXPECT_EQ(dest.firstValue(dest.entityIdAt(1), "targetname"), QStringLiteral("café"));
+}
+
 TEST(BrushClipboard, MixedGroupsAndOwnersSurviveCutAndTwoIndependentPastes) {
     MapDraft seed(MapDocument::parse(emptyWorld()).value());
     for (int i = 0; i < 7; ++i) {

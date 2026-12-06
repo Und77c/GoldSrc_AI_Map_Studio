@@ -6,6 +6,8 @@
 #include "brush_selection.h"
 #include "map_models.h"
 #include "editor_sky.h"
+#include "editor_layers.h"
+#include "editor_paths.h"
 #include "view_renderer.h"
 #include "walk_controls.h"
 #include "core/map_core/entity_link.h"
@@ -43,7 +45,7 @@ class ViewportLayout;
 class SurfacePanel;
 class MapEditor final : public QWidget {
   public:
-    explicit MapEditor(EntityStudio& studio, QWidget* parent = nullptr);
+    explicit MapEditor(EntityStudio& studio, QWidget* parent = nullptr, QString shapeLibraryDirectory = {});
     int selectedEntity() const;
     void populateCommandBar(QToolBar*, QMenu* windows, QAction* build);
     void addBrushActions(QMenu*);
@@ -84,6 +86,7 @@ class MapEditor final : public QWidget {
     void setStaticBrushCacheEnabled(bool enabled);
     std::function<void(const QString&)> reportWalkRenderer;
     void showModelLoad();
+    void openViewportLab();
     void showFgdAssetReport();
     void stopPreview();
     std::optional<QVector3D> walkingPosition() const;
@@ -98,6 +101,7 @@ class MapEditor final : public QWidget {
     friend class SurfacePanel;
     bool eventFilter(QObject* watched, QEvent* event) override;
     EntityStudio& studio;
+    const QString shapeLibraryDirectory_;
     BrushScene scene;
     BrushScene* preparedBrushScene{};
     template<class Edit> auto runBrushEdit(const QString& label, Edit edit) -> std::invoke_result_t<Edit, MapDraft&>;
@@ -116,6 +120,13 @@ class MapEditor final : public QWidget {
     bool gridModels{}, animateModels{}, preciseModels{}, dragScaleModels{};
     int modelDistance{500};
     QSet<int> hiddenEntities;
+    EditorLayers layers;
+    QMenu *layerMenu{}, *underlayMenu{}, *pathMenu{};
+    void addLayerMenus(QMenu*);
+    void manageLayers();
+    void editUnderlay(int plane);
+    void applyLayers(const EditorLayers&, quint64 expected);
+    void editPath(PathCommand);
     BrushKeys hiddenBrushes;
     QHash<QPair<int,int>,QByteArray> hiddenBrushIdentity;
     bool visibilityRefresh{};
@@ -134,7 +145,7 @@ class MapEditor final : public QWidget {
     void mergeBrushes();
     void refreshBarFlags();
     QList<QAction*> alignCommands, flipCommands;
-    QAction *mergeCommand{}, *preservingMergeCommand{}, *hideCommand{}, *isolateCommand{};
+    QAction *mergeCommand{}, *hideCommand{}, *isolateCommand{};
     QHash<QString,QAction*> displayCommands;
     QSet<QUuid> hiddenMemberGroups;
     void rebuildScene(const MapDraft&);
@@ -309,7 +320,8 @@ class MapEditor final : public QWidget {
     void openSelectionProperties();
     void goToBrush();
     void ensureProblemPanel();
-    void selectProblemBrush(int row, int index, std::optional<QVector3D> point = {});
+    void selectProblemBrush(int row, int index, std::optional<QVector3D> point = {},
+                            const QList<int>& sides = {});
     void editProblemSource();
     void centerProblem(QVector3D point, float distance);
     void clearProblem();
@@ -318,6 +330,7 @@ class MapEditor final : public QWidget {
     QLabel* problemDetails{};
     QPushButton *problemSoloButton{}, *problemSourceButton{};
     std::optional<QPair<int,int>> problemTarget;
+    QList<int> problemSides;
     std::optional<QVector3D> problemMarker;
     QHash<QPair<int,int>,QPair<QVector3D,QVector3D>> renderedBrushBounds;
     bool problemSolo{};
@@ -355,6 +368,9 @@ class MapEditor final : public QWidget {
     void transformComponents();
     void editTriggerSetting();
     void beginPaste();
+    void openShapeLibrary();
+    void focusPlacementGrid();
+    QPushButton* libraryButton{};
     void previewPaste(QVector3D offset);
     void duplicateBrush();
     void duplicateSolids(QVector3D delta);

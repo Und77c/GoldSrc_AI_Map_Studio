@@ -13,6 +13,7 @@
 #include "core/map_core/map_copy.h"
 #include "core/map_core/primitive_profile.h"
 #include "core/assets/index.h"
+#include "core/bsp_core/bsp.h"
 #include "core/mdl_core/model.h"
 #include <QApplication>
 #include <QCheckBox>
@@ -36,12 +37,13 @@
 #include <QtMath>
 #include <gtest/gtest.h>
 #include <algorithm>
+#include <functional>
 #include <set>
 
 namespace gams {
 namespace {
 QByteArray emptyMap() { return "// keep\r\n{\r\n\"classname\" \"worldspawn\"\r\n}\r\n"; }
-void confirmEditorBuild(Window& window) {
+void acceptNextEditorBuildDialog(Window& window) {
     QTimer::singleShot(0, &window, [] {
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         ASSERT_TRUE(dialog);
@@ -54,6 +56,9 @@ void confirmEditorBuild(Window& window) {
         EXPECT_EQ(start->text(), "开始编译");
         start->click();
     });
+}
+void confirmEditorBuild(Window& window) {
+    acceptNextEditorBuildDialog(window);
     window.findChild<QAction*>("compileEditorDraft")->trigger();
 }
 TEST(MapEditor, SolidTransactionGeometryUndoAndHitVolume) {
@@ -4739,6 +4744,813 @@ TEST(CompileOptions, BuiltInAndUserQualityProfiles) {
     CompileOptions afterDelete(reopened, "full", "extra", nullptr);
     EXPECT_EQ(afterDelete.findChild<QComboBox*>("compileProfiles")->findText(title), -1);
 }
+TEST(MapEditor, F9PlaytestLoadsThisBuildWithConfiguredClient) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("playtest-XXXXXX"));
+    ASSERT_TRUE(tmp.isValid());
+    const QString fixture = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    for (const auto& name : {"room.map", "grid.wad", "room.rad"})
+        ASSERT_TRUE(QFile::copy(fixture + name, tmp.filePath(name)));
+    const auto client = tmp.filePath("test game/playtest-client.exe");
+    ASSERT_TRUE(QDir(tmp.path()).mkpath("test game/mod folder/maps"));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(MOCK_DIR "/gams_mock_csg.exe"), client));
+    const auto existing = tmp.filePath("test game/mod folder/maps/level.bsp");
+    ASSERT_TRUE(QFile::copy(tmp.filePath("room.map"), existing));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.createProject({tmp.path(), tmp.filePath("room.map"), tmp.filePath("room.rad"), {}, {tmp.filePath("grid.wad")}}));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    w.findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
+    QTimer::singleShot(0, &w, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        auto* test = dialog->findChild<QCheckBox*>("playtestAfterBuild");
+        EXPECT_FALSE(test->isChecked());
+        test->setChecked(true);
+        dialog->findChild<QCheckBox*>("embedMapTextures")->setChecked(false);
+        QTimer::singleShot(0, dialog, [&] {
+            auto* config = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            auto* exe = config->findChild<QLineEdit*>("profile_gameExe");
+            ASSERT_TRUE(exe && exe->isVisible());
+            exe->setText(client);
+            config->findChild<QLineEdit*>("profile_modDir")->setText("mod folder");
+            config->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    w.findChild<QAction*>("compileEditorDraft")->trigger();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+    const auto messages = w.findChild<QPlainTextEdit*>("console")->toPlainText();
+    ASSERT_TRUE(messages.contains("已请求游戏加载地图")) << messages.toStdString();
+    const QString loaded = tmp.filePath("test game/loaded-map.bsp");
+    const QDir builds(tmp.filePath("build_qa"));
+    const auto runs = builds.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+    ASSERT_EQ(runs.size(), 1);
+    auto compiled = hashFile(builds.filePath(runs.first() + "/level.bsp"));
+    ASSERT_TRUE(compiled);
+    EXPECT_TRUE(QTest::qWaitFor([&] {
+        auto hash = hashFile(loaded);
+        return hash && hash.value() == compiled.value();
+    }, 8000));
+    EXPECT_EQ(hashFile(existing).value(), hashFile(tmp.filePath("room.map")).value());
+    EXPECT_TRUE(prefs.value("editor/build/playtest").toBool());
+}
+
+TEST(MapEditor, FailedF9BuildNeverLaunchesPlaytestEvenWhenBspExists) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("playtest-failure-XXXXXX"));
+    ASSERT_TRUE(tmp.isValid());
+    const QString fixture = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    for (const auto& name : {"room.map", "grid.wad"})
+        ASSERT_TRUE(QFile::copy(fixture + name, tmp.filePath(name)));
+    QFile map(tmp.filePath("room.map"));
+    ASSERT_TRUE(map.open(QIODevice::Append));
+    ASSERT_GT(map.write("\n// fail-rad\n"), 0);
+    map.close();
+    const auto client = tmp.filePath("game/playtest-client.exe");
+    ASSERT_TRUE(QDir(tmp.path()).mkpath("game/mod/maps"));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(MOCK_DIR "/gams_mock_csg.exe"), client));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/game/resources", QVariantMap{{"gameExe", client}, {"modDir", "mod"}});
+    prefs.setValue("editor/build/playtest", true);
+    Window w;
+    ASSERT_TRUE(w.createProject({tmp.path(), map.fileName(), {}, {}, {tmp.filePath("grid.wad")}}));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    w.findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
+    confirmEditorBuild(w);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+    const auto log = w.findChild<QPlainTextEdit*>("console")->toPlainText();
+    ASSERT_TRUE(log.contains("RAD stderr | Error: synthetic stage failure")) << log.toStdString();
+    EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译失败");
+    ASSERT_TRUE(prefs.value("editor/build/playtest").toBool());
+    auto* history = w.findChild<QListWidget*>("history");
+    ASSERT_EQ(history->count(), 1);
+    const QDir output(history->item(0)->data(Qt::UserRole).toString());
+    EXPECT_TRUE(output.exists("level.bsp"));
+    EXPECT_FALSE(output.exists("package.zip"));
+    EXPECT_FALSE(log.contains("已请求游戏加载地图"));
+    EXPECT_FALSE(log.contains("游戏测试启动失败"));
+    EXPECT_TRUE(QDir(tmp.filePath("game/mod/maps")).entryList(QDir::Files).isEmpty());
+    EXPECT_FALSE(QFileInfo::exists(tmp.filePath("game/loaded-map.bsp")));
+}
+
+TEST(MapEditor, F9LeakShowsHoleCoordinatesInIssuesAndOpensLocator) {
+    const auto native = qEnvironmentVariable("GAMS_TEST_UNIFIED_HLTOOLS_DIR");
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("f9-leak-XXXXXX"));
+    ASSERT_TRUE(tmp.isValid());
+    const QString fixture = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    QFile room(fixture + "room.map");
+    ASSERT_TRUE(room.open(QIODevice::ReadOnly));
+    auto map = room.readAll().replace("\r\n", "\n");
+    const auto roof = map.indexOf("{\n( -144 -144 128 ");
+    ASSERT_GE(roof, 0);
+    map.remove(roof, map.indexOf("}\n", roof) + 2 - roof);
+    if (native.isEmpty()) map += "// leak-bsp\n";
+    ASSERT_TRUE(writeFile(tmp.filePath("room.map"), map));
+    ASSERT_TRUE(QFile::copy(fixture + "grid.wad", tmp.filePath("grid.wad")));
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.createProject({tmp.path(), tmp.filePath("room.map"), {}, {}, {tmp.filePath("grid.wad")}}));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::UnifiedHLTools));
+    w.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+    confirmEditorBuild(w);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+    ASSERT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译失败");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    const auto rows = issues->findItems("洞口坐标", Qt::MatchContains);
+    ASSERT_EQ(rows.size(), 1) << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+    EXPECT_TRUE(rows.first()->text().contains(native.isEmpty() ? "(0, -2.5, 128)" : "(0, 0, 128)"));
+    issues->itemActivated(rows.first());
+    auto* locator = w.findChild<QDockWidget*>("problemLocator");
+    ASSERT_TRUE(locator);
+    EXPECT_FALSE(locator->isHidden());
+}
+
+TEST(MapEditor, F9BentLeakCentersLocatorOnOpeningWithOrWithoutBsp) {
+    const auto native = qEnvironmentVariable("GAMS_TEST_UNIFIED_HLTOOLS_DIR");
+    const QString fixture = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    for (bool missingResource : {true, false}) {
+        if (!missingResource && native.isEmpty()) continue;
+        SCOPED_TRACE(missingResource ? "preflight" : "real BSP pointfile");
+        QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("f9-bent-XXXXXX"));
+        ASSERT_TRUE(tmp.isValid());
+        QFile source(fixture + "bent-leak.map");
+        ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+        auto map = source.readAll();
+        if (missingResource) map += "{\n\"classname\" \"env_sprite\"\n\"model\" \"sprites/missing.spr\"\n}\n";
+        ASSERT_TRUE(writeFile(tmp.filePath("room.map"), map));
+        ASSERT_TRUE(QFile::copy(fixture + "grid.wad", tmp.filePath("grid.wad")));
+        Window w;
+        w.show();
+        ASSERT_TRUE(w.createProject({tmp.path(), tmp.filePath("room.map"), {}, {}, {tmp.filePath("grid.wad")}}));
+        w.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::UnifiedHLTools));
+        w.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+        confirmEditorBuild(w);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+        auto* issues = w.findChild<QListWidget*>("issues");
+        const auto rows = issues->findItems("洞口坐标", Qt::MatchContains);
+        ASSERT_EQ(rows.size(), 1) << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+        if (!missingResource) EXPECT_TRUE(rows.first()->text().contains("(532, -16, 72)"));
+        issues->itemActivated(rows.first());
+        auto* dock = w.findChild<QDockWidget*>("problemLocator");
+        ASSERT_TRUE(dock && !dock->isHidden());
+        auto* candidates = dock->findChild<QComboBox*>("problemCandidates");
+        ASSERT_TRUE(candidates && candidates->count());
+        const auto marker = candidates->itemData(0, Qt::UserRole + 1);
+        ASSERT_TRUE(marker.isValid());
+        EXPECT_EQ(marker.value<QVector3D>(), QVector3D(400, 64, missingResource ? 60 : 56));
+    }
+}
+
+void verifySlopedSlitF9(const QString& native, bool missingResource, bool chained = false) {
+    const QString fixture = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("f9-slit-XXXXXX"));
+    ASSERT_TRUE(tmp.isValid());
+    QFile source(fixture + (chained ? "chained-slits.map" : "sloped-slit.map"));
+    ASSERT_TRUE(source.open(QIODevice::ReadOnly));
+    auto map = source.readAll();
+    if (missingResource) map += "{\n\"classname\" \"env_sprite\"\n\"model\" \"sprites/missing.spr\"\n}\n";
+    ASSERT_TRUE(writeFile(tmp.filePath("room.map"), map));
+    ASSERT_TRUE(QFile::copy(fixture + "grid.wad", tmp.filePath("grid.wad")));
+    Window w;
+    w.show();
+    ASSERT_TRUE(w.createProject({tmp.path(), tmp.filePath("room.map"), {}, {}, {tmp.filePath("grid.wad")}}));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::UnifiedHLTools));
+    w.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+    confirmEditorBuild(w);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+    auto* issues = w.findChild<QListWidget*>("issues");
+    const auto rows = issues->findItems("洞口坐标", Qt::MatchContains);
+    ASSERT_EQ(rows.size(), 1) << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+    EXPECT_TRUE(rows.first()->text().contains(missingResource ? "估算" : "点文件"));
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    tabs->setCurrentWidget(w.findChild<QWidget*>("compilerStudio"));
+    issues->scrollToItem(rows.first());
+    QApplication::processEvents();
+    const QPoint rowCenter = issues->visualItemRect(rows.first()).center();
+    ASSERT_TRUE(issues->isVisible());
+    ASSERT_EQ(issues->itemAt(rowCenter), rows.first());
+    QTest::mouseClick(issues->viewport(), Qt::LeftButton, Qt::NoModifier, rowCenter);
+    QTest::mouseDClick(issues->viewport(), Qt::LeftButton, Qt::NoModifier, rowCenter);
+    auto* dock = w.findChild<QDockWidget*>("problemLocator");
+    ASSERT_TRUE(dock && !dock->isHidden());
+    auto* candidates = dock->findChild<QComboBox*>("problemCandidates");
+    ASSERT_TRUE(candidates && candidates->count());
+    const auto marker = candidates->itemData(0, Qt::UserRole + 1).value<QVector3D>();
+    EXPECT_NEAR(marker.x(), 400, 0.001);
+    EXPECT_GT(marker.y(), 48);
+    EXPECT_LT(marker.y(), 80);
+    // At the exterior face the two slopes are z = y - 8 and z = y - 6.
+    EXPECT_GT(marker.z(), marker.y() - 8);
+    EXPECT_LT(marker.z(), marker.y() - 6);
+
+    testing::Test::RecordProperty("locator_xyz", QString("%1 %2 %3").arg(marker.x()).arg(marker.y()).arg(marker.z()).toStdString());
+    const QByteArray upper = chained ? "( 368 48 42 ) ( 370 48 41 ) ( 368 50 44 )"
+                                     : "( 384 48 34 ) ( 386 48 35 ) ( 384 50 36 )";
+    const QByteArray closed = chained ? "( 368 48 40 ) ( 370 48 39 ) ( 368 50 42 )"
+                                      : "( 384 48 32 ) ( 386 48 33 ) ( 384 50 34 )";
+    auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    const auto& brushes = draft.document().entities().first().brushes;
+    bool repaired = false;
+    for (int i=0; i<brushes.size(); ++i) {
+        auto brush = draft.document().view(brushes[i].span).toByteArray();
+        if (!brush.contains(upper)) continue;
+        brush.replace(upper, closed);
+        ASSERT_TRUE(draft.repairBrushSource(draft.entityIdAt(0), i, brush));
+        repaired = true;
+        break;
+    }
+    ASSERT_TRUE(repaired);
+    ASSERT_EQ(map.count(upper), 1);
+    ASSERT_EQ(draft.document().originalBytes(), map.replace(upper, closed));
+    confirmEditorBuild(w);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+    EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), missingResource ? "编译失败" : "编译成功");
+    EXPECT_TRUE(issues->findItems("漏图", Qt::MatchContains).isEmpty());
+    EXPECT_TRUE(issues->findItems("地图泄漏", Qt::MatchContains).isEmpty());
+    if (missingResource) EXPECT_FALSE(issues->findItems("sprites/missing.spr", Qt::MatchContains).isEmpty());
+}
+
+TEST(MapEditor, F9SlopedSlitPreflightLocatesOpeningAndClearsItAfterRepair) {
+    verifySlopedSlitF9({}, true);
+}
+
+TEST(MapEditor, F9SlopedSlitPointfileLocatesOpeningAndRecompilesAfterRepair) {
+    const auto native = qEnvironmentVariable("GAMS_TEST_UNIFIED_HLTOOLS_DIR");
+    if (native.isEmpty()) GTEST_SKIP() << "Requires local HLTools";
+    verifySlopedSlitF9(native, false);
+}
+
+TEST(MapEditor, F9ChainedSlitsPreflightDoubleClickAndMiddleSeal) {
+    verifySlopedSlitF9({}, true, true);
+}
+
+TEST(MapEditor, F9ChainedSlitsBspDoubleClickAndMiddleSeal) {
+    const auto native = qEnvironmentVariable("GAMS_TEST_UNIFIED_HLTOOLS_DIR");
+    if (native.isEmpty()) GTEST_SKIP() << "Requires local HLTools";
+    verifySlopedSlitF9(native, false, true);
+}
+
+void openFaceTestRoom(Window& w, const QTemporaryDir& tmp, const QString& name, const QString& wadName = "grid.wad") {
+    const QString fixtures = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    const auto native = qEnvironmentVariable("GAMS_TEST_UNIFIED_HLTOOLS_DIR");
+    ASSERT_TRUE(tmp.isValid());
+    ASSERT_TRUE(QFile::copy(fixtures + name + ".map", tmp.filePath("room.map")));
+    ASSERT_TRUE(QFile::copy(fixtures + wadName, tmp.filePath(wadName)));
+    w.show();
+    ASSERT_TRUE(w.createProject({tmp.path(), tmp.filePath("room.map"), {}, {}, {tmp.filePath(wadName)}}));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::UnifiedHLTools));
+    w.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+}
+
+void inspectFaceIssue(Window& w, QListWidgetItem* item, int brushIndex, const QList<int>& sides,
+                      const char* evidenceKey, const std::function<void(QTextCursor)>& repair = {}) {
+    auto* issues = w.findChild<QListWidget*>("issues");
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    tabs->setCurrentWidget(w.findChild<QWidget*>("compilerStudio"));
+    issues->scrollToItem(item);
+    QApplication::processEvents();
+    const auto center = issues->visualItemRect(item).center();
+    ASSERT_EQ(issues->itemAt(center), item);
+    QTest::mouseClick(issues->viewport(), Qt::LeftButton, Qt::NoModifier, center);
+    QTest::mouseDClick(issues->viewport(), Qt::LeftButton, Qt::NoModifier, center);
+    auto* dock = w.findChild<QDockWidget*>("problemLocator");
+    ASSERT_TRUE(dock && dock->isVisible());
+    auto* details = dock->findChild<QLabel*>("problemBrushDetails");
+    ASSERT_TRUE(details);
+    const auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    const auto& doc = draft.document();
+    const auto brush = doc.entities().first().brushes[brushIndex];
+    EXPECT_TRUE(details->text().contains(QString("Entity 0, Brush %1").arg(brushIndex)));
+    for (const int side : sides) {
+        ASSERT_LT(side, brush.faces.size());
+        const auto line = 1 + QByteArrayView(doc.originalBytes()).first(brush.faces[side].span.begin).count('\n');
+        const auto label = sides.size() == 1 ? QString("出错面 %1 · MAP 第 %2 行") : QString("冲突面 %1 · MAP 第 %2 行");
+        EXPECT_TRUE(details->text().contains(label.arg(side).arg(line)));
+    }
+    testing::Test::RecordProperty(evidenceKey, details->text().toStdString());
+    QTimer::singleShot(0, &w, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        auto* source = dialog->findChild<QPlainTextEdit*>("problemBrushSource");
+        ASSERT_TRUE(source);
+        auto marks = source->extraSelections();
+        ASSERT_EQ(marks.size(), sides.size());
+        for (qsizetype i = 0; i < sides.size(); ++i)
+            EXPECT_EQ(marks[i].cursor.selectedText(), draft.display(brush.faces[sides[i]].span));
+        if (repair) repair(marks.last().cursor);
+        dialog->findChild<QDialogButtonBox*>()->button(repair ? QDialogButtonBox::Save : QDialogButtonBox::Cancel)->click();
+    });
+    dock->findChild<QPushButton*>("editLocatedBrush")->click();
+}
+
+void verifyFaceErrorF9(const QString& name, const QString& kind, int brushIndex, const QList<int>& sides,
+                       const QString& expectedDetail, const std::function<void(QTextCursor)>& repair) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("f9-face-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, name));
+    confirmEditorBuild(w);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+    ASSERT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译失败");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    const auto rows = issues->findItems(kind, Qt::MatchContains);
+    ASSERT_EQ(rows.size(), 1) << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+    EXPECT_TRUE(rows.first()->text().contains(expectedDetail));
+    ASSERT_NO_FATAL_FAILURE(inspectFaceIssue(w, rows.first(), brushIndex, sides, "locator", repair));
+    const auto& draft = *static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->activeDraft();
+    QFile repaired(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
+    ASSERT_TRUE(repaired.open(QIODevice::ReadOnly));
+    ASSERT_EQ(draft.document().originalBytes().replace("\r\n", "\n"), repaired.readAll().replace("\r\n", "\n"));
+    confirmEditorBuild(w);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+    EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译成功");
+    EXPECT_TRUE(issues->findItems(kind, Qt::MatchContains).isEmpty());
+}
+
+void removeMarkedFace(QTextCursor cursor) {
+    cursor.movePosition(QTextCursor::StartOfBlock);
+    ASSERT_TRUE(cursor.movePosition(QTextCursor::NextBlock, QTextCursor::KeepAnchor));
+    cursor.removeSelectedText();
+}
+
+TEST(MapEditor, F9ReportsNamedEmptySolidOnItsClassnameLineAndCompilesAfterAddingBrush) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                          .filePath("empty-solid-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, "empty-solid-entity"));
+    if (!qEnvironmentVariableIsEmpty("GAMS_EDITOR_QA_ROOT")) tmp.setAutoRemove(false);
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft);
+    ASSERT_EQ(studio->catalog().classes().value("func_door").kind, "solidclass");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    auto* history = w.findChild<QListWidget*>("history");
+    auto compile = [&](bool expectFailure) {
+        w.activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
+        acceptNextEditorBuildDialog(w);
+        QTest::keyClick(&w, Qt::Key_F9);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+        ASSERT_EQ(w.findChild<QLabel*>("buildStatus")->text(), expectFailure ? "编译失败" : "编译成功")
+            << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+        ASSERT_GT(history->count(), 0);
+        const QDir output(history->item(0)->data(Qt::UserRole).toString());
+        QFile manifest(output.filePath("manifest.json"));
+        ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+        const auto stages = QJsonDocument::fromJson(manifest.readAll()).object()["stages"].toArray();
+        const auto errors = issues->findItems("没有笔刷", Qt::MatchContains);
+        if (expectFailure) {
+            ASSERT_TRUE(stages.isEmpty());
+            ASSERT_EQ(errors.size(), 1);
+            const auto message = errors.first()->text();
+            EXPECT_TRUE(message.contains("func_door") && message.contains("west_gate") && message.contains("MAP 第 65 行"));
+            RecordProperty("preflight", message.toStdString());
+        } else {
+            EXPECT_TRUE(errors.isEmpty());
+            ASSERT_EQ(stages.size(), 4);
+            for (const auto& stage : stages) EXPECT_EQ(stage.toObject()["exit_code"].toInt(-1), 0);
+        }
+    };
+    ASSERT_NO_FATAL_FAILURE(compile(true));
+    // Repair only the in-memory door. F9 must use the draft even though the MAP on disk is still faulty.
+    MapDraft geometry(draft->document());
+    ASSERT_TRUE(geometry.addBox({56, -16, 0}, {72, 16, 64}, "GRID"));
+    const auto brush = geometry.document().entities().first().brushes.last().span;
+    const int door = draft->entityIdAt(3);
+    ASSERT_TRUE(draft->appendGeneratedBrushes(draft->documentId(), draft->revision(), door,
+                                              geometry.document().view(brush).toByteArray(), 1));
+    ASSERT_NO_FATAL_FAILURE(compile(false));
+    RecordProperty("sample_project", tmp.filePath("project.gams").toStdString());
+}
+
+void compileWithF9AndExpectSuccess(Window& w) {
+    w.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
+    acceptNextEditorBuildDialog(w);
+    QTest::keyClick(&w, Qt::Key_F9);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+    ASSERT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译成功")
+        << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+}
+
+TEST(MapEditor, F9WorldOriginWarningClearsAndDoorKeepsItsCompiledPivot) {
+    if (qEnvironmentVariableIsEmpty("GAMS_TEST_UNIFIED_HLTOOLS_DIR"))
+        GTEST_SKIP() << "Requires local HLTools to compile the door pivot into the BSP.";
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("world-origin-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, "world-origin-brush", "world-origin.wad"));
+    auto* issues = w.findChild<QListWidget*>("issues");
+    auto* history = w.findChild<QListWidget*>("history");
+    w.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
+    acceptNextEditorBuildDialog(w);
+    QTest::keyClick(&w, Qt::Key_F9);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy() && history->count() == 1; }, 60000));
+    const auto hits = issues->findItems("误放在世界中的 ORIGIN", Qt::MatchContains);
+    ASSERT_EQ(hits.size(), 1);
+    const auto warning = hits.first()->text();
+    EXPECT_TRUE(warning.contains("worldspawn 的笔刷 6") && warning.contains("MAP 第 54 行"));
+    RecordProperty("warning", warning.toStdString());
+    const auto before = history->item(0)->data(Qt::UserRole).toString();
+    RecordProperty("before", before.toStdString());
+    QFile log(QDir(before).filePath("build.log"));
+    ASSERT_TRUE(log.open(QIODevice::ReadOnly));
+    const auto lines = QString::fromUtf8(log.readAll());
+    const auto position = lines.indexOf("误放在世界中的 ORIGIN");
+    ASSERT_GE(position, 0);
+    EXPECT_GT(lines.indexOf("\nCSG "), position);
+
+    auto* draft = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->activeDraft();
+    ASSERT_TRUE(draft);
+    ASSERT_TRUE(draft->repairBrushSource(draft->entityIdAt(0), 6, {}));
+    ASSERT_NO_FATAL_FAILURE(compileWithF9AndExpectSuccess(w));
+    ASSERT_EQ(history->count(), 2);
+    EXPECT_TRUE(issues->findItems("误放在世界中的 ORIGIN", Qt::MatchContains).isEmpty());
+    const auto after = history->item(0)->data(Qt::UserRole).toString();
+    RecordProperty("after", after.toStdString());
+    const auto bsp = readBsp(QDir(after).filePath("level.bsp"));
+    ASSERT_TRUE(bsp);
+    const auto doors = bsp.value().targetDefinitions.value("hinged_door");
+    ASSERT_EQ(doors.size(), 1);
+    const auto& door = bsp.value().entityRecords.at(doors.front());
+    EXPECT_EQ(door.classname, "func_door_rotating");
+    QString origin, model;
+    for (const auto& field : door.fields) {
+        if (field.key == "origin") origin = field.value;
+        if (field.key == "model") model = field.value;
+    }
+    EXPECT_EQ(model, "*1");
+    EXPECT_EQ(origin.simplified(), "40 -28 44");
+    RecordProperty("door_origin", origin.toStdString());
+    if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) tmp.setAutoRemove(false);
+}
+
+TEST(MapEditor, F9WarnsOnlyForTheOpenBrushAndClearsAfterRestoringItsLid) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("open-brush-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, "open-brush"));
+    auto* issues = w.findChild<QListWidget*>("issues");
+    auto* history = w.findChild<QListWidget*>("history");
+    w.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
+    acceptNextEditorBuildDialog(w);
+    QTest::keyClick(&w, Qt::Key_F9);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy() && history->count() == 1; }, 60000));
+    const auto hits = issues->findItems("几何上未封闭", Qt::MatchContains);
+    ASSERT_EQ(hits.size(), 1);
+    const auto message = hits.first()->text();
+    EXPECT_TRUE(message.contains("func_wall（targetname=brush_check）") && message.contains("笔刷 1"));
+    EXPECT_TRUE(message.contains("MAP 第 74 行"));
+    RecordProperty("warning", message.toStdString());
+    const auto before = history->item(0)->data(Qt::UserRole).toString();
+    RecordProperty("before", before.toStdString());
+    QFile log(QDir(before).filePath("build.log"));
+    ASSERT_TRUE(log.open(QIODevice::ReadOnly));
+    const auto lines = QString::fromUtf8(log.readAll());
+    const auto warning = lines.indexOf("几何上未封闭");
+    ASSERT_GE(warning, 0);
+    EXPECT_GT(lines.indexOf("\nCSG "), warning);
+    auto* draft = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->activeDraft();
+    ASSERT_TRUE(draft);
+    const auto& doc = draft->document();
+    auto fixed = doc.view(doc.entities().at(3).brushes.at(1).span).toByteArray();
+    const auto close = fixed.lastIndexOf('}');
+    ASSERT_GT(close, 0);
+    fixed.insert(close, "( 0 24 32 ) ( 0 40 32 ) ( 16 24 32 ) GRID [ 1 0 0 0 ] [ 0 -1 0 0 ] 0 1 1\n");
+    ASSERT_TRUE(draft->repairBrushSource(draft->entityIdAt(3), 1, fixed));
+    ASSERT_NO_FATAL_FAILURE(compileWithF9AndExpectSuccess(w));
+    ASSERT_EQ(history->count(), 2);
+    EXPECT_TRUE(issues->findItems("几何上未封闭", Qt::MatchContains).isEmpty());
+    RecordProperty("after", history->item(0)->data(Qt::UserRole).toString().toStdString());
+    if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) tmp.setAutoRemove(false);
+}
+
+TEST(MapEditor, F9SmallBrushWarningUsesActualVolumeAndContinuesThroughRad) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("microbrush-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, "small-brush-volumes"));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    ASSERT_TRUE(history && issues);
+    for (const double threshold : {8., 1.}) {
+        w.activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
+        const int before = history->count();
+        QTimer::singleShot(0, &w, [threshold] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* volume = dialog->findChild<QDoubleSpinBox*>("smallBrushVolume");
+            ASSERT_TRUE(volume);
+            EXPECT_EQ(volume->value(), 8.);
+            volume->setValue(threshold);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QTest::keyClick(&w, Qt::Key_F9);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy() && history->count() > before; }, 60000));
+        ASSERT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "编译成功")
+            << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+        const auto hits = issues->findItems("小笔刷体积", Qt::MatchContains);
+        if (threshold == 8.) {
+            ASSERT_EQ(hits.size(), 2);
+            EXPECT_TRUE(hits[0]->text().contains("体积 1 立方单位") && hits[0]->text().contains("MAP 第 54 行"));
+            EXPECT_TRUE(hits[1]->text().contains("体积 4 立方单位") && hits[1]->text().contains("MAP 第 72 行"));
+        } else {
+            EXPECT_TRUE(hits.isEmpty());
+        }
+        ASSERT_GT(history->count(), 0);
+        const QDir dir(history->item(0)->data(Qt::UserRole).toString());
+        QFile manifest(dir.filePath("manifest.json"));
+        ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+        const auto record = QJsonDocument::fromJson(manifest.readAll()).object();
+        EXPECT_EQ(record["options"]["small_brush_volume"].toDouble(-1), threshold);
+        const auto stages = record["stages"].toArray();
+        ASSERT_EQ(stages.size(), 4);
+        for (const auto stage : stages) EXPECT_EQ(stage.toObject()["exit_code"].toInt(-1), 0);
+        if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) {
+            tmp.setAutoRemove(false);
+            RecordProperty(threshold == 8. ? "threshold_8" : "threshold_1", dir.path().toStdString());
+        }
+    }
+}
+
+TEST(MapEditor, F9ReportsOnlyTheMisspelledTargetAndAcceptsTheCorrectedDraft) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                          .filePath("entity-targets-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, "entity-targets"));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft);
+    const auto field = studio->catalog().field("trigger_relay", "target");
+    ASSERT_TRUE(field);
+    ASSERT_EQ(field->type, "target_destination");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    auto* history = w.findChild<QListWidget*>("history");
+    ASSERT_NO_FATAL_FAILURE(compileWithF9AndExpectSuccess(w));
+    const auto warnings = issues->findItems("找不到实体目标", Qt::MatchContains);
+    ASSERT_EQ(warnings.size(), 1);
+    const auto message = warnings.first()->text();
+    EXPECT_TRUE(message.contains("trigger_relay（targetname=hall_switch）"));
+    EXPECT_TRUE(message.contains("字段 target") && message.contains("west_gtae") && message.contains("MAP 第 66 行"));
+    ASSERT_GT(history->count(), 0);
+    RecordProperty("preflight", message.toStdString());
+    RecordProperty("before", history->item(0)->data(Qt::UserRole).toString().toStdString());
+    const int sender = draft->entityIdAt(3);
+    ASSERT_TRUE(draft->apply(draft->revision(), {{PairAction::Set, sender, draft->pairId(sender, 2),
+                                                  "target", "west_gate"}}));
+    ASSERT_NO_FATAL_FAILURE(compileWithF9AndExpectSuccess(w));
+    EXPECT_TRUE(issues->findItems("找不到实体目标", Qt::MatchContains).isEmpty());
+    ASSERT_EQ(history->count(), 2);
+    RecordProperty("after", history->item(0)->data(Qt::UserRole).toString().toStdString());
+    if (!qEnvironmentVariableIsEmpty("GAMS_EDITOR_QA_ROOT")) {
+        tmp.setAutoRemove(false);
+        RecordProperty("sample_project", tmp.filePath("project.gams").toStdString());
+    }
+}
+
+TEST(MapEditor, F9WarnsOnSpeeedAndCompilesDoorSpeedAndManagerOutputs) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                          .filePath("entity-fields-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, "entity-fields"));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio->catalog().field("func_door", "speed"));
+    ASSERT_TRUE(studio->catalog().classes().contains("multi_manager"));
+    auto* issues = w.findChild<QListWidget*>("issues");
+    auto* history = w.findChild<QListWidget*>("history");
+    ASSERT_NO_FATAL_FAILURE(compileWithF9AndExpectSuccess(w));
+    const auto warnings = issues->findItems("未在当前游戏的 FGD 中声明", Qt::MatchContains);
+    ASSERT_EQ(warnings.size(), 1);
+    const auto message = warnings.first()->text();
+    EXPECT_TRUE(message.contains("WARNING") && message.contains("func_door（targetname=west_gate）"));
+    EXPECT_TRUE(message.contains("speeed") && message.contains("MAP 第 66 行"));
+    ASSERT_EQ(history->count(), 1);
+    RecordProperty("preflight", message.toStdString());
+    RecordProperty("before", history->item(0)->data(Qt::UserRole).toString().toStdString());
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft);
+    const int door = draft->entityIdAt(3);
+    ASSERT_TRUE(draft->apply(draft->revision(), {{PairAction::Set, door, draft->pairId(door, 2), "speed", "100"}}));
+    ASSERT_NO_FATAL_FAILURE(compileWithF9AndExpectSuccess(w));
+    EXPECT_TRUE(issues->findItems("未在当前游戏的 FGD 中声明", Qt::MatchContains).isEmpty());
+    ASSERT_EQ(history->count(), 2);
+    RecordProperty("after", history->item(0)->data(Qt::UserRole).toString().toStdString());
+    if (!qEnvironmentVariableIsEmpty("GAMS_EDITOR_QA_ROOT")) {
+        tmp.setAutoRemove(false);
+        RecordProperty("sample_project", tmp.filePath("project.gams").toStdString());
+    }
+}
+
+TEST(MapEditor, BspReportClearsSolidSpawnWarningAfterMovingSpawnAndRecompilingRoom) {
+    if (qEnvironmentVariableIsEmpty("GAMS_TEST_UNIFIED_HLTOOLS_DIR"))
+        GTEST_SKIP() << "Requires the local HLTools compiler for geometry-dependent BSP output.";
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                          .filePath("solid-spawn-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, "spawn-in-solid"));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* body = w.findChild<QTextBrowser*>("qaReportBody");
+    ASSERT_TRUE(history && body);
+    auto verifyBuild = [&](bool inWall) {
+        ASSERT_NO_FATAL_FAILURE(compileWithF9AndExpectSuccess(w));
+        ASSERT_EQ(history->count(), inWall ? 1 : 2);
+        const QDir dir(history->item(0)->data(Qt::UserRole).toString());
+        QFile json(dir.filePath("qa.json"));
+        ASSERT_TRUE(json.open(QIODevice::ReadOnly));
+        const auto items = QJsonDocument::fromJson(json.readAll())["items"].toArray();
+        QStringList hits;
+        for (const auto& value : items) {
+            const auto item = value.toObject();
+            if (item["rule_id"].toString() != "bsp.spawn_in_solid") continue;
+            EXPECT_EQ(item["severity"].toString(), "WARNING");
+            hits << item["description"].toString();
+        }
+        EXPECT_EQ(hits.size(), inWall ? 1 : 0);
+        w.inspect(dir.filePath("level.bsp"));
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+        const auto reportText = body->toPlainText();
+        EXPECT_EQ(reportText.count("CONTENTS_SOLID = -2"), inWall ? 1 : 0);
+        if (inWall) {
+            ASSERT_EQ(hits.size(), 1);
+            EXPECT_TRUE(hits.first().contains("info_player_deathmatch") && hits.first().contains("(80 0 48)"));
+            EXPECT_TRUE(hits.first().contains("实心叶区") && reportText.contains(hits.first()));
+            RecordProperty("warning", hits.first().toStdString());
+        }
+        RecordProperty(inWall ? "before" : "after", dir.filePath("qa.html").toStdString());
+    };
+    ASSERT_NO_FATAL_FAILURE(verifyBuild(true));
+    auto* draft = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->activeDraft();
+    ASSERT_TRUE(draft);
+    const int spawn = draft->entityIdAt(3);
+    ASSERT_EQ(draft->firstValue(spawn, "origin"), "80 0 48");
+    ASSERT_TRUE(draft->apply(draft->revision(), {{PairAction::Set, spawn, draft->pairId(spawn, 1),
+                                                  "origin", "-64 0 48"}}));
+    ASSERT_NO_FATAL_FAILURE(verifyBuild(false));
+    if (!qEnvironmentVariableIsEmpty("GAMS_EDITOR_QA_ROOT")) tmp.setAutoRemove(false);
+}
+
+TEST(MapEditor, F9DuplicatePlaneDoubleClickMarksBothSourceFacesAndRepairClearsError) {
+    verifyFaceErrorF9("duplicate-plane", "重复面", 1, {4, 6}, "面 4 与面 6", removeMarkedFace);
+}
+
+TEST(MapEditor, F9OppositePlaneDoubleClickMarksBothSourceFacesAndRepairClearsError) {
+    verifyFaceErrorF9("opposite-plane", "反向重合面", 3, {1, 6}, "面 1 与面 6", removeMarkedFace);
+}
+
+TEST(MapEditor, F9InvalidTextureAxisDoubleClickMarksFaceAndRepairClearsError) {
+    verifyFaceErrorF9("invalid-texture-axis", "无效贴图轴", 2, {1}, "V 轴在面上没有方向", [](QTextCursor cursor) {
+        auto line = cursor.selectedText();
+        ASSERT_EQ(line.count("[ 1 0 0 0 ]"), 1);
+        cursor.insertText(line.replace("[ 1 0 0 0 ]", "[ 0 0 -1 0 ]"));
+    });
+}
+
+TEST(MapEditor, F9TwoTextureAxisErrorsLocateIndependentlyAndClearOneAtATime) {
+    QTemporaryDir tmp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath())).filePath("two-axes-XXXXXX"));
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w, tmp, "two-invalid-texture-axes"));
+    if (!qEnvironmentVariableIsEmpty("GAMS_EDITOR_QA_ROOT")) tmp.setAutoRemove(false);
+    const auto& draft = *static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->activeDraft();
+    auto bytes = [&] { return draft.document().originalBytes().replace("\r\n", "\n"); };
+    auto expected = bytes();
+    auto* issues = w.findChild<QListWidget*>("issues");
+    auto* history = w.findChild<QListWidget*>("history");
+    auto compile = [&](int count, const char* step) {
+        w.activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
+        acceptNextEditorBuildDialog(w);
+        QTest::keyClick(&w, Qt::Key_F9);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 60000));
+        ASSERT_EQ(w.findChild<QLabel*>("buildStatus")->text(), count ? "编译失败" : "编译成功")
+            << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
+        const auto rows = issues->findItems("无效贴图轴", Qt::MatchContains);
+        ASSERT_EQ(rows.size(), count);
+        ASSERT_GT(history->count(), 0);
+        const QDir output(history->item(0)->data(Qt::UserRole).toString());
+        QFile manifest(output.filePath("manifest.json"));
+        ASSERT_TRUE(manifest.open(QIODevice::ReadOnly));
+        const auto record = QJsonDocument::fromJson(manifest.readAll()).object();
+        ASSERT_EQ(record["status"].toString(), count ? "failed" : "succeeded");
+        QStringList stages, evidence;
+        for (auto* row : rows) evidence << row->text();
+        for (const auto& entry : record["stages"].toArray()) {
+            const auto stage = entry.toObject();
+            if (!stage.contains("elapsed_ms")) continue;
+            EXPECT_EQ(stage["exit_code"].toInt(-1), 0);
+            stages << stage["stage"].toString();
+        }
+        const QStringList complete{"CSG", "BSP", "VIS", "RAD"};
+        EXPECT_EQ(stages, count ? QStringList{} : complete);
+        evidence << stages;
+        testing::Test::RecordProperty(step, evidence.join('\n').toStdString());
+    };
+    const QString zero = "U 轴在面上没有方向", collinear = "U、V 轴在面上落在同一条直线上";
+    ASSERT_NO_FATAL_FAILURE(compile(2, "both_errors"));
+    auto slope = issues->findItems(collinear, Qt::MatchContains);
+    auto wall = issues->findItems(zero, Qt::MatchContains);
+    ASSERT_EQ(slope.size(), 1);
+    ASSERT_EQ(wall.size(), 1);
+    ASSERT_NE(wall.first(), slope.first());
+    ASSERT_NO_FATAL_FAILURE(inspectFaceIssue(w, slope.first(), 1, {4}, "initial_slope"));
+    ASSERT_EQ(bytes(), expected);
+    ASSERT_NO_FATAL_FAILURE(inspectFaceIssue(w, wall.first(), 2, {1}, "initial_wall", [](QTextCursor cursor) {
+        auto line = cursor.selectedText();
+        ASSERT_EQ(line.count("[ 0 0 0 0 ]"), 1);
+        cursor.insertText(line.replace("[ 0 0 0 0 ]", "[ 0 1 0 0 ]"));
+    }));
+    ASSERT_EQ(expected.count("[ 0 0 0 0 ]"), 1);
+    expected.replace("[ 0 0 0 0 ]", "[ 0 1 0 0 ]");
+    ASSERT_EQ(bytes(), expected);
+
+    ASSERT_NO_FATAL_FAILURE(compile(1, "wall_repaired"));
+    EXPECT_TRUE(issues->findItems(zero, Qt::MatchContains).isEmpty());
+    slope = issues->findItems(collinear, Qt::MatchContains);
+    ASSERT_EQ(slope.size(), 1);
+    ASSERT_NO_FATAL_FAILURE(inspectFaceIssue(w, slope.first(), 1, {4}, "remaining_slope", [](QTextCursor cursor) {
+        auto line = cursor.selectedText();
+        ASSERT_EQ(line.count("[ -1 1 16 0 ]"), 1);
+        cursor.insertText(line.replace("[ -1 1 16 0 ]", "[ 1 0 0 0 ]"));
+    }));
+    ASSERT_EQ(expected.count("[ -1 1 16 0 ]"), 1);
+    expected.replace("[ -1 1 16 0 ]", "[ 1 0 0 0 ]");
+    ASSERT_EQ(bytes(), expected);
+    ASSERT_NO_FATAL_FAILURE(compile(0, "both_repaired"));
+}
+
+TEST(MapEditor, PlaytestResolvesChineseResourcesToPlayableMod) {
+    QTemporaryDir tmp;
+    QDir root(tmp.path());
+    const auto exe = root.filePath("client.exe");
+    ASSERT_TRUE(QFile::copy(QStringLiteral(MOCK_DIR "/gams_mock_csg.exe"), exe));
+    ASSERT_TRUE(root.mkdir("cstrike"));
+    QFile gameInfo(root.filePath("cstrike/liblist.gam"));
+    ASSERT_TRUE(gameInfo.open(QIODevice::WriteOnly));
+    gameInfo.close();
+    for (const auto* name : {"cstrike_schinese", "cstrike_tchinese"}) {
+        ASSERT_TRUE(root.mkdir(name));
+        QVariantMap resources{{"gameExe", exe}, {"modDir", name}};
+        auto selected = GamePlaytest::configured(resources);
+        ASSERT_TRUE(selected);
+        EXPECT_EQ(selected.value().modDirectory, root.filePath("cstrike"));
+        ASSERT_TRUE(gameInfo.copy(root.filePath(QString(name) + "/liblist.gam")));
+        selected = GamePlaytest::configured(resources);
+        ASSERT_TRUE(selected);
+        EXPECT_EQ(selected.value().modDirectory, root.filePath(name));
+    }
+}
+
+TEST(MapEditor, PlaytestKeepsExistingAssetsAndRollsBackOnConflict) {
+    QTemporaryDir tmp;
+    QDir dir(tmp.path());
+    ASSERT_TRUE(dir.mkpath("build/package/maps"));
+    ASSERT_TRUE(dir.mkpath("mod/maps"));
+    auto write = [&](const QString& path, const QByteArray& data) {
+        QFile file(dir.filePath(path));
+        return file.open(QIODevice::WriteOnly) && file.write(data) == data.size();
+    };
+    ASSERT_TRUE(write("build/package/maps/level.bsp", "new test map"));
+    ASSERT_TRUE(write("mod/test.wad", "existing wad"));
+    auto mapHash = hashFile(dir.filePath("build/package/maps/level.bsp"));
+    ASSERT_TRUE(mapHash);
+    BuildResult result{dir.filePath("build"), "succeeded", {},
+                       {{"maps/level.bsp", mapHash.value()}, {"test.wad", QString(64, 'a')}}};
+    GamePlaytest target{dir.filePath("absent.exe"), dir.filePath("mod")};
+    auto failed = target.start(result);
+    ASSERT_FALSE(failed);
+    EXPECT_EQ(failed.error().code, "playtest.conflict");
+    QFile existing(dir.filePath("mod/test.wad"));
+    ASSERT_TRUE(existing.open(QIODevice::ReadOnly));
+    EXPECT_EQ(existing.readAll(), "existing wad");
+    EXPECT_TRUE(QDir(dir.filePath("mod/maps")).entryList(QDir::Files).isEmpty());
+    result.packageFiles.remove("test.wad");
+    for (const auto* status : {"failed", "cancelled", "timed_out"}) {
+        result.status = status;
+        EXPECT_FALSE(target.start(result));
+        EXPECT_TRUE(QDir(dir.filePath("mod/maps")).entryList(QDir::Files).isEmpty());
+    }
+    result.status = "succeeded";
+    auto missingExe = target.start(result);
+    ASSERT_FALSE(missingExe);
+    EXPECT_EQ(missingExe.error().code, "playtest.start");
+    EXPECT_TRUE(QDir(dir.filePath("mod/maps")).entryList(QDir::Files).isEmpty());
+}
+
+TEST(CompileOptions, PlaytestRequiresBspAndCancelPreservesPreference) {
+    QTemporaryDir tmp;
+    QSettings prefs(tmp.filePath("test.ini"), QSettings::IniFormat);
+    CompileOptions dialog(prefs, "off", "off", nullptr);
+    auto* test = dialog.findChild<QCheckBox*>("playtestAfterBuild");
+    EXPECT_FALSE(test->isChecked());
+    test->setChecked(true);
+    auto* bsp = dialog.findChild<QComboBox*>("editorBspMode");
+    bsp->setCurrentIndex(bsp->findData("off"));
+    EXPECT_FALSE(test->isEnabled());
+    bsp->setCurrentIndex(bsp->findData("normal"));
+    EXPECT_TRUE(test->isEnabled());
+    dialog.reject();
+    EXPECT_FALSE(prefs.value("editor/build/playtest").toBool());
+}
+
 TEST(MapEditor, CompileOptionsPersistCancelAndDriveF9) {
     QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
     QVariantMap saved;

@@ -43,10 +43,13 @@ Result<BrushStamp> BrushStamp::read(const QByteArray& raw) {
     if (!entity.pairs.isEmpty() || entity.brushes.size() != 1 ||
         parsed.value().view(entity.brushes.first().span) != raw)
         return invalid(uiText("请复制一个完整的固体。"));
+    return fromParsed(parsed.value(), entity.brushes.first());
+}
+Result<BrushStamp> BrushStamp::fromParsed(const MapDocument& doc, const MapBrush& brush) {
     SceneBrush mesh{};
-    if (!SceneBrush::mesh(parsed.value(), entity.brushes.first(), mesh))
+    if (!SceneBrush::mesh(doc, brush, mesh))
         return invalid(uiText("固体没有闭合。"));
-    return BrushStamp(parsed.value(), std::move(mesh));
+    return BrushStamp(doc, brush, std::move(mesh));
 }
 Result<BrushStamp> BrushStamp::capture(const MapDraft& d, const SceneBrush& b) {
     const int row = d.rowOfEntity(b.entity);
@@ -56,7 +59,7 @@ Result<BrushStamp> BrushStamp::capture(const MapDraft& d, const SceneBrush& b) {
     return read(d.document().view(d.document().entities()[row].brushes[b.index].span).toByteArray());
 }
 QByteArray BrushStamp::bytes() const {
-    return doc_.view(doc_.entities().first().brushes.first().span).toByteArray();
+    return doc_.view(brush_.span).toByteArray();
 }
 Result<QByteArray> BrushStamp::transform(QVector3D displacement, const BrushLinearTransform& linear,
                                          std::optional<MapProjection> projection,
@@ -77,7 +80,7 @@ Result<QByteArray> BrushStamp::transform(QVector3D displacement, const BrushLine
             if (!std::isfinite(q[axis] + offset[axis]) || std::abs(q[axis] + offset[axis]) > 32768.01)
                 return invalid(uiText("结果超出地图编辑范围。"));
     }
-    const auto& brush = doc_.entities().first().brushes.first();
+    const auto& brush = brush_;
     auto output = bytes();
     for (int i = int(brush.faces.size()) - 1; i >= 0; --i) {
         const auto& face = brush.faces[i];
@@ -184,13 +187,15 @@ Result<QByteArray> BrushStamp::placedBytes(const MapDraft& d, int owner, QVector
     if (!d.editable(owner))
         return invalid(uiText("目标实体不可编辑。"));
     auto raw = transform(displacement, {rotation},
-                         destinationFormat(d, owner, doc_.entities()[0].brushes[0].faces[0].projection), pivot,
+                         destinationFormat(d, owner, brush_.faces.first().projection), pivot,
                          !rotation.isIdentity());
     if (!raw)
         return raw.error();
     return withBrushGroup(raw.value(), newGroup);
 }
 Result<BrushReshape> BrushStamp::place(const MapDraft& d, int owner, QVector3D displacement) const {
+    if (!d.acceptsFragmentEncoding(doc_.view(brush_.span)))
+        return invalid(uiText("选区含有无效的 UTF-8 字节，无法粘贴到当前地图。"));
     auto bytes = placedBytes(d, owner, displacement, {});
     if (!bytes)
         return bytes.error();
@@ -204,7 +209,7 @@ Result<BrushReshape> BrushStamp::turn(const MapDraft& d, const SceneBrush& b, in
     if (!stamp)
         return stamp.error();
     auto raw = stamp.value().transform({}, {BrushRotation::plane(h, v, clockwise ? -90 : 90)},
-                                       stamp.value().doc_.entities()[0].brushes[0].faces[0].projection);
+                                       stamp.value().brush_.faces.first().projection);
     if (!raw)
         return raw.error();
     return BrushReshape::prepare(d, b.entity, b.index, {raw.value()});

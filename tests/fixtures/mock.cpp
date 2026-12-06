@@ -12,9 +12,20 @@
 #include <cstdio>
 #ifdef _WIN32
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #endif
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
+    if (QFileInfo(app.applicationFilePath()).completeBaseName() == "playtest-client") {
+        const auto args = app.arguments().mid(1);
+        if (args.size() != 4 || args[0] != "-game" || args[2] != "+map") return 20;
+        QFile bsp(args[1] + "/maps/" + args[3] + ".bsp");
+        if (!bsp.open(QIODevice::ReadOnly)) return 21;
+        const auto bytes = bsp.readAll();
+        QFile loaded("loaded-map.bsp");
+        return loaded.open(QIODevice::WriteOnly) && loaded.write(bytes) == bytes.size() ? 0 : 22;
+    }
     if (QFileInfo(app.applicationFilePath()).completeBaseName() == "curve-gui-fixture") {
         QFile marker("curve-gui-started");
         return argc == 1 && marker.open(QIODevice::WriteOnly) ? 0 : 1;
@@ -137,6 +148,22 @@ int main(int argc, char** argv) {
     if (instructions.contains("// fail-" + stage.toLatin1())) {
         fputs("Error: synthetic stage failure\n", stderr);
         return 7;
+    }
+    if (stage == "bsp" && instructions.contains("// leak-bsp")) {
+        puts("  !!! LEAK - map is not sealed (hulls 0, 1, 2, 3)");
+        puts("    entity  light @ (0, 0, 96)");
+        puts("    hole    (0, -2.5, 128)   marked in the pointfile");
+        return 1;
+    }
+    if (instructions.contains("// progress-diagnostic-" + stage.toLatin1())) {
+#ifdef _WIN32
+        _setmode(_fileno(stderr), _O_BINARY);
+#endif
+        fputs("Working 42%\rWarning: progress warning\r", stderr);
+        fflush(stderr);
+        QThread::msleep(100);
+        fputs("\nWorking 99%\rError: progress error\ntrailing message", stderr);
+        return 0;
     }
     if (instructions.contains("// diagnostic-" + stage.toLatin1())) {
         fputs("Error: synthetic diagnostic\n", stderr);

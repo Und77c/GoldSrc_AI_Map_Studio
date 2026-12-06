@@ -15,7 +15,8 @@ class BrushD3d11 {
     unsigned lightTexture(const WalkLightmap& light);
     void releaseTexture(unsigned id);
     bool render(std::span<const BrushGpuVertex> vertices, std::span<const BrushGpuBatch> batches,
-                WalkGpu::BrushPass pass, QImage& image, QList<float>& depth);
+                WalkGpu::BrushPass pass, const ModelGpuFrame&, float modelFarClip,
+                QImage& image, QList<float>& depth, QImage* pointIds);
     QString deviceName() const;
 
   private:

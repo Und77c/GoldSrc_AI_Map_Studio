@@ -5,6 +5,8 @@
 #include "compiler_parameters.h"
 #include "services/compiler/build.h"
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <limits>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QFileDialog>
@@ -87,7 +89,7 @@ QString CompileOptions::seedDirectory() const { return seed->text().trimmed(); }
 
 CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, const QString& currentRad,
                                QWidget* parent, const QString& historicalProfile, CompileAction action,
-                               const QString& seedPath, std::function<bool()> prepareBuild,
+                               const QString& seedPath, std::function<bool(bool)> prepareBuild,
                                std::function<void()> configureTools,
                                std::function<QMap<Stage, Family>()> stageFamilies) : QDialog(parent) {
     const bool history = !historicalProfile.isNull();
@@ -393,11 +395,20 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     embed->setChecked(settings.value("editor/build/embedTextures", true).toBool());
     layout->addWidget(embed);
     const bool useMap2Prop = settings.value("editor/build/useMap2Prop").toBool();
-    auto* noGame = new QCheckBox(uiText("编译完成后不启动游戏"));
-    noGame->setChecked(true);
-    noGame->setEnabled(false);
-    layout->addWidget(noGame);
+    auto* playtest = new QCheckBox(uiText("编译成功后启动游戏测试"));
+    playtest->setObjectName("playtestAfterBuild");
+    playtest->setChecked(settings.value("editor/build/playtest", false).toBool());
+    playtest->setToolTip(uiText("将本次 BSP 和所需资源复制到配置的 Mod 目录，然后启动游戏。"));
+    layout->addWidget(playtest);
     layout->addWidget(visible);
+    auto* volume = new QDoubleSpinBox;
+    volume->setObjectName("smallBrushVolume");
+    volume->setDecimals(4);
+    volume->setRange(0, std::numeric_limits<int>::max());
+    volume->setValue(settings.value("editor/build/smallBrushVolume", defaultSmallBrushVolume).toDouble());
+    auto* preflight = new QFormLayout;
+    preflight->addRow(uiText("小笔刷警告阈值（立方单位）"), volume);
+    layout->addLayout(preflight);
     auto* seedBox = new QGroupBox(uiText("复用此前成功的编译目录"));
     auto* seedRow = new QHBoxLayout(seedBox);
     seed = new QLineEdit(seedPath);
@@ -512,6 +523,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
             if (run && stage >= 2) stages << (stage == 2 ? "VIS" : "RAD");
         }
         selectVisible();
+        playtest->setEnabled(entities || bsp.currentData() != "off" || visMode() != "off" || radMode() != "off");
         syncCommandButtons(commands->currentRow());
         const bool needsSeed = entities || csg.currentData() == "off" ||
             (bsp.currentData() == "off" && (visMode() != "off" || radMode() != "off"));
@@ -659,11 +671,15 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     buttons->button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
     layout->addLayout(footer);
     buttons->button(confirm)->setDefault(true);
-    connect(buttons, &QDialogButtonBox::accepted, this, [this, prepareBuild] {
-        if (!prepareBuild || prepareBuild()) accept();
+    connect(buttons, &QDialogButtonBox::accepted, this, [this, prepareBuild, playtest] {
+        if (!prepareBuild || prepareBuild(playtest->isEnabled() && playtest->isChecked())) accept();
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(this, &QDialog::accepted, this, [this, profiles, firstUserProfile, visible, embed, commands, fieldValues, outputs, updatedOutputs, argumentFields, removedCommands, &settings] {
+    connect(this, &QDialog::accepted, this, [volume, &settings] {
+        settings.setValue("editor/build/smallBrushVolume", volume->value());
+    });
+    connect(this, &QDialog::accepted, this, [this, profiles, firstUserProfile, visible, embed, playtest, commands, fieldValues, outputs, updatedOutputs, argumentFields, removedCommands, &settings] {
+        settings.setValue("editor/build/playtest", playtest->isChecked());
         settings.setValue("editor/build/embedTextures", embed->isChecked());
         settings.setValue("editor/build/expectedOutputs", fieldValues(outputs));
         settings.setValue("editor/build/requireUpdatedOutputs", updatedOutputs());

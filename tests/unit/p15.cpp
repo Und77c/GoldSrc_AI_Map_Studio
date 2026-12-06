@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QJsonArray>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <gtest/gtest.h>
 using namespace gams;
 namespace {
@@ -191,7 +192,8 @@ TEST(P15, FaceTexinfoAndCrossLumpAddress) {
     EXPECT_EQ(r.value().missingTextureFaces, 1);
     const auto report = evaluate(r);
     EXPECT_FALSE(report.failed());
-    EXPECT_EQ(report.items.first().rule_id, "bsp.face_texture");
+    EXPECT_TRUE(std::any_of(report.items.cbegin(), report.items.cend(),
+                            [](const auto& item) { return item.rule_id == "bsp.face_texture"; }));
 }
 TEST(P15, RealSdkBspTextureAndLightingStatistics) {
     auto read = readBsp(QStringLiteral(GAMS_FIXTURE_DIR) + "/compiled/room.bsp");

@@ -2,11 +2,17 @@
 #include "map_editor.h"
 #include "user_preferences.h"
 #include "core/map_core/primitive_profile.h"
+#include "core/map_core/source.h"
 #include "viewport_layout.h"
 #include "pattern_dialog.h"
+#include "shape_library_dialog.h"
 #include "brush_selection.h"
 #include "brush_rotation.h"
 #include "editor_materials.h"
+#ifdef GAMS_VIEWPORT_LAB
+#include "viewport_lab.h"
+#include <QDir>
+#endif
 #include "editor_render.h"
 #include "walk_gpu.h"
 #include "walk_entities.h"
@@ -33,6 +39,7 @@
 #include <QMap>
 #include <QLineEdit>
 #include <QPlainTextEdit>
+#include <QTextBlock>
 #include <QProgressDialog>
 #include <QtConcurrentRun>
 #include <QMessageBox>
@@ -52,6 +59,7 @@
 #include <QTabletEvent>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QStandardPaths>
 #include <QStaticText>
 #include <QTabWidget>
 #include <QTableWidget>
@@ -337,7 +345,8 @@ class MapViewport final : public QWidget {
     }
     QVector3D playerOrigin() const { return walkOrigin; }
     const BrushScene& prepareWalk(const MapDraft& draft) {
-        return simulation.emplace(draft, e.hiddenEntities.isEmpty() && e.hiddenBrushes.isEmpty() && !e.cordonEnabled ? e.scene : BrushScene::build(draft), e.previewRadPath).scene();
+        return simulation.emplace(draft, e.hiddenEntities.isEmpty() && e.hiddenBrushes.isEmpty() &&
+            !e.layers.groups.values().contains(false) && !e.cordonEnabled ? e.scene : BrushScene::build(draft), e.previewRadPath).scene();
     }
     void resetRenderer() {
         walkGpu.reset();
@@ -1298,6 +1307,16 @@ class MapViewport final : public QWidget {
     void drawGridScene(QPainter& p, const BrushScene& shown, int selectedEntity, int selectedBrush,
                        const BrushKeys& selectedKeys, bool ghost, QVector3D delta, QRectF& selectedBounds) {
         p.fillRect(rect(), QColor("#1c2127"));
+        const auto underlay = e.layers.underlays.constFind(kind);
+        if (underlay != e.layers.underlays.cend() && underlay->brightness > 0) {
+            QVector3D anchor;
+            anchor[horizontal()] = float(underlay->anchor.x());
+            anchor[vertical()] = float(underlay->anchor.y());
+            p.save();
+            p.setOpacity(underlay->brightness / 100.);
+            p.drawImage(QRectF(screen(anchor), QSizeF(underlay->image.size()) * (scale * underlay->unitsPerPixel)), underlay->image);
+            p.restore();
+        }
         if (!detailTimer.isActive()) lastGridScale = scale;
         float step = gridSize() * scale;
         while (step < (e.hideSmallGrid ? 7 : 1))
@@ -3431,7 +3450,11 @@ void MapEditor::refreshPointClasses() {
     if (index < 0) index = pointClass->findText(selected, Qt::MatchFixedString);
     pointClass->setCurrentIndex(index >= 0 ? index : (names.isEmpty() ? -1 : 0));
 }
-MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), studio(model) {
+MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryDirectory)
+    : QWidget(parent), studio(model),
+      shapeLibraryDirectory_(shapeLibraryDirectory.isEmpty()
+          ? QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("shape-library")
+          : std::move(shapeLibraryDirectory)) {
     strokePreviewTimer.setSingleShot(true);
     strokePreviewTimer.setInterval(16);
     connect(&strokePreviewTimer, &QTimer::timeout, this, &MapEditor::refreshStroke);
@@ -3852,6 +3875,10 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), st
     conversions->addWidget(toWorld);
     conversions->addWidget(toEntity);
     form->insertRow(0, uiText("转换"), conversions);
+    libraryButton = new QPushButton(uiText("对象库"));
+    libraryButton->setObjectName("openShapeLibrary");
+    form->addRow(libraryButton);
+    connect(libraryButton, &QPushButton::clicked, this, &MapEditor::openShapeLibrary);
     connect(toWorld, &QPushButton::clicked, this, [this] { convertSelection(true); });
     connect(toEntity, &QPushButton::clicked, this, [this] { convertSelection(false); });
     auto* selected = new QGroupBox(uiText("当前选择"));
@@ -3895,7 +3922,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), st
                 QFormLayout form(&info);
                 form.addRow(uiText("类"), new QLabel(draft->firstValue(id, "classname") + uiText(" · 固体")));
                 QVBoxLayout groupLayout(&groups);
-                const auto names = displayGroupNames(b.displayGroups);
+                const auto names = displayGroupNames(b.displayGroups) + layers.memberships.value({entity, brush});
                 groupLayout.addWidget(new QLabel(names.isEmpty() ? uiText("此固体未归入辅助可见组。") : names.join("、")));
                 groupLayout.addStretch();
                 std::array<QDoubleSpinBox, 3> sizes;
@@ -4091,6 +4118,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent) : QWidget(parent), st
 }
 void MapEditor::addBrushActions(QMenu* menu) {
     menu->addSeparator();
+    addLayerMenus(menu);
     auto action = [&](QString title, QString name, QKeySequence shortcut, auto callback) {
         auto* a = menu->addAction(title);
         a->setObjectName(name);
@@ -4245,6 +4273,9 @@ void MapEditor::openSelectionMenu(const QPoint& globalPosition) {
     }
     if (entity >= 0 || !solids.isEmpty())
         menu->addAction(linkAction);
+    if (layerMenu) menu->addMenu(layerMenu);
+    if (pathMenu && solids.isEmpty() && d->firstValue(entity, "classname") == "path_corner")
+        menu->addMenu(pathMenu);
     if (selectedEntity() >= 0) {
         menu->addSeparator();
         if (solids.isEmpty()) {
@@ -4265,8 +4296,8 @@ void MapEditor::updateBrushActions() {
     entityPropertiesButton->setEnabled(editing && selectedEntity() >= 0);
     sizeButton->setEnabled(editing && selectedSolid());
     deleteButton->setEnabled(editing && (entity >= 0 || !solids.isEmpty()));
-    const bool ready = isVisible() && !views.first()->walking && !placing() && !cutLine && handles.isEmpty()
-                       && !stroke && !boundsPreview && pathNodes.isEmpty();
+    const bool idle = editing && !placing() && !cutLine && handles.isEmpty() && !stroke && !boundsPreview && pathNodes.isEmpty();
+    const bool ready = isVisible() && idle;
     segmentInput->setEnabled(ready && (tool->currentIndex() == Select || tool->currentIndex() == Box));
     syncCurveControls(ready && tool->currentIndex() == Select);
     extendStrokeButton->setVisible(ready && tool->currentIndex()==Select && !solids.isEmpty());
@@ -4274,6 +4305,10 @@ void MapEditor::updateBrushActions() {
     auto* draft = studio.activeDraft();
     const bool point = ready && entity >= 0 && brush < 0 && draft && draft->editable(entity) &&
                        draft->firstValue(entity, "classname").compare("worldspawn", Qt::CaseInsensitive) != 0;
+    layerMenu->setEnabled(idle && draft);
+    underlayMenu->setEnabled(idle && draft);
+    pathMenu->setEnabled(point && draft->firstValue(entity, "classname") == "path_corner");
+    libraryButton->setEnabled(idle && draft);
     QSet<int> owners;
     for (const auto& key : solids)
         owners.insert(key.first);
@@ -4314,8 +4349,6 @@ void MapEditor::updateBrushActions() {
     for (auto* a : alignCommands) a->setEnabled(ready && tool->currentIndex()==Select && solids.size()>=2);
     for (auto* a : flipCommands) a->setEnabled(componentAction->isEnabled());
     if (mergeCommand) mergeCommand->setEnabled(ready && solids.size()>=2 && owners.size()==1);
-    if (preservingMergeCommand)
-        preservingMergeCommand->setEnabled(ready && solids.size() >= 2 && owners.size() == 1);
     for(auto* a : {hideCommand,isolateCommand}) if (a) a->setEnabled(ready && (point || !solids.isEmpty()));
     const auto* mime = ready ? QApplication::clipboard()->mimeData() : nullptr;
     const bool mapObject = mime && (mime->hasFormat(brushMime) || mime->hasFormat(pointMime) || mime->hasFormat(selectionMime));
@@ -4566,6 +4599,31 @@ void MapEditor::beginPaste() {
         }
         pasteStamp = stamp.value();
     }
+    focusPlacementGrid();
+}
+void MapEditor::openShapeLibrary() {
+    if (!studio.activeDraft()) return;
+    const ShapeLibrary library{QDir(shapeLibraryDirectory_)};
+    const auto source = document;
+    const auto version = revision;
+    std::function<Result<bool>(QString, QString)> save;
+    if (!solids.isEmpty()) {
+        save = [this, &library, source, version, keys = solids](QString name, QString category) -> Result<bool> {
+            const auto* draft = studio.activeDraft();
+            if (!draft || draft->documentId() != source || draft->revision() != version)
+                return Error{"shape.selection", uiText("草稿已改变，请重新选择固体。"), {}};
+            return library.save(name, *draft, keys, category);
+        };
+    }
+    const auto shape = chooseLibraryShape(this, library, save);
+    if (!shape || !studio.activeDraft() || studio.activeDraft()->documentId() != source) return;
+    tool->setCurrentIndex(Select);
+    clearShape();
+    pendingCut.reset();
+    pasteSolids = *shape;
+    focusPlacementGrid();
+}
+void MapEditor::focusPlacementGrid() {
     const int plane = activePlaneH == 1 ? Side : activePlaneV == 2 ? Front : Top;
     focusPlane(plane);
     hint->setText(uiText("移到顶视、正视或侧视网格，单击放置对象。Esc 取消。"));
@@ -5572,6 +5630,7 @@ void MapEditor::ensureProblemPanel() {
     auto* contents = new QWidget(dock);
     auto* form = new QVBoxLayout(contents);
     problemDetails = new QLabel(contents);
+    problemDetails->setObjectName("problemBrushDetails");
     problemDetails->setWordWrap(true);
     problemDetails->setTextInteractionFlags(Qt::TextSelectableByMouse);
     form->addWidget(problemDetails);
@@ -5613,13 +5672,15 @@ void MapEditor::ensureProblemPanel() {
 void MapEditor::clearProblem() {
     problemSolo = false;
     problemTarget.reset();
+    problemSides.clear();
     problemMarker.reset();
     if (problemPanel) {
         problemCandidates->clear();
         problemPanel->hide();
     }
 }
-void MapEditor::selectProblemBrush(int row, int index, std::optional<QVector3D> at) {
+void MapEditor::selectProblemBrush(int row, int index, std::optional<QVector3D> at,
+                                  const QList<int>& sides) {
     const auto* d = studio.activeDraft();
     if (!d || row < 0 || row >= d->document().entities().size()) return;
     const auto& brushes = d->document().entities()[row].brushes;
@@ -5637,7 +5698,17 @@ void MapEditor::selectProblemBrush(int row, int index, std::optional<QVector3D> 
                               : facePointBounds(raw);
     QString info = sourceNumber(row, index);
     const auto bytes = d->document().originalBytes();
-    info += uiText(" · MAP 第 %1 行").arg(1 + QByteArrayView(bytes).first(raw.span.begin).count('\n'));
+    const auto brushLine = 1 + sourceLineBreaks(QByteArrayView(bytes).first(raw.span.begin));
+    info += uiText(" · MAP 第 %1 行").arg(brushLine);
+    problemSides.clear();
+    if (std::all_of(sides.begin(), sides.end(), [&](int side) { return side >= 0 && side < raw.faces.size(); })) {
+        problemSides = sides;
+        for (int side : sides) {
+            const auto preceding = d->document().view({raw.span.begin, raw.faces[side].span.begin});
+            const auto label = sides.size() == 1 ? uiText("出错面 %1 · MAP 第 %2 行") : uiText("冲突面 %1 · MAP 第 %2 行");
+            info += '\n' + label.arg(side).arg(brushLine + sourceLineBreaks(preceding));
+        }
+    }
     if (at) info += '\n' + uiText("报错坐标 · %1").arg(position(*at));
     if (!drawn) {
         info += uiText("\n无法绘制此固体。");
@@ -5659,7 +5730,8 @@ void MapEditor::editProblemSource() {
     const auto [id, index] = *problemTarget;
     const auto revisionAtOpen = d->revision();
     const int row = d->rowOfEntity(id);
-    const auto span = d->document().entities()[row].brushes[index].span;
+    const auto& brush = d->document().entities()[row].brushes[index];
+    const auto span = brush.span;
     QDialog dialog(this);
     dialog.setWindowTitle(sourceNumber(row, index));
     dialog.resize(730, 420);
@@ -5667,6 +5739,24 @@ void MapEditor::editProblemSource() {
     QPlainTextEdit source(d->display(span));
     source.setObjectName("problemBrushSource");
     source.setLineWrapMode(QPlainTextEdit::NoWrap);
+    if (!problemSides.isEmpty()) {
+        QList<QTextEdit::ExtraSelection> marks;
+        QColor shade = source.palette().color(QPalette::Highlight);
+        shade.setAlpha(100);
+        for (int side : problemSides) {
+            if (side >= brush.faces.size()) continue;
+            const auto before = d->document().view({span.begin, brush.faces[side].span.begin});
+            auto block = source.document()->findBlockByNumber(int(sourceLineBreaks(before)));
+            if (!block.isValid()) continue;
+            QTextEdit::ExtraSelection mark;
+            mark.cursor = QTextCursor(block);
+            mark.cursor.select(QTextCursor::LineUnderCursor);
+            mark.format.setBackground(shade);
+            marks.append(mark);
+        }
+        source.setExtraSelections(marks);
+        if (!marks.isEmpty()) source.setTextCursor(QTextCursor(marks.first().cursor.block()));
+    }
     layout.addWidget(&source);
     QLabel feedback;
     layout.addWidget(&feedback);
@@ -5701,7 +5791,7 @@ bool MapEditor::locateProblem(const ProblemLocation& location) {
             index < d->document().entities()[row].brushes.size()) {
             ensureProblemPanel();
             problemCandidates->clear();
-            selectProblemBrush(row, index, location.point);
+            selectProblemBrush(row, index, location.point, location.sides);
             return true;
         }
     }
@@ -5870,6 +5960,38 @@ MapViewport* MapEditor::trackedCamera() const {
     }
     return fallback;
 }
+#ifdef GAMS_VIEWPORT_LAB
+void MapEditor::openViewportLab() {
+    auto* draft=studio.activeDraft();
+    auto* pane=trackedCamera();
+    if (!draft || !pane || walkingPosition()) {
+        QMessageBox::information(this,"3D 对照测试","请打开 MAP 并切换到含透视视口的编辑布局。");
+        return;
+    }
+    auto initial=pane->camera;
+    initial.models=&models;
+    const auto sample=qApp->property("viewportDemoDirectory").toString();
+    if (!sample.isEmpty()) { initial.eye={-96,-40,48}; initial.pitch=0; initial.yaw=0; }
+    lab::ViewportLab dialog(*draft,studio.catalog(),scene,materials->renderImages(),initial,this);
+    if (!sample.isEmpty()) {
+        qApp->setProperty("viewportDemoDirectory",QVariant());
+        for (const QString& file : {"room.bsp","room.prt","example.pts"}) {
+            const auto loaded=dialog.loadFile(QDir(sample).filePath(file));
+            if (!loaded) { QMessageBox::warning(this,"示例读取失败",loaded.error().message); break; }
+        }
+        dialog.findChild<QComboBox*>("labMode")->setCurrentIndex(0);
+    }
+    dialog.exec();
+    const auto view=dialog.camera();
+    pane->camera.eye=view.eye;
+    pane->camera.yaw=view.yaw; pane->camera.pitch=view.pitch; pane->camera.focalRatio=view.focalRatio;
+    pane->cameraMoved();
+    if (dialog.editFace) {
+        tool->setCurrentIndex(FacePaint);
+        openSurfaceProperties(*dialog.editFace);
+    }
+}
+#endif
 void MapEditor::showModelLoad() {
     if (!studio.activeDraft()) return;
     const auto* pane = trackedCamera();
@@ -5956,6 +6078,12 @@ Result<MapDocument> MapEditor::visibleCompileMap() const {
     // Opaque objects that cannot be drawn are preserved unless their owner is explicitly hidden.
     BrushKeys omitted = hiddenBrushes;
     QSet<int> omitPoints = hiddenEntities;
+    for (auto it = layers.memberships.begin(); it != layers.memberships.end(); ++it) {
+        const auto [owner, index] = it.key();
+        if (!layers.hidden(owner, index)) continue;
+        if (index < 0) omitPoints.insert(owner);
+        else omitted.insert(it.key());
+    }
     if ((cordonEnabled && cordonViews) || hiddenGroups) {
         const auto outside = [&](QVector3D low, QVector3D high) {
             if (cordonEnabled && cordonViews)
@@ -6040,22 +6168,25 @@ void MapEditor::rebuildScene(const MapDraft& draft) {
         return false;
     };
     scene.brushes.removeIf([&](const SceneBrush& b) {
-        const bool omit = hiddenEntities.contains(b.entity) || hiddenBrushes.contains({b.entity, b.index}) ||
+        const bool omit = layers.hidden(b.entity, b.index) || hiddenEntities.contains(b.entity) || hiddenBrushes.contains({b.entity, b.index}) ||
                           excluded(b.low, b.high);
         if (omit && !b.group.isNull())
             hiddenMemberGroups.insert(b.group);
         return omit;
     });
     scene.points.removeIf([&](const ScenePoint& p) {
-        return hiddenEntities.contains(p.entity) || excluded(p.position, p.position);
+        return layers.hidden(p.entity, -1) || hiddenEntities.contains(p.entity) || excluded(p.position, p.position);
     });
 }
 QString MapEditor::visibilityGroupText(int id) const {
     int mask = 0;
     for (const auto& solid : scene.brushes)
         if (solid.entity == id) mask |= solid.displayGroups;
-    const auto groups = displayGroupNames(mask);
-    return groups.isEmpty() ? uiText("当前视图中没有属于辅助可见组的固体。") : uiText("辅助可见组 · ") + groups.join("、");
+    auto groups = displayGroupNames(mask);
+    for (auto it = layers.memberships.begin(); it != layers.memberships.end(); ++it)
+        if (it.key().first == id) groups.append(it.value());
+    groups.removeDuplicates();
+    return groups.isEmpty() ? uiText("未加入可见组。") : uiText("可见组 · ") + groups.join("、");
 }
 void MapEditor::setEntityHidden(int id, bool hidden) {
     if (!studio.activeDraft() || walkingPosition() || hidden == hiddenEntities.contains(id)) return;
@@ -6392,6 +6523,7 @@ void MapEditor::refresh() {
             hiddenBrushes.insert(key);
         }
     }
+    layers = EditorLayers::read(*d, fresh ? nullptr : &layers);
     rebuildScene(*d);
     loadSky();
     refreshMaterialImages();

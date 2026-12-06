@@ -20,9 +20,12 @@ class BrushStamp {
     Result<QByteArray> placedBytes(const MapDraft&, int owner, QVector3D delta, QUuid newGroup,
                                    const BrushRotation& rotation = {},
                                    std::optional<QVector3D> pivot = {}) const;
+    static Result<BrushStamp> fromParsed(const MapDocument& doc, const MapBrush& brush);
     MapDocument doc_;
+    MapBrush brush_;
     SceneBrush mesh_;
-    BrushStamp(MapDocument doc, SceneBrush mesh) : doc_(std::move(doc)), mesh_(std::move(mesh)) {}
+    BrushStamp(const MapDocument& doc, const MapBrush& brush, SceneBrush mesh)
+        : doc_(doc), brush_(brush), mesh_(std::move(mesh)) {}
     Result<QByteArray> transform(QVector3D displacement, const BrushLinearTransform&,
                                  std::optional<MapProjection> projection, std::optional<QVector3D> pivot = {},
                                  bool fitClassic = false,bool lockMove=true,bool lockScale=true) const;

@@ -6,12 +6,22 @@
 #include <QIcon>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QStandardPaths>
+#ifdef GAMS_VIEWPORT_LAB
+#include <QDir>
+#include <QMessageBox>
+#endif
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/gams.png")));
     app.setApplicationVersion(QStringLiteral(GAMS_RELEASE_VERSION));
     QTemporaryDir smokeSettings;
+#ifdef GAMS_VIEWPORT_LAB
+    QSettings::setDefaultFormat(QSettings::IniFormat);
+    QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,
+        QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/test-profile");
+#endif
     if (app.arguments().contains("--smoke-test")) {
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, smokeSettings.path());
@@ -19,9 +29,25 @@ int main(int argc, char** argv) {
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
     gams::loadUiLanguage(settings);
     app.setProperty("gamsAutomaticUpdateChecks", !app.arguments().contains("--smoke-test"));
+#ifdef GAMS_VIEWPORT_LAB
+    app.setProperty("gamsAutomaticUpdateChecks",false);
+#endif
     auto* window = new gams::MapWorkspace;
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->show();
+#ifdef GAMS_VIEWPORT_LAB
+    if (app.arguments().contains("--lab-demo")) {
+        const auto dir=QDir(app.applicationDirPath()).filePath("viewport-demo");
+        auto project=window->activeDocument()->openProject(QDir(dir).filePath("project.gams"));
+        if (!project) {
+            QMessageBox::warning(window,"3D 对照测试",project.error().message);
+        } else {
+            app.setProperty("viewportDemoDirectory",dir);
+            auto* action=window->activeDocument()->findChild<QAction*>("openViewportLab");
+            if (action) QTimer::singleShot(0,action,&QAction::trigger);
+        }
+    }
+#endif
     if (app.arguments().contains("--run-map"))
         QTimer::singleShot(0, window->findChild<QAction*>("compileEditorDraft"), &QAction::trigger);
     if (app.arguments().contains("--smoke-test"))

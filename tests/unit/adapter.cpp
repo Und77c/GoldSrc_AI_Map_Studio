@@ -172,6 +172,39 @@ TEST(Adapter, DiagnosticSeverityComesFromPrefix) {
     EXPECT_FALSE(adapter.parseOutput("Invocation: path with fatal error: old", "line"));
     EXPECT_TRUE(adapter.parseOutput("  ************ ERROR ************", "line"));
     EXPECT_TRUE(adapter.parseOutput("hlcsg: Fatal Error: cannot open input", "line"));
+    const auto leak = adapter.parseOutput("   !!! LEAK - map is not sealed (hulls 0, 1, 2, 3)", "build.log:41");
+    ASSERT_TRUE(leak);
+    EXPECT_EQ(leak->rule_id, "compiler.leak");
+    EXPECT_EQ(leak->severity, "ERROR");
+    EXPECT_FALSE(adapter.parseOutput("done (with leak) in 0.0s", "line"));
+    EXPECT_FALSE(adapter.parseOutput("Label: !!! LEAK - map is not sealed", "line"));
+}
+
+TEST(Adapter, OnlyExplicitRadStyleOverflowProducesTheDedicatedFinding) {
+    SDHLTAdapter adapter;
+    for (const QString line : {"Warning: Too many light styles on a face at (0, 0, 64)",
+                               "Warning: light style overflow: face 2",
+                               "30%...Warning: Too many direct light styles on a face(0,0,64)",
+                               "Maximum brightness loss (too many light styles on a face) = 18.250000 @(0,0,64)",
+                               "total 2 warnings for too many styles"}) {
+        auto finding = adapter.parseOutput(line, "build.log:9", Stage::RAD);
+        ASSERT_TRUE(finding);
+        EXPECT_EQ(finding->rule_id, "compiler.rad_style_overflow");
+        EXPECT_EQ(finding->severity, "WARNING");
+        EXPECT_TRUE(finding->description.contains(line));
+        EXPECT_EQ(finding->location, "build.log:9");
+        auto other = adapter.parseOutput(line, "build.log:9", Stage::BSP);
+        EXPECT_TRUE(!other || other->rule_id != "compiler.rad_style_overflow");
+    }
+    for (const QString line : {"5 light styles", "Maximum brightness loss (too many light styles on a face) = 0.000000",
+                               "total 0 warnings for too many styles", "Warning: lightmap atlas overflow",
+                               "Warning: no light style overflow", "Label: Too many light styles on a face"}) {
+        auto finding = adapter.parseOutput(line, {}, Stage::RAD);
+        EXPECT_TRUE(!finding || finding->rule_id != "compiler.rad_style_overflow");
+    }
+    const auto error = adapter.parseOutput("Error: Too many light styles on a face", {}, Stage::RAD);
+    ASSERT_TRUE(error);
+    EXPECT_EQ(error->severity, "ERROR");
 }
 
 TEST(Adapter, ProgressTicksMayShareALineWithDiagnostics) {

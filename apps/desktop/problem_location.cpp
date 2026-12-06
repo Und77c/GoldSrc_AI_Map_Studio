@@ -9,7 +9,7 @@ ProblemLocation parseProblemLocation(const QString& input) {
     const auto line = input.trimmed();
     if (line.contains('\n') || line.contains('\r')) return result;
     static const QRegularExpression brush(
-        R"(\bentity\s*[:#]?\s*(\d+)[\s,:-]+(?:brush|solid)\s*[:#]?\s*(\d+)\b)",
+        R"(\bentity\s*[:#]?\s*(\d+)[\s,:-]+(?:brush|solid)\s*[:#]?\s*(\d+)\b(?:\s*,\s*(?:side\s+(\d+)|sides\s+(\d+)\s+and\s+(\d+))\b)?)",
         QRegularExpression::CaseInsensitiveOption);
     const auto match = brush.match(line);
     if (match.hasMatch()) {
@@ -17,6 +17,15 @@ ProblemLocation parseProblemLocation(const QString& input) {
         const int entity = match.captured(1).toInt(&entityOk);
         const int index = match.captured(2).toInt(&brushOk);
         if (entityOk && brushOk) result.sourceNumbers = qMakePair(entity, index);
+        if (result.sourceNumbers && match.hasCaptured(3)) {
+            bool ok;
+            const int side = match.captured(3).toInt(&ok);
+            if (ok) result.sides = {side};
+        } else if (result.sourceNumbers && match.hasCaptured(5)) {
+            bool firstOk, secondOk;
+            const int first = match.captured(4).toInt(&firstOk), second = match.captured(5).toInt(&secondOk);
+            if (firstOk && secondOk && first != second) result.sides = {first, second};
+        }
     }
 
     static const QString number = R"(([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?))";

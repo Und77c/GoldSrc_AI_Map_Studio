@@ -2,6 +2,8 @@
 #include "history.h"
 #include "map2prop.h"
 #include "map2curve.h"
+#include "map_diagnostics.h"
+#include "map_leak.h"
 #include "core/assets/index.h"
 #include "core/map_core/source.h"
 #include "core/wad_core/archive.h"
@@ -515,7 +517,9 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
     if (!req.editorProfile.isEmpty())
         manifest["editor_profile"] = req.editorProfile;
     manifest["options"] = QJsonObject{{"threads", req.options.threads},
+                                      {"small_brush_volume", req.smallBrushVolume},
                                       {"embed_textures", req.embedTextures},
+                                      {"package_for_playtest", req.packageForPlaytest},
                                       {"use_map2prop", req.useMap2Prop},
                                       {"map2prop_program", req.map2PropProgram},
                                       {"studiomdl_program", req.studioMdlProgram},
@@ -597,10 +601,8 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             return Error{"process.cancel", "Cancelled after input capture", dir.path()};
         QStringList mapWads;
         auto copied = stageInputs(dir, *snapshot, manifest, mapWads);
-        if (!copied)
-            return copied;
         auto resources = snapshot->archivedResources(dir);
-        const bool packageOutput = (req.embedTextures || req.useMap2Prop) &&
+        const bool packageOutput = (req.embedTextures || req.useMap2Prop || req.packageForPlaytest) &&
                                    (plan != QList<Stage>{Stage::CSG} || req.options.onlyEntities);
         for (const auto value : snapshot->files) {
             const auto file = value.toObject();
@@ -609,13 +611,38 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             const auto valid = assets::validatePlacement(dir.filePath("snapshot/" + name));
             if (!valid) problems.append(Error{"asset.wad", name + " · " + valid.error().message, "worldspawn.wad"});
         }
-        if (!problems.isEmpty()) {
-            for (const auto& problem : problems) {
-                line(problem.location + " · " + problem.message);
-                fail(problem);
-            }
-            return Error{"build.resources", QString("编译前发现 %1 个资源问题，请修正后重新编译。").arg(problems.size()), "MAP"};
+        // When resource errors prevent BSP from running, trace the air around the MAP brushes.
+        const bool checkOpening = !problems.isEmpty() && plan.contains(Stage::BSP) &&
+                                  !req.useMap2Prop && !req.map2Curve && !prerequisite;
+        QList<Finding> sourceFindings;
+        if (req.draft) {
+            sourceFindings = checkMapInput(req.draft->map, checkOpening, req.fgd, req.smallBrushVolume);
+        } else {
+            const auto inputMap = MapDocument::read(dir.filePath("snapshot/level.map"));
+            if (!inputMap) return inputMap.error();
+            sourceFindings = checkMapInput(inputMap.value(), checkOpening, req.fgd, req.smallBrushVolume);
         }
+        bool warnedAboutSpawn = false;
+        int invalidMapItems = 0;
+        for (auto& finding : sourceFindings) {
+            if (finding.severity == "ERROR") ++invalidMapItems;
+            if (finding.rule_id == "map.player_spawn") warnedAboutSpawn = true;
+            line(finding.location + " · " + finding.description);
+            if (!finding.description.contains(finding.location))
+                finding.description += " [" + finding.location + "]";
+            finding.location = QString("build.log:%1").arg(lines);
+            result.report.items.append(finding);
+        }
+        for (const auto& problem : problems) {
+            line(problem.location + " · " + problem.message);
+            fail(problem);
+        }
+        if (!copied) return copied;
+        if (invalidMapItems)
+            return Error{"build.preflight", QString("编译前发现 %1 个地图错误、%2 个资源问题。")
+                        .arg(invalidMapItems).arg(problems.size()), "MAP"};
+        if (!problems.isEmpty())
+            return Error{"build.resources", QString("编译前发现 %1 个资源问题，请修正后重新编译。").arg(problems.size()), "MAP"};
         // A normal CSG can overwrite the BSP. Keep the verified BSP and portal file
         // aside when the following post-process stages explicitly reuse the old BSP.
         std::optional<QTemporaryDir> retained;
@@ -783,14 +810,32 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
                 !rawErr.open(QIODevice::WriteOnly | QIODevice::NewOnly))
                 return Error{"build.log", "Cannot open stage channel logs", stage};
             std::array<QByteArray, 2> pending;
+            std::array<bool, 2> endedWithCR{};
+            std::array<qsizetype, 2> leakFinding{-1, -1};
+            QList<QPair<qsizetype, QString>> markedLeaks;
+            const bool freshPointfile = plan[i] == Stage::BSP && !dir.exists("level.lin");
             auto emitLine = [&](int stream, QByteArray bytes) {
-                if (bytes.endsWith('\r'))
-                    bytes.chop(1);
                 const QString msg = QString::fromLocal8Bit(bytes);
                 line(stage + (stream ? " stderr | " : " stdout | ") + msg);
-                auto f = adapter.parseOutput(msg, QString("build.log:%1").arg(lines));
-                if (f)
+                const auto at = QString("build.log:%1").arg(lines);
+                auto& leak = leakFinding[stream];
+                if (leak >= 0) {
+                    static const QRegularExpression hole(
+                        R"rx(^\s*hole\s+(\(\s*[+-]?[\d.]+\s*,\s*[+-]?[\d.]+\s*,\s*[+-]?[\d.]+\s*\))\s+marked in the pointfile\s*$)rx",
+                        QRegularExpression::CaseInsensitiveOption);
+                    const auto match = hole.match(msg);
+                    if (match.hasMatch()) {
+                        result.report.items[leak].description += "，洞口坐标 " + match.captured(1);
+                        result.report.items[leak].location = at;
+                        markedLeaks.append({leak, match.captured(1)});
+                    }
+                    if (!msg.trimmed().startsWith("entity ", Qt::CaseInsensitive)) leak = -1;
+                }
+                auto f = adapter.parseOutput(msg, at, plan[i]);
+                if (f) {
+                    if (plan[i] == Stage::BSP && f->rule_id == "compiler.leak") leak = result.report.items.size();
                     result.report.items.append(*f);
+                }
             };
             const auto output = expectedOutputs.value(stage).toString();
             std::optional<QString> before;
@@ -816,8 +861,15 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
                                             QFile& raw = err ? rawErr : rawOut;
                                             if (raw.write(chunk) != chunk.size())
                                                 logError = true;
+                                            // Keep the channel logs byte-exact. CR progress updates delimit
+                                            // diagnostic lines, and CRLF may span two reads on either channel.
+                                            QByteArray normalized = chunk;
+                                            if (endedWithCR[err] && normalized.startsWith('\n'))
+                                                normalized.remove(0, 1);
+                                            endedWithCR[err] = chunk.endsWith('\r');
+                                            normalized.replace("\r\n", "\n").replace('\r', '\n');
                                             auto& buf = pending[err];
-                                            buf += chunk;
+                                            buf += normalized;
                                             qsizetype cut;
                                             while ((cut = buf.indexOf('\n')) >= 0) {
                                                 emitLine(err, buf.left(cut));
@@ -836,6 +888,17 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
                     emitLine(ch, pending[ch]);
             if (!rawOut.flush() || !rawErr.flush())
                 logError = true;
+            if (freshPointfile && markedLeaks.size() == 1) {
+                const auto& [index, marker] = markedLeaks.first();
+                const auto crossing = tracedMapOpening(dir, marker);
+                if (!crossing.isEmpty()) {
+                    auto& finding = result.report.items[index];
+                    const auto evidence = "点文件穿过外墙的洞口坐标 " + crossing + "，BSP 原始标记 " + marker;
+                    line(stage + " · " + evidence);
+                    finding.description = "地图泄漏，" + evidence;
+                    finding.location = QString("build.log:%1").arg(lines);
+                }
+            }
             line(QString("%1 用时 %2 ms").arg(stage).arg(elapsed));
             if (!exit)
                 return exit.error();
@@ -844,7 +907,8 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             stages[i] = row;
             if (exit.value().crashed || exit.value().code || result.report.failed())
                 return Error{exit.value().crashed ? "process.crash" : "process.failed",
-                             QString("Stage failed, exit code %1").arg(exit.value().code), stage};
+                             exit.value().code || exit.value().crashed ? QString("Stage failed, exit code %1").arg(exit.value().code)
+                                 : QString("编译器返回 0，但 %1 的输出包含错误。").arg(stage), stage};
             if (logError)
                 return Error{"build.log", "Failed to persist log", log.fileName()};
             if (!output.isEmpty()) {
@@ -876,7 +940,10 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         if (plan != QList<Stage>{Stage::CSG} || req.options.onlyEntities) {
             const auto bsp = readBsp(dir.filePath("level.bsp"));
             auto checked = evaluate(bsp);
-            result.report.items += checked.items;
+            for (const auto& finding : checked.items) {
+                if (warnedAboutSpawn && finding.rule_id == "map.player_spawn") continue;
+                result.report.items.append(finding);
+            }
             result.report.stats = checked.stats;
             if (packageOutput && bsp && !result.report.failed()) {
                 if (snapshot->resources && req.snapshotBuild.isEmpty()) {
@@ -989,6 +1056,7 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         updated = persist();
         if (!updated) fail(updated.error());
     } else if (manifest.contains("package_files")) {
+        result.packageFiles = package.files;
         package.staging->setAutoRemove(false);
         package.archive->setAutoRemove(false);
         line("已生成地图资源包：" + dir.filePath("package.zip"));

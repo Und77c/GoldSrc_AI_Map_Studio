@@ -1,5 +1,249 @@
 # 开发日志 · GAMS
 
+## 2026-12-06 · BSP 世界面的疑似 T 形接缝
+
+检查器按模型 0 的面范围查找共面邻面的角点，排除长边的两个端点，用原始 BSP 世界面号与接点坐标标记疑似接缝。两条短边即使使用不同的顶点记录，同一位置也只报一次。达到检查上限时报告会注明结果不完整。[检查器](../../core/bsp_core/bsp.cpp) · [合成 BSP 生成器](../../tests/fixtures/t_junction.h)
+
+**合成 BSP 实测**　三块矩形共面，世界面 0 在 y=0 处有一条从 x=0 到 x=64 的长边，另外两个面分别占相邻的 32 单位。原始报告只提示世界面 0 的接点 (32, 0, 0)。在长边边界插入该中点后，警告清零。另测了斜面、反向平面、非零世界起始面号，以及相接但不共面的情况。[核心测试记录](../../build_qa/t-junction-qa/core.xml) · [桌面及导出报告测试](../../build_qa/t-junction-qa/desktop.xml)
+
+## 2026-12-06 · BSP 面积为零与顶点偏离平面检查
+
+检查器沿有向边读取顶点，逐面判断面积是否为零，并计算顶点到该面引用平面的最大垂距。两种原因可出现在同一条 `bsp.face_geometry` 警告中。每条警告均保留原始 BSP 面号和纹理名，显示在桌面报告并随 HTML、JSON 导出。[核心实现](../../core/bsp_core/bsp.cpp) · [报告生成](../../services/qa/qa.cpp)
+
+**合成 BSP 实测**　三面均声明在 z=0。面 0（GRID）面积为 128，面 1（STRIPE）三点共线，面 2（PANEL）有一个顶点在 z=4。原始报告仅列面 1 面积为零、面 2 最大偏离 4 单位。修正两处顶点后，三面面积均为 128，最大偏离均为 0，警告清零。独立读取两份 BSP 的平面、顶点、有向边和纹理记录，重算结果与导出报告一致。[合成数据](../../tests/fixtures/face_geometry.h) · [核心测试](../../build_qa/face-geometry-qa/core.xml) · [桌面与导出测试](../../build_qa/face-geometry-qa/desktop.xml)
+
+## 2026-12-06 · VIS 视口的最少门户路径
+
+打开 PRT 后可按区域编号选择起点和终点。视口用广度优先搜索记录进入每个区域的门户，只高亮所选路径上的绿色轮廓，显示最少门户数及区域顺序。遇到同样短的路线时，按 PRT 文件中门户的先后顺序选择。终点切回「仅看邻区」恢复单区域查看。[实现](../../apps/desktop/viewport_diagnostics.cpp) · [操作说明](../qa/viewport-lab.md)
+
+**三段地图实测**　本机 SDHLT 对第 6 项的合成 MAP 完成 CSG、BSP、完整 VIS 和 RAD。新 PRT 的端点为 0–2、0–1。MAP 和 BSP 视口均逐扇核对了绿色轮廓：2 → 0 → 1 亮两扇，0 → 1 只亮后一扇，2 → 2 显示零扇。[编译生成的 PRT](../../build_qa/portal-path-qa/chain/room.prt) · [两扇门户截图](../../build_qa/portal-path-qa/native/path-2-1.png)
+
+**孤立区域实测**　合成 PRT 新增区域 3，保留原来的两扇门户。从一条有高亮的路径改选 2 → 3 后显示「无连通路径」，两扇门户的高亮均清除。3 → 3 显示零扇。Windows 原生窗口也通过了同一组文字与像素断言。[孤立区域样例](../../tests/fixtures/viewport_lab/vis-region-isolated.prt) · [无连通路径截图](../../build_qa/portal-path-qa/native/path-2-3.png) · [视口回归记录](../../build_qa/portal-path-qa/bsp.xml)
+
+## 2026-12-06 · F9 定位误放在世界中的 ORIGIN 笔刷
+
+F9 从本次编译的 MAP 读取每个笔刷的所属实体和各面的纹理名。对 `worldspawn` 中全贴 `ORIGIN` 的笔刷，预检用 `map.world_origin_brush` 报出所属实体、笔刷编号和左花括号的行号。测试覆盖带引号及混合大小写的纹理名、混贴笔刷和相似纹理名。[预检](../../services/compiler/map_diagnostics.cpp) · [合成 MAP](../../tests/fixtures/room/world-origin-brush.map)
+
+**合成地图实测**　用本机 HLTools 1.26.0 连续按 F9 编译两次。第一次只在第 54 行的世界笔刷 6 产生此项警告，随后 CSG 拒绝了该笔刷。两份构建的输入快照只相差这一个笔刷。删除后警告清零，CSG、BSP、VIS、RAD 的退出码均为 0。从 BSP 的实体数据读出旋转门 `hinged_door` 的轴心 `40 -28 44`，与门上 ORIGIN 笔刷的中心一致。出生点坐标为 `0 0 48`。[F9 测试记录](../../build_qa/world-origin-qa/f9.xml) · [核心测试记录](../../build_qa/world-origin-qa/core.xml)
+
+## 2026-12-06 · F9 定位几何上未封闭的笔刷
+
+预检按笔刷各面的朝向取内部半空间，逐轴检查其交集是否向正向或负向无限延伸。严格不等式排除空交集和零厚度。确认开放时，`map.open_brush` 记录实体类名、目标名、实体内笔刷编号及起始花括号的 MAP 行号。关闭小笔刷体积检查后仍会检查封闭性。[几何计算](../../core/map_core/brush_mesh.cpp) · [预检](../../services/compiler/map_diagnostics.cpp)
+
+**合成地图实测**　对名为 `brush_check` 的 `func_wall` 连续按 F9 编译两次。完整方块、缺顶方块和封闭三角柱的花括号均配对。第一次只有第 74 行的笔刷 1 触发此项警告，记录在 CSG 命令之前；随后本机 HLTools 1.26.0 的 CSG 返回 1。第二次仅补回顶面，警告清零，CSG、BSP、VIS、RAD 均返回 0。两份编译快照逐行比较只相差该顶面。核心测试另覆盖六个缺面方向、倾斜笔刷、互斥平面、零厚度和极小角度的封口。[合成 MAP](../../tests/fixtures/room/open-brush.map) · [F9 记录](../../build_qa/open-brush-qa/f9.xml) · [核心测试](../../build_qa/open-brush-qa/core.xml)
+
+## 2026-12-06 · F9 检查小体积笔刷
+
+F9 预检读取本次编译的 MAP，对封闭凸笔刷按实际几何计算体积，记录笔刷起始花括号的行号。小于所选阈值的笔刷生成 `map.small_brush` 警告，编译继续。默认阈值为 8 立方单位，F9 可调整，构建清单中保留本次取值。[几何计算](../../core/map_core/brush_mesh.cpp) · [预检](../../services/compiler/map_diagnostics.cpp)
+
+**实测**　合成房间第 54 行是边长 1 的方块，第 63 行是边长 2 的方块，第 72 行是直角三角柱。后两者包围盒体积均为 8，三角柱的实际体积为 4。用 HLTools 连续两次按 F9 编译。阈值为 8 时，第 54、72 行的警告出现在 CSG 启动前；改为 1 后小笔刷警告清零。两次的 CSG、BSP、VIS、RAD 全部成功。19 项核心与编译测试、5 项桌面测试通过。[合成 MAP](../../tests/fixtures/room/small-brush-volumes.map) · [F9 实测记录](../../build_qa/small-brush-qa/desktop.xml) · [核心测试记录](../../build_qa/small-brush-qa/core.xml)
+
+## 2026-12-06 · BSP 光照样式槽与 RAD 溢出提示
+
+BSP 报告按原始面号列出所有用满四个光照样式槽的面，显示纹理名和四个样式编号。检查器复用光照采样范围和纹理引用校验，跳过未烘焙的面及编译中间产物的占位记录。RAD 日志明确报告面的样式过多时，问题列表另外记录原文和日志行号。[合成 BSP](../../tests/fixtures/light_styles.h) · [核心测试](../../tests/unit/qa.cpp)
+
+**实测**　三面合成 BSP 分别使用 1、3、4 个样式，表格只有面 2，纹理为 `GRID`，样式依次为 `0, 32, 7, 63`。另用 SDHLT 编译合成房间三次，各有 16 个面用满四槽。四种样式的详细日志、五种样式的普通日志均未触发溢出提示。五种样式的详细日志明确报告因样式过多损失亮度 `1269.458496`，报告单列一条警告并定位到原文。独立读取三份 BSP 的 Faces 记录，与 JSON 中的所有面号和样式编号逐项相符。[三次编译与日志断言](../../tests/integration/build.cpp) · [实测记录](../../build_qa/light-style-qa/core.xml)
+
+## 2026-12-06 · BSP 报告按候选世界面数排列叶区
+
+检查报告按模型 0 的非实心叶区逐行读取 PVS，使用与「同视点比较 BSP」相同的解码和世界面计数。每行列出 BSP 叶区号、潜在可见叶区数和去重后的候选世界面数。面数相同时按叶区号升序，最多保留 10 行。排名表示 BSP 中的潜在可见性，游戏帧率未测。[核心实现](../../core/bsp_core/visibility.cpp) · [合成 BSP](../../tests/fixtures/leaf_ranking.h)
+
+**合成数据实测**　A 和 B 共用世界面 2，B 还引用一个子模型面。三行 PVS 分别覆盖 AB、ABC、BC。排名依次为 B（叶区 2，可见 3 区、6 面）、C（叶区 3，可见 2 区、5 面）、A（叶区 1，可见 2 区、3 面）。移除 VIS 后报告显示「无法判断」。测试另覆盖压缩行损坏、部分缺行、共用行偏移、最后一字节的填充位、实心叶区和前 10 名的同分顺序。[核心测试](../../tests/unit/qa.cpp) · [桌面报告和导出测试](../../tests/integration/desktop.cpp)
+
+## 2026-12-06 · 编译历史中的 BSP 容量
+
+单选一条历史记录，打开「BSP 容量」即可查看最后报告容量的编译阶段、日志名和各项剩余量。计数项目和字节项目分别取日志中的对应列。排序使用已用量除以上限的结果，能区分日志里同样显示为 `0.1%` 的项目。HLTools 只提供取整后大小时，换算结果标「≈」。[解析器](../../services/compiler/bsp_capacity.cpp) · [桌面测试](../../tests/integration/history_capacity.cpp)
+
+**实测**　用 SDHLT 重新编译第 6 项的三段串联合成地图。RAD 报告 18 项，桌面测试逐行核对降序和剩余量。`clipnodes` 为 30 / 32767 个，剩余 32737 个；`lightdata` 为 4026 / 50331648 字节，剩余 50327622 字节。读取新 BSP 的碰撞节点记录数与光照数据块长度，均与表格一致。切换到没有容量表的合成构建记录后显示「未报告」。[合成地图](../../tests/fixtures/room/vis-region-chain.map) · [测试记录与全部 18 项读数](../../build_qa/bsp-capacity-qa/desktop.xml)
+
+## 2026-12-06 · BSP 报告定位实心叶区内的玩家出生点
+
+BSP 检查器沿世界模型 hull 0 的节点和平面定位出生点原点，复用视口的叶区查询和已有的玩家出生实体类列表。命中内容标记为 −2 的叶区后，检查报告给出实体类名、原始坐标、BSP 叶区编号和判定原因。检查独立于 VIS。测试还覆盖非零根节点、编号非零的实心叶区、水叶区、非玩家实体与无效坐标。[检查器测试](../../tests/unit/qa.cpp) · [桌面编译和检查测试](../../tests/integration/map_editor.cpp)
+
+**实测**　用 HLTools 1.26.0 连续两次按 F9 编译合成房间，两次的 CSG、BSP、VIS 和 RAD 均成功。中央出生点 `0 0 48` 在空气叶区 4，厚墙内的 `info_player_deathmatch` 位于 `80 0 48`，在实心叶区 0，只有后者出现警告。将其移至 `-64 0 48` 后重编，两处都落在空气叶区 4，警告清零。独立读取两份 BSP 的实体、分割平面、节点和叶区记录，与桌面报告及归档的 HTML、JSON 相符。47 项核心测试和 5 项桌面测试通过。[合成地图](../../tests/fixtures/room/spawn-in-solid.map) · [桌面实测记录](../../build_qa/solid-spawn-qa/desktop.xml) · [核心测试记录](../../build_qa/solid-spawn-qa/core.xml)
+
+## 2026-12-06 · F9 实体属性拼写预检
+
+预检对当前游戏 FGD 中已知的实体类检查字段声明，包含继承属性。每个未声明的字段都以警告标出实体类名、可选的目标名和原始 MAP 键所在行。`multi_manager` 使用目标名作为延时输出键，予以豁免。服务测试还用同一份 MAP 切换两份 FGD，核对大小写、空值、未知类以及混合换行的源行号。[服务测试](../../tests/integration/build.cpp)
+
+**实测**　使用 Counter-Strike FGD 和本机 HLTools 编译合成房间。西门 `west_gate` 的 `speeed` 在 CSG 前产生一条属性警告，指向第 66 行。东门第 79 行的 `speed` 以及 `multi_manager` 第 93–95 行的三个延时输出均通过。只在内存草稿里将西门的键改回 `speed` 后重新编译，属性警告清零。两次编译的 CSG、BSP、VIS、RAD 退出码均为 0。[合成 MAP](../../tests/fixtures/room/entity-fields.map) · [桌面实测记录](../../build_qa/entity-field-qa/f9.xml) · [服务测试记录](../../build_qa/entity-field-qa/service.xml)
+
+## 2026-12-06 · 选择 PRT 区域查看直接相连的 VIS 门户
+
+视口读取门户多边形时同时保留文件给出的两个区域编号。载入 PRT 后，可按编号选择区域，查看与它直接相连的绿色轮廓和邻区编号。两扇门户即使通向同一区域也各计一次，邻区编号只列一次。选择「全部区域」或载入另一份 PRT 会恢复总览。筛选适用于 MAP 和 BSP 两种视图。[使用说明](../qa/viewport-lab.md) · [视口回归测试](../../tests/integration/viewport_lab.cpp)
+
+**实测**　本机 SDHLT 1.2.0 x64 完成合成 MAP 的 CSG、BSP、完整 VIS 和 RAD，输出 3 个区域、2 个门户。PRT 记录的端点分别为 0–2、0–1。逐次选择 2、0、1，测试同时核对邻区文字和两个门户各自的绿色边线像素，结果依次为 1、2、1 个。MAP 和 BSP 模式均通过，Windows 原生界面结果一致。视口与面属性回归共 14 项通过。[合成 MAP](../../tests/fixtures/room/vis-region-chain.map) · [编译生成的 PRT](../../tests/fixtures/viewport_lab/vis-region-chain.prt) · [中间区域截图](../../build_qa/vis-region-qa/native/region-0.png) · [回归报告](../../build_qa/vis-region-qa/viewport.xml)
+
+## 2026-12-06 · F9 按当前游戏 FGD 检查实体目标
+
+F9 使用当前游戏的 FGD 和本次构建输入的 MAP 解析实体目标，给未匹配的字段写入可继续编译的警告。单元用例切换同一字段在两个 FGD 中的类型，并覆盖继承字段、自定义名称定义、同名多目标、运行时目标、按类名查找和混合换行。[预检服务](../../services/compiler/map_diagnostics.cpp) · [服务测试](../../tests/integration/build.cpp)
+
+**实测**　用本机 HLTools 编译合成房间。第一次 F9 在 CSG 启动前报告 `trigger_relay` 发送方 `hall_switch` 的 `target` 在第 66 行指向 `west_gtae`。第 72 行引用两个同名的 `west_gate`，第 78 行引用 `!activator`，这两行都通过预检。仅在内存草稿里改正第 66 行后再次 F9，缺失目标警告清零，两次 CSG、BSP、VIS、RAD 的退出码均为 0。[合成 MAP](../../tests/fixtures/room/entity-targets.map) · [F9 实测记录](../../build_qa/entity-target-qa/f9.xml) · [服务测试记录](../../build_qa/entity-target-qa/service.xml)
+
+## 2026-12-06 · 编译历史按纹理比较世界面
+
+选中两次构建后可独立比较整个世界模型的纹理面数。比较窗口沿用同视点比较的 A、B 顺序和清单指纹校验，后台读取两版 BSP，按纹理面数净变化降序排列。核心测试使用不从第 0 面开始的世界模型，检验子模型排除、大小写合并和缺失纹理槽。桌面测试还覆盖无 VIS、纹理出现与消失、无变化，以及归档与清单不一致的情况。[核心测试](../../tests/unit/qa.cpp) · [桌面测试](../../tests/integration/history_visibility.cpp)
+
+**实测**　本机 SDHLT 对合成房间和加了两个带纹理方块的版本分别完成 CSG、BSP、VIS、RAD，八个阶段退出码均为 0。世界面从 16 增至 32。`GAMS_RELAY` 从 16 增至 22，`BRICK_OXIDE` 和 `CAUTION_STRIP` 各从 0 增至 5。分别从两份 BSP 的模型、面和纹理记录独立重算后，三行计数和顺序均与桌面相同。36 项相关核心测试与 5 项桌面测试通过。[合成工程](../../build_qa/gams-history-textures-ounWva/project.gams) · [桌面实测记录](../../build_qa/world-texture-qa/desktop.xml) · [核心测试记录](../../build_qa/world-texture-qa/core.xml)
+
+## 2026-12-06 · BSP 检查报告的光照采样排名
+
+检查器在已有的逐面 Lighting 跨度校验通过后，保留 RGB 采样数最多的十个面。计数含每一种有效光照样式，面号为 BSP 原始下标。同分时保留较小的面号。桌面报告及导出的 HTML、JSON 使用同一份结果。旧报告缺少排名时继续显示原有统计。
+
+回归使用两种合成输入。手工构造的 BSP 有 12 个受光面，包含同分、缺失纹理槽和多种光照样式。另从编辑器打开已编译的合成房间，逐行核对报告表格，并用「保存检查报告」核对导出结果。[计数测试](../../tests/unit/qa.cpp) · [合成房间 BSP](../../tests/fixtures/compiled/room.bsp)
+
+**实测**　合成房间的 16 个面在 Lighting 块中连续存放。按各面实际占用的字节数除以 3 独立核对，面 3、7 各有 225 个 RGB 采样，面 9、11、13、15 各有 135 个，面 1、2、5、6 各有 45 个，纹理均为 `GRID`。手工用例中的两个多样式面分别得到 16 和 12 个采样，其余同分面按原始面号取前八个。35 项检查器相关测试和 2 项桌面测试通过。[检查器测试结果](../../build_qa/top-light-faces-qa/inspection.xml) · [桌面与导出测试结果](../../build_qa/top-light-faces-qa/desktop.xml)
+
+## 2026-12-06 · F9 按当前 FGD 检查空固体实体
+
+F9 将当前游戏加载的 FGD 随构建请求送到预检；磁盘 MAP、草稿和归档输入都走同一条规则。预检从原始 MAP 的字节范围取得类名、目标名和 `classname` 行号，按实体分别报告，每次检查独立使用该次构建的类定义。点实体、未定义的类、世界容器及无法完整解析的实体沿用原来的处理。
+
+[合成封闭房间](../../tests/fixtures/room/empty-solid-entity.map)包含出生点、灯和一扇只有属性的门。界面测试按 F9 编译，再给内存草稿中的门添加笔刷后按 F9 复编。服务测试在同一份带 BOM 和混合换行的 MAP 上切换固体类与点类定义，检查同名实体、无目标名实体和具体行号。
+
+**实测**　Counter-Strike 配置下第一次 F9 显示 `func_door`、`west_gate` 与 MAP 第 65 行，清单的编译阶段列表为空。只在内存草稿中补上一个 Valve 220 笔刷后，再次 F9 通过 HLTools 1.26.0 的 CSG、BSP、VIS 和 RAD，四步退出码均为 0。另一次服务测试将合成 FGD 中的同一个类改为点实体，预检随之放行。[F9 测试报告](../../build_qa/empty-solid-entity-qa/f9-verified.xml) · [构建服务回归报告](../../build_qa/editor/empty-solid-recheck.xml)
+
+## 2026-12-06 · 构建历史的同视点 BSP 对照
+
+构建历史从两个归档目录依次读取 `level.bsp`，核对清单的 SHA-256。普通版与实验视口共用世界节点遍历、VIS 解码和世界面去重逻辑。比较窗口在后台取样；更新观察点或目标点后，会清除上一次的读数。
+
+自动化用两份交换叶区编号的小型 BSP 走构建历史界面，核对同一视点、共享面的去重、目标点、差值及单侧无法判断的情况。要复测真实编译管线，可将 `GAMS_VIS_TEST_SDHLT` 指向已安装的 SDHLT 工具目录，运行 `gams_ui_tests --gtest_filter=HistoryVisibility.*`。测试在 `build_qa` 下构造合成房间，使用完整 VIS 编译两版。设置 `GAMS_KEEP_VIS_SAMPLE=1` 可保留工程和原始编译记录。[测试入口](../../tests/integration/history_visibility.cpp)
+
+**实测**　本机 SDHLT 1.2.0 x64 对封闭测试房间及其加隔墙版本完成四阶段编译。观察点为 `-80 0 48`，目标点为 `80 0 48`。加隔墙后，观察点所在叶区从 8 变为 9，潜在可见叶区从 9 个减到 5 个，候选世界面从 29 个减到 17 个。目标叶区从在 PVS 内变为在 PVS 外。独立读取两份 BSP 的节点、VIS 和 marksurfaces 得到了相同的结果。游戏帧时间未测。
+
+## 2026-12-06 · F9 同图两处贴图轴错误
+
+**测试图**　在封闭房间中，将左墙内侧面的 U 轴设为零，将天花板底面做成凸笔刷的斜面。斜面上的 U 为 `(0, 1, 0)`，V 为 `(-1, 1, 16)`。两者之差恰好是该面的法线方向，所以投到面上后重合。构造斜顶时参考 TWHL 对凸笔刷的说明。[测试地图](../../tests/fixtures/room/two-invalid-texture-axes.map) · [教程](https://twhl.info/wiki/page/Explanation:_Why_brushes_can%27t_be_concave)
+
+**界面实测**　首次 F9 报两条贴图轴错误。双击斜顶条目定位到实体 0、笔刷 1、面 4、第 18 行。双击墙面条目定位到实体 0、笔刷 2、面 1、第 23 行。两次都打开源文本，将唯一高亮行与该面的完整定义逐字核对。[界面测试记录](../../build_qa/two-texture-axes-qa/f9.xml)
+
+**逐项修复实测**　先只把墙面 U 改为 `(0, 1, 0)`。第二次 F9 仍在 CSG 前停下，只剩斜顶一条提示，双击仍定位到第 18 行。再把斜顶 V 改为 `(1, 0, 0)`。第三次 F9 的贴图轴提示归零，本机 HLTools 的 CSG、BSP、VIS、RAD 均成功。两次保存均核对过草稿，只有指定的轴发生变化。[只修墙面的地图](../../build_qa/two-texture-axes-qa/wall-fixed/room.map) · [全部修好的地图](../../build_qa/two-texture-axes-qa/both-fixed/room.map)
+
+## 2026-12-06 · F9 无效贴图轴与单面定位
+
+**坏图实测**　在合成封闭房间左墙的内侧面，把 V 轴从 `(0, 0, -1)` 改为垂直于墙面的 `(1, 0, 0)`。旧版运行本机 HLTools，直到 RAD 才报 `Malformed face (14) normal`。新版在 CSG 前报告 `map.invalid_texture_axes`。界面测试用鼠标双击该条目，定位到实体 0、笔刷 2、面 1，并核对源文本中唯一高亮的行确实是 MAP 第 23 行。[坏图](../../tests/fixtures/room/invalid-texture-axis.map) · [旧版结果](../../build_qa/texture-axis-qa/before/result.json) · [新版结果](../../build_qa/texture-axis-qa/detected/result.json) · [界面测试记录](../../build_qa/texture-axis-qa/locator.xml)
+
+**修复实测**　在定位器里仅改回 V 轴，保存后的草稿与原房间逐行一致。再次执行 F9，编译成功，原错误条目消失。独立构建记录确认 CSG、BSP、VIS、RAD 四步均执行成功。[修复后的地图](../../tests/fixtures/room/room.map) · [构建结果](../../build_qa/texture-axis-qa/repaired/result.json)
+
+**斜面预检实测**　另生成 100 组斜面。每组先将 U 轴加上面法线的整数倍作为 V 轴，使两者在面上的投影重合。随后将 V 的 Z 分量加 1，使投影恢复两个独立方向。100 个错误面全部检出，100 个有效对照面均未报警。[测试输入](../../build_qa/texture-axis-qa/oblique-controls/room.map) · [预检结果](../../build_qa/texture-axis-qa/oblique-controls/result.json)
+
+**覆盖范围**　核心测试另覆盖 Valve 220 的零轴、垂直于面的轴、反向平行轴、有效的镜像、斜切、不同轴长和 Classic 隐式投影。行号取自 MAP 源文件。真实编译复测使用本机 HLTools，未验证其他工具链。[核心测试记录](../../build_qa/texture-axis-qa/core.log)
+
+## 2026-12-06 · F9 重复面与反向重合面
+
+**实测**　用同一封闭房间分别制作两张坏图，每张只新增一个面，选用与原面不同的三个点并改变纹理偏移。旧版的 HLTools CSG 对两张图都报共面错误并只指出新增的面 6。新版在 CSG 前区分朝向，列出冲突的两个面。[原始编译结果](../../build_qa/face-conflicts-qa/before.log) · [新版与修复对照](../../build_qa/face-conflicts-qa/after.log)
+
+重复面测试中，鼠标双击后定位到实体 0 的笔刷 1，面 4、6 对应第 18、20 行。反向重合面定位到实体 0 的笔刷 3，面 1、6 对应第 31、36 行。两次均核对源文本高亮内容，并在定位器内只删除面 6。修复后两张 MAP 均恢复为封闭房间原文，再按 F9 均成功通过 CSG、BSP、VIS、RAD，冲突条目消失。[重复面测试图](../../tests/fixtures/room/duplicate-plane.map) · [反向重合面测试图](../../tests/fixtures/room/opposite-plane.map) · [界面定位记录](../../build_qa/face-conflicts-qa/locator.xml)
+
+**范围**　核心回归覆盖斜面换点、反转点序、非零间距的平行面、轻微倾斜、退化面和不同笔刷的共面情况。坏笔刷无法绘制时，视图十字的位置由面坐标估算，面编号和高亮行取自 MAP 原文。真实编译复测使用本机 HLTools。[核心测试](../../build_qa/face-conflicts-qa/core.log)
+
+## 2026-12-06 · F9 串联斜缝的最终出口
+
+**验证方法**　按 TWHL《How to fix those leaks》中沿点文件核对路线的方法，使用三段直接相接的合成斜缝。三段竖直间距均为 2，沿 X 方向依次上升、下降、上升，接头位于 X=368 和 X=384。外墙在 X=400，Y=64 处开口的 Z 范围为 56 到 58。分别检查界面实际标记、编译状态和问题列表。[测试地图](../../tests/fixtures/room/chained-slits.map) · [教程原文](https://twhl.info/wiki/page/Tutorial:_How_to_fix_those_leaks)
+
+**实测**　真实 HLTools 生成点文件。旧版只报告墙外的 `(532, -16, 72)`。在新版 F9 的问题列表上用鼠标双击，地图定位器标记为 `(400, 64, 57)`。仅将中段上方笔刷的下表面降低 2 个单位后，在同一份草稿中再按 F9，CSG、BSP、VIS、RAD 均通过，漏图条目消失。对照图只有这一个面定义有变化。[编译对照](../../build_qa/chained-slit-qa/after.log) · [双击定位记录](../../build_qa/chained-slit-qa/locator.xml)
+
+**估算与范围**　故意引用缺失的 SPR 以阻止 BSP 时，F9 预检也把估算点标在最终出口。封住中段后，仅剩 SPR 缺失错误。接头部分重叠、只碰到边缘、有间隔的情形另有几何回归测试。尚未验证任意不规则接头。[核心测试](../../build_qa/chained-slit-qa/core.log)
+
+## 2026-12-06 · F9 窄斜缝定位与补缝复测
+
+**验证方法**　参考 TWHL《How to fix those leaks》中沿点文件查找出口的方法，核对了本机正文哈希。验收时独立使用测试图的几何尺寸判断标记位置。图中两块斜面沿 X、Y 两轴倾斜，竖直间距为 2 个地图单位。在外墙 X=400、Y=64 处，开口位于 Z=56 与 Z=58 之间。[测试地图](../../tests/fixtures/room/sloped-slit.map) · [教程原文](https://twhl.info/wiki/page/Tutorial:_How_to_fix_those_leaks)
+
+**实测**　同一张图在改动前，真实 HLTools 的 BSP 报出墙外标记 `(532, -16, 72)`。改动后，F9 从同次点文件定位到 `(400, 64, 57)`。界面测试激活该条目并读取地图标记，验证坐标在缝内。随后只把上方笔刷的下表面降低 2 个单位，在同一份草稿再按 F9，编译成功，问题列表中的漏图条目消失。另在开缝的中途加一道挡板，预检也不再报告通路。[修复前](../../build_qa/slit-qa/before.log) · [编译对照](../../build_qa/slit-qa/after.log) · [界面测试](../../build_qa/slit-qa/ui.log) · [核心测试](../../build_qa/slit-qa/core.log)
+
+**估算与范围**　让测试图引用一个缺失的 SPR 文件以阻止 BSP 时，预检仍能给出缝内估算点。保持资源缺失并补缝后，只剩资源错误。本次地图验证了两块近似平行斜面之间的单条窄缝。串联多个狭缝以及不同编译器的点文件格式未验证。
+
+## 2026-12-06 · F9 拐弯漏道与点文件定位
+
+**验证方法**　TWHL《How to fix those leaks》说明了如何沿点文件从实体走到外界。按本机阅读索引校验了文章正文 SHA-256（`523027b1…b4cc`）。合成测试图使用两道错开的隔墙、一个斜面和一块伸到墙外的地板。外墙开口占据 X=384 到 400、Y=48 到 80、Z=32 到 80。验收依据是定位点确实落在这个开口内，以及只填上开口后重新编译成功。[测试地图](../../tests/fixtures/room/bent-leak.map) · [教程原文](https://twhl.info/wiki/page/Tutorial:_How_to_fix_those_leaks)
+
+**实测**　本机 HLTools 1.26.0 产生的点文件绕过两道隔墙。日志原始标记为 `(532, -16, 72)`。F9 改用点文件穿过外墙的 `(400, 64, 56)` 定位。把通道转到竖直方向，定位点为 `(56, 400, 64)`。两张图各自填洞后，CSG、BSP、VIS、RAD 均通过。另测 F9 问题条目，激活后地图定位器的标记确实在洞口。[七组编译对照](../../build_qa/bent-leak-qa/comparison.log) · [界面测试](../../build_qa/bent-leak-qa/ui.log)
+
+**估算与范围**　用缺失资源阻止 BSP 时，横向通道预检得到 `(400, 64, 60)`，竖向得到 `(60, 400, 64)`，两点都落在已知开口内。封闭横向通道后只报告资源缺失。斜面包围盒可能挡住实际存在的狭缝。多个独立洞口未做穷举验证。
+
+## 2026-12-06 · F9 地图错误检测与漏点定位
+
+F9 现在检查本次编译使用的 MAP，汇总资源缺失、括号或引号缺失、无效笔刷面，并在缺少常见玩家出生点时给出警告。BSP 报告漏图时，问题条目显示工具输出的洞口坐标，可打开地图定位。
+
+**实测**　本机 HLTools 1.26.0 在 9 组合成地图上复测。封闭房间通过，去掉天花板后 BSP 报出洞口 `(0, 0, 128)`。删除出生点后编译成功并显示出生点警告。20 项 F9 与编译窗口测试通过，覆盖从问题条目打开定位和编译失败后阻止启动测试客户端。核心回归通过 68 项。[逐例结果](../../build_qa/map-diagnostics-ce325d6b/matrix.log) · [界面测试](../../build_qa/map-diagnostics-ce325d6b/ui.log) · [核心回归](../../build_qa/map-diagnostics-ce325d6b/core.log)
+
+**估算与未验证范围**　同时删除三份资源和天花板时，预检列出三个缺失文件，并提示从出生点向上疑似漏图。这个方向提示只适用于由轴对齐长方体笔刷组成且有直通开口的地图。复杂形状和拐弯漏道仍需实际运行 BSP。两项依赖 VHLT 分立程序的续编用例未验证，使用本机 HLTools 目录补测时缺少所需的 CSG 程序。
+
+## 2026-12-06 · F9 错误编译复测
+
+本机 HLTools 1.26.0 编译了 9 组合成输入。封闭房间通过。缺少 WAV、SPR、MDL 时预检一次报出三个文件；同时移除天花板时，预检先停止，修复资源之后才运行 BSP 并发现泄漏。仅移除天花板时 BSP 返回 1，问题列表显示阶段失败，原始日志包含泄漏原因和洞口坐标。三个共线点定义的面、缺失贴图及缺少实体右花括号均被报告。没有玩家出生点时编译成功，只出现碰撞相关警告。实体指向不存在的目标时，报告给出警告并允许构建成功。[逐例结果](../../build_qa/compile-errors-a5cfdf4e/matrix.log)
+
+F9 在真实工具下另测了 12 个资源场景，9 个异常场景按预期失败，3 个对照场景成功。新增的模拟 RAD 失败用例打开了「编译成功后启动游戏测试」，确认已生成的中间 BSP 既未发布也未触发客户端启动。7 项模拟编译器异常及流程回归通过。未测试所有编译器版本或运行时玩法问题。[F9 结果](../../build_qa/compile-errors-a5cfdf4e/f9.xml) · [流程回归](../../build_qa/compile-errors-a5cfdf4e/pipeline.xml)
+
+## 2026-12-06 · F9 编译后测试地图
+
+F9 将已确认的游戏客户端、Mod 目录和本次构建关联。构建成功发布后，按清单中的哈希校验测试副本，以 `-game <Mod> +map <测试图名>` 启动客户端。测试图的文件名取自 BSP 内容哈希。资源冲突或进程启动失败时，编译消息显示原因，构建历史保留编译结果。
+
+**实测**　MSVC 2022 x64 Release 构建及编辑器启动检查通过。17 项编译窗口与模拟游戏测试通过。首次配置后，模拟客户端实际打开的 BSP 与本次构建的 SHA-256 一致。回归用例覆盖普通 CSG、取消保存、失败状态、资源冲突与启动失败时的清理。[GoogleTest 结果](../../build_qa/editor/f9-playtest-tests.xml)
+
+**CS 1.6 客户端实测**　2026-12-06 在正式编辑器的 F9 窗口勾选测试，使用本机 HLTools 编译合成房间。首次把中文资源目录 `cstrike_tchinese` 作为模组参数时，客户端启动后退出。修正后，两种中文后缀均可解析到带有 `liblist.gam` 的主模组。保持用户的目录配置，再按 F9，游戏日志在 11:01:05 记录了切换到 `gams_2ad8839b540bbb428694`，游戏窗口显示房间和 HUD。已核对游戏中的 BSP 与本次编译的 SHA-256 相同。18 项相关回归测试通过。[客户端记录](../../build_qa/f9-client-6d670eb4/client-map.json) · [回归结果](../../build_qa/f9-client-6d670eb4/regression.xml)
+
+## 2026-12-05 · 自定义可见组、整条路径和二维底图
+
+四视图「编辑」菜单新增三项入口。自定义可见组支持一个对象加入多个组，隐藏状态同时用于四视图和仅编译可见对象。路径命令沿 `path_corner` 的 `targetname` 和 `target` 查找整条开放或闭合路线，每个命令一次写入草稿历史。顶、正、侧视图各自保存底图，并在网格下方按世界坐标绘制。底图以 PNG 数据嵌入 MAP 草稿注释，保存或移动草稿后无需另配图片文件。
+
+**实测。** MSVC 2022 Release 构建通过，启动器选中的 `build_qa/editor/Release/gams.exe --smoke-test` 返回 0。Qt 离屏合成测试通过 26 项，其中 7 项为新增专项。覆盖交叉组成员、菜单显隐和可见编译输入、移动及删除前序笔刷、重开已分组山脊、12 节点路径复制、反向、拆分、合并、环路、错误引用与撤销。图像测试分别从 PNG 和 BMP 导入，删除源图后重开另存的草稿，检查不同视图中的像素、亮度、缩放、移除和撤销。[本次 GoogleTest 结果](../../build_qa/object-tools/editor-layers-paths.xml)
+
+**未验证。** 真实关卡在游戏中的运行效果。此次验证使用合成数据。
+
+## 2026-12-05 · 不透明模型的显卡绘制与大厅复测
+
+编辑视口把不透明 MDL 提交到笔刷所用的深度缓冲。OpenGL 3.3 和 Direct3D 11 每帧按模型、序列、身体组和皮肤复用该帧的局部姿势顶点，每个实例单独设置变换、选择高亮和实体编号。需要点选时，第二个颜色附件记录可见实体编号。镂空纹素同时跳过颜色、深度和编号写入。透明实体继续在读回深度后合成。
+
+**桌面实测。** RTX 5070，120 Hz，同一张 4,710 笔刷、64 台风扇的合成大厅。JACK 与 GAMS 各交错运行六轮，均关闭编辑器限帧，视口 829 × 360，水平视野 87°，相机在 X = −16 至 64、Y = 0、Z = 64 之间往返。每轮 900 次输入，统计中间 1.0–7.8 秒内屏幕确实换成另一个机位的间隔。正式采样中的像素带均匹配该编辑器已核验的机位，GAMS 所有记录的绘制均为完整视口尺寸。这里测的是未编译 MAP 的编辑视图。
+
+| 编辑器 | 合并可见 FPS | P95 | P99 | 超过 16.67 ms 的间隔 |
+| --- | ---: | ---: | ---: | ---: |
+| GAMS，OpenGL | 113.93 | 8.57 ms | 25.02 ms | 2.61% |
+| JACK | 55.53 | 33.35 ms | 33.46 ms | 52.15% |
+
+单轮 GAMS 为 109.50–116.43 FPS，JACK 为 53.95–56.74 FPS。GAMS 最长可见间隔为 33.23 ms。此前同图的 CPU 模型绘制在默认移动模式下为 24.6 FPS，固定完整视口为 13.9 FPS；这两个数来自前次构建。Direct3D 11 的大厅帧率未测。
+
+**正确性实测。** 41 个机位分别与原有 CPU 模型绘制对照，每个画面为 298,440 像素；单个机位至多有 484 个像素的 RGB 通道差超过 5，至多有 188 个像素的实体编号不同。21 项针对性 GoogleTest 通过，覆盖两个硬件后端的深度、蒙版、点选和高亮，以及模型和精灵的视口操作。
+
+[逐轮帧率](../../build_qa/gpu-fan-mxaf2cng/gpu-fps.csv) · [逐帧间隔](../../build_qa/gpu-fan-mxaf2cng/visible-intervals.csv) · [逐机位画面对照](../../build_qa/gpu-fan-mxaf2cng/image-check.csv) · [回归测试](../../build_qa/gpu-fan-mxaf2cng/render-regression.xml)
+
+## 2026-12-05 · 本地 REMEC 工具与手动 FGD
+
+- 官方 REMEC v17 Windows x64 发布包解压到本地 `tools/remec/v17/`。GAMS 用户可手动追加 UTF-8 版实体定义，并在 CSG 前用 REMEC 处理地图副本。[目录及使用说明](../../tools/remec/README.md)
+- 实测 GAMS 的 FGD 读取器可以合并 Counter-Strike 定义与全部 13 个 REMEC 类。一份合成 MAP 中的延迟传送成功展开为五个底层实体。地图实机行为未验证。
+
+## 2026-12-05 · 对象库首次预览在后台载入
+
+读取形态、核对内容指纹、解析 MAP 和生成缩略图均在后台执行。每个窗口只处理一个预览任务，并保留最新待选条目。切换选择或关窗会请求取消旧任务。拆分固体和绘制缩略图时可在两个固体之间停止。解析后的固体共享原片段，放置时仍使用各自的面、纹理与原始字节范围。双击载入中的条目会等该项就绪后进入放置，切换到其他条目会清除这次双击。
+
+**实测**　MSVC 2022 x64 Release 使用与上次相同的合成方块及 224 × 192 缩略图，独立运行五次，取中位数。首次选中 128 块时，选择处理耗时 0.286 ms，缩略图在 36.133 ms 后就绪。512 块分别为 0.274 ms、141.639 ms。此前同步处理分别占用界面线程 37.20 ms、145.46 ms。512 块首次载入期间，界面的 5 ms 定时器触发 29 次。再次选中 512 块时，缩略图在 1.361 ms 后就绪。[逐次计时](../../build_qa/shape-preview-async-azz2zdj3/timings.txt)
+
+**回归**　49 项离屏合成测试通过，其中 7 项对象库测试在 Windows 原生窗口上再次通过。覆盖待处理状态下关闭再打开、连续切换与双击、损坏或替换文件、开放固体拒绝、放置与撤销。编辑器通过启动检查。真实地图库和 x86 界面性能未验证。[离屏回归](../../build_qa/editor/shape-async-ui.xml) · [原生窗口回归](../../build_qa/editor/shape-async-native.xml)
+
+## 2026-12-05 · BSP 读取、跨图粘贴、编译诊断与对象库预览
+
+BSP Inspector、预览及其 WAD 输入按文件实际大小分配缓冲。点实体、单固体及选区的粘贴沿用目标草稿的 UTF-8 编码状态。编译输出按通道处理回车及跨块的 CRLF，并保留原始日志。对象库在一次打开期间以文件内容的 SHA256 或内置预设编号查找已解析形态和缩略图。最近使用的条目共享 2 MiB 缓存计费额度，按序列化片段和缩略图像素计费，解析后的几何及 Qt 对象另占内存。超额条目仍可预览和放置。
+
+**实测**　同一个 7,676 字节的合成 BSP 在 x64 与 WoW64 的 x86 读取程序中均使用 8,174 字节的预览缓冲容量。x64 修改前为 536,870,894 字节。两个架构均通过 Inspector 读取。64 位编辑器通过离屏启动检查。
+
+**实测**　MSVC 2022 x64 Release 通过 54 项核心和编译测试、22 项桌面合成测试。覆盖旧编码草稿继续粘贴、UTF-8 目标草稿拒绝无效字节且可撤销先前操作、回车后的错误定位及原始通道日志、同大小对象文件替换和损坏条目。面板测试在独立临时目录中通过实际按钮保存、重新打开、放置和撤销。[核心回归](../../build_qa/editor/optimize-four-core.xml) · [桌面回归](../../build_qa/editor/optimize-four-ui.xml)
+
+**实测**　同一 x64 离屏预览程序独立运行五次。128 个合成方块首次选中和再次选中的中位数分别为 37.20 和 0.54 ms，512 个分别为 145.46 和 1.27 ms。上次审查同样样本再次选中分别耗时 35 和 140 ms。首次生成仍在界面线程执行。
+
+**验证范围**　上述容量来自 QByteArray。进程峰值内存、真实地图及游戏内表现未验证。
+
+## 2026-12-05 · 对象库分类
+
+浏览和保存共用「地形」「车辆」「建筑」「家具」「未分类」及用户命名的分类。内置地形与用户保存的地形在同一列表显示。保存后选中对应分类中的新形态。各分类用独立子目录保存，预设分类使用稳定标识，切换语言仍能读到同一批形态。旧版根目录中的文件按「未分类」读取，无需搬移。
+
+**实测**　MSVC 2022 x64 Release 启动检查通过。合成地图在 Qt 离屏模式通过 12 项相关测试，Windows 原生模式通过 4 项对象库测试，覆盖从面板选择「家具」、输入新分类、自动定位新条目、重新打开后按分类放置、跨分类同名与旧版文件读取。真实地图及游戏内效果未验证。[Windows 界面](../../build_qa/editor/shape-categories-windows.png) · [Windows 测试](../../build_qa/editor/shape-categories-windows.xml) · [离屏测试](../../build_qa/editor/shape-categories-offscreen.xml)
+
+## 2026-12-05 · 固体形态对象库
+
+右侧「新建对象」增加对象库。内置六种固定地形，使用现有固体生成器构造，再用编辑器的软件渲染器显示缩略图。个人形态将选区保存为独立的 MAP 片段，每个名称对应一个本机文件。保存时先写临时文件，再发布到新名称。再次放置时沿用固体选区的预览、投影转换、重建分组及整次撤销流程。
+
+**实测**　MSVC 2022 x64 Release 通过启动检查。Qt 离屏模式通过 11 项合成测试，Windows 原生窗口另通过 3 项对象库测试。覆盖六种地形放置与撤销、跨草稿保留纹理和实体属性、同名保护、损坏条目，以及从右侧面板保存选区、重新打开、取消预览和放置副本。真实地图与游戏内效果未验证。[Windows 界面](../../build_qa/editor/shape-library-windows.png) · [离屏测试](../../build_qa/editor/shape-library-tests.xml) · [Windows 测试](../../build_qa/editor/shape-library-windows.xml)
+
 ## 2026-12-04 · beta.8 便携包与 x86 连续打开地图
 
 在 x86 进程中连续打开合成小地图时，文件读取会先尝试按 128 MiB 上限分配缓冲。改为按文件实际字节数读取，并检查读取期间文件是否变长或缩短。相同的 28 项导入、预览、退出确认及反馈表单测试在修复后的 x86 便携环境中全部通过。x86 实测环境为 64 位 Windows 上的 WoW64。
@@ -1131,3 +1375,14 @@ GitHub 分发包提供 Windows x86 与 x64。x86 从 Qt Base 6.8.1 原版源码�
 **估算与未验证**　小地图参考配置为双核、4 GB 系统内存。尚未在低配设备或原生 32 位 Windows 验证最低配置。
 
 2026-12-04 将上述桌面版本以序号 7 发布到现有更新服务。实测从便携包完整解压后的 Windows 原生启动、合成 RMF 导入和 MCP 初始化，9 项更新测试通过。从公开入口按客户端内置公钥验证签名，再完整下载 ZIP，长度和 SHA-256 均与本地发布包一致。用户实际安装数量未验证。[打包结果](../../build_release/update-beta7/package.log) · [更新测试](../../build_release/update-beta7/updates.xml) · [公网校验](../../build_release/update-beta7/public-verification-direct.log)
+
+移除了地图工具栏的「保形合并」命令及其操作统计项。工具栏回归用例检查该动作已移除，并用两个相邻固体验证普通凸合并和撤销。
+
+
+## 2026-12-06 · GoldSrc 3D 对照测试版
+
+通过独立 CMake 选项 `GAMS_VIEWPORT_LAB` 启用实验入口，沿用 GAMS 的视口投影、刷体数据、实体索引和表面属性编辑器。检查编译后世界模型时，从 BSP v30 的节点定位当前叶子，解码 VIS 并对 marksurfaces 去重。源码为项目内独立实现。
+
+**实测**　MSVC 2022 x64 Release。SDHLT 对合成房间完成四阶段编译，生成 15 个门户。示例初始机位位于叶子 6，PVS 包含 7 个叶子和 29 个候选世界面。13 项专项及表面回归测试通过，其中 4 项在 Windows 原生 Qt 平台再次通过。解压包的编辑器与合成示例入口均通过启动检查。
+
+**未验证**　真实地图、大图交互帧时和 CS 客户端 FPS。本次只运行合成样例。使用方法见 [3D 对照测试版](../qa/viewport-lab.md)。

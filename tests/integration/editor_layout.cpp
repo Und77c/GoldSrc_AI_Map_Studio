@@ -2086,12 +2086,7 @@ TEST_F(EditorLayoutTest, MergeAndCordonRunFromToolbarAndUndoOnce) {
     auto before = draft.document().originalBytes();
     auto rev = draft.revision();
     editor->locateEntity(draft.entityIdAt(0), false);
-    auto* preserve = w.findChild<QAction*>("mergePreservingShape");
-    ASSERT_TRUE(preserve && preserve->isEnabled());
-    EXPECT_TRUE(w.findChild<QToolBar*>("mapFileBar")->actions().contains(preserve));
-    trigger(w, "mergePreservingShape");
-    EXPECT_EQ(draft.revision(), rev);
-    EXPECT_EQ(draft.document().originalBytes(), before);
+    EXPECT_EQ(w.findChild<QAction*>("mergePreservingShape"), nullptr);
     ASSERT_TRUE(w.findChild<QAction*>("mergeBrushes")->isEnabled());
     trigger(w, "mergeBrushes");
     ASSERT_EQ(draft.revision(), rev + 1);
@@ -2111,15 +2106,6 @@ TEST_F(EditorLayoutTest, MergeAndCordonRunFromToolbarAndUndoOnce) {
     EXPECT_TRUE(w.findChild<QAction*>("barCordon")->isChecked());
     trigger(w, "barCordon");
     EXPECT_EQ(draft.document().originalBytes(), before);
-    ASSERT_TRUE(draft.paintBrush(draft.entityIdAt(0), 1, "BRICK"));
-    studio->refreshDraft();
-    editor->locateEntity(draft.entityIdAt(0), false);
-    const auto matching = draft.document().originalBytes();
-    trigger(w, "mergePreservingShape");
-    EXPECT_EQ(BrushScene::build(draft).brushes.size(), 1);
-    EXPECT_FALSE(preserve->isEnabled());
-    editor->undo(false);
-    EXPECT_EQ(draft.document().originalBytes(), matching);
 }
 TEST_F(EditorLayoutTest, HiddenBrushFollowsItsGeometryWhenEarlierBrushIsDeleted) {
     Window w;
@@ -3821,6 +3807,7 @@ TEST(ProblemLocation, DistinguishesBrushNumbersCoordinatesAndUnrelatedText) {
     ASSERT_TRUE(line.sourceNumbers && line.point);
     EXPECT_EQ(line.sourceNumbers->first, 2);
     EXPECT_EQ(line.sourceNumbers->second, 17);
+    EXPECT_EQ(line.sides, QList<int>{3});
     EXPECT_EQ(*line.point, QVector3D(-2.5,0,16));
     for (const auto& text : {"-2.5 0 16", "[-2.5, 0, 16]", "X=-2.5 Y=0 Z=16"})
         EXPECT_EQ(parseProblemLocation(text).point, line.point);

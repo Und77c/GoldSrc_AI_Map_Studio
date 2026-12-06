@@ -37,6 +37,13 @@ python services/updates/share_dotnet.py build_release/update-beta7/GAMS-0.1.0-be
 
 ### 现有发布流程
 
+Windows **0.1.0-beta.11** 使用软件发布序号 **11**。x64 客户端通过「帮助 → 检查更新」获取便携包，两个架构的 ZIP 均可从 [GitHub 发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.11) 下载。
+
+| 便携包 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 71,952,659 | `472a49792fd954038f273c38c1af9d87b477564524ec7009d852a73feb7e41ff` |
+| Windows x86 | 95,054,000 | `9b112a0880c051c09eb4d6a48342bfa5b1e9f6816f137029ed1dd35a66eaffd6` |
+
 Windows **0.1.0-beta.10** 使用软件发布序号 **10**，新增道路与岩壁的自动接缝。x64 和 x86 便携包在 64 位 Windows 上分别通过 42 项编辑器测试和 12 项更新测试。使用 beta.9 的 x64 安装副本实测原地升级，新版启动成功，包内 398 个文件逐个校验通过，额外保存的合成地图内容保持完整。[beta.10 发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.10)
 
 | 便携包 | 字节数 | SHA-256 |

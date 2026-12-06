@@ -3,6 +3,10 @@
 #include "apps/desktop/map_editor.h"
 #include "core/map_core/source.h"
 #include "tests/fixtures/synthetic.h"
+#include "tests/fixtures/leaf_ranking.h"
+#include "tests/fixtures/light_styles.h"
+#include "tests/fixtures/face_geometry.h"
+#include "tests/fixtures/t_junction.h"
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QDockWidget>
@@ -22,6 +26,8 @@
 #include <QTemporaryDir>
 #include <QThread>
 #include <QToolBar>
+#include <QTextTable>
+#include <QTextBlock>
 #include <gtest/gtest.h>
 #include <QCryptographicHash>
 #include <QTest>
@@ -1413,6 +1419,253 @@ TEST(Desktop, RunMapUsesConfiguredProgramsAndOpensFailedStageLogs) {
     EXPECT_TRUE(console->toPlainText().contains("exports/CSG/room hull.p0"));
     EXPECT_TRUE(console->toPlainText().contains("expert run"));
 }
+TEST(Desktop, CompiledSyntheticRoomDisplaysAndExportsTopTenLightFaces) {
+    QTemporaryDir temp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                           .filePath("light-faces-XXXXXX"));
+    ASSERT_TRUE(temp.isValid());
+    const QString fixtures = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/");
+    Window window;
+    ASSERT_TRUE(window.createProject({temp.path(), fixtures + "room/room.map", {}, fixtures + "compiled/room.bsp",
+                                      {fixtures + "room/grid.wad"}}));
+    window.inspect(fixtures + "compiled/room.bsp");
+    ASSERT_TRUE(wait(window));
+    window.findChild<QAction*>("open_qaReport")->trigger();
+    auto* report = window.findChild<QTextBrowser*>("qaReportBody");
+    ASSERT_TRUE(report);
+    EXPECT_TRUE(report->toPlainText().contains("光照采样数最多的 10 个面"));
+    QTextTable* ranking = nullptr;
+    for (auto* frame : report->document()->rootFrame()->childFrames()) {
+        auto* table = qobject_cast<QTextTable*>(frame);
+        if (table && table->columns() == 3 &&
+            table->cellAt(0, 2).firstCursorPosition().block().text() == "RGB 采样数") ranking = table;
+    }
+    ASSERT_TRUE(ranking);
+    ASSERT_EQ(ranking->rows(), 11);
+    auto cell = [&](int row, int col) {
+        return ranking->cellAt(row, col).firstCursorPosition().block().text();
+    };
+    EXPECT_EQ(cell(0, 0), "BSP 面号");
+    EXPECT_EQ(cell(0, 1), "纹理名");
+    EXPECT_EQ(cell(0, 2), "RGB 采样数");
+    // The room's largest light grids are two 15x15, four 15x9, and four 15x3 (or 3x15).
+    const int ids[] = {3, 7, 9, 11, 13, 15, 1, 2, 5, 6};
+    const int counts[] = {225, 225, 135, 135, 135, 135, 45, 45, 45, 45};
+    for (int i = 0; i < 10; ++i) {
+        EXPECT_EQ(cell(i + 1, 0), QString::number(ids[i]));
+        EXPECT_EQ(cell(i + 1, 1), "GRID");
+        EXPECT_EQ(cell(i + 1, 2), QString::number(counts[i]));
+    }
+
+    auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+    ASSERT_TRUE(save && save->isEnabled());
+    save->click();
+    QDirIterator files(temp.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
+    ASSERT_TRUE(files.hasNext());
+    QFile json(files.next());
+    ASSERT_TRUE(json.open(QIODevice::ReadOnly));
+    const auto rows = QJsonDocument::fromJson(json.readAll())["statistics"]["lightmap_summary"]["top_faces"].toArray();
+    ASSERT_EQ(rows.size(), 10);
+    QFile html(QFileInfo(json).dir().filePath("qa.html"));
+    ASSERT_TRUE(html.open(QIODevice::ReadOnly));
+    const auto savedHtml = QString::fromUtf8(html.readAll());
+    qsizetype previous = -1;
+    for (int i = 0; i < 10; ++i) {
+        EXPECT_EQ(rows[i].toObject()["face_index"].toInt(-1), ids[i]);
+        EXPECT_EQ(rows[i].toObject()["texture"].toString(), "GRID");
+        EXPECT_EQ(rows[i].toObject()["rgb_samples"].toInt(-1), counts[i]);
+        const auto row = QString("<td>%1</td><td>GRID</td><td>%2</td>").arg(ids[i]).arg(counts[i]);
+        const auto position = savedHtml.indexOf(row);
+        EXPECT_GT(position, previous);
+        previous = position;
+    }
+    if (!qEnvironmentVariableIsEmpty("GAMS_EDITOR_QA_ROOT")) {
+        temp.setAutoRemove(false);
+        RecordProperty("report", html.fileName().toStdString());
+    }
+}
+
+TEST(Desktop, TJunctionReportClearsWhenTheSharedMidpointIsAddedToTheLongEdge) {
+    QTemporaryDir temp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                           .filePath("t-junction-XXXXXX"));
+    ASSERT_TRUE(temp.isValid());
+    Window window;
+    const QString room = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    for (bool split : {false, true}) {
+        const QDir dir(temp.filePath(split ? "split" : "original"));
+        ASSERT_TRUE(dir.mkpath("."));
+        const auto path = dir.filePath("three-rectangles.bsp");
+        ASSERT_TRUE(writeFile(path, fixture::tJunctionBsp(split)));
+        ASSERT_TRUE(window.createProject({dir.path(), room + "room.map", {}, path, {room + "grid.wad"}}));
+        window.inspect(path);
+        ASSERT_TRUE(wait(window));
+        window.findChild<QAction*>("open_qaReport")->trigger();
+        const auto page = window.findChild<QTextBrowser*>("qaReportBody")->toPlainText();
+        const QString expected = "世界面 0 在接点 (32, 0, 0) 存在疑似 T 形接缝";
+        EXPECT_EQ(page.count("bsp.t_junction"), split ? 0 : 1);
+        EXPECT_EQ(page.contains(expected), !split);
+        auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+        ASSERT_TRUE(save && save->isEnabled());
+        save->click();
+        QDirIterator files(dir.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
+        ASSERT_TRUE(files.hasNext());
+        QFile json(files.next());
+        ASSERT_TRUE(json.open(QIODevice::ReadOnly));
+        int warnings = 0;
+        for (const auto item : QJsonDocument::fromJson(json.readAll())["items"].toArray()) {
+            const auto row = item.toObject();
+            if (row["severity"] != "WARNING") continue;
+            ++warnings;
+            EXPECT_EQ(row["rule_id"], "bsp.t_junction");
+            EXPECT_EQ(row["location"], "Faces[0]");
+            EXPECT_TRUE(row["description"].toString().contains(expected));
+        }
+        EXPECT_EQ(warnings, split ? 0 : 1);
+        QFile html(QFileInfo(json).dir().filePath("qa.html"));
+        ASSERT_TRUE(html.open(QIODevice::ReadOnly));
+        EXPECT_EQ(QString::fromUtf8(html.readAll()).count(expected), split ? 0 : 1);
+        RecordProperty(split ? "split" : "original", html.fileName().toStdString());
+    }
+    if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) temp.setAutoRemove(false);
+}
+
+TEST(Desktop, FaceGeometryWarningsAppearInTheReportAndClearAfterRepair) {
+    QTemporaryDir temp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                           .filePath("face-geometry-XXXXXX"));
+    ASSERT_TRUE(temp.isValid());
+    Window window;
+    const QString room = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    for (bool fixed : {false, true}) {
+        const QDir dir(temp.filePath(fixed ? "repaired" : "original"));
+        ASSERT_TRUE(dir.mkpath("."));
+        const auto path = dir.filePath("three-faces.bsp");
+        ASSERT_TRUE(writeFile(path, fixture::faceGeometryBsp(fixed)));
+        ASSERT_TRUE(window.createProject({dir.path(), room + "room.map", {}, path, {room + "grid.wad"}}));
+        window.inspect(path);
+        ASSERT_TRUE(wait(window));
+        window.findChild<QAction*>("open_qaReport")->trigger();
+        const auto text = window.findChild<QTextBrowser*>("qaReportBody")->toPlainText();
+        EXPECT_EQ(text.count("bsp.face_geometry"), fixed ? 0 : 2);
+        EXPECT_EQ(text.contains("BSP 面 1（纹理 STRIPE）的面积为零"), !fixed);
+        EXPECT_EQ(text.contains("BSP 面 2（纹理 PANEL）的顶点偏离所属平面，最大距离 4 单位"), !fixed);
+        auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+        ASSERT_TRUE(save && save->isEnabled());
+        save->click();
+        QDirIterator reports(dir.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
+        ASSERT_TRUE(reports.hasNext());
+        QFile json(reports.next());
+        ASSERT_TRUE(json.open(QIODevice::ReadOnly));
+        QStringList locations;
+        for (const auto item : QJsonDocument::fromJson(json.readAll())["items"].toArray())
+            if (item.toObject()["rule_id"] == "bsp.face_geometry")
+                locations << item.toObject()["location"].toString();
+        EXPECT_EQ(locations, (fixed ? QStringList{} : QStringList{"Faces[1]", "Faces[2]"}));
+        QFile html(QFileInfo(json).dir().filePath("qa.html"));
+        ASSERT_TRUE(html.open(QIODevice::ReadOnly));
+        EXPECT_EQ(html.readAll().count("bsp.face_geometry"), fixed ? 0 : 2);
+        RecordProperty(fixed ? "repaired" : "original", html.fileName().toStdString());
+    }
+    if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) temp.setAutoRemove(false);
+}
+
+TEST(Desktop, SyntheticBspReportsOnlyTheFaceUsingAllFourLightStyles) {
+    QTemporaryDir root(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                           .filePath("three-style-faces-XXXXXX"));
+    ASSERT_TRUE(root.isValid());
+    const auto bsp = root.filePath("three-faces.bsp");
+    ASSERT_TRUE(writeFile(bsp, fixture::lightStyleFacesBsp()));
+    const QString fixtures = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    Window window;
+    ASSERT_TRUE(window.createProject({root.path(), fixtures + "room.map", {}, bsp, {fixtures + "grid.wad"}}));
+    window.inspect(bsp);
+    ASSERT_TRUE(wait(window));
+    window.findChild<QAction*>("open_qaReport")->trigger();
+    auto* page = window.findChild<QTextBrowser*>("qaReportBody");
+    ASSERT_TRUE(page);
+    EXPECT_TRUE(page->toPlainText().contains("四个光照样式槽均已用满的面"));
+    EXPECT_FALSE(page->toPlainText().contains("溢出"));
+    QTextTable* styles = nullptr;
+    for (auto* frame : page->document()->rootFrame()->childFrames()) {
+        auto* table = qobject_cast<QTextTable*>(frame);
+        if (table && table->columns() == 3 &&
+            table->cellAt(0, 2).firstCursorPosition().block().text() == "样式编号") styles = table;
+    }
+    ASSERT_TRUE(styles);
+    ASSERT_EQ(styles->rows(), 2);
+    EXPECT_EQ(styles->cellAt(1, 0).firstCursorPosition().block().text(), "2");
+    EXPECT_EQ(styles->cellAt(1, 1).firstCursorPosition().block().text(), "GRID");
+    EXPECT_EQ(styles->cellAt(1, 2).firstCursorPosition().block().text(), "0, 32, 7, 63");
+    auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+    ASSERT_TRUE(save && save->isEnabled());
+    save->click();
+    QDirIterator files(root.filePath("build_qa"), {"qa.html"}, QDir::Files, QDirIterator::Subdirectories);
+    ASSERT_TRUE(files.hasNext());
+    QFile html(files.next());
+    ASSERT_TRUE(html.open(QIODevice::ReadOnly));
+    EXPECT_TRUE(html.readAll().contains("<td>2</td><td>GRID</td><td>0, 32, 7, 63</td>"));
+    if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) {
+        root.setAutoRemove(false);
+        RecordProperty("report", html.fileName().toStdString());
+    }
+}
+
+TEST(Desktop, InspectsThreeLeafRankingAndExportsWithAndWithoutVis) {
+    QTemporaryDir temp(QDir(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath()))
+                           .filePath("leaf-ranking-XXXXXX"));
+    ASSERT_TRUE(temp.isValid());
+    const QString fixtures = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");
+    Window window;
+    for (bool withVis : {true, false}) {
+        const QDir dir(temp.filePath(withVis ? "with-vis" : "without-vis"));
+        ASSERT_TRUE(dir.mkpath("."));
+        const auto path = dir.filePath("three-leaves.bsp");
+        ASSERT_TRUE(writeFile(path, fixture::threeLeafRankingBsp(withVis)));
+        ASSERT_TRUE(window.createProject({dir.path(), fixtures + "room.map", {}, path, {fixtures + "grid.wad"}}));
+        window.inspect(path);
+        ASSERT_TRUE(wait(window));
+        window.findChild<QAction*>("open_qaReport")->trigger();
+        auto* page = window.findChild<QTextBrowser*>("qaReportBody");
+        ASSERT_TRUE(page);
+        EXPECT_TRUE(page->toPlainText().contains("候选世界面最多的 10 个叶区"));
+        EXPECT_EQ(page->toPlainText().contains("无法判断"), !withVis);
+        QTextTable* ranking = nullptr;
+        for (auto* frame : page->document()->rootFrame()->childFrames()) {
+            auto* table = qobject_cast<QTextTable*>(frame);
+            if (table && table->cellAt(0, 0).firstCursorPosition().block().text() == "BSP 叶区号") ranking = table;
+        }
+        if (withVis) {
+            ASSERT_TRUE(ranking);
+            ASSERT_EQ(ranking->rows(), 4);
+            ASSERT_EQ(ranking->columns(), 3);
+            const int expected[3][3]{{2, 3, 6}, {3, 2, 5}, {1, 2, 3}};
+            for (int i = 0; i < 3; ++i)
+                for (int j = 0; j < 3; ++j)
+                    EXPECT_EQ(ranking->cellAt(i + 1, j).firstCursorPosition().block().text(),
+                              QString::number(expected[i][j]));
+        } else {
+            EXPECT_EQ(ranking, nullptr);
+        }
+        auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+        ASSERT_TRUE(save && save->isEnabled());
+        save->click();
+        QDirIterator files(dir.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
+        ASSERT_TRUE(files.hasNext());
+        QFile json(files.next());
+        ASSERT_TRUE(json.open(QIODevice::ReadOnly));
+        const auto stats = QJsonDocument::fromJson(json.readAll())["statistics"]["visibility_summary"];
+        EXPECT_EQ(stats["status"].toString(), withVis ? "available" : "unavailable");
+        EXPECT_EQ(stats["top_leaves"].toArray().size(), withVis ? 3 : 0);
+        QFile html(QFileInfo(json).dir().filePath("qa.html"));
+        ASSERT_TRUE(html.open(QIODevice::ReadOnly));
+        const auto content = html.readAll();
+        EXPECT_TRUE(content.contains("Top 10 leaves by candidate world faces"));
+        EXPECT_TRUE(content.contains(withVis ? "<td>2</td><td>3</td><td>6</td>" : "Cannot determine"));
+        if (!qEnvironmentVariableIsEmpty("GAMS_EDITOR_QA_ROOT")) {
+            temp.setAutoRemove(false);
+            RecordProperty(withVis ? "with_vis" : "without_vis", html.fileName().toStdString());
+        }
+    }
+}
+
 TEST(Desktop, ProjectProbeBuildInspectHistoryAndDiagnosticNavigation) {
     QTemporaryDir root;
     Project p;
@@ -1469,8 +1722,10 @@ TEST(Desktop, ProjectProbeBuildInspectHistoryAndDiagnosticNavigation) {
     EXPECT_EQ(status->text(), "编译失败");
     auto* list = w.findChild<QListWidget*>("issues");
     ASSERT_NE(list, nullptr);
-    ASSERT_GE(list->count(), 1);
-    list->itemActivated(list->item(0));
+    // Preflight warnings may precede the compiler error in the same build.
+    const auto failedStage = list->findItems("synthetic stage failure", Qt::MatchContains);
+    ASSERT_FALSE(failedStage.isEmpty());
+    list->itemActivated(failedStage.first());
     EXPECT_TRUE(console->textCursor().selectedText().contains("synthetic stage failure"));
 }
 class RelightDesktop : public testing::TestWithParam<bool> {};

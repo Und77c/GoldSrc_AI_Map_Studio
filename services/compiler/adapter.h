@@ -52,7 +52,7 @@ struct CompilerAdapter {
     Result<Command> buildCommand(const Probe& probe, const Options& options, bool rad,
                                  const QStringList& extraArguments = {}) const;
     Result<ProcessExit> execute(const Command&, const QString& work, int timeoutMs, const Output&);
-    std::optional<Finding> parseOutput(const QString& line, const QString& location) const;
+    std::optional<Finding> parseOutput(const QString& line, const QString& location, std::optional<Stage> stage = {}) const;
     void shareCancellation(const CompilerAdapter& job) { cancelled = job.cancelled; }
     void cancel() { cancelled->store(true); }
     bool isCancelled() const { return cancelled->load(); }

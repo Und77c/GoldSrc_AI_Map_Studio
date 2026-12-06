@@ -15,5 +15,6 @@ struct Report {
     Result<bool> save(const QString& dir) const;
 };
 Report evaluate(const Result<Bsp>& result);
+Finding missingPlayerSpawn();
 Result<bool> writeFile(const QString& path, const QByteArray& data);
 } // namespace gams

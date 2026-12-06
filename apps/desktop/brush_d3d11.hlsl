@@ -3,6 +3,8 @@ cbuffer Camera : register(b0) {
     float2 lens;
     float farClip, worldSpace;
     float focalPixels, gridStep, uvGrid, masked;
+    float4 pickingColor;
+    float modelTint;
 };
 struct Vertex {
     float3 position : POSITION;
@@ -37,11 +39,12 @@ SamplerState clamped : register(s1);
 bool onLine(float coordinate, float step, float footprint) {
     return footprint < step * .42 && abs(coordinate - step * round(coordinate / step)) <= min(step * .22, footprint * .7);
 }
-float4 psMain(Pixel p) : SV_Target {
+struct Output { float4 color : SV_Target0; float4 id : SV_Target1; };
+Output psMain(Pixel p) {
     float4 sampleColor = diffuse.Sample(repeated, p.uv);
     if (masked && sampleColor.a < .5) discard;
     float3 rgb = saturate(sampleColor.rgb * p.color.rgb * lightmap.Sample(clamped, p.lightUv).rgb);
-    rgb = lerp(rgb, float3(1, 0, 0), p.color.a);
+    rgb = lerp(rgb, float3(1, 0, 0), max(p.color.a, modelTint));
     if (gridStep > 0 || uvGrid) {
         // This projection stores reciprocal view distance in the depth buffer.
         float footprint = max(.01, 1 / (p.position.z * focalPixels));
@@ -50,5 +53,8 @@ float4 psMain(Pixel p) : SV_Target {
         if (uvGrid && onLine(p.grid.z, 16, footprint)) rgb = float3(245, 58, 44) / 255;
         if (uvGrid && onLine(p.grid.w, 16, footprint)) rgb = float3(77, 238, 68) / 255;
     }
-    return float4(rgb, 1);
+    Output output;
+    output.color = float4(rgb, 1);
+    output.id = pickingColor;
+    return output;
 }

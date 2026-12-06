@@ -148,7 +148,7 @@ Result<bool> BrushSelection::stageTransform(const MapDraft& d, const SceneBrush&
     if (!texture.isEmpty()) {
         if (!validBrushTexture(texture))
             return invalid(uiText("请输入有效的纹理名。"));
-        const auto& source = checked.value().doc_.entities().first().brushes.first();
+        const auto& source = checked.value().brush_;
         for (auto it = source.faces.crbegin(); it != source.faces.crend(); ++it)
             bytes.replace(it->texture.begin - source.span.begin, it->texture.end - it->texture.begin,
                           texture.toLatin1());

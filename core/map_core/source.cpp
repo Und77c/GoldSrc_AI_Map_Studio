@@ -4,6 +4,10 @@
 #include <QFileInfo>
 #include <QStringDecoder>
 namespace gams {
+qsizetype sourceLineBreaks(QByteArrayView text) {
+    return text.count('\n') + text.count('\r') - text.count("\r\n");
+}
+
 Result<QString> hashFile(const QString& path) {
     QFile f(path);
     QCryptographicHash hash(QCryptographicHash::Sha256);

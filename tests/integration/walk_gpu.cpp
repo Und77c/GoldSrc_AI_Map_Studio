@@ -1,5 +1,6 @@
 #include "apps/desktop/walk_gpu.h"
 #include "apps/desktop/editor_render.h"
+#include "apps/desktop/map_models.h"
 #include "apps/desktop/walk_lighting.h"
 #include <gtest/gtest.h>
 namespace gams {
@@ -40,6 +41,51 @@ TEST_P(BrushRendererTest, DepthOrientationMaskAndLightmapMatchAcrossFrames) {
                                                        : QColor(100, 100, 30));
         EXPECT_EQ(depth[50 * 96 + 44], 0);
         EXPECT_EQ(image.pixelColor(44, 50), QColor(28, 34, 41));
+    }
+}
+TEST_P(BrushRendererTest, OpaqueModelInstancesShareDepthAndReturnVisibleEntityIds) {
+    auto mesh = std::make_shared<mdl::Model>();
+    mesh->bones.append(mdl::Bone{});
+    mesh->bones[0].parent = -1;
+    mesh->boneOrder = {0};
+    mdl::PartModel part;
+    part.vertices = {{-4,-4,0}, {4,-4,0}, {0,4,0}};
+    part.bones = {0,0,0};
+    mdl::Triangle tri{};
+    tri.corners = {{{0,0,0}, {1,0,0}, {2,0,0}}};
+    part.triangles.append(tri);
+    mesh->parts.append({"body", {part}});
+    mesh->skins = {{0}, {1}};
+    QImage solid(1,1,QImage::Format_ARGB32), hole(1,1,QImage::Format_ARGB32);
+    solid.fill(qRgb(30,120,210));
+    hole.fill(Qt::transparent);
+    mesh->textures = {{"opaque",0,solid}, {"hole",0,hole}};
+
+    WalkGpu gpu(GetParam());
+    MapModel rear, front;
+    rear.mesh = front.mesh = mesh;
+    rear.transform.translate(0,0,12);
+    front.transform.translate(0,0,8);
+    const QSize size(64,64);
+    QImage image(size, QImage::Format_RGB32), ids(size, QImage::Format_ARGB32);
+    QList<float> depth(64*64);
+    EditorCamera camera;
+    camera.farClip = 64;
+    for (int frame = 0; frame < 3; ++frame) {
+        if (!gpu.begin(size, .5f, false, true)) {
+            if (!frame) GTEST_SKIP() << "Requested hardware backend unavailable";
+            FAIL() << "Lost renderer";
+        }
+        front.skin = frame == 1 ? 1 : 0;
+        camera.farClip = frame == 2 ? 7 : 64;
+        gpu.model(front, camera, {}, RenderStyle::Textured, 0x123456, true);
+        gpu.model(rear, camera, {}, RenderStyle::Textured, 22, false);
+        ASSERT_TRUE(gpu.resolve(image, depth, &ids));
+        EXPECT_EQ(ids.pixel(32,32), frame == 0 ? 0x123457u : frame == 1 ? 23u : 0u);
+        EXPECT_EQ(image.pixelColor(32,32), frame == 0 ? QColor(180,40,70) :
+                                           frame == 1 ? QColor(30,120,210) : QColor(28,34,41));
+        EXPECT_NEAR(depth[32*64+32], frame == 0 ? 1./8 : frame == 1 ? 1./12 : 0, 1e-6);
+        EXPECT_EQ(ids.pixel(0,0), 0u);
     }
 }
 TEST_P(BrushRendererTest, RequestsSoftwareForWireframe) {

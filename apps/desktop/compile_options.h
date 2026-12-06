@@ -22,7 +22,7 @@ class CompileOptions final : public QDialog {
   public:
     CompileOptions(QSettings& settings, const QString& visMode, const QString& radMode, QWidget* parent,
                    const QString& historicalProfile = {}, CompileAction action = CompileAction::SaveOptions,
-                   const QString& seedDirectory = {}, std::function<bool()> prepareBuild = {},
+                   const QString& seedDirectory = {}, std::function<bool(bool)> prepareBuild = {},
                    std::function<void()> configureTools = {},
                    std::function<QMap<Stage, Family>()> stageFamilies = {});
     static QString selectedProfileName(const QSettings& settings, const QString& visMode, const QString& radMode);

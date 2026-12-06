@@ -1,6 +1,6 @@
 #pragma once
 #include "adapter.h"
-#include "core/fgd/catalog.h"
+#include "map_diagnostics.h"
 #include "snapshot.h"
 #include "core/project/project.h"
 #include <QJsonArray>
@@ -42,6 +42,7 @@ struct BuildRequest {
     QMap<Stage, QString> programs, expectedOutputs, stageArguments;
     QMap<Stage, QList<StageFileCopy>> fileCopies;
     bool embedTextures = false;
+    bool packageForPlaytest = false;
     FgdCatalog fgd;
     QSet<Stage> requireUpdatedOutputs;
     // A one-click historical rerun pins both the selected inputs and the recorded commands.
@@ -50,10 +51,12 @@ struct BuildRequest {
     std::optional<Map2CurveOptions> map2Curve;
     bool useMap2Prop = false;
     QString map2PropProgram, studioMdlProgram;
+    double smallBrushVolume = defaultSmallBrushVolume;
 };
 struct BuildResult {
     QString directory, status;
     Report report;
+    QJsonObject packageFiles;
 };
 bool validStageOutputPath(const QString& path);
 using LogSink = std::function<void(const QString&)>;

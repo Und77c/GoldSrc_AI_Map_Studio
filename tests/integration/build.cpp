@@ -1,6 +1,8 @@
 #include "tests/fixtures/synthetic.h"
 #include "services/compiler/build.h"
 #include "services/compiler/history.h"
+#include "services/compiler/map_diagnostics.h"
+#include "services/compiler/map_leak.h"
 #include "core/map_core/source.h"
 #include "core/map_core/brush_mesh.h"
 #include "tests/fixtures/fan_model_files.h"
@@ -60,6 +62,510 @@ struct CompilerBuild : testing::Test {
     }
 };
 } // namespace
+TEST_F(CompilerBuild, ProgressCarriageReturnsPreserveRawLogAndDiagnosticLineNumbers) {
+    req.single = Stage::CSG;
+    ASSERT_TRUE(writeFile(req.project.map, data + "// progress-diagnostic-csg\n"));
+    const auto result = build(req, adapter);
+    EXPECT_EQ(result.status, "failed");
+    EXPECT_EQ(read(result.directory + "/CSG.stderr.log"),
+              "Working 42%\rWarning: progress warning\r\nWorking 99%\rError: progress error\ntrailing message");
+    const auto log = read(result.directory + "/build.log").split('\n');
+    EXPECT_EQ(log.count("CSG stderr | "), 0);
+    EXPECT_TRUE(log.contains("CSG stderr | trailing message"));
+    int diagnostics = 0;
+    for (const auto& finding : result.report.items) {
+        if (finding.rule_id != "compiler.output") continue;
+        ++diagnostics;
+        const int index = finding.location.section(':', -1).toInt() - 1;
+        ASSERT_GE(index, 0);
+        ASSERT_LT(index, log.size());
+        EXPECT_EQ(log[index], "CSG stderr | " + finding.description.toUtf8());
+        EXPECT_EQ(finding.severity, finding.description == "Warning: progress warning" ? "WARNING" : "ERROR");
+    }
+    EXPECT_EQ(diagnostics, 2);
+}
+
+TEST_F(CompilerBuild, LeakFindingPointsToHoleInsteadOfEntityOrigin) {
+    ASSERT_TRUE(writeFile(req.project.map, data + "// leak-bsp\n"));
+    const auto result = build(req, adapter);
+    ASSERT_EQ(result.status, "failed");
+    const auto lines = read(result.directory + "/build.log").split('\n');
+    int leaks = 0;
+    for (const auto& finding : result.report.items) {
+        if (finding.rule_id != "compiler.leak") continue;
+        ++leaks;
+        EXPECT_TRUE(finding.description.contains("(0, -2.5, 128)"));
+        EXPECT_TRUE(lines.value(finding.location.section(':', -1).toInt() - 1).contains("marked in the pointfile"));
+    }
+    EXPECT_EQ(leaks, 1);
+}
+
+TEST_F(CompilerBuild, SyntheticRoomSeparatesFullStyleSlotsFromRadOverflowEvidence) {
+    const auto tools = qEnvironmentVariable("GAMS_VIS_TEST_SDHLT");
+    if (tools.isEmpty()) GTEST_SKIP() << "Optional local SDHLT synthetic room run";
+    const QString fixtures = QStringLiteral(GAMS_FIXTURE_DIR "/room/");
+    const QDir qa(qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QStringLiteral(GAMS_FIXTURE_DIR "/../../build_qa")));
+    QTemporaryDir project(qa.filePath("rad-styles-XXXXXX"));
+    ASSERT_TRUE(project.isValid());
+    if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) project.setAutoRemove(false);
+    BuildRequest room;
+    room.project.root = project.path();
+    room.project.map = project.filePath("room.map");
+    const auto wad = project.filePath("grid.wad");
+    ASSERT_TRUE(QFile::copy(fixtures + "grid.wad", wad));
+    room.project.wads = {wad};
+    room.toolDirectory = tools;
+    room.options.threads = 2;
+    auto backend = adapterFor(Family::SDHLT);
+    backend->architecture = ToolArchitecture::X64;
+    for (const auto& [styleCount, verbose] : {std::pair{4, true}, std::pair{5, false}, std::pair{5, true}}) {
+        auto map = read(fixtures + "room.map");
+        for (int id = 0; id < styleCount; ++id)
+            map += QString("\n{\n\"classname\" \"light\"\n\"origin\" \"%1 0 80\"\n\"style\" \"%2\"\n"
+                           "\"_light\" \"255 255 255 320\"\n}\n").arg(id * 4).arg(id).toUtf8();
+        ASSERT_TRUE(writeFile(room.project.map, map));
+        room.stageArguments[Stage::RAD] = verbose ? "-dev 3 -verbose" : "";
+        const auto result = build(room, *backend);
+        ASSERT_EQ(result.status, "succeeded") << result.directory.toStdString();
+        const auto rows = result.report.stats["lightmap_summary"]["full_style_faces"].toArray();
+        EXPECT_FALSE(rows.isEmpty());
+        const auto log = read(result.directory + "/build.log").split('\n');
+        const bool overflow = styleCount == 5 && verbose;
+        EXPECT_EQ(has(result, "compiler.rad_style_overflow"), overflow);
+        for (const auto& finding : result.report.items) {
+            if (finding.rule_id != "compiler.rad_style_overflow") continue;
+            const auto raw = log.value(finding.location.section(':', -1).toInt() - 1);
+            EXPECT_TRUE(raw.startsWith("RAD stdout | ") || raw.startsWith("RAD stderr | "));
+            EXPECT_TRUE(raw.contains("too many light styles on a face"));
+            EXPECT_TRUE(finding.description.contains(QString::fromLocal8Bit(raw.mid(raw.indexOf(" | ") + 3)).trimmed()));
+        }
+        const auto json = QJsonDocument::fromJson(read(result.directory + "/qa.json"));
+        EXPECT_EQ(json["statistics"]["lightmap_summary"]["full_style_faces"].toArray(), rows);
+        EXPECT_EQ(read(result.directory + "/qa.html").contains("compiler.rad_style_overflow"), overflow);
+        const auto key = QStringLiteral("styles_%1_%2").arg(styleCount).arg(verbose ? "verbose" : "normal");
+        if (!project.autoRemove()) RecordProperty(key.toStdString(), result.directory.toStdString());
+    }
+}
+
+TEST_F(CompilerBuild, ReportsMapAndResourceIssuesTogetherBeforeCompiling) {
+    auto map = read(QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map"));
+    map.replace("grid.wad", "brick.wad");
+    map.replace("info_player_start", "info_target");
+    map.replace("( -144 -144 -16 ) ( -144 -143 -16 ) ( -144 -144 -15 )",
+                "( -144 -144 -16 ) ( -144 -143 -16 ) ( -144 -142 -16 )");
+    map += "{\n\"classname\" \"env_sprite\"\n\"model\" \"sprites/missing.spr\"\n}\n";
+    ASSERT_TRUE(writeFile(req.project.map, map));
+    auto result = build(req, adapter);
+    EXPECT_EQ(result.status, "failed");
+    EXPECT_TRUE(has(result, "map.degenerate_plane"));
+    EXPECT_TRUE(has(result, "map.player_spawn"));
+    EXPECT_TRUE(has(result, "asset.missing"));
+    EXPECT_FALSE(QFileInfo::exists(result.directory + "/CSG.stdout.log"));
+}
+
+TEST(MapDiagnostics, SmallBrushUsesClippedVolumeAndStrictThreshold) {
+    const auto bytes = readMapBytes(QStringLiteral(GAMS_FIXTURE_DIR "/room/small-brush-volumes.map"));
+    ASSERT_TRUE(bytes);
+    const auto map = MapDocument::parse(QByteArray(bytes.value()).replace("\r\n", "\n").replace("\n", "\r\n"));
+    ASSERT_TRUE(map);
+    const auto& brushes = map.value().entities().front().brushes;
+    ASSERT_EQ(brushes.size(), 9);
+    const std::array<double, 3> expected{1., 8., 4.};
+    for (int i = 0; i < 3; ++i) {
+        auto brush = brushes[6 + i];
+        for (auto& face : brush.faces)
+            for (auto& p : face.points) {
+                p[0] += 30000.125;
+                p[2] -= 12000.25;
+            }
+        const auto v = convexBrushVolume(brush);
+        ASSERT_TRUE(v);
+        EXPECT_NEAR(*v, expected[i], 1e-12);
+    }
+    for (double limit : {0., 1., 4., 8., 8.01}) {
+        QList<Finding> hits;
+        for (const auto& f : checkMapInput(map.value(), false, {}, limit))
+            if (f.rule_id == "map.small_brush") hits << f;
+        int row = 0;
+        const std::array<int, 3> lines{54, 63, 72};
+        for (int i = 0; i < 3; ++i) {
+            if (expected[i] >= limit) continue;
+            ASSERT_LT(row, hits.size());
+            EXPECT_EQ(hits[row].severity, "WARNING");
+            EXPECT_EQ(hits[row].location, QString("MAP 第 %1 行 · entity 0, brush %2").arg(lines[i]).arg(i + 6));
+            EXPECT_TRUE(hits[row].description.contains(QString("体积 %1 立方单位").arg(expected[i])));
+            ++row;
+        }
+        EXPECT_EQ(hits.size(), row);
+    }
+    auto open = brushes[6];
+    open.faces.removeLast();
+    EXPECT_FALSE(convexBrushVolume(open));
+
+    // An integer shear preserves volume. A small shrink really does fall below the boundary.
+    for (double scale : {1., 0.9999999}) {
+        QByteArray text = "{\n\"classname\" \"func_wall\"\n{\n";
+        for (const auto& face : brushes[7].faces) {
+            for (const auto& p : face.points)
+                text += QString("( %1 %2 %3 ) ").arg((p[0] - 3*p[1])*scale, 0, 'g', 16)
+                            .arg(p[1] + p[2]).arg(p[2]).toLatin1();
+            text += "GRID 0 0 0 1 1\n";
+        }
+        const auto sloped = MapDocument::parse(text + "}\n}\n");
+        ASSERT_TRUE(sloped);
+        const auto reports = checkMapInput(sloped.value(), false, {}, 8);
+        EXPECT_EQ(std::count_if(reports.cbegin(), reports.cend(), [](const Finding& f) {
+            return f.rule_id == "map.small_brush";
+        }), scale == 1. ? 0 : 1);
+    }
+}
+
+TEST(MapDiagnostics, OriginBrushMatchesWholeTextureNamesOnlyInWorldspawn) {
+    const auto fixture = readMapBytes(QStringLiteral(GAMS_FIXTURE_DIR "/room/world-origin-brush.map"));
+    ASSERT_TRUE(fixture);
+    QByteArray source = QByteArray::fromHex("efbbbf") + fixture.value();
+    source.replace("\r\n", "\n").replace("\n", "\r\n").replace(" ORIGIN ", " \"oRiGiN\" ");
+    auto check = [](const QByteArray& bytes, bool misplaced) {
+        const auto doc = MapDocument::parse(bytes);
+        ASSERT_TRUE(doc);
+        const auto hits = checkMapInput(doc.value(), false);
+        ASSERT_EQ(hits.size(), misplaced ? 1 : 0);
+        if (misplaced) {
+            EXPECT_EQ(hits.first().rule_id, "map.world_origin_brush");
+            EXPECT_EQ(hits.first().severity, "WARNING");
+            EXPECT_EQ(hits.first().location, "MAP 第 54 行 · entity 0, brush 6");
+            EXPECT_TRUE(hits.first().description.contains("worldspawn 的笔刷 6"));
+        }
+    };
+    check(source, true);
+    const auto firstWorldFace = source.indexOf("\"oRiGiN\"");
+    ASSERT_GE(firstWorldFace, 0);
+    source.replace(firstWorldFace, 8, "\"ORIGIN_TRIM\"");
+    check(source, false); // The other five world faces and the entire door pivot still say ORIGIN.
+}
+
+TEST(MapDiagnostics, OpenBrushRequiresAnEscapingDirectionAndAnInterior) {
+    const auto bytes = readMapBytes(QStringLiteral(GAMS_FIXTURE_DIR "/room/open-brush.map"));
+    ASSERT_TRUE(bytes);
+    const auto map = MapDocument::parse(QByteArray(bytes.value()).replace("\r\n", "\n").replace("\n", "\r\n"));
+    ASSERT_TRUE(map);
+    ASSERT_EQ(map.value().region(), MapRegion::Known);
+    const auto& brushes = map.value().entities().last().brushes;
+    ASSERT_EQ(brushes.size(), 3);
+    EXPECT_EQ(brushes[0].faces.size(), 6);
+    EXPECT_EQ(brushes[1].faces.size(), 5);
+    EXPECT_EQ(brushes[2].faces.size(), 5);
+    for (double threshold : {0., 8.}) {
+        const auto reports = checkMapInput(map.value(), false, {}, threshold);
+        ASSERT_EQ(reports.size(), 1);
+        EXPECT_EQ(reports.first().rule_id, "map.open_brush");
+        EXPECT_EQ(reports.first().severity, "WARNING");
+        EXPECT_EQ(reports.first().location, "MAP 第 74 行 · entity 3, brush 1");
+        EXPECT_TRUE(reports.first().description.contains("func_wall（targetname=brush_check）"));
+    }
+    for (int side = 0; side < 6; ++side) {
+        auto open = brushes[0];
+        open.faces.removeAt(side);
+        EXPECT_TRUE(hasUnboundedBrushInterior(open)) << side;
+    }
+    // Rotate/shear all three axes, so the only escaping ray of the open tube is oblique.
+    for (int i = 0; i < brushes.size(); ++i) {
+        auto tilted = brushes[i];
+        for (auto& face : tilted.faces)
+            for (auto& p : face.points)
+                p = {30000 - 6*p[0] - 11*p[1] - 12*p[2], -20000 + p[0] + 13*p[1] + 13*p[2],
+                     12*p[1] - 12*p[2]};
+        EXPECT_EQ(hasUnboundedBrushInterior(tilted), i == 1);
+    }
+    // The side planes still admit an upward direction, but the two X constraints cannot meet.
+    auto empty = brushes[1];
+    for (auto& p : empty.faces[0].points) p[0] += 32;
+    EXPECT_FALSE(hasUnboundedBrushInterior(empty));
+    for (auto& p : empty.faces[0].points) p[0] -= 16;
+    EXPECT_FALSE(hasUnboundedBrushInterior(empty)); // Zero-width slab.
+
+    // A minute tilt closes the brush far away, beyond the finite clipping seed.
+    auto capped = brushes[1];
+    auto lid = capped.faces[0];
+    lid.points = {{{0, 0, 0}, {0, 1, 0}, {1e-15, 0, 1}}};
+    capped.faces.append(lid);
+    EXPECT_FALSE(hasUnboundedBrushInterior(capped));
+}
+
+TEST(MapDiagnostics, PlaneConflictsUseGeometryOrientationAndBrushScope) {
+    // On z = x + y - 30000, using different triangles and texture projections.
+    const QByteArray plane = "( 30000 0 0 ) ( 30001 0 1 ) ( 30000 1 1 ) GRID 0 0 0 1 1\n";
+    const QByteArray duplicate = "( 30100 2 102 ) ( 30104 2 106 ) ( 30104 5 109 ) BRICK 2 8 90 1 2\n";
+    const QByteArray opposite = "( 30100 2 102 ) ( 30104 5 109 ) ( 30104 2 106 ) GRID 0 0 0 1 1\n";
+    const QByteArray nearby = "( 30000 0 .000001 ) ( 30001 0 1.000001 ) ( 30000 1 1.000001 ) GRID 0 0 0 1 1\n";
+    const QByteArray tilted = "( 30000 0 0 ) ( 30001 0 1 ) ( 30000 1 1.00001 ) GRID 0 0 0 1 1\n";
+    const QByteArray degenerate = "( 30100 2 102 ) ( 30100 2 102 ) ( 30100 2 102 ) GRID 0 0 0 1 1\n";
+    const auto map = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n{\n" + plane + nearby + tilted +
+        duplicate + opposite + degenerate + "}\n{\n" + duplicate + "}\n}\n");
+    ASSERT_TRUE(map);
+    QStringList same, reversed, invalid;
+    for (const auto& finding : checkMapInput(map.value(), false)) {
+        if (finding.rule_id == "map.duplicate_plane") same << finding.location;
+        if (finding.rule_id == "map.opposite_plane") reversed << finding.location;
+        if (finding.rule_id == "map.degenerate_plane") invalid << finding.location;
+    }
+    EXPECT_EQ(same, QStringList{"entity 0, brush 0, sides 0 and 3"});
+    EXPECT_EQ(reversed, QStringList{"entity 0, brush 0, sides 0 and 4"});
+    EXPECT_EQ(invalid, QStringList{"entity 0, brush 0, side 5"});
+}
+
+TEST_F(CompilerBuild, ActiveFgdIdentifiesBrushlessEntitiesAndKeepsOriginalMapLines) {
+    const auto solid = FgdCatalog::parse("@SolidClass = worldspawn []\n@SolidClass = custom_gate []\n"
+                                         "@BaseClass = shared []\n@PointClass = func_marker []\n");
+    const auto point = FgdCatalog::parse("@PointClass = custom_gate []\n");
+    ASSERT_TRUE(solid && point);
+    QByteArray bytes = QByteArray::fromHex("efbbbf") + "// synthetic\r\n";
+    bytes += "{ \"classname\" \"worldspawn\" \"wad\" \"brick.wad\" }\r"
+             "{ \"targetname\" \"北门\"\r\n\t\"classname\" \"CUSTOM_GATE\" }\n"
+             "// another copy of the same class\r"
+             "{ \"classname\" \"custom_gate\" }\n"
+             "{ \"classname\" \"shared\" }\n{ \"classname\" \"func_unknown\" }\n"
+             "{ \"classname\" \"func_marker\" }\n"
+             "{ \"classname\" \"custom_gate\" {\n( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) GRID 0 0 0 1 1\n} }\n";
+    ASSERT_TRUE(writeFile(req.project.map, bytes));
+    req.fgd = solid.value();
+    req.single = Stage::CSG;
+    const auto result = build(req, adapter);
+    EXPECT_EQ(result.status, "failed");
+    EXPECT_FALSE(QFileInfo::exists(result.directory + "/CSG.stdout.log"));
+    const auto log = read(result.directory + "/build.log").split('\n');
+    QStringList hits;
+    for (const auto& finding : result.report.items) {
+        if (finding.rule_id != "map.empty_solid_entity") continue;
+        EXPECT_EQ(finding.severity, "ERROR");
+        const auto row = finding.location.section(':', -1).toInt() - 1;
+        hits << QString::fromUtf8(log.value(row));
+    }
+    ASSERT_EQ(hits.size(), 2);
+    EXPECT_TRUE(hits[0].contains("MAP 第 4 行") && hits[0].contains("CUSTOM_GATE") && hits[0].contains("北门"));
+    EXPECT_TRUE(hits[1].contains("MAP 第 6 行") && hits[1].contains("custom_gate"));
+    EXPECT_FALSE(hits[1].contains("targetname"));
+    req.fgd = point.value();
+    const auto next = build(req, adapter);
+    EXPECT_EQ(next.status, "succeeded") << read(next.directory + "/build.log").toStdString();
+    EXPECT_FALSE(has(next, "map.empty_solid_entity"));
+}
+
+TEST(MapDiagnostics, ActiveFgdResolvesTargetsInSourceOrderAcrossEntities) {
+    const auto fgd = FgdCatalog::parse(R"(
+        @BaseClass = Outputs [
+            route(target_destination)
+            recipient(target_name_or_class)
+            target(string)
+        ]
+        @PointClass base(Outputs) = relay []
+        @PointClass = receiver [alias(target_source)]
+    )");
+    ASSERT_TRUE(fgd);
+    const auto map = MapDocument::parse(QByteArray::fromHex("efbbbf") +
+        "{ \"classname\" \"relay\"\r\n"
+        "  \"route\" \"typo\"\r"
+        "  \"route\" \"shared\"\n"
+        "  \"route\" \"!activator\"\r\n"
+        "  \"target\" \"free text\"\n"
+        "  \"recipient\" \"receiver\"\n"
+        "  \"route\" \"receiver\"\n"
+        "  \"route\" \"custom_name\"\n"
+        "  \"targetname\" \"按钮\" }\n"
+        "{ \"classname\" \"receiver\" \"alias\" \"shared\" }\n"
+        "{ \"classname\" \"receiver\" \"alias\" \"shared\" }\n"
+        "{ \"classname\" \"mod_entity\" \"targetname\" \"custom_name\" }\n");
+    ASSERT_TRUE(map);
+    auto missing = [&](const FgdCatalog& catalog) {
+        QList<Finding> result;
+        for (const auto& f : checkMapInput(map.value(), false, catalog))
+            if (f.rule_id == "map.missing_entity_target") result.append(f);
+        return result;
+    };
+    const auto hits = missing(fgd.value());
+    ASSERT_EQ(hits.size(), 2);
+    EXPECT_EQ(hits[0].severity, "WARNING");
+    EXPECT_EQ(hits[0].location, "MAP 第 2 行 · entity 0");
+    EXPECT_TRUE(hits[0].description.contains("relay（targetname=按钮）"));
+    EXPECT_TRUE(hits[0].description.contains("route") && hits[0].description.contains("typo"));
+    EXPECT_EQ(hits[1].location, "MAP 第 7 行 · entity 0");
+    EXPECT_TRUE(hits[1].description.contains("route") && hits[1].description.contains("receiver"));
+
+    const auto otherGame = FgdCatalog::parse("@PointClass = relay [route(string) target(target_destination)]");
+    ASSERT_TRUE(otherGame);
+    const auto otherHits = missing(otherGame.value());
+    ASSERT_EQ(otherHits.size(), 1);
+    EXPECT_EQ(otherHits[0].location, "MAP 第 5 行 · entity 0");
+    EXPECT_TRUE(otherHits[0].description.contains("free text"));
+    EXPECT_TRUE(missing({}).isEmpty());
+}
+
+TEST(MapDiagnostics, UndeclaredFieldsUseActiveInheritedFgdAndTheOriginalKeyLine) {
+    const auto map = MapDocument::parse(QByteArray::fromHex("efbbbf") +
+        "{ \"classname\" \"worldspawn\" \"wad\" \"grid.wad\" \"mapversion\" \"220\" }\r\n"
+        "{ \"classname\" \"CUSTOM_GATE\"\r"
+        "  \"speeed\"\r\n \"\"\n"
+        "  \"SPEED\" \"100\" \"targetname\" \"北门\" }\n"
+        "{ \"classname\" \"multi_manager\" \"gate#1\" \"2\" }\n"
+        "{ \"classname\" \"mod_only\" \"mod_key\" \"on\" }\n"
+        "{ \"classname\" \"custom_gate\" \"extra\" \"0\" }\n");
+    ASSERT_TRUE(map);
+    auto run = [&](const FgdCatalog& catalog) {
+        QList<Finding> result;
+        for (const auto& f : checkMapInput(map.value(), false, catalog))
+            if (f.rule_id == "map.undeclared_entity_field") result << f;
+        return result;
+    };
+    const auto a = FgdCatalog::parse("@SolidClass = worldspawn []\n@BaseClass = mover [speed(integer)]\n"
+                                     "@PointClass base(mover) = custom_gate []\n@PointClass = multi_manager []");
+    ASSERT_TRUE(a);
+    const auto hits = run(a.value());
+    ASSERT_EQ(hits.size(), 2);
+    EXPECT_EQ(hits[0].severity, "WARNING");
+    EXPECT_EQ(hits[0].location, "MAP 第 3 行 · entity 1");
+    EXPECT_TRUE(hits[0].description.contains("CUSTOM_GATE（targetname=北门）") && hits[0].description.contains("speeed"));
+    EXPECT_EQ(hits[1].location, "MAP 第 8 行 · entity 4");
+    EXPECT_TRUE(hits[1].description.contains("custom_gate") && hits[1].description.contains("extra"));
+    const auto b = FgdCatalog::parse("@PointClass = custom_gate [speeed(string) extra(integer)]");
+    ASSERT_TRUE(b);
+    const auto other = run(b.value());
+    ASSERT_EQ(other.size(), 1);
+    EXPECT_EQ(other[0].location, "MAP 第 5 行 · entity 1");
+    EXPECT_TRUE(other[0].description.contains("SPEED"));
+    EXPECT_TRUE(run({}).isEmpty());
+}
+
+TEST(MapDiagnostics, TextureAxesMustSpanTheFace) {
+    // z = x + y, normal (-1,-1,1). Each brush has the same face with one projection under test.
+    const QList<QByteArray> projections{
+        "[ 0 0 0 0 ] [ 0 1 0 0 ]",       // Zero U.
+        "[ 1 0 0 0 ] [ -2 -2 2 0 ]",     // V perpendicular to this sloped face.
+        "[ 1 0 0 0 ] [ -2 0 0 0 ]",      // Opposite axes.
+        "[ 1 0 0 0 ] [ 0 -1 1 0 ]",      // V = U + normal: same direction on this face.
+        "[ 1 0 0 0 ] [ 2 -1 0 0 ]",      // Independent, sheared, mirrored.
+        "[ .001 0 0 7 ] [ 0 50 0 -3 ]",  // Different lengths and shifts.
+        "[ 1 0 0 0 ] [ 1 .000001 0 0 ]", // Narrow, but still spans the face.
+        "4 8",                            // Classic projection with implicit axes.
+        "[ -1 -1 1 0 ] [ 0 0 0 0 ]"};    // Both ineffective.
+    QByteArray source = "{\n\"classname\" \"worldspawn\"\n";
+    for (const auto& projection : projections)
+        source += "{\n( 0 0 0 ) ( 1 0 1 ) ( 0 1 1 ) GRID " + projection + " 30 -1 2\n}\n";
+    // V = U + 17*(-705,107,-759). Comparing two separately rounded projections can miss this.
+    const QByteArray oblique = "{\n( 0 0 0 ) ( 107 705 0 ) ( 0 759 107 ) GRID [ 169 -369 147 0 ] ";
+    source += oblique + "[ -11816 1450 -12756 0 ] 0 1 1\n}\n";
+    source += oblique + "[ -11816 1450 -12755 0 ] 0 1 1\n}\n";
+    const auto map = MapDocument::parse(source + "}\n");
+    ASSERT_TRUE(map);
+    ASSERT_EQ(map.value().region(), MapRegion::Known);
+    QStringList locations;
+    for (const auto& finding : checkMapInput(map.value(), false))
+        if (finding.rule_id == "map.invalid_texture_axes") {
+            EXPECT_EQ(finding.severity, "ERROR");
+            locations << finding.location;
+        }
+    const QStringList expected{"entity 0, brush 0, side 0", "entity 0, brush 1, side 0",
+                               "entity 0, brush 2, side 0", "entity 0, brush 3, side 0",
+                               "entity 0, brush 8, side 0", "entity 0, brush 9, side 0"};
+    EXPECT_EQ(locations, expected);
+}
+
+TEST_F(CompilerBuild, EstimatesStraightOpeningOnlyWhenBoxRoomHasAnUnblockedRay) {
+    auto map = read(QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map"));
+    map.replace("grid.wad", "brick.wad");
+    map += "{\n\"classname\" \"env_sprite\"\n\"model\" \"sprites/missing.spr\"\n}\n";
+    ASSERT_TRUE(writeFile(req.project.map, map));
+    auto sealed = build(req, adapter);
+    ASSERT_TRUE(has(sealed, "asset.missing"));
+    EXPECT_FALSE(has(sealed, "map.possible_leak"));
+    const auto ceiling = map.indexOf("{\n( -144 -144 128 ");
+    ASSERT_GE(ceiling, 0);
+    map.remove(ceiling, map.indexOf("}\n", ceiling) + 2 - ceiling);
+    ASSERT_TRUE(writeFile(req.project.map, map));
+    auto open = build(req, adapter);
+    ASSERT_TRUE(has(open, "asset.missing"));
+    ASSERT_TRUE(has(open, "map.possible_leak"));
+    for (const auto& finding : open.report.items) {
+        if (finding.rule_id != "map.possible_leak") continue;
+        EXPECT_EQ(finding.severity, "WARNING");
+        EXPECT_TRUE(finding.description.contains("+Z"));
+        EXPECT_FALSE(finding.description.contains("-Z"));
+    }
+}
+
+TEST_F(CompilerBuild, FindsBentPassageAndDropsWarningWhenOnlyItsOpeningIsSealed) {
+    auto map = read(QStringLiteral(GAMS_FIXTURE_DIR "/room/bent-leak.map"));
+    map.replace("grid.wad", "brick.wad");
+    map += "{\n\"classname\" \"env_sprite\"\n\"model\" \"sprites/missing.spr\"\n}\n";
+    ASSERT_TRUE(writeFile(req.project.map, map));
+    const auto open = build(req, adapter);
+    ASSERT_TRUE(has(open, "asset.missing"));
+    ASSERT_TRUE(has(open, "map.possible_leak"));
+    for (const auto& issue : open.report.items)
+        if (issue.rule_id == "map.possible_leak") EXPECT_TRUE(issue.description.contains("(400, 64, 60)"));
+    EXPECT_FALSE(QFileInfo::exists(open.directory + "/BSP.stdout.log"));
+
+    const QByteArray edge = "( 384 48 0 ) ( 385 48 0 ) ( 384 48 1 )";
+    ASSERT_EQ(map.count(edge), 1);
+    map.replace(edge, "( 384 80 0 ) ( 385 80 0 ) ( 384 80 1 )");
+    ASSERT_TRUE(writeFile(req.project.map, map));
+    const auto sealed = build(req, adapter);
+    EXPECT_TRUE(has(sealed, "asset.missing"));
+    EXPECT_FALSE(has(sealed, "map.possible_leak"));
+}
+
+TEST_F(CompilerBuild, RefinesOnlyACorrespondingContinuousPointfileCrossing) {
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_FIXTURE_DIR "/room/bent-leak.map"), root.filePath("level.map")));
+    const QString marker = "(532, -16, 72)";
+    const QByteArray turns = "36 100 28 - 128 328 64\n128 328 64 - 184 128 64\n184 128 64 - 256 64 64\n";
+    const QByteArray crossing = "256 64 64 - 400 64 56\n400 64 56 - 532 -16 72\n";
+    const auto lin = root.filePath("level.lin");
+    const QDir dir(root.path());
+    EXPECT_TRUE(tracedMapOpening(dir, marker).isEmpty());
+    ASSERT_TRUE(writeFile(lin, turns + crossing));
+    EXPECT_TRUE(tracedMapOpening(dir, marker).isEmpty()); // Stops at the bounds, without entering exterior air.
+    ASSERT_TRUE(writeFile(lin, turns + crossing + "532 -16 72 - 664 -28 64\n"));
+    EXPECT_EQ(tracedMapOpening(dir, marker), "(400, 64, 56)");
+    EXPECT_TRUE(tracedMapOpening(dir, "(1, 2, 3)").isEmpty());
+    ASSERT_TRUE(writeFile(lin, turns + "256 64 64 - 400 110 56\n400 110 56 - 532 -16 72\n"));
+    EXPECT_TRUE(tracedMapOpening(dir, marker).isEmpty());
+    ASSERT_TRUE(writeFile(lin, turns + "100 50 50 - 532 -16 72\n"));
+    EXPECT_TRUE(tracedMapOpening(dir, marker).isEmpty());
+}
+
+TEST_F(CompilerBuild, ASlopedMouthBlockedAtItsInnerEndIsNotALeak) {
+    const auto source = MapDocument::read(QStringLiteral(GAMS_FIXTURE_DIR "/room/sloped-slit.map"));
+    ASSERT_TRUE(source);
+    MapDraft draft(source.value());
+    const QList<std::array<double, 3>> starts{{48, 64, 48}};
+    ASSERT_TRUE(estimateMapLeak(draft.document(), starts));
+    ASSERT_TRUE(draft.addBox({384, 48, 0}, {386, 80, 128}, "GRID"));
+    EXPECT_FALSE(estimateMapLeak(draft.document(), starts));
+    ASSERT_TRUE(draft.undo());
+    EXPECT_TRUE(estimateMapLeak(draft.document(), starts));
+}
+
+TEST_F(CompilerBuild, ChainedSlitsRequirePositiveClearanceAtBothJunctions) {
+    const auto source = read(QStringLiteral(GAMS_FIXTURE_DIR "/room/chained-slits.map"));
+    const QByteArray lower = "( 368 48 40 ) ( 368 50 42 ) ( 370 48 39 )";
+    const QByteArray upper = "( 368 48 42 ) ( 370 48 41 ) ( 368 50 44 )";
+    ASSERT_EQ(source.count(lower), 1);
+    ASSERT_EQ(source.count(upper), 1);
+    const QList<std::array<double, 3>> starts{{48, 64, 48}};
+    for (int shift : {0, 1, 2, 3}) {
+        SCOPED_TRACE(shift);
+        auto map = source;
+        map.replace(lower, QString("( 368 48 %1 ) ( 368 50 %2 ) ( 370 48 %3 )")
+                          .arg(40+shift).arg(42+shift).arg(39+shift).toLatin1());
+        map.replace(upper, QString("( 368 48 %1 ) ( 370 48 %2 ) ( 368 50 %3 )")
+                          .arg(42+shift).arg(41+shift).arg(44+shift).toLatin1());
+        const auto parsed = MapDocument::parse(map);
+        ASSERT_TRUE(parsed);
+        const auto leak = estimateMapLeak(parsed.value(), starts);
+        ASSERT_EQ(leak.has_value(), shift < 2);
+        if (leak) EXPECT_TRUE(leak->description.contains("(400, 64, 57)"));
+    }
+}
+
 TEST_F(CompilerBuild, Map2CurveBuildsClosedSegmentsInPrivateCopyAndReplaysArchivedTemplate) {
     const auto path = root.filePath("曲线 template.map");
     ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_FIXTURE_DIR "/room/curve-template.map"), path));
@@ -297,6 +803,7 @@ TEST_F(CompilerBuild, Map2PropNeedsToolsOnlyForMarkedMapsAndStopsBeforeCsgOnFail
 }
 TEST_F(CompilerBuild, HistoryRestoresRelightFromNewAndPreviousManifests) {
     req.options.threads = 3;
+    req.smallBrushVolume = 4.5;
     req.stageArguments[Stage::CSG] = "-label \"seed hull\"";
     req.stageArguments[Stage::BSP] = "-threads 4";
     const auto seed = build(req, adapter);
@@ -318,6 +825,9 @@ TEST_F(CompilerBuild, HistoryRestoresRelightFromNewAndPreviousManifests) {
     for (bool legacy : {false, true}) {
         if (legacy) {
             manifest.remove("restore_settings");
+            auto options = manifest["options"].toObject();
+            options.remove("small_brush_volume");
+            manifest["options"] = options;
             auto prerequisites = manifest["prerequisites"].toArray();
             for (int i = 0; i < prerequisites.size(); ++i) {
                 auto row = prerequisites[i].toObject();
@@ -329,6 +839,7 @@ TEST_F(CompilerBuild, HistoryRestoresRelightFromNewAndPreviousManifests) {
         const auto restored = readHistoricalBuild(manifest);
         ASSERT_TRUE(restored) << restored.error().message.toStdString();
         auto replay = restored.value().request;
+        EXPECT_EQ(replay.smallBrushVolume, legacy ? defaultSmallBrushVolume : 4.5);
         EXPECT_EQ(replay.programs.value(Stage::CSG), legacy ? csg : QFileInfo(relocated).canonicalFilePath());
         EXPECT_EQ(restored.value().toolHashes.size(), 3);
         EXPECT_FALSE(replay.includeBsp);

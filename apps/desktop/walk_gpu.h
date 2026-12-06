@@ -6,6 +6,7 @@
 
 namespace gams {
 struct WalkLightmap;
+struct MapModel;
 struct EditorCamera;
 enum class RenderStyle;
 struct WalkViewVertex {
@@ -13,7 +14,7 @@ struct WalkViewVertex {
     QPointF uv, plane;
 };
 
-// Draw the opaque brush pass. The editor composites models, sprites and glass against its depth.
+// Opaque brushes and models share depth. The editor composites translucent surfaces afterwards.
 class WalkGpu {
   public:
     explicit WalkGpu(BrushApi api = BrushApi::OpenGL);
@@ -26,7 +27,8 @@ class WalkGpu {
     const QList<qsizetype>& compositedBrushes() const;
     void face(const QList<WalkViewVertex>& polygon, FaceKey key, const QImage* texture, QRgb flat, float shade,
               const WalkLightmap* lighting, bool selected);
-    bool resolve(QImage& image, QList<float>& depth);
+    void model(const MapModel&, const EditorCamera&, const QMatrix4x4& view, RenderStyle, int entity, bool selected);
+    bool resolve(QImage& image, QList<float>& depth, QImage* pointIds = nullptr);
     QString device() const;
 
   private:

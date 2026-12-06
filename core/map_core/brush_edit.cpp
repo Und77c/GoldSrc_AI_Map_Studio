@@ -1,5 +1,6 @@
 #include "draft.h"
 #include "core/map_core/brush_group.h"
+#include "visibility_members.h"
 #include "freehand.h"
 #include "pattern.h"
 #include "entity_link.h"
@@ -27,7 +28,7 @@ bool validBrushTexture(const QString& name) {
 namespace {
 Result<int> appendSolids(QByteArray& block, const QList<PrimitiveSolid>& solids, const char* tag,
                          const QString& texture, bool valve220, bool faceAxes, double textureScale, quint32 seed = 0,
-                         const QByteArray& ridgeSource = {}, QUuid group = {}) {
+                         const QByteArray& ridgeSource = {}, QUuid group = {}, const QList<QByteArray>& memberships = {}) {
     if (!std::isfinite(textureScale) || textureScale <= 0)
         return invalid("新固体纹理比例必须是有限正数。");
     const auto scale = QByteArray::number(textureScale, 'g', 15);
@@ -87,7 +88,10 @@ Result<int> appendSolids(QByteArray& block, const QList<PrimitiveSolid>& solids,
     };
     int part = 0;
     for (const auto& solid : solids) {
-        block += "{" + brushGroupComment(group) + "\n";
+        block += "{" + brushGroupComment(group);
+        if (!memberships.isEmpty())
+            block += memberships[(2 * qsizetype(part) + 1) * memberships.size() / (2 * solids.size())];
+        block += '\n';
         if (!ridgeSource.isEmpty()) {
             block += "// GAMS-RIDGE-PART " + QByteArray::number(part++) + '\n';
             if (part==1) block += "// GAMS-RIDGE-V1 " + ridgeSource + '\n';
@@ -186,14 +190,23 @@ bool decodeRidge(const QByteArray& json, StoredRidge& ridge) {
     return validBrushTexture(ridge.texture);
 }
 
-Result<int> writeFreehand(QByteArray& block, const StoredRidge& ridge, QUuid group = {}) {
+Result<int> writeFreehand(QByteArray& block, const StoredRidge& ridge, QUuid group = {}, const QList<QByteArray>& memberships = {}) {
     const auto& stroke = ridge.stroke;
     const auto geometry = freehandGeometry(stroke);
     if (!geometry) return geometry.error();
     const char* tag = stroke.terrain==StrokeTerrain::Mountain ? "freehand-mountain" :
                       stroke.terrain==StrokeTerrain::Cliff ? "freehand-cliff" : "freehand";
     return appendSolids(block,geometry.value(),tag,ridge.texture,ridge.valve220,ridge.faceAxes,ridge.textureScale,
-                        0,stroke.terrain==StrokeTerrain::None ? QByteArray{} : ridgeSource(ridge), group);
+                        0,stroke.terrain==StrokeTerrain::None ? QByteArray{} : ridgeSource(ridge), group, memberships);
+}
+QList<QByteArray> ridgeMemberships(const MapDocument& doc, const QList<MapBrush>& brushes, int first, int count) {
+    QList<QByteArray> lines;
+    for (int i = first; i < first + count; ++i) {
+        const auto raw = doc.view(brushes[i].span);
+        const auto line = visibilityMemberLine(raw);
+        lines.append(raw.sliced(line.begin, line.end-line.begin).toByteArray().replace("\r\n","\n"));
+    }
+    return lines;
 }
 } // namespace
 Result<bool> MapDraft::addBox(const Point& low, const Point& high, const QString& texture) {
@@ -241,7 +254,10 @@ bool MapDraft::readRidge(int owner, int brush, StoredRidge& ridge) const {
     const auto& bytes = document().originalBytes();
     auto fragment = [&](int index,int limit) {
         const auto span = brushes[index].span;
-        return withBrushGroup(bytes.mid(span.begin,std::min<qsizetype>(span.end-span.begin,limit + 64)), {}).replace("\r\n","\n");
+        const auto line = visibilityMemberLine(document().view(span));
+        auto header = bytes.mid(span.begin,std::min<qsizetype>(span.end-span.begin,limit + 64 + line.end-line.begin));
+        header.remove(line.begin,line.end-line.begin);
+        return withBrushGroup(std::move(header), {}).replace("\r\n","\n");
     };
     const QByteArray prefix = "{\n// GAMS-RIDGE-PART ";
     const auto header = fragment(brush,80);
@@ -261,7 +277,15 @@ bool MapDraft::readRidge(int owner, int brush, StoredRidge& ridge) const {
     if (!count || part>=count.value() || count.value()>brushes.size()-first) return false;
     // Only replace a complete, unmodified run. Preserve independently edited geometry and face materials.
     const auto begin = brushes[first].span.begin;
-    auto actual = bytes.mid(begin,brushes[first+count.value()-1].span.end-begin);
+    MapReplacements annotations;
+    for (int i = first; i < first + count.value(); ++i) {
+        const auto span = brushes[i].span;
+        const auto line = visibilityMemberLine(document().view(span));
+        if (line.begin != line.end) annotations.insert(span.begin + line.begin, {{span.begin + line.begin, span.begin + line.end}, {}});
+    }
+    auto stripped = rewriteMapSpans(document().view({begin,brushes[first+count.value()-1].span.end}),begin,annotations);
+    if (!stripped) return false;
+    auto actual = stripped.value();
     if (actual.replace("\r\n","\n")!=expected.chopped(1)) return false;
     found.owner=owner; found.first=first; found.count=count.value();
     found.document=documentId(); found.revision=revision();
@@ -278,7 +302,8 @@ Result<bool> MapDraft::replaceRidge(const StoredRidge& original, const FreehandS
     ridge.stroke=stroke;
     QByteArray block;
     const auto span = document().entities()[rowOfEntity(ridge.owner)].brushes[ridge.first].span;
-    const auto count=writeFreehand(block,ridge,brushGroup(document().view(span)));
+    const auto count=writeFreehand(block,ridge,brushGroup(document().view(span)),
+        ridgeMemberships(document(), document().entities()[rowOfEntity(ridge.owner)].brushes, ridge.first, ridge.count));
     if (!count) return count.error();
     return patchBrush(ridge.owner,ridge.first,block.chopped(1),count.value()-ridge.count,ridge.count);
 }

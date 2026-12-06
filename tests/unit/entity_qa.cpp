@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QTemporaryDir>
+#include <algorithm>
 #include <gtest/gtest.h>
 
 using namespace gams;
@@ -53,9 +54,11 @@ TEST(EntityQA, ForwardBackwardFanoutDuplicateDefinitionsAndDynamicNames) {
     EXPECT_EQ(fields(1).at(1).toArray().at(2).toString(), "resolved");
     EXPECT_EQ(fields(2).at(1).toArray().at(2).toString(), "resolved");
     EXPECT_EQ(fields(2).at(2).toArray().size(), 2);
-    EXPECT_EQ(report.items.first().rule_id, "bsp.entity_target");
-    EXPECT_EQ(report.items.first().location, "Entities[0].master");
-    EXPECT_EQ(report.items.first().severity, "WARNING");
+    const auto target = std::find_if(report.items.cbegin(), report.items.cend(),
+                                     [](const auto& item) { return item.rule_id == "bsp.entity_target"; });
+    ASSERT_NE(target, report.items.cend());
+    EXPECT_EQ(target->location, "Entities[0].master");
+    EXPECT_EQ(target->severity, "WARNING");
 }
 
 TEST(EntityQA, RejectsMalformedDataAndPreservesFatalCodes) {

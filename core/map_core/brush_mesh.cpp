@@ -2,15 +2,17 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 
 namespace gams {
 namespace {
 // Clip one face against the inward half-space of every other MAP plane.
 using MeshPoint = std::array<double, 3>;
-QList<MeshPoint> clip(const QList<MeshPoint>& polygon, const BrushPolygon& plane) {
+template<class Plane>
+QList<MeshPoint> clip(const QList<MeshPoint>& polygon, const Plane& plane, double epsilon) {
     QList<MeshPoint> out;
     auto distance = [&](const MeshPoint& p) {
-        return plane.inward.x() * p[0] + plane.inward.y() * p[1] + plane.inward.z() * p[2] - plane.distance;
+        return plane.inward[0] * p[0] + plane.inward[1] * p[1] + plane.inward[2] * p[2] - plane.distance;
     };
     if (polygon.isEmpty())
         return out;
@@ -18,19 +20,46 @@ QList<MeshPoint> clip(const QList<MeshPoint>& polygon, const BrushPolygon& plane
     double da = distance(a);
     for (auto b : polygon) {
         double db = distance(b);
-        if ((da < -0.00001) != (db < -0.00001)) {
+        if ((da < -epsilon) != (db < -epsilon)) {
             const double t = std::clamp(da / (da - db), 0., 1.);
             MeshPoint p{};
             for (int i = 0; i < 3; ++i)
                 p[i] = a[i] + (b[i] - a[i]) * t;
             out << p;
         }
-        if (db >= -0.00001)
+        if (db >= -epsilon)
             out << b;
         a = b;
         da = db;
     }
     return out;
+}
+template<class Plane>
+QList<MeshPoint> faceVertices(const Plane& face, const QList<Plane>& planes, double radius, double epsilon) {
+    const auto n = face.inward;
+    const double x = n[0], y = n[1], z = n[2], n2 = x * x + y * y + z * z;
+    MeshPoint u = std::abs(z) < 0.8 ? MeshPoint{y, -x, 0} : MeshPoint{0, z, -y};
+    const auto factor = radius / std::hypot(u[0], u[1], u[2]);
+    for (auto& component : u) component *= factor;
+    const MeshPoint v{y * u[2] - z * u[1], z * u[0] - x * u[2], x * u[1] - y * u[0]};
+    QList<MeshPoint> vertices;
+    for (auto signs : {std::pair{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) {
+        MeshPoint p{};
+        for (int i = 0; i < 3; ++i)
+            p[i] = n[i] * double(face.distance) / n2 + signs.first * u[i] + signs.second * v[i];
+        vertices.append(p);
+    }
+    for (const auto& other : planes) {
+        if (&other != &face) vertices = clip(vertices, other, epsilon);
+        if (vertices.isEmpty()) break;
+    }
+    return vertices;
+}
+MeshPoint difference(const MeshPoint& a, const MeshPoint& b) {
+    return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
+}
+MeshPoint cross(const MeshPoint& a, const MeshPoint& b) {
+    return {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
 }
 } // namespace
 std::array<QVector3D, 2> classicTextureBasis(QVector3D n) {
@@ -71,23 +100,7 @@ bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3
     low = QVector3D(65536, 65536, 65536);
     high = -low;
     for (auto& face : faces) {
-        const auto n = face.inward;
-        const double x = n.x(), y = n.y(), z = n.z(), n2 = x * x + y * y + z * z;
-        MeshPoint u = std::abs(z) < 0.8 ? MeshPoint{y, -x, 0} : MeshPoint{0, z, -y};
-        const auto factor = 131072. / std::hypot(u[0], u[1], u[2]);
-        for (auto& component : u)
-            component *= factor;
-        const MeshPoint v{y * u[2] - z * u[1], z * u[0] - x * u[2], x * u[1] - y * u[0]};
-        QList<MeshPoint> vertices;
-        for (auto signs : {std::pair{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) {
-            MeshPoint p{};
-            for (int i = 0; i < 3; ++i)
-                p[i] = n[i] * double(face.distance) / n2 + signs.first * u[i] + signs.second * v[i];
-            vertices.append(p);
-        }
-        for (const auto& other : std::as_const(faces))
-            if (&other != &face)
-                vertices = clip(vertices, other);
+        const auto vertices = faceVertices(face, faces, 131072., 0.00001);
         if (vertices.size() < 3)
             return false;
         for (const auto& p : vertices)
@@ -108,5 +121,130 @@ bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3
             return false;
     }
     return true;
+}
+
+namespace {
+struct BrushPlane {
+    MeshPoint inward;
+    double distance;
+};
+
+enum class PlaneScale { UnitLength, PowerOfTwo };
+
+QList<BrushPlane> localBrushPlanes(const MapBrush& brush, PlaneScale scale, double* extent = nullptr) {
+    QList<BrushPlane> planes;
+    if (brush.region != MapRegion::Known || brush.faces.isEmpty()) return planes;
+    const auto origin = brush.faces.front().points[0];
+    for (const auto& face : brush.faces) {
+        const auto& p = face.points;
+        auto n = cross(difference(p[1], p[0]), difference(p[2], p[0]));
+        const double length = std::hypot(n[0], n[1], n[2]);
+        if (!(length > 0) || !std::isfinite(length)) return {};
+        if (scale == PlaneScale::UnitLength) {
+            for (double& v : n) v /= length;
+        } else {
+            // Preserve the ratios of MAP plane coefficients during elimination.
+            const int exponent = std::ilogb(std::max({std::abs(n[0]), std::abs(n[1]), std::abs(n[2])}));
+            for (double& v : n) v = std::scalbn(v, -exponent);
+        }
+        const auto local = difference(p[0], origin);
+        const double distance = std::inner_product(n.begin(), n.end(), local.begin(), 0.0);
+        if (!std::isfinite(distance)) return {};
+        planes.append({n, distance});
+        if (extent)
+            for (double v : local) *extent = std::max(*extent, std::abs(v));
+    }
+    return planes;
+}
+
+// For t tending to positive infinity, compare (slope*t + offset) / denominator.
+// With equal slopes the offsets decide whether a strip has positive width.
+struct LinearBound { double slope, offset, denominator; };
+bool belowAtInfinity(const LinearBound& a, const LinearBound& b) {
+    const double left = a.slope * b.denominator, right = b.slope * a.denominator;
+    if (left != right) return left < right;
+    return a.offset * b.denominator < b.offset * a.denominator;
+}
+
+bool openAlongAxis(const QList<BrushPlane>& planes, int axis, double sign) {
+    const int x = (axis + 1) % 3, y = (axis + 2) % 3;
+    std::optional<LinearBound> lower, upper;
+    // Each projected constraint is a*y + b*t > c, where t = sign * position[axis].
+    auto constrain = [&](double a, double b, double c) {
+        b *= sign;
+        if (a == 0) return b > 0 || (b == 0 && c < 0);
+        if (a > 0) {
+            const LinearBound bound{-b, c, a};
+            if (!lower || belowAtInfinity(*lower, bound)) lower = bound;
+        } else {
+            const LinearBound bound{b, -c, -a};
+            if (!upper || belowAtInfinity(bound, *upper)) upper = bound;
+        }
+        return !lower || !upper || belowAtInfinity(*lower, *upper);
+    };
+    // Eliminate x: every lower bound on x must be strictly below every upper
+    // bound. If there is only one kind, x can always be chosen to satisfy it.
+    for (const auto& p : planes) {
+        const double px = p.inward[x];
+        if (px == 0 && !constrain(p.inward[y], p.inward[axis], p.distance)) return false;
+        if (px <= 0) continue;
+        for (const auto& q : planes) {
+            const double weight = -q.inward[x];
+            if (weight <= 0) continue;
+            if (!constrain(weight * p.inward[y] + px * q.inward[y],
+                           weight * p.inward[axis] + px * q.inward[axis],
+                           weight * p.distance + px * q.distance)) return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
+bool hasUnboundedBrushInterior(const MapBrush& brush) {
+    const auto planes = localBrushPlanes(brush, PlaneScale::PowerOfTwo);
+    if (planes.isEmpty()) return false;
+    for (int axis = 0; axis < 3; ++axis)
+        if (openAlongAxis(planes, axis, 1) || openAlongAxis(planes, axis, -1)) return true;
+    return false;
+}
+
+std::optional<double> convexBrushVolume(const MapBrush& brush) {
+    if (brush.faces.size() < 4) return {};
+    double extent = 1;
+    const auto planes = localBrushPlanes(brush, PlaneScale::UnitLength, &extent);
+    if (planes.isEmpty()) return {};
+    // Plane definition points need not be corners. Expand until no seed edge can contribute.
+    // The largest seed spans the editor's entire supported coordinate range.
+    constexpr double maxRadius = 524288.;
+    for (double radius = std::min(4 * extent, maxRadius); ; radius = std::min(2 * radius, maxRadius)) {
+        std::optional<MeshPoint> corner;
+        double sixVolume = 0;
+        bool clippedBySeed = false;
+        for (const auto& plane : std::as_const(planes)) {
+            const auto polygon = faceVertices(plane, planes, radius, 0.);
+            if (polygon.size() < 3) {
+                clippedBySeed = true;
+                break;
+            }
+            for (const auto& p : polygon) {
+                // A point on a seed edge is at least radius away from the local origin.
+                if (std::hypot(p[0], p[1], p[2]) >= radius * 0.99) clippedBySeed = true;
+            }
+            if (clippedBySeed) break;
+            if (!corner) corner = polygon.first();
+            const auto a = difference(polygon.first(), *corner);
+            for (qsizetype j = 1; j + 1 < polygon.size(); ++j) {
+                const auto area = cross(difference(polygon[j], polygon.first()),
+                                        difference(polygon[j + 1], polygon.first()));
+                sixVolume += std::inner_product(a.begin(), a.end(), area.begin(), 0.0);
+            }
+        }
+        if (!clippedBySeed) {
+            const double volume = std::abs(sixVolume) / 6;
+            if (volume > 0 && std::isfinite(volume)) return volume;
+            return {};
+        }
+        if (radius == maxRadius) return {};
+    }
 }
 }

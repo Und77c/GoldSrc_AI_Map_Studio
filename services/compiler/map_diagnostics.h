@@ -1,0 +1,10 @@
+#pragma once
+#include "core/map_core/document.h"
+#include "core/fgd/catalog.h"
+#include "services/qa/qa.h"
+
+namespace gams {
+inline constexpr double defaultSmallBrushVolume = 8.0;
+QList<Finding> checkMapInput(const MapDocument& map, bool checkOpening, const FgdCatalog& fgd = {},
+                             double smallBrushVolume = defaultSmallBrushVolume);
+}

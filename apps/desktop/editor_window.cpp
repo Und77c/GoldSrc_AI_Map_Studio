@@ -1215,8 +1215,8 @@ void Window::configureEditorBuild() {
     reviewEditorBuild(CompileAction::SaveOptions, currentVis, currentRad);
 }
 bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, const QString& radMode,
-                             const QString& historicalProfile) {
-    auto prepare = [this, action] {
+                             const QString& historicalProfile, std::optional<GamePlaytest>* playtest) {
+    auto prepare = [this, action, playtest](bool testRequested) {
         if (action != CompileAction::StartBuild) return true;
         const auto ready = [this] {
             if (!settings.value("editor/game/enabled", true).toBool()) return false;
@@ -1226,7 +1226,20 @@ bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, con
             return false;
         };
         if (!ready()) showConfiguration(true);
-        return ready();
+        if (!ready()) return false;
+        if (playtest && testRequested) {
+            auto target = GamePlaytest::configured(settings.value("editor/game/resources").toMap());
+            if (!target) {
+                showConfiguration(false, "playtest");
+                target = GamePlaytest::configured(settings.value("editor/game/resources").toMap());
+                if (!target) {
+                    QMessageBox::information(this, uiText("编译成功后启动游戏测试"), target.error().message);
+                    return false;
+                }
+            }
+            *playtest = target.value();
+        }
+        return true;
     };
     auto parameterFamilies = [this] {
         QMap<Stage, Family> stages;
@@ -1259,7 +1272,8 @@ void Window::buildEditor() {
     if (busy_ || !studio.activeDraft())
         return;
     const auto [currentVis, currentRad] = editorBuildModes();
-    if (!reviewEditorBuild(CompileAction::StartBuild, currentVis, currentRad))
+    std::optional<GamePlaytest> playtest;
+    if (!reviewEditorBuild(CompileAction::StartBuild, currentVis, currentRad, {}, &playtest))
         return;
     auto* d = studio.activeDraft();
     const bool blank = QFileInfo(d->sourcePath()).absolutePath() == untitled.path();
@@ -1290,7 +1304,7 @@ void Window::buildEditor() {
     const auto [vis, rad] = editorBuildModes();
     const auto profile = CompileOptions::selectedProfileName(settings, vis, rad);
     request.editorProfile = profile.isEmpty() ? QStringLiteral("自定义") : profile;
-    startBuild(std::move(request));
+    startBuild(std::move(request), playtest);
     tabs.setCurrentWidget(editor);
     compileMessages->show();
     compileMessages->raise();

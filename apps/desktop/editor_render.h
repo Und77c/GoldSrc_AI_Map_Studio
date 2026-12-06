@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QPolygonF>
 #include <QLineF>
+#include <stop_token>
 namespace gams {
 inline constexpr float pointCubeHalfSize = 5.f;
 inline constexpr QRgb pointMarkerLight = qRgb(204, 138, 255);
@@ -44,6 +45,7 @@ std::optional<MapSurfaceHit> pickMapSurface(const BrushScene& scene, EditorCamer
 QImage renderMapGpu(WalkGpu& gpu, const BrushScene& scene, const EditorCamera& camera, QSize size,
                         const QHash<QString, QImage>& textures, int entity, int brush, const BrushKeys& selection,
                         QVector3D delta, RenderStyle style, bool highlight, int hiddenGroups = 0, const QList<FaceKey>* faces = nullptr, bool faceMask = false);
+QImage renderShapeThumbnail(const BrushScene& scene, const EditorCamera& camera, QSize size, std::stop_token stop);
 QImage renderMap(const BrushScene& scene, const EditorCamera& camera, QSize size,
                  const QHash<QString, QImage>& textures, int entity, int brush, int hiddenGroups = 0,
                  const BrushKeys& selection = {}, QVector3D selectionDelta = {}, RenderStyle style = RenderStyle::Shaded,

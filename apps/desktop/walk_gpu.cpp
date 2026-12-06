@@ -1,5 +1,7 @@
 #include "walk_gpu.h"
 #include "brush_gpu_data.h"
+#include "map_models.h"
+#include <tuple>
 #ifdef Q_OS_WIN
 #include "brush_d3d11.h"
 #endif
@@ -52,7 +54,10 @@ uniform bool masked;
 uniform float gridStep;
 uniform bool uvGrid;
 uniform float focalPixels;
-out vec4 result;
+uniform float modelTint;
+uniform vec4 pickingColor;
+layout(location=0) out vec4 result;
+layout(location=1) out vec4 entityId;
 bool onGridLine(float coordinate, float spacing, float footprint) {
     float distanceToLine = abs(coordinate - spacing * round(coordinate / spacing));
     return footprint < spacing * 0.42 && distanceToLine <= min(spacing * 0.22, footprint * 0.7);
@@ -61,7 +66,7 @@ void main() {
     vec4 sampleColor = texture(diffuse, diffuseCoord);
     if (masked && sampleColor.a < 0.5) discard;
     vec3 rgb = clamp(sampleColor.rgb * color.rgb * texture(lightmap, lightCoord).rgb, 0.0, 1.0);
-    rgb = mix(rgb, vec3(1,0,0), color.a);
+    rgb = mix(rgb, vec3(1,0,0), max(color.a, modelTint));
     if (gridStep > 0.0 || uvGrid) {
         float footprint = max(0.01, 1.0 / (gl_FragCoord.w * focalPixels));
         if (gridStep > 0.0 && (onGridLine(gridCoord.x, gridStep, footprint) ||
@@ -73,6 +78,7 @@ void main() {
             rgb = vec3(77, 238, 68) / 255.0;
     }
     result = vec4(rgb, 1);
+    entityId = pickingColor;
 })";
 using Vertex = BrushGpuVertex;
 using Batch = BrushGpuBatch;
@@ -119,7 +125,10 @@ struct WalkGpu::State {
     QOpenGLExtraFunctions* gl{};
     std::unique_ptr<QOpenGLShaderProgram> program;
     std::unique_ptr<QOpenGLFramebufferObject> target;
-    GLuint vao{}, buffer{}, white{};
+    GLuint vao{}, buffer{}, modelVao{}, modelBuffer{}, white{};
+    ModelGpuFrame models;
+    std::map<std::tuple<const mdl::Model*, int, int, int>, std::pair<int, int>> modelBatches;
+    float modelFarClip{};
     QString device;
     bool attempted{}, ready{}, filter{};
     int lensUniform{}, maskUniform{}, gridStepUniform{}, uvGridUniform{}, focalPixelsUniform{};
@@ -176,6 +185,16 @@ struct WalkGpu::State {
 #endif
         return texture(GL_RGBA8, rgba.width(), rgba.height(), GL_RGBA, GL_UNSIGNED_BYTE, rgba.constBits(), filter, true);
     }
+    GLuint diffuseTexture(const QImage& image) {
+        auto& id = textures[image.cacheKey()];
+        if (!id) {
+            const auto rgba = image.convertToFormat(QImage::Format_RGBA8888);
+            id = colorTexture(rgba);
+            if (!id) ready = false;
+            cacheBytes += rgba.sizeInBytes();
+        }
+        return id;
+    }
     GLuint lightTexture(const WalkLightmap& lighting) {
 #ifdef Q_OS_WIN
         if (d3d) return d3d->lightTexture(lighting);
@@ -205,18 +224,22 @@ struct WalkGpu::State {
             !program->bind())
             return false;
         device = QStringLiteral("OpenGL · ") + QString::fromLatin1(reinterpret_cast<const char*>(gl->glGetString(GL_RENDERER)));
-        gl->glGenVertexArrays(1, &vao);
-        gl->glBindVertexArray(vao);
-        gl->glGenBuffers(1, &buffer);
-        gl->glBindBuffer(GL_ARRAY_BUFFER, buffer);
-        const int counts[]{3, 2, 2, 4, 4};
-        const size_t offsets[]{0, offsetof(Vertex, u), offsetof(Vertex, s), offsetof(Vertex, r),
-                               offsetof(Vertex, planeX)};
-        for (int i = 0; i < 5; ++i) {
-            gl->glEnableVertexAttribArray(i);
-            gl->glVertexAttribPointer(i, counts[i], GL_FLOAT, GL_FALSE, sizeof(Vertex),
-                                      reinterpret_cast<const void*>(offsets[i]));
-        }
+        auto createVertexBuffer = [&](GLuint& array, GLuint& storage) {
+            gl->glGenVertexArrays(1, &array);
+            gl->glBindVertexArray(array);
+            gl->glGenBuffers(1, &storage);
+            gl->glBindBuffer(GL_ARRAY_BUFFER, storage);
+            const int counts[]{3, 2, 2, 4, 4};
+            const size_t offsets[]{0, offsetof(Vertex, u), offsetof(Vertex, s), offsetof(Vertex, r),
+                                   offsetof(Vertex, planeX)};
+            for (int i = 0; i < 5; ++i) {
+                gl->glEnableVertexAttribArray(i);
+                gl->glVertexAttribPointer(i, counts[i], GL_FLOAT, GL_FALSE, sizeof(Vertex),
+                                          reinterpret_cast<const void*>(offsets[i]));
+            }
+        };
+        createVertexBuffer(vao, buffer);
+        createVertexBuffer(modelVao, modelBuffer);
         program->setUniformValue("diffuse", 0);
         program->setUniformValue("lightmap", 1);
         lensUniform = program->uniformLocation("lens");
@@ -237,6 +260,8 @@ struct WalkGpu::State {
             return;
         clearCache();
         gl->glDeleteTextures(1, &white);
+        gl->glDeleteBuffers(1, &modelBuffer);
+        gl->glDeleteVertexArrays(1, &modelVao);
         gl->glDeleteBuffers(1, &buffer);
         gl->glDeleteVertexArrays(1, &vao);
         target.reset();
@@ -259,6 +284,10 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     if (s.attempted && !s.ready)
         return false;
     const bool first = !s.attempted;
+    s.models.batches.clear();
+    s.models.vertices.clear();
+    s.models.draws.clear();
+    s.modelBatches.clear();
     s.vertices.clear();
     s.batches.clear();
     s.pass = BrushPass::Stream;
@@ -310,6 +339,8 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     s.program->setUniformValue(s.gridStepUniform, float(gridStep));
     s.program->setUniformValue(s.uvGridUniform, GLint(uvGrid));
     s.program->setUniformValue(s.focalPixelsUniform, size.width() * focal);
+    s.program->setUniformValue("modelTint", 0.f);
+    s.gl->glDisable(GL_DITHER);
     s.gl->glViewport(0, 0, size.width(), size.height());
     s.gl->glEnable(GL_DEPTH_TEST);
     s.gl->glDepthFunc(GL_GREATER);
@@ -374,14 +405,7 @@ void WalkGpu::face(const QList<WalkViewVertex>& poly, FaceKey key, const QImage*
     if (image && image->isNull())
         image = nullptr;
     if (image) {
-        auto& id = s.textures[image->cacheKey()];
-        if (!id) {
-            auto rgba = image->convertToFormat(QImage::Format_RGBA8888);
-            id = s.colorTexture(rgba);
-            if (!id) s.ready = false;
-            s.cacheBytes += rgba.sizeInBytes();
-        }
-        diffuse = id;
+        diffuse = s.diffuseTexture(*image);
         flat = qRgb(255, 255, 255);
     }
     if (lighting) {
@@ -420,12 +444,49 @@ void WalkGpu::face(const QList<WalkViewVertex>& poly, FaceKey key, const QImage*
     else
         s.batches.push_back({diffuse, light, start, count});
 }
-bool WalkGpu::resolve(QImage& image, QList<float>& depth) {
+void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMatrix4x4& view,
+                    RenderStyle style, int entity, bool selected) {
+    auto& s = *state;
+    auto& frame = s.models;
+    const auto key = std::make_tuple(model.mesh.get(), model.sequence, model.body, model.skin);
+    auto [entry, inserted] = s.modelBatches.try_emplace(key);
+    if (inserted) {
+        const int firstBatch = int(frame.batches.size());
+        MapModel local;
+        local.mesh = model.mesh;
+        local.sequence = model.sequence;
+        local.body = model.body;
+        local.skin = model.skin;
+        local.faces(camera.modelSeconds, [&](const auto& points, const mdl::Triangle& triangle, const QImage* image) {
+            const bool textured = style != RenderStyle::Flat && image && !image->isNull();
+            const auto diffuse = textured ? s.diffuseTexture(*image) : s.white;
+            if (int(frame.batches.size()) == firstBatch || frame.batches.back().diffuse != diffuse)
+                frame.batches.push_back({diffuse, s.white, int(frame.vertices.size()), 0});
+            const float offset = s.filter ? .5f : 0.f;
+            for (int i = 0; i < 3; ++i) {
+                const auto& v = points[i];
+                const auto& uv = triangle.corners[i];
+                frame.vertices.push_back({v.x(), v.y(), v.z(),
+                    textured ? (uv.s + offset) / image->width() : 0.f,
+                    textured ? (uv.t + offset) / image->height() : 0.f, 0, 0,
+                    textured ? 1.f : 160/255.f, textured ? 1.f : 178/255.f, textured ? 1.f : 182/255.f});
+            }
+            frame.batches.back().count += 3;
+        });
+        entry->second = {firstBatch, int(frame.batches.size())};
+    }
+    const auto [first, end] = entry->second;
+    const quint32 id = quint32(entity) + 1;
+    const QVector4D picking(qRed(id)/255.f, qGreen(id)/255.f, qBlue(id)/255.f, qAlpha(id)/255.f);
+    frame.draws.push_back({view * model.transform, picking, selected ? 2.f/3.f : 0.f, first, end});
+    s.modelFarClip = camera.farClip;
+}
+bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds) {
     auto& s = *state;
 #ifdef Q_OS_WIN
     if (s.d3d) {
         const auto& batches = s.pass == BrushPass::Reuse ? s.staticBatches : s.batches;
-        s.ready = s.ready && s.d3d->render(s.vertices, batches, s.pass, image, depth);
+        s.ready = s.ready && s.d3d->render(s.vertices, batches, s.pass, s.models, s.modelFarClip, image, depth, pointIds);
         s.finishUpload(s.ready ? qsizetype(s.vertices.size() * sizeof(Vertex)) : 0);
         return s.ready;
     }
@@ -442,14 +503,48 @@ bool WalkGpu::resolve(QImage& image, QList<float>& depth) {
         s.finishUpload(allocated);
     }
     const auto& batches = s.pass == BrushPass::Stream ? s.batches : s.staticBatches;
-    for (const auto& batch : batches) {
+    auto drawBatch = [&](const Batch& batch) {
         s.gl->glActiveTexture(GL_TEXTURE0);
         s.gl->glBindTexture(GL_TEXTURE_2D, batch.diffuse);
         s.gl->glActiveTexture(GL_TEXTURE1);
         s.gl->glBindTexture(GL_TEXTURE_2D, batch.light);
         s.gl->glDrawArrays(GL_TRIANGLES, batch.first, batch.count);
-    }
+    };
+    for (const auto& batch : batches) drawBatch(batch);
     const int w = image.width(), h = image.height();
+    if (!s.models.draws.empty()) {
+        if (pointIds) {
+            if (s.target->textures().size() == 1)
+                s.target->addColorAttachment(image.size(), GL_RGBA8);
+            s.target->bind();
+            const GLenum outputs[]{GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1};
+            s.gl->glDrawBuffers(2, outputs);
+            const GLfloat zero[4]{};
+            s.gl->glClearBufferfv(GL_COLOR, 1, zero);
+        }
+        s.gl->glBindVertexArray(s.modelVao);
+        s.gl->glBindBuffer(GL_ARRAY_BUFFER, s.modelBuffer);
+        s.gl->glBufferData(GL_ARRAY_BUFFER, s.models.vertices.size() * sizeof(Vertex), s.models.vertices.data(), GL_STREAM_DRAW);
+        s.gl->glDisable(GL_CULL_FACE);
+        s.gl->glEnable(GL_CLIP_DISTANCE0);
+        s.program->setUniformValue("worldSpace", GLint(true));
+        s.program->setUniformValue("farClip", s.modelFarClip);
+        s.program->setUniformValue(s.gridStepUniform, 0.f);
+        s.program->setUniformValue(s.uvGridUniform, GLint(false));
+        for (const auto& draw : s.models.draws) {
+            s.program->setUniformValue("viewMatrix", draw.view);
+            s.program->setUniformValue("modelTint", draw.selectionTint);
+            s.program->setUniformValue("pickingColor", draw.pickingColor);
+            for (int i = draw.firstBatch; i < draw.endBatch; ++i) drawBatch(s.models.batches[i]);
+        }
+        if (pointIds) {
+            s.gl->glReadBuffer(GL_COLOR_ATTACHMENT1);
+            s.gl->glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, pointIds->bits());
+            s.gl->glReadBuffer(GL_COLOR_ATTACHMENT0);
+            const GLenum color = GL_COLOR_ATTACHMENT0;
+            s.gl->glDrawBuffers(1, &color);
+        }
+    }
     auto* pixels = image.bits();
     s.gl->glPixelStorei(GL_PACK_ROW_LENGTH, GLint(image.bytesPerLine() / sizeof(QRgb)));
     s.gl->glReadPixels(0, 0, w, h, GL_BGRA, GL_UNSIGNED_BYTE, pixels);

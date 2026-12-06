@@ -1,5 +1,6 @@
 #include "scene.h"
 #include "bsp.h"
+#include "visibility.h"
 #include "core/wad_core/archive.h"
 #include <QFile>
 #include <QJsonArray>
@@ -123,10 +124,13 @@ float project(V p, View t, int off) {
 } // namespace
 Result<QByteArray> readPreviewInput(const QString& path) {
     QFile f(path);
-    if (!f.open(QIODevice::ReadOnly) || f.size() > inputLimit)
+    if (!f.open(QIODevice::ReadOnly))
         return invalid("Cannot read input: " + path);
-    auto bytes = f.read(inputLimit + 1);
-    if (bytes.size() != f.size() || bytes.size() > inputLimit || f.error() != QFileDevice::NoError)
+    const qint64 size = f.size();
+    if (size < 0 || size > inputLimit)
+        return invalid("Cannot read input: " + path);
+    auto bytes = f.read(size + 1);
+    if (bytes.size() != size || f.size() != size || f.error() != QFileDevice::NoError)
         return invalid("Incomplete input: " + path);
     return bytes;
 }
@@ -191,13 +195,10 @@ Result<QJsonObject> importScene(const QByteArray& data, const QStringList& wadPa
         V origin;
         bool hasOrigin = fields.contains("origin");
         if (hasOrigin) {
-            auto parts = fields["origin"].simplified().split(' ');
-            bool ok = parts.size() == 3;
-            for (int i = 0; ok && i < 3; ++i)
-                origin[i] = parts[i].toFloat(&ok);
-            if (!ok || !finite(origin)) {
+            if (const auto point = parseBspOrigin(fields.value("origin"))) {
+                origin = *point;
+            } else {
                 hasOrigin = false;
-                origin = {};
                 ++unknownOrigins;
             }
         }
