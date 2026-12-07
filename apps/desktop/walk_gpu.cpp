@@ -91,7 +91,7 @@ struct StaticBrushKey {
     QHash<QString, QImage> textures;
     RenderStyle style;
     int hiddenGroups;
-    bool entityOpacity, dynamicSky;
+    bool entityOpacity, dynamicSky, transparentToolTextures;
 };
 // Keep the existing streamed path for scenes that would require a large initial upload.
 constexpr qsizetype staticBufferLimit = 16 * 1024 * 1024;
@@ -360,17 +360,19 @@ WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const 
     const auto& key = s.staticKey;
     if (!key || !key->brushes.isSharedWith(scene.brushes) || !key->textures.isSharedWith(textures) ||
         key->style != style || key->hiddenGroups != hiddenGroups || key->entityOpacity != camera.entityOpacity ||
-        key->dynamicSky != camera.dynamicSky) {
-        s.staticKey.emplace(StaticBrushKey{scene.brushes, textures, style, hiddenGroups, camera.entityOpacity, camera.dynamicSky});
+        key->dynamicSky != camera.dynamicSky || key->transparentToolTextures != camera.transparentToolTextures) {
+        s.staticKey.emplace(StaticBrushKey{scene.brushes, textures, style, hiddenGroups, camera.entityOpacity,
+                                           camera.dynamicSky, camera.transparentToolTextures});
         s.fitsStatic = fitsStaticPass(*s.staticKey);
         s.compositedBrushes.clear();
-        if (s.fitsStatic && (camera.dynamicSky || camera.entityOpacity)) {
+        if (s.fitsStatic && (camera.dynamicSky || camera.entityOpacity || camera.transparentToolTextures)) {
             for (qsizetype i = 0; i < scene.brushes.size(); ++i) {
                 const auto& solid = scene.brushes[i];
-                const bool sky = camera.dynamicSky && std::any_of(solid.faces.begin(), solid.faces.end(), [](const auto& face) {
-                    return face.texture.compare("SKY", Qt::CaseInsensitive) == 0;
+                const bool compositedFace = std::any_of(solid.faces.begin(), solid.faces.end(), [&](const auto& face) {
+                    return (camera.dynamicSky && face.texture.compare("SKY", Qt::CaseInsensitive) == 0) ||
+                           (camera.transparentToolTextures && textureDisplayGroup(face.texture.toUpper()));
                 });
-                if (sky || (camera.entityOpacity && solid.renderMode &&
+                if (compositedFace || (camera.entityOpacity && solid.renderMode &&
                             (solid.renderAmount < 255 || solid.hasAnimatedOpacity())))
                     s.compositedBrushes.append(i);
             }

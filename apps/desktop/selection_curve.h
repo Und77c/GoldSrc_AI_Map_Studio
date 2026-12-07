@@ -11,8 +11,14 @@ struct SelectionCurve {
 Result<SelectionCurve> makeSelectionCurve(const MapDraft&, const SceneBrush& first, const SceneBrush* second,
                                           int radius, int segments, bool right,
                                           CurveRoute route = CurveRoute::Arc, int swing = 24);
+struct StrokeSectorMaterials {
+    QString fallbackTexture;
+    bool terrain{};
+    QList<QList<qsizetype>> solidHintFaces;
+};
 Result<QByteArray> curveSector(const SceneBrush&, const MapDocument&, const MapBrush&, const QList<QVector3D>& vertices,
-                               QVector3D sourceCenter, QVector3D sectionCenter, float cosine, float sine);
+                               QVector3D sourceCenter, QVector3D sectionCenter, float cosine, float sine,
+                               StrokeSectorMaterials* strokeMaterials = nullptr);
 Result<MapDocument> appendCurveBrushes(const MapDocument&, const QByteArray& brushes);
 
 struct StrokeExtension {
@@ -23,5 +29,6 @@ struct StrokeExtension {
     quint64 revision{};
 };
 Result<StrokeExtension> extendAlongStroke(const MapDraft&, const BrushScene&, const BrushKeys&,
-                                          const QList<QPointF>& path, double pickDistance);
+                                          const QList<QPointF>& path, double pickDistance,
+                                          bool allowSolidHint = false, const QString& activeTexture = {});
 }

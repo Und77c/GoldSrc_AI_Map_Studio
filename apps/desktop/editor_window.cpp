@@ -10,6 +10,7 @@
 #include <QStackedWidget>
 #include "compile_options.h"
 #include "asset_manager.h"
+#include "brush_reshape.h"
 #include "core/map_core/map_copy.h"
 #include "core/map_core/autosave.h"
 #include "core/map_core/source.h"
@@ -713,6 +714,16 @@ Window* Window::showMapFile(const QString& path, const QString& filter, bool ent
 
 void Window::setupEditor(QMenu* file) {
     editor = new MapEditor(studio, &tabs);
+    editor->supportsSolidHint = [this] {
+        const auto overrides = selectedStageBackends();
+        const auto primary = Family(family.currentIndex());
+        auto supports = [&](Stage stage) {
+            const auto it = overrides.constFind(stage);
+            const auto chosen = it == overrides.cend() ? primary : it->family;
+            return chosen == Family::VHLT || chosen == Family::SDHLT || chosen == Family::UnifiedHLTools;
+        };
+        return supports(Stage::CSG) && supports(Stage::BSP);
+    };
     studio.fgdChanged = [this] { refreshEditorRoots(); editor->refreshFgd(); };
     tabs.addTab(editor, uiText("地图编辑器"));
     tabs.setDocumentMode(true);
@@ -1215,14 +1226,17 @@ void Window::configureEditorBuild() {
     reviewEditorBuild(CompileAction::SaveOptions, currentVis, currentRad);
 }
 bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, const QString& radMode,
-                             const QString& historicalProfile, std::optional<GamePlaytest>* playtest) {
+                             const QString& historicalProfile, std::optional<GamePlaytest>* playtest,
+                             bool* terrainLayers) {
     auto prepare = [this, action, playtest](bool testRequested) {
         if (action != CompileAction::StartBuild) return true;
         const auto ready = [this] {
             if (!settings.value("editor/game/enabled", true).toBool()) return false;
             if (!toolDir.text().trimmed().isEmpty() || !stagePaths("editor/compiler/programs").isEmpty()) return true;
+            const auto architecture = ToolArchitecture(settings.value("editor/compiler/architecture").toInt());
+            if (!bundledCompilerDirectory(Family(family.currentIndex()), architecture).isEmpty()) return true;
             for (const auto& backend : selectedStageBackends())
-                if (!backend.directory.trimmed().isEmpty()) return true;
+                if (!backend.directory.trimmed().isEmpty() || !bundledCompilerDirectory(backend.family).isEmpty()) return true;
             return false;
         };
         if (!ready()) showConfiguration(true);
@@ -1252,10 +1266,23 @@ bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, con
         }
         return stages;
     };
+    auto terrainLayersSupported = [this] {
+        const auto overrides = selectedStageBackends();
+        for (const auto stage : {Stage::CSG,Stage::BSP}) {
+            const auto backend = overrides.constFind(stage);
+            if ((backend == overrides.cend() ? Family(family.currentIndex()) : backend->family) != Family::VHLT)
+                return false;
+        }
+        return true;
+    };
+    const auto* draft = studio.activeDraft();
+    const bool offerTerrainLayers = terrainLayers && draft && terrainLayersSupported() &&
+        isGeneratedTerrainBrush(draft->document().originalBytes());
     CompileOptions dialog(settings, visMode, radMode, this, historicalProfile, action, seedDir.text(), prepare,
-                          [this] { showConfiguration(true); }, parameterFamilies);
+                          [this] { showConfiguration(true); }, parameterFamilies, offerTerrainLayers);
     if (dialog.exec() != QDialog::Accepted)
         return false;
+    if (terrainLayers) *terrainLayers = dialog.useTerrainLayers() && terrainLayersSupported();
     seedDir.setText(dialog.seedDirectory());
     const auto vis = dialog.visMode(), rad = dialog.radMode();
     settings.setValue("editor/build/includeVis", vis != "off");
@@ -1273,7 +1300,8 @@ void Window::buildEditor() {
         return;
     const auto [currentVis, currentRad] = editorBuildModes();
     std::optional<GamePlaytest> playtest;
-    if (!reviewEditorBuild(CompileAction::StartBuild, currentVis, currentRad, {}, &playtest))
+    bool terrainLayers = false;
+    if (!reviewEditorBuild(CompileAction::StartBuild, currentVis, currentRad, {}, &playtest, &terrainLayers))
         return;
     auto* d = studio.activeDraft();
     const bool blank = QFileInfo(d->sourcePath()).absolutePath() == untitled.path();
@@ -1299,6 +1327,17 @@ void Window::buildEditor() {
         }
         request.draft->unfilteredMapHash = request.draft->map.sha256();
         request.draft->map = visible.value();
+    }
+    if (terrainLayers) {
+        const auto layered = terrainLayersForCompile(request.draft->map);
+        if (!layered) {
+            QMessageBox::warning(this, uiText("生成的地形分层编译（VHLT）"), layered.error().message);
+            return;
+        }
+        if (layered.value().sha256() != request.draft->map.sha256()) {
+            request.draft->preTerrainLayerMapHash = request.draft->map.sha256();
+            request.draft->map = layered.value();
+        }
     }
     applyEditorStages(request);
     const auto [vis, rad] = editorBuildModes();

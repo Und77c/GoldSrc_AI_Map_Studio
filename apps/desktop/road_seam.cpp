@@ -234,4 +234,184 @@ Result<RoadSeam> roadSeamProfile(const QList<const SceneBrush*>& road, const QLi
         return unsuitable();
     return result;
 }
+namespace {
+struct StripOutline {
+    Outline bottom, top;
+};
+struct SectionEdges {
+    const Edge *bottom, *top;
+};
+const Edge* outsideEdge(const Outline& outline, double station, QVector3D outward, bool top) {
+    const Edge* best = nullptr;
+    double side = -std::numeric_limits<double>::infinity(), height = side;
+    for (const auto& edge : outline.edges) {
+        if (edge.lo > station)
+            break;
+        if (edge.hi < station)
+            continue;
+        const auto p = edge.at(station);
+        const double lateral = project(p, outward), z = top ? p.z() : -p.z();
+        if (lateral > side + eps || (std::abs(lateral - side) <= eps && z > height)) {
+            best = &edge;
+            side = lateral;
+            height = z;
+        }
+    }
+    return best;
+}
+SectionEdges section(const StripOutline& strip, double u, QVector3D outward) {
+    return {outsideEdge(strip.bottom, u, outward, false), outsideEdge(strip.top, u, outward, true)};
+}
+DockStation stationAt(const SectionEdges& source, const SectionEdges& target, double u) {
+    return {u, source.bottom->at(u), source.top->at(u), target.bottom->at(u), target.top->at(u)};
+}
+DockStation interpolate(const DockStation& a, const DockStation& b, double u) {
+    const auto t = float(std::clamp((u - a.distance) / (b.distance - a.distance), 0., 1.));
+    return {u, a.bottom + t * (b.bottom - a.bottom), a.top + t * (b.top - a.top),
+            a.targetBottom + t * (b.targetBottom - a.targetBottom),
+            a.targetTop + t * (b.targetTop - a.targetTop)};
+}
+bool sameSection(const DockStation& a, const DockStation& b) {
+    return (a.bottom - b.bottom).length() < .01f && (a.top - b.top).length() < .01f &&
+           (a.targetBottom - b.targetBottom).length() < .01f && (a.targetTop - b.targetTop).length() < .01f;
+}
+double gap(const DockStation& s) {
+    return std::max((s.top - s.targetTop).length(), (s.bottom - s.targetBottom).length());
+}
+struct DockRun {
+    DockProfile profile;
+    double score{};
+};
+bool coveredByNeighbor(QVector3D point, const QList<const SceneBrush*>& brushes, qsizetype except) {
+    for (qsizetype i = 0; i < brushes.size(); ++i) {
+        if (i == except) continue;
+        const auto& brush = *brushes[i];
+        if (point.x() < brush.low.x()-eps || point.x() > brush.high.x()+eps ||
+            point.y() < brush.low.y()-eps || point.y() > brush.high.y()+eps ||
+            point.z() < brush.low.z()-eps || point.z() > brush.high.z()+eps)
+            continue;
+        if (std::all_of(brush.faces.cbegin(), brush.faces.cend(), [&](const auto& face) {
+                return project(point, face.inward) >= face.distance - eps;
+            }))
+            return true;
+    }
+    return false;
+}
+// Track every continuous facing rim, including one behind a separate, closer solid.
+void matchSide(const StripOutline& source, const QList<StripOutline>& targets,
+               const QList<const SceneBrush*>& brushes, const QList<double>& knots,
+               QVector3D axis, QVector3D outward, QList<DockRun>& finished) {
+    QList<DockRun> active;
+    for (int i = 1; i < knots.size(); ++i) {
+        const double a = knots[i - 1], b = knots[i], mid = (a + b) * .5;
+        const auto src = section(source, mid, outward);
+        QList<std::pair<DockStation, DockStation>> options;
+        if (src.top && src.bottom) {
+            for (qsizetype index = 0; index < targets.size(); ++index) {
+                const auto& target = targets[index];
+                if (mid < target.top.lo || mid > target.top.lo + target.top.span)
+                    continue;
+                const auto dst = section(target, mid, -outward);
+                if (!dst.top || !dst.bottom)
+                    continue;
+                const auto from = stationAt(src, dst, a), to = stationAt(src, dst, b);
+                auto facesSource = [&](const DockStation& s) {
+                    return project(s.targetTop - s.top, outward) >= -.02 &&
+                           project(s.targetBottom - s.bottom, outward) >= -.02;
+                };
+                if (!facesSource(from) || !facesSource(to) || std::max(gap(from), gap(to)) > vertexDockReach)
+                    continue;
+                const auto center = (from.targetTop + from.targetBottom + to.targetTop + to.targetBottom) * .25f;
+                if (coveredByNeighbor(center - outward * .04f, brushes, index))
+                    continue; // A shared side between target brushes is not a candidate rim.
+                if (std::none_of(options.cbegin(), options.cend(), [&](const auto& pair) {
+                        return sameSection(pair.first, from) && sameSection(pair.second, to);
+                    }))
+                    options.append({from, to});
+            }
+        }
+        QList<DockRun> next;
+        for (const auto& [from, to] : options) {
+            auto previous = std::find_if(active.begin(), active.end(), [&](const auto& run) {
+                return sameSection(run.profile.stations.last(), from);
+            });
+            DockRun run{{axis, {from}}};
+            if (previous != active.end()) {
+                run = std::move(*previous);
+                active.erase(previous);
+            }
+            auto& stations = run.profile.stations;
+            if (stations.size() >= 2 && sameSection(stations.last(), interpolate(stations[stations.size() - 2], to, a)))
+                stations.removeLast();
+            stations.append(to);
+            run.score += (b - a) / (1. + (gap(from) + gap(to)) * .5);
+            next.append(std::move(run));
+        }
+        finished.append(std::move(active));
+        active = std::move(next);
+    }
+    finished.append(std::move(active));
+}
+} // namespace
+Result<QList<DockProfile>> vertexDockProfiles(const QList<const SceneBrush*>& selected,
+                                             const QList<const SceneBrush*>& neighbors) {
+    QList<DockRun> runs;
+    if (!selected.isEmpty() && !neighbors.isEmpty()) {
+        const auto principal = lengthAxis(selected);
+        for (auto axis : {principal, QVector3D(-principal.y(), principal.x(), 0)}) {
+            if (axis.isNull())
+                break;
+            const QVector3D side(-axis.y(), axis.x(), 0);
+            auto strip = [&](const QList<const SceneBrush*>& brushes) {
+                return StripOutline{outline(brushes, axis, side, false), outline(brushes, axis, side, true)};
+            };
+            const auto source = strip(selected);
+            QList<double> knots = source.top.knots + source.bottom.knots;
+            QList<StripOutline> targets;
+            for (auto* brush : neighbors) {
+                auto target = strip({brush});
+                for (const auto* cap : {&target.bottom, &target.top})
+                    for (double u : cap->knots)
+                        if (u > source.top.lo && u < source.top.lo + source.top.span)
+                            knots.append(u);
+                targets.append(std::move(target));
+            }
+            std::sort(knots.begin(), knots.end());
+            QList<double> unique;
+            for (auto u : knots)
+                if (unique.isEmpty() || u - unique.last() > eps)
+                    unique.append(u);
+            for (auto outward : {side, -side})
+                matchSide(source, targets, neighbors, unique, axis, outward, runs);
+        }
+    }
+    if (runs.isEmpty())
+        return Error{"dock.target", uiText("两组之间没有可对接的连续轮廓。请将两组靠近后再试。"),
+                     "MAP"};
+    std::stable_sort(runs.begin(), runs.end(), [](const auto& a, const auto& b) { return a.score > b.score; });
+    QList<DockProfile> candidates;
+    for (auto& run : runs)
+        if (std::any_of(run.profile.stations.cbegin(), run.profile.stations.cend(),
+                        [](const auto& station) { return gap(station) > .008f; }))
+            candidates.append(std::move(run.profile));
+    if (candidates.isEmpty())
+        return Error{"dock.target", uiText("这一排顶点已贴合目标轮廓。"), "MAP"};
+    return candidates;
+}
+QVector3D DockProfile::destination(QVector3D p) const {
+    const double u = project(p, along);
+    if (u < stations.first().distance - .01 || u > stations.last().distance + .01)
+        return p;
+    const auto end = std::lower_bound(stations.cbegin() + 1, stations.cend() - 1, u,
+                                      [](const DockStation& s, double value) { return s.distance < value; });
+    const auto s = interpolate(*(end - 1), *end, u);
+    const auto vertical = s.top - s.bottom;
+    if (vertical.lengthSquared() < 1e-8f)
+        return p;
+    const float t =
+        std::clamp(QVector3D::dotProduct(p - s.bottom, vertical) / vertical.lengthSquared(), 0.f, 1.f);
+    if ((p - (s.bottom + t * vertical)).length() > .015f)
+        return p;
+    return s.targetBottom + t * (s.targetTop - s.targetBottom);
+}
 } // namespace gams

@@ -62,6 +62,52 @@ struct CompilerBuild : testing::Test {
     }
 };
 } // namespace
+TEST_F(CompilerBuild, ToolWadIsAutomaticInStagedCopiesAndReplayForSdhltAndHltools) {
+    const QString toolWad = root.filePath("sdhlt.wad");
+    ASSERT_TRUE(QFile::copy(req.project.wads.first(),toolWad));
+    const auto mock = adapter.resolveProgram(Stage::CSG, MOCK_DIR);
+    ASSERT_FALSE(mock.isEmpty());
+    req.single = Stage::CSG;
+    for (const auto family : {Family::SDHLT,Family::UnifiedHLTools}) {
+        const auto backend = adapterFor(family);
+        const auto program = root.filePath(backend->candidates(Stage::CSG).first());
+        ASSERT_TRUE(QFile::copy(mock,program));
+        req.toolDirectory = root.path();
+        for (const auto& input : {data, QByteArray("{\n\"classname\" \"worldspawn\"\n}\n"),
+                                  QByteArray("{\n\"classname\" \"worldspawn\"\n\"wad\" \"sdhlt.wad\"\n}\n")}) {
+            SCOPED_TRACE(qPrintable(familyNames[int(family)]));
+            SCOPED_TRACE(input.toStdString());
+            req.project.wads = input == data ? QStringList{root.filePath("brick.wad")} : QStringList{};
+            ASSERT_TRUE(writeFile(req.project.map,input));
+            const auto result = build(req,*backend);
+            ASSERT_EQ(result.status,"succeeded") << read(result.directory+"/build.log").toStdString();
+            const auto staged = read(result.directory+"/level.map");
+            const auto field = worldWads(staged);
+            ASSERT_TRUE(field && field.value());
+            EXPECT_EQ(field.value()->refs.count("sdhlt.wad"),1);
+            if (input == data) EXPECT_EQ(field.value()->refs, (QStringList{"brick.wad","sdhlt.wad"}));
+            EXPECT_EQ(read(result.directory+"/snapshot/level.map"),input);
+            EXPECT_EQ(read(req.project.map),input);
+            EXPECT_EQ(read(result.directory+"/sdhlt.wad"),read(toolWad));
+            const auto manifest = QJsonDocument::fromJson(read(result.directory+"/manifest.json")).object();
+            EXPECT_EQ(manifest["map_revision"].toObject().contains("automatic_compiler_wad"),!input.contains("sdhlt.wad"));
+            auto replay = req;
+            replay.snapshotBuild = result.directory;
+            replay.expectedSnapshotId = manifest["snapshot_id"].toString();
+            replay.expectedStages = manifest["stages"].toArray();
+            const auto repeated = build(replay,*backend);
+            ASSERT_EQ(repeated.status,"succeeded") << read(repeated.directory+"/build.log").toStdString();
+            EXPECT_EQ(read(repeated.directory+"/level.map"),staged);
+        }
+    }
+    req.toolDirectory = root.path();
+    req.programs[Stage::CSG] = mock;
+    req.project.wads = {root.filePath("brick.wad")};
+    ASSERT_TRUE(writeFile(req.project.map,data));
+    const auto plain = build(req,adapter);
+    ASSERT_EQ(plain.status,"succeeded");
+    EXPECT_FALSE(QFileInfo::exists(plain.directory+"/sdhlt.wad"));
+}
 TEST_F(CompilerBuild, ProgressCarriageReturnsPreserveRawLogAndDiagnosticLineNumbers) {
     req.single = Stage::CSG;
     ASSERT_TRUE(writeFile(req.project.map, data + "// progress-diagnostic-csg\n"));

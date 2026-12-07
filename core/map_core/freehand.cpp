@@ -1,4 +1,5 @@
 #include "freehand.h"
+#include "terrain_seam.h"
 #include "pattern.h"
 #include <QRegion>
 #include <QPainterPath>
@@ -330,6 +331,7 @@ Result<QList<PrimitiveSolid>> pathTerrain(const Loop& path, const FreehandStroke
             ratio = std::lerp(ratio,mountainSlopes[j],manualWeight[i]);
         const double z = manualWeight[i]>0 ? base+crests[i]*ratio : base+(high-base)*p[s.axis]/peak;
         p[s.axis] = s.integerPoints ? std::max(base+1.,std::round(z)) : z;
+        if (!(p[s.axis] > base)) return invalid("地形顶点与底面重合，请提高控制点高度。");
         for (auto value : p) if (std::abs(value)>32768) return invalid("笔画超出地图坐标范围。");
     }
     if (s.closed) stations.append(stations.first());
@@ -349,6 +351,8 @@ Result<QList<PrimitiveSolid>> pathTerrain(const Loop& path, const FreehandStroke
             if (!triangle(a,b,c) || !triangle(a,c,d)) return tight;
         } else if (!triangle(a,b,d) || !triangle(b,c,d)) return tight;
     }
+    if (!terrainStripJoined(solids, stations.size() - 1, s.closed))
+        return invalid("地形分块缺失或接缝未闭合。");
     if (crestHandles) {
         const int crest = s.terrain==StrokeTerrain::Cliff ? 3 : 2;
         for (int index : controlIndices) crestHandles->append(stations[vertexStations[index]][crest]);

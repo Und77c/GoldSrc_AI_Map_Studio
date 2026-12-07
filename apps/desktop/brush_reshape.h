@@ -1,5 +1,6 @@
 #pragma once
 #include "brush_scene.h"
+#include "road_seam.h"
 #include "core/map_core/primitive_profile.h"
 #include <QMatrix4x4>
 
@@ -25,6 +26,12 @@ class BrushReshape {
     static Result<BrushKeys> mergePreservingShape(MapDraft&, const BrushScene&, const BrushKeys&);
     static Result<BrushReshape> fitCliffToRoad(const MapDraft&, const BrushScene&, const BrushKeys& road,
                                                const BrushKeys& cliff, bool lockTexture = true);
+    static Result<BrushReshape> flattenBase(const MapDraft&, const BrushScene&, const BrushKeys&, bool lockUv = false);
+    static Result<QList<DockProfile>> dockCandidates(const MapDraft&, const BrushScene&, const BrushKeys& moving,
+                                                     const BrushKeys& fixed, int hiddenGroups = 0);
+    static Result<BrushReshape> dockVertexRow(const MapDraft&, const BrushScene&, const BrushKeys& moving, const BrushKeys& fixed,
+                                              int hiddenGroups = 0, bool lockUv = false,
+                                              std::optional<qsizetype> candidate = {}, bool solidHint = false);
     // Returns the number of affected targets. A successful carve also consumes its cutter.
     static Result<int> carve(MapDraft&, const BrushScene&, QPair<int, int> cutter, int hiddenGroups = 0);
     static Result<BrushReshape> cut(const MapDraft&, const SceneBrush&, QVector3D start, QVector3D end,
@@ -63,4 +70,6 @@ class BrushReshape {
     QList<SceneBrush> pieces_;
 };
 QList<QVector3D> brushCorners(const SceneBrush&);
+bool isGeneratedTerrainBrush(QByteArrayView);
+Result<MapDocument> terrainLayersForCompile(const MapDocument&);
 } // namespace gams

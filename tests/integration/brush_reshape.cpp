@@ -4,7 +4,17 @@
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
 #include "core/map_core/brush_group.h"
+#include "services/compiler/map_diagnostics.h"
+#include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonArray>
+#include <QListWidget>
+#include <QMenu>
+#include <QScopeGuard>
+#include <QSettings>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QAbstractItemView>
 #include <gtest/gtest.h>
@@ -16,6 +26,45 @@ MapDocument emptyWorld(bool valve = true) {
     return MapDocument::parse("// outside\n{\n\"classname\" \"worldspawn\"\n" + field + "}\n").value();
 }
 const QVector3D start{-96, 0, 0}, end{96, 0, 64}, extrude{0, -64, 0};
+TEST(BrushReshape, TerrainLayerCompileCopyPreservesVolumeAndOrdinaryBrushes) {
+    for (const bool valve : {false,true}) {
+        MapDraft draft(emptyWorld(valve));
+        ASSERT_TRUE(draft.addBox({0,0,-16},{64,32,64},"GRID"));
+        ASSERT_TRUE(draft.addBox({0,32,-16},{64,64,32},"BRICK"));
+        const auto& untagged = draft.document();
+        const auto first = untagged.entities().first().brushes.first().span;
+        auto input = untagged.originalBytes();
+        input.insert(first.begin+1,"\n// GAMS-EXTENDED-TERRAIN\n");
+        const auto tagged = MapDocument::parse(input);
+        ASSERT_TRUE(tagged);
+        const auto result = terrainLayersForCompile(tagged.value());
+        ASSERT_TRUE(result) << result.error().message.toStdString();
+        EXPECT_EQ(tagged.value().originalBytes(),input);
+        const auto& split = result.value();
+        ASSERT_EQ(split.entities().size(),2);
+        ASSERT_EQ(split.entities()[0].brushes.size(),2);
+        ASSERT_EQ(split.entities()[1].brushes.size(),1);
+        ASSERT_FALSE(split.entities()[1].pairs.isEmpty());
+        EXPECT_EQ(split.view(split.entities()[1].pairs.first().value),"func_detail");
+        const auto& brushes = split.entities()[0].brushes;
+        EXPECT_EQ(split.view(brushes[1].span),untagged.view(untagged.entities()[0].brushes[1].span));
+        const auto& upper = split.entities()[1].brushes.first();
+        QList<BrushPolygon> faces;
+        QVector3D low,high;
+        ASSERT_TRUE(meshBrushPlanes(brushes[0],faces,low,high));
+        EXPECT_NEAR(low.z(),-16,.001);
+        EXPECT_NEAR(high.z(),-12,.001);
+        ASSERT_TRUE(meshBrushPlanes(upper,faces,low,high));
+        EXPECT_NEAR(low.z(),-12,.001);
+        EXPECT_NEAR(high.z(),64,.001);
+        const auto a = convexBrushVolume(brushes[0]), b = convexBrushVolume(upper);
+        ASSERT_TRUE(a && b);
+        EXPECT_NEAR(*a+*b,64*32*80,.001);
+        const auto same = terrainLayersForCompile(untagged);
+        ASSERT_TRUE(same);
+        EXPECT_EQ(same.value().originalBytes(),untagged.originalBytes());
+    }
+}
 TEST(RoadSeam, CurvedRisingRoadMeetsEveryCliffFootSectionWithOneUndo) {
     for (int cliffShape : {0, 1, 2}) {
         SCOPED_TRACE(cliffShape);
@@ -198,70 +247,674 @@ TEST(RoadSeam, KeepsOwnersGroupCommentsAndRoadBytesAndRejectsStalePreview) {
     ASSERT_TRUE(d.undo());
     EXPECT_EQ(d.document().originalBytes(), before);
 }
-TEST(RoadSeam, PanelPreviewsCancelsAndCommitsTaggedAndLegacySelections) {
+TEST(BrushReshape, FlattenCliffBasePreservesCrestAndNeighborAndUndoesTheWholeGroup) {
+    Window w;
+    w.resize(1440, 900);
+    w.show();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-64,0,-16}, {0,48,40}, "CLIFF"));
+    ASSERT_TRUE(draft.addBox({0,0,-16}, {64,48,40}, "CLIFF"));
+    ASSERT_TRUE(draft.addBox({-64,-48,-80}, {64,-32,0}, "ROAD"));
+    const BrushKeys keys{{0,0},{0,1}};
+    const auto group = QUuid::createUuid();
+    ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), keys, group));
+    for (const float z : {-16.f,40.f}) {
+        auto slope = BrushReshape::dragSelection(draft, BrushScene::build(draft), keys, {{0,0,z},{0,48,z}}, {0,0,16});
+        ASSERT_TRUE(slope);
+        ASSERT_TRUE(slope.value().commit(draft));
+    }
+    studio->refreshDraft();
+    editor->frame();
+    const auto before = draft.document().originalBytes();
+    const auto fixed = draft.document().view(draft.document().entities()[0].brushes[2].span).toByteArray();
+    const auto revision = draft.revision();
+    auto* top = editor->findChild<QWidget*>("topView");
+    const float scale = std::clamp(.82f * std::min(top->width()/256.f, top->height()/128.f), .01f, 2.f);
+    const QPoint at(qRound(top->width()*.5-32*scale), qRound(top->height()*.5-24*scale));
+    QTest::mouseClick(top, Qt::LeftButton, {}, at);
+    QTest::mouseClick(top, Qt::RightButton, {}, at);
+    auto* menu = editor->findChild<QMenu*>("selectionContextMenu");
+    ASSERT_TRUE(menu);
+    auto* flatten = menu->findChild<QAction*>("flattenCliffBase");
+    ASSERT_TRUE(flatten);
+    flatten->trigger();
+    ASSERT_EQ(draft.revision(), revision+1);
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(), 3);
+    for (int i : {0,1}) {
+        const auto& brush = scene.brushes[i];
+        EXPECT_EQ(brush.group, group);
+        const auto points = brushCorners(brush);
+        ASSERT_EQ(points.size(), 8);
+        for (const auto p : points) {
+            const float crest = std::abs(p.x()) < .01f ? 56.f : 40.f;
+            EXPECT_NEAR(p.z(), p.z() < 20 ? -16.f : crest, .01f);
+        }
+    }
+    EXPECT_EQ(draft.document().view(draft.document().entities()[0].brushes[2].span).toByteArray(),fixed);
+    EXPECT_FALSE(BrushReshape::flattenBase(draft, scene, keys));
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+}
+
+TEST(BrushReshape, FlattenBaseRejectsAnEdgeSharedWithTheTopWithoutPartialEdits) {
+    MapDraft draft(emptyWorld());
+    ASSERT_TRUE(draft.addBox({-64,-32,-16}, {0,32,32}, "CLIFF"));
+    auto lift = BrushReshape::dragSelection(draft, BrushScene::build(draft), {{0,0}},
+                                            {{0,-32,-16},{0,32,-16}}, {0,0,8});
+    ASSERT_TRUE(lift);
+    ASSERT_TRUE(lift.value().commit(draft));
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Wedge, {0,-32,0}, {64,32,48}, 2, 4, "SLOPE"));
+    const auto original = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    EXPECT_FALSE(BrushReshape::flattenBase(draft, BrushScene::build(draft), {{0,0},{0,1}}));
+    EXPECT_EQ(draft.document().originalBytes(), original);
+    EXPECT_EQ(draft.revision(), revision);
+}
+
+TEST(VertexDock, FollowsABendBetweenSourceVerticesAndPreservesTheFarEdge) {
+    MapDraft draft(emptyWorld());
+    ASSERT_TRUE(draft.addBox({-96, 8, 0}, {96, 72, 40}, "CLIFF"));
+    ASSERT_TRUE(draft.addBox({-96, -64, -10}, {12, -8, 14}, "ROAD"));
+    ASSERT_TRUE(draft.addBox({12, -64, -10}, {96, -8, 14}, "ROAD"));
+    auto bend = BrushReshape::dragSelection(draft, BrushScene::build(draft), {{0, 1}, {0, 2}},
+                                            {{12, -8, 14}, {12, -8, -10}}, {0, 6, 4});
+    ASSERT_TRUE(bend);
+    ASSERT_TRUE(bend.value().commit(draft));
+    const auto before = draft.document().originalBytes();
+    const auto original = BrushScene::build(draft);
+    auto plan = BrushReshape::dockVertexRow(draft, original, {{0, 0}}, {{0, 1},{0, 2}});
+    ASSERT_TRUE(plan) << plan.error().message.toStdString();
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    ASSERT_TRUE(plan.value().commit(draft));
+    const auto after = BrushScene::build(draft);
+    ASSERT_EQ(after.brushes.size(), 4);
+    for (int i = 0; i < 2; ++i) {
+        const auto corners = brushCorners(after.brushes[i]);
+        auto has = [&](QVector3D p) {
+            return std::any_of(corners.cbegin(), corners.cend(),
+                               [&](auto v) { return (v - p).length() < .02f; });
+        };
+        const float endX = i ? 96.f : -96.f;
+        EXPECT_TRUE(has({12, -2, 18}));
+        EXPECT_TRUE(has({12, -2, -6}));
+        EXPECT_TRUE(has({endX, -8, 14}));
+        EXPECT_TRUE(has({endX, -8, -10}));
+        EXPECT_TRUE(has({endX, 72, 40}));
+        EXPECT_TRUE(has({endX, 72, 0}));
+    }
+    EXPECT_FALSE(BrushReshape::dockVertexRow(draft, after, {{0, 0}, {0, 1}}, {{0, 2},{0, 3}}));
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    EXPECT_FALSE(plan.value().commit(draft));
+}
+
+TEST(VertexDock, SkipsHiddenDistantAndUnselectedGeometryOnTheOtherSide) {
+    MapDraft draft(emptyWorld());
+    ASSERT_TRUE(draft.addBox({0, 0, 0}, {120, 32, 24}, "CLIFF"));
+    ASSERT_TRUE(draft.addBox({0, 38, 0}, {120, 64, 24}, "CLIP"));
+    ASSERT_TRUE(draft.addBox({0, -512, 0}, {120, -480, 24}, "DISTANT"));
+    const auto before = draft.document().originalBytes();
+    EXPECT_FALSE(BrushReshape::dockVertexRow(draft, BrushScene::build(draft), {{0, 0}}, {{0, 1}}, ClipGroup));
+    const auto sceneBefore = BrushScene::build(draft);
+    EXPECT_FALSE(BrushReshape::dockVertexRow(draft, sceneBefore, {{0, 0}}, {}));
+    EXPECT_FALSE(BrushReshape::dockVertexRow(draft, sceneBefore, {{0, 0}}, {{0, 0}}));
+    EXPECT_FALSE(BrushReshape::dockVertexRow(draft, sceneBefore, {{0, 0}}, {{0, 99}}));
+    EXPECT_FALSE(BrushReshape::dockVertexRow(draft, sceneBefore, {{0, 0}}, {{0, 2}}));
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    ASSERT_TRUE(draft.addBox({-400, -30, 0}, {400, -12, 24}, "SLAB"));
+    auto plan = BrushReshape::dockVertexRow(draft, BrushScene::build(draft), {{0, 0}}, {{0, 3}}, ClipGroup);
+    ASSERT_TRUE(plan) << plan.error().message.toStdString();
+    ASSERT_TRUE(plan.value().commit(draft));
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(), 4);
+    EXPECT_EQ(scene.brushes.first().low, QVector3D(0, -12, 0));
+    EXPECT_EQ(scene.brushes.first().high, QVector3D(120, 32, 24));
+}
+TEST(VertexDock, ShortTargetCutsOnlyItsOverlapAndKeepsBrushOwnershipAndTargetBytes) {
+    MapDraft draft(emptyWorld(false));
+    ASSERT_TRUE(draft.addBox({-100, 8, 0}, {100, 48, 32}, "CLIFF"));
+    ASSERT_TRUE(draft.addBox({-25, -32, -4}, {37, -8, 12}, "ROAD"));
+    auto owner = draft.convertBrush(0, 0, "func_wall");
+    ASSERT_TRUE(owner);
+    const auto fixed = draft.document().view(draft.document().entities()[0].brushes.first().span).toByteArray();
+    const auto before = draft.document().originalBytes();
+    auto plan = BrushReshape::dockVertexRow(draft, BrushScene::build(draft), {owner.value()}, {{0,0}});
+    ASSERT_TRUE(plan) << plan.error().message.toStdString();
+    EXPECT_EQ(plan.value().resultSelection().size(), 3);
+    ASSERT_TRUE(plan.value().commit(draft));
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(), 4);
+    EXPECT_EQ(draft.document().view(draft.document().entities()[0].brushes.first().span).toByteArray(), fixed);
+    for (int i = 1; i < 4; ++i)
+        EXPECT_EQ(scene.brushes[i].entity, owner.value().first);
+    const auto middle = brushCorners(scene.brushes[2]);
+    for (float x : {-25.f, 37.f})
+        for (float z : {-4.f, 12.f})
+            EXPECT_TRUE(std::any_of(middle.cbegin(), middle.cend(),
+                                    [&](auto p) { return (p - QVector3D(x, -8, z)).length() < .02f; }));
+    EXPECT_EQ(scene.brushes[1].low.x(), -100);
+    EXPECT_EQ(scene.brushes[3].high.x(), 100);
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(), before);
+}
+TEST(VertexDock, OneClickFitsTheWholeNearRowOfA64BrushCliffAndUndoesTogether) {
+    Window w;
+    w.resize(1440, 900);
+    w.show();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Cliff, {-96, 8, 0}, {96, 72, 64}, 2, 8, "ROCK", true, false,
+                                   1., 37));
+    const auto cliff = BrushScene::build(draft);
+    ASSERT_EQ(cliff.brushes.size(), 64);
+    QVector3D source(0, 8, -100);
+    for (const auto& brush : cliff.brushes)
+        for (const auto v : brushCorners(brush))
+            if (std::abs(v.x()) < .01f && std::abs(v.y() - 8) < .01f && v.z() > source.z())
+                source = v;
+    ASSERT_GT(source.z(), 0);
+    const int height = qRound(source.z()) + 2;
+    ASSERT_TRUE(draft.addBox({-96, -48, -8}, {0, -8, double(height)}, "SLAB"));
+    ASSERT_TRUE(draft.addBox({0, -48, -8}, {96, -8, double(height)}, "SLAB"));
+    ASSERT_TRUE(draft.addBox({-96, -6, -8}, {96, 0, double(height)}, "CLOSER"));
+    BrushKeys cliffKeys;
+    for (const auto& b : cliff.brushes)
+        cliffKeys.insert({b.entity, b.index});
+    if (cliff.brushes.first().group.isNull())
+        ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), cliffKeys, QUuid::createUuid()));
+    ASSERT_TRUE(
+        BrushSelection::setGroup(draft, BrushScene::build(draft), {{0, 64}, {0, 65}}, QUuid::createUuid()));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* dock = editor->findChild<QPushButton*>("vertexDockButton");
+    const float scale = std::clamp(.82f * std::min(top->width() / 256.f, top->height() / 128.f), .01f, 2.f);
+    auto at = [&](float x, float y) {
+        return QPoint(qRound(top->width() * .5 + x * scale), qRound(top->height() * .5 - (y - 12) * scale));
+    };
+    QTest::mousePress(top, Qt::LeftButton, {}, at(-105, 2));
+    QTest::mouseRelease(top, Qt::LeftButton, {}, at(105, 78));
+    ASSERT_TRUE(dock && dock->isVisible());
+    const auto original = draft.document().originalBytes();
+    auto records = [&] {
+        QList<QByteArray> bytes;
+        for (const auto& brush : draft.document().entities()[0].brushes)
+            bytes.append(draft.document().view(brush.span).toByteArray());
+        return bytes;
+    };
+    const auto before = records();
+    const auto revision = draft.revision();
+    dock->click();
+    ASSERT_EQ(draft.revision(), revision);
+    QTest::mouseClick(top, Qt::LeftButton, Qt::ControlModifier, at(-48, -28));
+    QTest::mouseClick(top, Qt::LeftButton, Qt::ControlModifier, at(0, -3));
+    dock->click();
+    ASSERT_EQ(draft.revision(), revision);
+    QTest::mouseClick(top, Qt::LeftButton, Qt::ControlModifier, at(0, -3));
+    dock->click();
+    ASSERT_EQ(draft.revision(), revision + 1);
+    const auto joined = BrushScene::build(draft);
+    ASSERT_EQ(joined.brushes.size(), 67);
+    const auto after = records();
+    QSet<int> stations;
+    for (int i = 0; i < cliff.brushes.size(); ++i) {
+        const auto corners = brushCorners(cliff.brushes[i]);
+        const auto result = brushCorners(joined.brushes[i]);
+        bool touches = false;
+        for (auto p : corners) {
+            auto expected = p;
+            if (std::abs(p.y() - 8) < .01f) {
+                touches = true;
+                stations.insert(qRound(p.x()));
+                const bool topVertex = std::any_of(corners.cbegin(), corners.cend(), [&](auto v) {
+                    return std::abs(v.x() - p.x()) < .01f && std::abs(v.y() - p.y()) < .01f &&
+                           v.z() < p.z() - .01f;
+                });
+                expected = {p.x(), -8, topVertex ? float(height) : -8.f};
+            }
+            EXPECT_TRUE(std::any_of(result.cbegin(), result.cend(),
+                                    [&](auto v) { return (v - expected).length() < .02f; }))
+                << "brush " << i << " at " << p.x() << ", " << p.y() << ", " << p.z();
+        }
+        if (!touches)
+            EXPECT_EQ(after[i], before[i]);
+    }
+    EXPECT_EQ(stations.size(), 9);
+    EXPECT_EQ(after.mid(64), before.mid(64));
+    dock->click();
+    EXPECT_EQ(draft.revision(), revision + 1);
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(), original);
+}
+TEST(VertexDock, OrderedPicksAndMarqueeDirectionCanMoveTheSecondMapGroup) {
+    Window w;
+    w.resize(1440, 900);
+    w.show();
+    QApplication::processEvents();
+    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto& draft = *studio->activeDraft();
+    for (int x : {-64, 0}) {
+        ASSERT_TRUE(draft.addBox({double(x), 16, 0}, {double(x + 64), 48, 32}, "FIXED"));
+        ASSERT_TRUE(draft.addBox({double(x), -48, 0}, {double(x + 64), -16, 32}, "MOVING"));
+    }
+    ASSERT_TRUE(
+        BrushSelection::setGroup(draft, BrushScene::build(draft), {{0, 0}, {0, 2}}, QUuid::createUuid()));
+    ASSERT_TRUE(
+        BrushSelection::setGroup(draft, BrushScene::build(draft), {{0, 1}, {0, 3}}, QUuid::createUuid()));
+    EXPECT_FALSE(BrushReshape::dockVertexRow(draft, BrushScene::build(draft), {{0,0}}, {{0,2}}));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* dock = editor->findChild<QPushButton*>("vertexDockButton");
+    const float scale = std::clamp(.82f * std::min(top->width() / 256.f, top->height() / 128.f), .01f, 2.f);
+    auto at = [&](int x, int y) {
+        return QPoint(qRound(top->width() * .5 + x * scale), qRound(top->height() * .5 - y * scale));
+    };
     for (int mode : {0, 1, 2}) {
         SCOPED_TRACE(mode);
+        if (mode == 2) {
+            ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft),
+                                                 {{0, 0}, {0, 1}, {0, 2}, {0, 3}}, QUuid{}));
+            studio->refreshDraft();
+        }
+        const auto before = draft.document().originalBytes();
+        const auto revision = draft.revision();
+        if (mode == 1) {
+            QTest::mousePress(top, Qt::LeftButton, {}, at(-80, -58));
+            QTest::mouseRelease(top, Qt::LeftButton, {}, at(80, 58));
+            auto chooseRole = [&](bool cancel) {
+                bool opened = false;
+                QTimer lifetime;
+                QTimer::singleShot(0, &lifetime, [&] {
+                    auto* dialog = editor->findChild<QDialog*>("vertexDockDirection");
+                    if (!dialog) return;
+                    opened = true;
+                    if (cancel) QTest::keyClick(dialog, Qt::Key_Escape);
+                    else {
+                        auto* role = dialog->findChild<QPushButton*>("dockMoveGroup1");
+                        EXPECT_TRUE(role && role->text().contains("MOVING"));
+                        if (role) QTest::mouseClick(role, Qt::LeftButton);
+                        else dialog->reject();
+                    }
+                });
+                dock->click();
+                EXPECT_TRUE(opened);
+            };
+            chooseRole(true);
+            EXPECT_EQ(draft.revision(), revision);
+            chooseRole(false);
+        } else if (mode == 2) {
+            QTest::mousePress(top, Qt::LeftButton, {}, at(-80, -58));
+            QTest::mouseRelease(top, Qt::LeftButton, {}, at(80, -10));
+            QTest::mousePress(top, Qt::LeftButton, Qt::ControlModifier, at(-80, 10));
+            QTest::mouseRelease(top, Qt::LeftButton, Qt::ControlModifier, at(80, 58));
+            dock->click();
+        } else {
+            QTest::mouseClick(top, Qt::LeftButton, {}, at(-32, -32));
+            QTest::mouseClick(top, Qt::LeftButton, Qt::ControlModifier, at(-32, 32));
+            dock->click();
+        }
+        ASSERT_EQ(draft.revision(), revision + 1);
+        const auto joined = BrushScene::build(draft);
+        ASSERT_EQ(joined.brushes.size(), 4);
+        for (int index : {1, 3})
+            EXPECT_NEAR(joined.brushes[index].high.y(), 16, .01);
+        for (int index : {0, 2})
+            EXPECT_NEAR(joined.brushes[index].low.y(), 16, .01);
+        editor->undo(false);
+        EXPECT_EQ(draft.document().originalBytes(), before);
+    }
+}
+TEST(VertexDock, AmbiguousRimsRequireAChoiceAndOnlyApplyThePreviewedRun) {
+    const auto native = qEnvironmentVariable("GAMS_TEST_TERRAIN_ZHLT");
+    for (int fixture : {0,1,2}) {
+        SCOPED_TRACE(fixture);
+        const auto root = qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath());
+        QTemporaryDir temp(QDir(root).filePath(QString("dock-rims-%1-XXXXXX").arg(fixture)));
+        ASSERT_TRUE(temp.isValid());
+        if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) temp.setAutoRemove(false);
+        QFile src(temp.filePath("room.map"));
+        ASSERT_TRUE(src.open(QIODevice::WriteOnly));
+        const QByteArray sourceBytes =
+            "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n\"wad\" \"grid.wad\"\n}\n";
+        ASSERT_EQ(src.write(sourceBytes),sourceBytes.size());
+        src.close();
+        const auto wad = temp.filePath("grid.wad");
+        ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/grid.wad"),wad));
         Window w;
-        w.resize(1440, 900);
+        w.resize(1440,900);
         w.show();
+        ASSERT_TRUE(w.createProject({temp.path(),src.fileName(),{},{},{wad}}));
         QApplication::processEvents();
         auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
         auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
         auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-        auto& d = *studio->activeDraft();
-        ASSERT_TRUE(d.addBox({-80, -40, 0}, {80, -8, 8}, "ROAD"));
-        if (mode == 0) {
-            ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Cliff, {-80, 8, 14}, {80, 40, 48}, 2, 4, "ROCK", true,
-                                       false, 1., 12));
-        } else
-            ASSERT_TRUE(d.addBox({-80, 8, 14}, {80, 40, 48}, "ROCK"));
+        auto& draft = *studio->activeDraft();
+        const int id = draft.entityIdAt(0);
+        ASSERT_TRUE(draft.addBox({-128,-16,0},{128,16,32},"GRID"));
+        if (fixture == 0) {
+            ASSERT_TRUE(draft.addBox({-128,56,0},{128,72,32},"GRID"));
+            ASSERT_TRUE(draft.addBox({-52,22,40},{52,34,48},"GRID"));
+        } else if (fixture == 1) {
+            ASSERT_TRUE(draft.addBox({-128,-40,0},{128,-24,32},"GRID"));
+            ASSERT_TRUE(draft.addBox({-128,24,0},{128,40,32},"GRID"));
+        } else {
+            ASSERT_TRUE(draft.addBox({-128,24,0},{-48,42,32},"GRID"));
+            ASSERT_TRUE(draft.addBox({32,24,0},{128,42,32},"GRID"));
+        }
+        const BrushKeys moving{{id,0}}, fixed{{id,1},{id,2}};
+        ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), fixed, QUuid::createUuid()));
         studio->refreshDraft();
+        const auto scene = BrushScene::build(draft);
+        auto candidates = BrushReshape::dockCandidates(draft,scene,moving,fixed);
+        ASSERT_TRUE(candidates) << candidates.error().message.toStdString();
+        ASSERT_EQ(candidates.value().size(),2);
+        EXPECT_FALSE(BrushReshape::dockVertexRow(draft,scene,moving,fixed));
+        auto record = [&](int index) {
+            return draft.document().view(draft.document().entities()[0].brushes[index].span).toByteArray();
+        };
+        const auto first = record(1), second = record(2);
+        const auto initial = draft.document().originalBytes();
+        const auto revision = draft.revision();
+        editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(0);
+        QApplication::processEvents();
         editor->frame();
         auto* top = editor->findChild<QWidget*>("topView");
-        auto* action = editor->findChild<QPushButton*>("autoRoadSeam");
-        const float scale = std::clamp(.82f * std::min(top->width() / 256.f, top->height() / 128.f), .01f, 2.f);
-        auto at = [&](int x, int y) {
-            return QPoint(qRound(top->width() * .5 + x * scale), qRound(top->height() * .5 - y * scale));
+        auto* dock = editor->findChild<QPushButton*>("vertexDockButton");
+        ASSERT_TRUE(top && dock);
+        const float centerY = fixture == 0 ? 28.f : fixture == 1 ? 0.f : 13.f;
+        const float scale = std::clamp(.82f * std::min(top->width()/256.f,top->height()/128.f),.01f,2.f);
+        auto pixel = [&](int x,int y) {
+            return QPoint(qRound(top->width()*.5+x*scale),qRound(top->height()*.5-(y-centerY)*scale));
         };
-        if (mode == 2) {
-            QTest::mouseClick(top, Qt::LeftButton, {}, at(0, -24));
-        } else {
-            QTest::mousePress(top, Qt::LeftButton, {}, at(-94, -50));
-            QTest::mouseRelease(top, Qt::LeftButton, {}, at(94, 50));
-        }
-        ASSERT_TRUE(action && action->isVisible());
-        if (mode == 2) {
-            action->click();
-            QTest::mouseClick(top, Qt::LeftButton, {}, at(0, 24));
-        }
-        const auto before = d.document().originalBytes();
-        const auto rev = d.revision();
-        for (bool accept : {false, true}) {
-            bool opened = false;
-            QTimer::singleShot(0, &w, [&] {
-                auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-                if (!dlg)
-                    return;
-                opened = dlg->objectName() == "roadSeamPreview";
-                auto* swap = dlg->findChild<QPushButton*>("swapRoadSeam");
-                EXPECT_EQ(swap->isVisible(), mode == 1);
-                if (mode == 1 && !accept)
-                    swap->click();
-                EXPECT_EQ(d.document().originalBytes(), before);
-                if (accept)
-                    dlg->accept();
-                else
-                    dlg->reject();
+        QTest::mouseClick(top,Qt::LeftButton,{},pixel(0,0));
+        QTest::mouseClick(top,Qt::LeftButton,Qt::ControlModifier,
+                          fixture == 0 ? pixel(0,64) : fixture == 1 ? pixel(0,-32) : pixel(-88,33));
+        ASSERT_TRUE(dock->isVisible() && dock->isEnabled()) << top->width() << "x" << top->height();
+        auto preview = [&](bool confirm) {
+            bool seen = false;
+            QTimer timer;
+            QTimer::singleShot(0,&timer,[&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+                ASSERT_EQ(dialog->objectName(),"vertexDockCandidates");
+                seen = true;
+                auto* list = dialog->findChild<QListWidget*>("vertexDockCandidateList");
+                auto* apply = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+                ASSERT_TRUE(list && apply);
+                ASSERT_EQ(list->count(),2);
+                EXPECT_FALSE(apply->isEnabled());
+                const auto all = top->grab().toImage();
+                int choice = -1;
+                for (int i = 0; i < list->count(); ++i) {
+                    const auto p = list->item(i)->data(Qt::UserRole).value<QVector3D>();
+                    if ((fixture == 0 && p.y() > 50) || (fixture == 1 && p.y() < 0) ||
+                        (fixture == 2 && p.x() < 0))
+                        choice = i;
+                }
+                ASSERT_GE(choice,0);
+                list->setCurrentRow(choice);
+                EXPECT_TRUE(apply->isEnabled());
+                EXPECT_NE(top->grab().toImage(),all);
+                if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT"))
+                    EXPECT_TRUE(top->grab().save(temp.filePath("candidate-preview.png")));
+                EXPECT_EQ(draft.revision(),revision);
+                EXPECT_EQ(draft.document().originalBytes(),initial);
+                if (confirm) apply->click();
+                else QTest::keyClick(dialog,Qt::Key_Escape);
             });
-            action->click();
-            QApplication::processEvents();
-            ASSERT_TRUE(opened);
-            EXPECT_EQ(d.revision(), rev + int(accept));
+            dock->click();
+            if (!seen) {
+                QStringList displayed;
+                for (auto* label : editor->findChildren<QLabel*>())
+                    if (label->isVisible() && !label->text().isEmpty()) displayed << label->text();
+                ADD_FAILURE() << displayed.join(" / ").toStdString();
+            }
+        };
+        ASSERT_NO_FATAL_FAILURE(preview(false));
+        ASSERT_EQ(draft.document().originalBytes(),initial);
+        ASSERT_NO_FATAL_FAILURE(preview(true));
+        ASSERT_EQ(draft.revision(),revision+1);
+        const auto applied = BrushScene::build(draft);
+        EXPECT_EQ(applied.omitted,0);
+        const int count = int(applied.brushes.size());
+        EXPECT_EQ(record(count-2),first);
+        EXPECT_EQ(record(count-1),second);
+        auto covered = [&](QVector3D p) {
+            return std::any_of(applied.brushes.cbegin(),applied.brushes.cend(),[&](const auto& brush) {
+                return std::all_of(brush.faces.cbegin(),brush.faces.cend(),[&](const auto& face) {
+                    return QVector3D::dotProduct(face.inward,p) >= face.distance-.002f;
+                });
+            });
+        };
+        const QPoint center = fixture == 0 ? QPoint(-84,36) : fixture == 1 ? QPoint(0,-20) : QPoint(-84,20);
+        EXPECT_TRUE(covered({float(center.x()),float(center.y()),2}));
+        if (fixture == 0) EXPECT_NEAR(applied.brushes.first().high.y(),56,.002);
+        if (fixture == 1) EXPECT_FALSE(covered({0,20,2}));
+        if (fixture == 2) {
+            EXPECT_FALSE(covered({0,23.75f,2}));
+            EXPECT_FALSE(covered({80,23.75f,2}));
         }
-        editor->undo(false);
-        EXPECT_EQ(d.document().originalBytes(), before);
+        ASSERT_TRUE(draft.undo());
+        EXPECT_EQ(draft.document().originalBytes(),initial);
+        ASSERT_TRUE(draft.redo());
+
+        // Leave a window under the chosen joint, or under the unselected run in the broken sample.
+        constexpr double r = 192, t = 16, roof = 144;
+        const double x = fixture == 2 ? 84 : center.x(), y = center.y();
+        const double halfY = fixture == 0 ? 24 : 8;
+        ASSERT_TRUE(draft.addBox({-r,-r,-16},{x-8,r,0},"GRID"));
+        ASSERT_TRUE(draft.addBox({x+8,-r,-16},{r,r,0},"GRID"));
+        ASSERT_TRUE(draft.addBox({x-8,-r,-16},{x+8,y-halfY,0},"GRID"));
+        ASSERT_TRUE(draft.addBox({x-8,y+halfY,-16},{x+8,r,0},"GRID"));
+        ASSERT_TRUE(draft.addBox({-r-t,-r-t,-16},{-r,r+t,roof},"GRID"));
+        ASSERT_TRUE(draft.addBox({r,-r-t,-16},{r+t,r+t,roof},"GRID"));
+        ASSERT_TRUE(draft.addBox({-r,-r-t,-16},{r,-r,roof},"GRID"));
+        ASSERT_TRUE(draft.addBox({-r,r,-16},{r,r+t,roof},"GRID"));
+        ASSERT_TRUE(draft.addBox({-r-t,-r-t,roof},{r+t,r+t,roof+t},"GRID"));
+        ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","info_player_start"},{"origin","0 -136 56"}}));
+        ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","0 0 108"},{"_light","255 242 229 200"}}));
+        const auto saved = MapDocument::parse(draft.document().originalBytes());
+        ASSERT_TRUE(saved);
+        for (const auto& brush : saved.value().entities().first().brushes) {
+            const auto volume = convexBrushVolume(brush);
+            EXPECT_TRUE(volume && *volume > 0);
+        }
+        for (const auto& issue : checkMapInput(saved.value(),false))
+            ADD_FAILURE() << issue.rule_id.toStdString() << " " << issue.location.toStdString();
+        if (native.isEmpty()) continue;
+        w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::ZHLT));
+        w.findChild<QLineEdit*>("toolDir")->setText(native);
+        w.findChild<QSpinBox*>("buildThreads")->setValue(1);
+        w.activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
+        QTimer::singleShot(0,&w,[] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* vis = dialog->findChild<QComboBox*>("editorVisMode");
+            auto* play = dialog->findChild<QCheckBox*>("playtestAfterBuild");
+            ASSERT_TRUE(vis && play);
+            vis->setCurrentIndex(vis->findData("fast"));
+            play->setChecked(false);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QTest::keyClick(&w,Qt::Key_F9);
+        auto* history = w.findChild<QListWidget*>("history");
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy() && history->count()==1; },60000));
+        const QDir output(history->item(0)->data(Qt::UserRole).toString());
+        RecordProperty(QString("f9_case_%1").arg(fixture).toStdString(),output.absolutePath().toStdString());
+        QFile manifest(output.filePath("manifest.json")), log(output.filePath("build.log"));
+        ASSERT_TRUE(manifest.open(QIODevice::ReadOnly) && log.open(QIODevice::ReadOnly));
+        const auto bytes = log.readAll();
+        const auto summary = QJsonDocument::fromJson(manifest.readAll()).object();
+        EXPECT_EQ(bytes.contains("LEAK in hull"),fixture==2) << bytes.toStdString();
+        EXPECT_EQ(QFileInfo(output.filePath("level.lin")).size()>0,fixture==2);
+        if (fixture != 2) {
+            ASSERT_EQ(summary["status"],"succeeded") << bytes.toStdString();
+            ASSERT_EQ(summary["stages"].toArray().size(),4);
+            for (const auto& stage : summary["stages"].toArray())
+                EXPECT_EQ(stage.toObject()["exit_code"].toInt(-1),0);
+        }
+        EXPECT_EQ(draft.document().originalBytes(),saved.value().originalBytes());
     }
 }
+TEST(VertexDock, SolidHintMarksOnlyTheBuriedSlopedJointWhenEnabled) {
+    MapDraft draft(emptyWorld());
+    ASSERT_TRUE(draft.addBox({-48,0,0},{48,64,32},"GRID"));
+    auto scene = BrushScene::build(draft);
+    const auto slope = BrushReshape::drag(draft,scene.brushes.first(),{{-48,64,32},{48,64,32}},{0,0,16});
+    ASSERT_TRUE(slope);
+    ASSERT_TRUE(slope.value().commit(draft));
+    ASSERT_TRUE(draft.addBox({-48,-40,0},{48,-8,32},"GRID"));
+    const auto initial = draft.document().originalBytes();
+    const auto fixed = draft.document().view(draft.document().entities()[0].brushes[1].span).toByteArray();
+    for (bool enabled : {false,true}) {
+        auto plan = BrushReshape::dockVertexRow(draft,BrushScene::build(draft),{{0,0}},{{0,1}},0,false,{},enabled);
+        ASSERT_TRUE(plan) << plan.error().message.toStdString();
+        EXPECT_EQ(draft.document().originalBytes(),initial);
+        ASSERT_TRUE(plan.value().commit(draft));
+        EXPECT_EQ(draft.document().originalBytes().count(" SOLIDHINT "),enabled ? 1 : 0);
+        EXPECT_EQ(draft.document().view(draft.document().entities()[0].brushes[1].span).toByteArray(),fixed);
+        const auto joined = BrushScene::build(draft);
+        for (const auto& face : joined.brushes.first().faces)
+            if (face.texture == "SOLIDHINT") {
+                EXPECT_GT(face.inward.y(),.999f);
+                for (auto p : face.vertices) EXPECT_NEAR(p.y(),-8,.001);
+            }
+        ASSERT_TRUE(draft.undo());
+        EXPECT_EQ(draft.document().originalBytes(),initial);
+    }
+    for (int face=0; face<6; ++face) ASSERT_TRUE(draft.paintFace(0,1,face,"CLIP"));
+    auto invisible = BrushReshape::dockVertexRow(draft,BrushScene::build(draft),{{0,0}},{{0,1}},0,false,{},true);
+    ASSERT_TRUE(invisible);
+    ASSERT_TRUE(invisible.value().commit(draft));
+    EXPECT_EQ(draft.document().originalBytes().count(" SOLIDHINT "),0);
+}
+
+TEST(VertexDock, SolidHintF9OnTheRockAndRampComparisonMap) {
+    const auto fixture = qEnvironmentVariable("GAMS_TEST_SOLIDHINT_FIXTURE");
+    const auto tools = qEnvironmentVariable("GAMS_TEST_SOLIDHINT_VHLT");
+    if (fixture.isEmpty() || tools.isEmpty()) GTEST_SKIP() << "Requires the synthetic rock/ramp fixture and VHLT";
+    const auto root = qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath());
+    QByteArray reference;
+    for (bool enabled : {false,true}) {
+        SCOPED_TRACE(enabled);
+        QTemporaryDir temp(QDir(root).filePath(enabled ? "dock-solidhint-XXXXXX" : "dock-grid-XXXXXX"));
+        ASSERT_TRUE(temp.isValid());
+        if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) temp.setAutoRemove(false);
+        const auto source = temp.filePath("room.map");
+        const auto grid = temp.filePath("grid.wad");
+        const auto toolWad = temp.filePath("zhlt.wad");
+        ASSERT_TRUE(QFile::copy(QDir(fixture).filePath("level.map"),source));
+        ASSERT_TRUE(QFile::copy(QDir(fixture).filePath("grid.wad"),grid));
+        ASSERT_TRUE(QFile::copy(QDir(tools).filePath("zhlt.wad"),toolWad));
+        QSettings settings(QSettings::defaultFormat(),QSettings::UserScope,"GAMS","CompilerStudio");
+        QVariantMap programs;
+        for (const auto& stage : stageNames)
+            programs.insert(stage,QDir(tools).filePath("hl"+stage.toLower()+"_x64.exe"));
+        settings.setValue("editor/compiler/programs",programs);
+        Window w;
+        w.show();
+        ASSERT_TRUE(w.createProject({temp.path(),source,{},{},{grid,toolWad}}));
+        auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
+        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto& draft = *studio->activeDraft();
+        const int id = draft.entityIdAt(0);
+        auto* family = w.findChild<QComboBox*>("family");
+        w.findChild<QLineEdit*>("toolDir")->setText(tools);
+        family->setCurrentIndex(int(Family::ZHLT));
+        EXPECT_FALSE(editor->supportsSolidHint());
+        family->setCurrentIndex(int(enabled ? Family::VHLT : Family::ZHLT));
+        ASSERT_EQ(editor->supportsSolidHint(),enabled);
+        const auto original = BrushScene::build(draft);
+        ASSERT_EQ(original.brushes.size(),149);
+        BrushKeys moving, fixed;
+        QList<QVector3D> handles;
+        for (const auto& brush : original.brushes) {
+            if (brush.index >= 145) {
+                moving.insert({id,brush.index});
+                for (auto p : brushCorners(brush))
+                    if (std::abs(p.x()) < .002f) handles.append(p);
+            } else if (brush.index < 136 &&
+                       std::any_of(brush.faces.cbegin(),brush.faces.cend(),[](const auto& f) {
+                           return f.inward.x() < -.9999f && std::abs(f.distance) < .002f;
+                       })) {
+                fixed.insert({id,brush.index});
+            }
+        }
+        ASSERT_EQ(moving.size(),4);
+        ASSERT_EQ(fixed.size(),4);
+        const auto drag = BrushReshape::dragSelection(draft,original,moving,handles,{4,0,0});
+        ASSERT_TRUE(drag) << drag.error().message.toStdString();
+        ASSERT_TRUE(drag.value().commit(draft));
+        const auto cracked = draft.document().originalBytes();
+        const auto dock = BrushReshape::dockVertexRow(draft,BrushScene::build(draft),moving,fixed,0,false,{},
+                                                      editor->supportsSolidHint());
+        ASSERT_TRUE(dock) << dock.error().message.toStdString();
+        ASSERT_TRUE(dock.value().commit(draft));
+        const auto repaired = draft.document().originalBytes();
+        EXPECT_EQ(repaired.count(" SOLIDHINT "),enabled ? 4 : 0);
+        if (enabled) EXPECT_EQ(QByteArray(repaired).replace(" SOLIDHINT "," GRID "),reference);
+        else reference = repaired;
+        ASSERT_TRUE(draft.undo());
+        EXPECT_EQ(draft.document().originalBytes(),cracked);
+        ASSERT_TRUE(draft.redo());
+        EXPECT_EQ(draft.document().originalBytes(),repaired);
+        const auto scene = BrushScene::build(draft);
+        ASSERT_EQ(scene.omitted,0);
+        for (const auto& brush : draft.document().entities().first().brushes) {
+            const auto volume = convexBrushVolume(brush);
+            EXPECT_TRUE(volume && *volume > 0);
+        }
+        for (const auto& finding : checkMapInput(draft.document(),false))
+            ADD_FAILURE() << finding.rule_id.toStdString() << " " << finding.location.toStdString();
+
+        // Both copies are compiled by the same VHLT binaries for a controlled BSP comparison.
+        family->setCurrentIndex(int(Family::VHLT));
+        w.findChild<QSpinBox*>("buildThreads")->setValue(1);
+        w.activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
+        QTimer::singleShot(0,&w,[] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* vis = dialog->findChild<QComboBox*>("editorVisMode");
+            auto* play = dialog->findChild<QCheckBox*>("playtestAfterBuild");
+            ASSERT_TRUE(vis && play);
+            vis->setCurrentIndex(vis->findData("fast"));
+            play->setChecked(false);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        QTest::keyClick(&w,Qt::Key_F9);
+        auto* history = w.findChild<QListWidget*>("history");
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy() && history->count()==1; },60000));
+        const QDir output(history->item(0)->data(Qt::UserRole).toString());
+        RecordProperty(enabled ? "solidhint_f9" : "grid_f9",output.absolutePath().toStdString());
+        QFile manifest(output.filePath("manifest.json")), log(output.filePath("build.log"));
+        ASSERT_TRUE(manifest.open(QIODevice::ReadOnly) && log.open(QIODevice::ReadOnly));
+        const auto bytes = log.readAll();
+        const auto result = QJsonDocument::fromJson(manifest.readAll()).object();
+        EXPECT_FALSE(bytes.contains("LEAK in hull")) << bytes.toStdString();
+        EXPECT_EQ(QFileInfo(output.filePath("level.lin")).size(),0);
+        ASSERT_EQ(result["status"],"succeeded") << bytes.toStdString();
+        ASSERT_EQ(result["stages"].toArray().size(),4);
+        EXPECT_EQ(draft.document().originalBytes(),repaired);
+    }
+}
+
 TEST(BrushReshape, PreservingMergeRejoinsDiagonalCutWithOriginalExteriorFaceRecords) {
     for (bool valve : {false, true}) {
         MapDraft draft(emptyWorld(valve));

@@ -1066,6 +1066,24 @@ class MapViewport final : public QWidget {
         p.save();
         p.setPen(QPen(QColor("#56dce8"), 1.5, Qt::DashLine));
         for (const auto& [a,b] : e.visibleCurveEdges) drawEdge(a,b);
+        auto drawDockRim = [&](const DockProfile& profile, bool target) {
+            for (qsizetype i = 1; i < profile.stations.size(); ++i) {
+                const auto& a = profile.stations[i-1];
+                const auto& b = profile.stations[i];
+                drawEdge(target ? a.targetBottom : a.bottom, target ? b.targetBottom : b.bottom);
+                drawEdge(target ? a.targetTop : a.top, target ? b.targetTop : b.top);
+            }
+        };
+        p.setPen(QPen(QColor("#6798a4"), 2));
+        for (const auto& profile : e.dockPreviewCandidates)
+            drawDockRim(profile, true);
+        if (e.dockPreviewIndex >= 0 && e.dockPreviewIndex < e.dockPreviewCandidates.size()) {
+            const auto& picked = e.dockPreviewCandidates[e.dockPreviewIndex];
+            p.setPen(QPen(QColor("#ffd36b"), 2, Qt::DashLine));
+            drawDockRim(picked, false);
+            p.setPen(QPen(QColor("#56e9f4"), 3));
+            drawDockRim(picked, true);
+        }
         p.restore();
         if ((e.selectionDelta.isNull() && !e.modelRotationPreview && !e.scalePreview) || !e.solids.isEmpty() || e.entity < 0) return;
         if (const auto* model = e.models.get(e.entity)) {
@@ -1254,6 +1272,7 @@ class MapViewport final : public QWidget {
         auto view = camera;
         view.masked = e.maskedTextures;
         view.entityOpacity = e.entityOpacity;
+        view.transparentToolTextures = !walking && e.transparentToolTextures;
         view.models = &e.models;
         view.modelDistance = e.modelDistance;
         return view;
@@ -2987,7 +3006,7 @@ class MapViewport final : public QWidget {
                     auto next = e.expandGroups(std::move(hits));
                     if (addToSelection)
                         next.unite(e.solids);
-                    if (e.autoConfirmSelection) e.setSelection(std::move(next));
+                    if (e.autoConfirmSelection) e.setSelection(std::move(next), -1, {}, addToSelection);
                     else {
                         pendingRectangle = box;
                         pendingMarquee = std::move(next);
@@ -3239,7 +3258,7 @@ class MapViewport final : public QWidget {
             auto selection = std::move(*pendingMarquee);
             pendingMarquee.reset();
             if (ev->key() != Qt::Key_Escape && gestureDocument == e.document && gestureRevision == e.revision)
-                e.setSelection(std::move(selection));
+                e.setSelection(std::move(selection), -1, {}, addToSelection);
             update();
             return;
         }
@@ -4247,6 +4266,15 @@ void MapEditor::openSelectionMenu(const QPoint& globalPosition) {
                     finishSelectionEdit(BrushSelection::mirror(*draft, scene, solids, axis,textureMoveLock));
             });
         }
+        if (tool->currentIndex() == Select || tool->currentIndex() == Vertex) {
+            menu->addAction(uiText("拉平岩壁底面"), this, [this] {
+                auto* draft = studio.activeDraft();
+                if (!draft || solids.isEmpty()) return;
+                const auto plan = BrushReshape::flattenBase(*draft, scene, solids, vertexUvLock);
+                showShape(plan);
+                if (plan) commitShape();
+            })->setObjectName("flattenCliffBase");
+        }
         auto* rotation = menu->addMenu(uiText("旋转固体"));
         rotation->addAction(clockwiseAction);
         rotation->addAction(counterClockwiseAction);
@@ -4299,6 +4327,9 @@ void MapEditor::updateBrushActions() {
     const bool idle = editing && !placing() && !cutLine && handles.isEmpty() && !stroke && !boundsPreview && pathNodes.isEmpty();
     const bool ready = isVisible() && idle;
     segmentInput->setEnabled(ready && (tool->currentIndex() == Select || tool->currentIndex() == Box));
+    vertexDockButton->setVisible(editing && !solids.isEmpty() &&
+                                 (tool->currentIndex() == Select || tool->currentIndex() == Vertex));
+    vertexDockButton->setEnabled(ready);
     syncCurveControls(ready && tool->currentIndex() == Select);
     extendStrokeButton->setVisible(ready && tool->currentIndex()==Select && !solids.isEmpty());
     const bool selected = ready && selectedSolid();
@@ -4984,7 +5015,8 @@ void MapEditor::refreshStroke() {
         if (strokeFinished && !stroke->closed) {
             const auto* draft=studio.activeDraft();
             if (!draft || document!=draft->documentId() || revision!=draft->revision()) return;
-            const auto result=extendAlongStroke(*draft,scene,solids,stroke->points,extensionPickDistance);
+            const auto result=extendAlongStroke(*draft,scene,solids,stroke->points,extensionPickDistance,
+                                                supportsSolidHint && supportsSolidHint(),material->text().trimmed());
             if (result) {
                 strokeExtension=result.value();
                 strokeSurfaces=strokeExtension->faces;
@@ -5969,6 +6001,7 @@ void MapEditor::openViewportLab() {
         return;
     }
     auto initial=pane->camera;
+    initial.transparentToolTextures=transparentToolTextures;
     initial.models=&models;
     const auto sample=qApp->property("viewportDemoDirectory").toString();
     if (!sample.isEmpty()) { initial.eye={-96,-40,48}; initial.pitch=0; initial.yaw=0; }
@@ -6296,7 +6329,7 @@ void MapEditor::selectHit(int id, int index, bool toggle, bool keepMembers) {
             next.subtract(members);
         else
             next.unite(members);
-        setSelection(std::move(next), -1, link);
+        setSelection(std::move(next), -1, link, true);
     } else if (!keepMembers || !solids.contains({id, index})) {
         setSelection(std::move(members), -1, link);
     }
@@ -6337,12 +6370,22 @@ void MapEditor::setHandleMode(HandleMode mode) {
     case HandleMode::Shear: hint->setText(uiText("倾斜：沿边拖动菱形，对边固定。轻点选中固体切回缩放。")); break;
     }
 }
-void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnection> link) {
+void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnection> link, bool additive) {
     clearShape();
     doorLink = link;
     if (tool->currentIndex() == Select) selectionForFacePaint = true;
     const bool newSelection = keys != solids || keys.isEmpty();
     if (newSelection && pointLinkButton) pointLinkButton->setChecked(false);
+    if (newSelection) {
+        const auto added = additive ? keys - solids : keys;
+        if (additive) {
+            for (auto& batch : selectionBatches) batch.intersect(keys);
+            selectionBatches.removeIf([](const BrushKeys& batch) { return batch.isEmpty(); });
+        } else {
+            selectionBatches.clear();
+        }
+        if (!added.isEmpty()) selectionBatches.append(added);
+    }
     solids = std::move(keys);
     if (newSelection) setHandleMode(HandleMode::Scale);
     selectionBounds.reset();
@@ -6474,7 +6517,6 @@ void MapEditor::refresh() {
                       (d->dirty() ? " *" : ""));
     if (!fresh && revision == d->revision())
         return;
-    seamRoad.clear();
     pointLinkButton->setChecked(false);
     textureFaces.clear();
     pendingCut.reset();

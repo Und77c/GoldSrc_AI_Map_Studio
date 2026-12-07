@@ -459,7 +459,16 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
         pass = gpu->prepareStaticBrushes(scene, camera, textures, style, hiddenGroups);
     bool worldSpace = pass == WalkGpu::BrushPass::Upload;
     bool deferredOnly = false;
-    auto drawBrush = [&](const SceneBrush& solid, int alpha) {
+    struct Translucent {
+        const SceneBrush* brush;
+        const ScenePoint* point;
+        float depth;
+        int alpha;
+        int faceIndex = -1;
+    };
+    QList<Translucent> transparent;
+    const bool toolTransparency = camera.transparentToolTextures && !hit && style != RenderStyle::Wireframe;
+    auto drawBrush = [&](const SceneBrush& solid, int alpha, int onlyFace = -1) {
         if (!alpha || (solid.displayGroups & hiddenGroups))
             return;
         const bool selected =
@@ -479,7 +488,8 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
             style == RenderStyle::Flat
                 ? QColor::fromHsv(int((201u + 43u * solid.entity + 137u * solid.index) % 360u), 177, 215).rgb()
                 : qRgb(151, 171, 179);
-        for (int faceIndex = 0; faceIndex < solid.faces.size(); ++faceIndex) {
+        const int end = onlyFace < 0 ? int(solid.faces.size()) : onlyFace + 1;
+        for (int faceIndex = std::max(0, onlyFace); faceIndex < end; ++faceIndex) {
             const FaceKey keyFace{solid.entity, solid.index, faceIndex};
             const BrushSurface* surface = &solid.faces[faceIndex];
             if (camera.surfacePreview) {
@@ -488,7 +498,8 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
             }
             const auto& face = *surface;
             const auto name = face.texture.toUpper();
-            if (hiddenGroups & textureDisplayGroup(name))
+            const int group = textureDisplayGroup(name);
+            if (hiddenGroups & group)
                 continue;
             int normalAxis = 0;
             for (int axis = 1; axis < 3; ++axis)
@@ -499,14 +510,15 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
                 (selectedFaces ? markedFaces.contains(keyFace) : selected);
             const bool dynamicSky = camera.dynamicSky && name == "SKY";
             const bool markersOnly = marked && selectedFaces && !showFaceMask && !dynamicSky;
-            const bool deferred = (marked && selectedFaces) || dynamicSky;
+            const bool translucentTool = toolTransparency && group;
+            const bool deferred = (marked && selectedFaces) || dynamicSky || translucentTool;
             if (deferredOnly && !deferred) continue;
             if (gpu && deferred) {
                 if (deferredBrushes.isEmpty() || deferredBrushes.last() != &solid)
                     deferredBrushes.append(&solid);
                 // With the mask hidden, keep the original GPU texels when the user
                 // selects another face. Only its depth-tested markers need readback.
-                if (!markersOnly) continue;
+                if (translucentTool || !markersOnly) continue;
             }
             const bool maskedSelection = marked && selectedFaces && showFaceMask;
             if (wire.isActive())
@@ -514,6 +526,15 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
             if (!worldSpace && style != RenderStyle::Wireframe &&
                 QVector3D::dotProduct(face.inward, camera.eye - delta) > face.distance + 0.01f)
                 continue;
+            if (toolTransparency && onlyFace < 0 && (translucentTool || alpha < 255)) {
+                if (face.vertices.size() < 3) continue;
+                QVector3D center;
+                for (const auto& vertex : face.vertices) center += vertex;
+                center /= float(face.vertices.size());
+                transparent.append({&solid, nullptr, view(center + delta).z(),
+                                    translucentTool ? (alpha + 1) / 2 : alpha, faceIndex});
+                continue;
+            }
             QList<Vertex> input;
             input.reserve(face.vertices.size());
             float nearZ = std::numeric_limits<float>::infinity(), farZ = -nearZ;
@@ -753,23 +774,16 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
                          colors[axis], 1.f, tint, camera, false, alpha, false, nullptr, point.entity);
         }
     };
-    struct Translucent {
-        const SceneBrush* brush;
-        const ScenePoint* point;
-        float depth;
-        int alpha;
-    };
-    QList<Translucent> transparent;
-    QList<const SceneBrush*> animatedOpaque;
+    QList<const SceneBrush*> softwareBrushes;
     auto submitBrush = [&](const SceneBrush& solid) {
         const int alpha = opacity(solid);
         if (!alpha) return;
-        if (alpha < 255)
+        if (alpha < 255 && !toolTransparency)
             transparent.append({&solid, nullptr, view((solid.low + solid.high) * .5f).z(), alpha});
-        else if (pass != WalkGpu::BrushPass::Stream && camera.entityOpacity && solid.hasAnimatedOpacity())
-            animatedOpaque.append(&solid);
+        else if (alpha < 255 || (pass != WalkGpu::BrushPass::Stream && camera.entityOpacity && solid.hasAnimatedOpacity()))
+            softwareBrushes.append(&solid);
         else if (pass == WalkGpu::BrushPass::Reuse)
-            deferredBrushes.append(&solid); // Its ordinary faces are cached, its SKY faces still need this frame.
+            deferredBrushes.append(&solid); // Only composited faces need another pass.
         else
             drawBrush(solid, alpha);
     };
@@ -804,7 +818,7 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
     deferredOnly = true;
     for (const auto* solid : deferredBrushes) drawBrush(*solid, 255);
     deferredOnly = false;
-    for (const auto* solid : animatedOpaque) drawBrush(*solid, 255);
+    for (const auto* solid : softwareBrushes) drawBrush(*solid, opacity(*solid));
     for (const auto& point : scene.points) {
         if (gpuModels.contains(point.entity)) continue;
         const int alpha = opacity(point);
@@ -817,7 +831,7 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
     std::stable_sort(transparent.begin(), transparent.end(), [](auto a, auto b) { return a.depth > b.depth; });
     for (const auto& item : transparent) {
         if (item.brush)
-            drawBrush(*item.brush, item.alpha);
+            drawBrush(*item.brush, item.alpha, item.faceIndex);
         else
             drawPoint(*item.point, item.alpha);
     }

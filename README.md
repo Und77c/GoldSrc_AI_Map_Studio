@@ -6,11 +6,13 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 **简体中文** · [English](README.en.md) · [Русский](README.ru.md)　|　[Wiki · 中文使用手册](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)
 
-用于《半条命》等 GoldSrc 游戏的 Windows 地图编辑器。可在四视图中制作关卡，按 **F9** 调用 SDHLT 1.3.1 或 HLTools 1.26.0 编译地图。
+用于《半条命》等 GoldSrc 游戏的 Windows 地图编辑器。可在四视图中制作关卡，按 **F9** 调用 SDHLT 或 HLTools 编译地图。
 
 [![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
 
 ## 新功能
+
+- **特殊纹理透明**　在地图工具栏点两片重叠的玻璃图标，三维编辑视图会以半透明显示 CLIP、AAATRIGGER 等辅助纹理，方便看清后面的物体。再点一次恢复原样。
 
 - **F9 小笔刷预检**　默认提示实际体积小于 8 立方单位的笔刷，列出体积和 MAP 起始行号。阈值可在 F9 窗口调整，警告出现后编译继续。[使用方法](docs/manual/compiler.md#检查小笔刷)
 
@@ -37,7 +39,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 - **固体形态对象库**　在右侧「新建对象 → 对象库」选「地形」可预览断崖、岩壁和斜坡。选齐自己做的固体，点「保存当前选区…」，可将汽车放进「车辆」、房屋放进「建筑」、桌椅放进「家具」，也可输入新分类。旧版保存的形态可在「未分类」找到。[使用方法](docs/manual/objects.md#固体形态对象库)
 
-- **自动接缝**　选中已经做好的弯路和岩壁，点「当前选择 → 自动接缝」。四视图会预览岩壁脚沿路边转弯、随路面升降的效果。点「确认接缝」应用，Ctrl+Z 可一次撤销。手工制作的岩壁可分两步指定：先选道路点「自动接缝」，再选岩壁点「预览岩壁接缝」。分叉、回头弯或有台阶的路段可拆开处理。
+- **顶点对接**　先选要变形的组合，按住 Ctrl 加选固定的目标组合，再点「当前选择 → 顶点对接」。有多个候选边时，选中一段查看高亮，再点「应用对接」。一次框选两个已有组合时，先点选哪组变形。支持的编译器可自动为完全埋住的斜坡接面应用 `SOLIDHINT`。Ctrl+Z 一次撤销。
 
 - 要把整段道路移到岩壁边，先选中道路的全部固体，再点「当前选择 → 点对点连接」。先点道路上的一个顶点，再点岩壁上的目标顶点，整段道路会一起移到两个点重合的位置。可以跨视图点选，Esc 取消，Ctrl+Z 撤销整次移动。
 - 固体绕选区中心按 90° 旋转。在二维视图拖动角上的旋转圆点，或按 Ctrl+R 逆时针转、Ctrl+Shift+R 顺时针转。
@@ -56,7 +58,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.11** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.11/GAMS-0.1.0-beta.11-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.11/GAMS-0.1.0-beta.11-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.12** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.12/GAMS-0.1.0-beta.12-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.12/GAMS-0.1.0-beta.12-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的示例](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开一张地图并完成编译。
 
@@ -172,9 +174,13 @@ GAMS 的桌面图标是一扇关卡入口。左半边是青色地图线框，右
 
 要沿笔画接长山体，先选中整座山，再点右侧「沿笔画续建」。在顶视图从要接长的那一端按住左键向外画。松手后可以在透视图按住右键转动视角检查接缝，在顶视图拖白点改走向。按 Enter 生成后，新段会被选中，可以接着画下一段。Esc 取消预览，生成后可一次撤销。
 
+续建会把有两片相交斜顶面的四边笔刷沿交线分成两个凸笔刷，以保留轮廓并避免碰撞壳编译报警。续建已有 `SOLIDHINT` 的岩壁或山体时，新段的外露面沿用附近的普通纹理。当前 CSG 和 BSP 都支持 `SOLIDHINT`，且相对的实心笔刷完整盖住新接面时，续建才会保留 `SOLIDHINT`。包含上述拆分的新段会给非轴对齐接面保留普通纹理。
+
+VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的地形分层编译（VHLT）」。本次编译副本保留生成地形的世界底层，上部用实心细节层。适用于上部无需封图或遮挡 VIS 的地面。原 MAP 和编辑草稿保持原样。
+
 在「工具 → Map2Prop」启用后，编辑器会自动加载实体定义，F9 会把标记的固体转成模型并随地图打包。[设置与输出位置](services/compiler/README.md)
 
-点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁的顶部和底部都会起伏，岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
+点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
 Windows x64 最新版为 **0.1.0-beta.11**。已有 beta.2 或更新版本的用户可在「帮助 → 检查更新…」下载。从 beta.8 或更早版本升级时，将 ZIP 完整解压到新目录后双击 `gams.exe`。[下载 beta.11 便携包](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.11-win-x64.zip) · [更新日志](CHANGELOG.md)
 
@@ -182,11 +188,15 @@ Windows x64 最新版为 **0.1.0-beta.11**。已有 beta.2 或更新版本的用
 
 编译器装在 `gams.exe` 旁的 `compiler-toolsets` 目录。旧版装在 AppData 的工具可在更新窗口再次点「安装并使用」，校验成功后切换到 GAMS 目录里的副本。
 
+带内置工具组的 Windows 便携版可在「游戏配置 → 编译器」选择 SDHLT 或 HLTools，然后点「使用内置工具组」。留空目录时自动使用随包提供的版本。构建便携版时，CMake 的 `GAMS_BUNDLED_SDHLT_DIR` 和 `GAMS_BUNDLED_HLTOOLS_DIR` 可分别指向本机已解压的 Windows 工具包。
+
 在「游戏配置 → 编译器」选择主工具组和目录。SDHLT 可选自动、x64、x86，HLTools 可选自动、x64。点「应用」后使用所选架构；高级设置中单独指定的阶段或程序优先。
 
 在「游戏配置 → 游戏」选择 Counter-Strike，在 FGD 文件列表下选择「简体中文 FGD」并点「应用」。对象属性的智能模式会显示中文名称、选项和标志，所选 SDHLT 或 ZHLT 的配套字段也随之切换。选「原版 FGD」可恢复英文。游戏代码使用的实体名、键名、数值和资源路径保持原样。
 
-主工具组选 SDHLT 时，编辑器自动加载 `sdhlt.wad` 和 `sdhlt.fgd`。其他工具组自动加载 `zhlt.wad` 和 `zhlt.fgd`。每个文件优先从当前工具包查找，缺少时在 `gams.exe` 旁的 `compiler-toolsets/shared/` 查找同名文件。主工具组下方列出找到的文件。点「应用」后，纹理面板和实体列表随选择更新。
+主工具组选 SDHLT 时，编辑器自动加载 `sdhlt.wad` 和 `sdhlt.fgd`。HLTools 优先从当前工具包查找工具纹理 WAD，也可使用共享目录中的 `sdhlt.wad`。其余工具组使用 `zhlt.wad` 和 `zhlt.fgd`。主工具组下方会列出找到的文件。点「应用」后，纹理面板和实体列表随选择更新。[HLTools 工具纹理表](https://github.com/speedrun-16/hltools#tool-textures) · [SDHLT 官方 WAD](https://github.com/seedee/SDHLT/blob/master/tools/sdhlt.wad)
+
+CSG 选 SDHLT 或 HLTools 时，GAMS 会把找到的 `sdhlt.wad` 自动加入本次编译副本。原有 WAD 的顺序保留，原 MAP 保持原样。编译历史会保存本次使用的 WAD。
 
 ## 四视图编辑
 

@@ -14,6 +14,13 @@ inline const QStringList familyNames{
     "ZHLT", "VHLT", "SDHLT", "Valve SDK", "GAMS synthetic compiler", "HLTools (unified CLI)"};
 enum class ToolArchitecture { Auto, X64, X86 };
 ToolArchitecture windowsToolArchitecture(const QString& program);
+QString bundledCompilerDirectory(Family family, ToolArchitecture architecture = ToolArchitecture::Auto,
+                                 const QString& applicationDirectory = {});
+QString sharedCompilerResourceDirectory();
+QStringList compilerResourceDirectories(const QString& directory, const QString& program,
+                                        const QString& sharedDirectory = sharedCompilerResourceDirectory());
+QString findCompilerResource(const QStringList& roots, const QStringList& names);
+bool usesSdhltToolWad(Family family);
 struct Options {
     int threads = 0;
     bool fullVis = false, extraRad = false, fastVis = false, onlyEntities = false;

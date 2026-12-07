@@ -22,6 +22,7 @@ struct EditorCamera {
     bool filter{}, masked{true};
     int animationFrame{-1}, gridStep{};
     bool uvGrid{}, dynamicSky{}, entityOpacity{}, cacheStaticBrushes{};
+    bool transparentToolTextures{};
     const MapModels* models{};
     const EditorSky* sky{};
     WalkLighting* lighting{};

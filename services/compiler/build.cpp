@@ -341,10 +341,21 @@ Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, QJsonOb
             rewritten << copied.value(n);
             names.remove(n);
         }
+    }
+    const auto automatic = snapshot.identity["automatic_compiler_wad"].toString().toCaseFolded();
+    if (!automatic.isEmpty() && names.remove(automatic))
+        rewritten << copied.value(automatic);
+    if (field.value() || !rewritten.isEmpty()) {
         const auto encoded = rewritten.join(';').toLocal8Bit();
         if (QString::fromLocal8Bit(encoded) != rewritten.join(';'))
             return Error{"build.wad", "WAD names cannot be encoded for the local compiler", "worldspawn.wad"};
-        bytes.replace(field.value()->start, field.value()->length, encoded);
+        if (field.value()) {
+            bytes.replace(field.value()->start, field.value()->length, encoded);
+        } else {
+            const auto map = MapDocument::parse(bytes);
+            if (!map) return map.error();
+            bytes.insert(map.value().entities().first().span.begin + 1, "\n\"wad\" \"" + encoded + "\"\n");
+        }
         // The staged input may have inherited the read-only bit from the original.
         QFile::setPermissions(staged.fileName(),
                               QFile::permissions(staged.fileName()) | QFileDevice::WriteOwner);
@@ -572,8 +583,19 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         const auto seedRecord = prerequisite ? readSeedRecord(req, adapter) : Result<SeedRecord>{SeedRecord{}};
         const auto* previousInputs = seedRecord && seedRecord.value().references ? &*seedRecord.value().references : nullptr;
         const QString pendingModels = req.useMap2Prop ? QStringLiteral("models/map2prop/") : QString();
+        QString compilerWad;
+        if (req.snapshotBuild.isEmpty()) {
+            const auto alternate = overrideFor(req, Stage::CSG);
+            const auto selected = alternate ? adapterFor(alternate->family) : nullptr;
+            const auto& csg = selected ? *selected : adapter;
+            if (usesSdhltToolWad(csg.family())) {
+                const auto directory = alternate ? alternate->directory : req.toolDirectory;
+                const auto program = csg.resolveProgram(Stage::CSG, directory, req.programs.value(Stage::CSG));
+                compilerWad = findCompilerResource(compilerResourceDirectories(directory, program), {"sdhlt.wad"});
+            }
+        }
         auto captured = req.snapshotBuild.isEmpty()
-            ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, pendingModels)
+            ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, pendingModels, compilerWad)
             : reuseSnapshot(req.project, req.snapshotBuild, dir, req.expectedSnapshotId, req.fgd, problems, previousInputs, pendingModels);
         if (!captured)
             return captured.error();
@@ -601,6 +623,8 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             return Error{"process.cancel", "Cancelled after input capture", dir.path()};
         QStringList mapWads;
         auto copied = stageInputs(dir, *snapshot, manifest, mapWads);
+        if (copied && snapshot->identity.contains("automatic_compiler_wad"))
+            line(QStringLiteral("自动载入工具 WAD：") + snapshot->identity["automatic_compiler_wad"].toString());
         auto resources = snapshot->archivedResources(dir);
         const bool packageOutput = (req.embedTextures || req.useMap2Prop || req.packageForPlaytest) &&
                                    (plan != QList<Stage>{Stage::CSG} || req.options.onlyEntities);

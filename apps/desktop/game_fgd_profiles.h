@@ -7,7 +7,6 @@ struct CompilerResources {
     QStringList fgds;
     QStringList wads;
 };
-QString sharedCompilerResourceDirectory();
 CompilerResources compilerResources(Family family, const QString& directory,
                                     ToolArchitecture architecture = ToolArchitecture::Auto,
                                     const QString& sharedDirectory = sharedCompilerResourceDirectory());

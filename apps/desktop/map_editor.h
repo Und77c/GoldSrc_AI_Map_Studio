@@ -64,6 +64,7 @@ class MapEditor final : public QWidget {
     Result<MapDocument> visibleCompileMap() const;
     Result<QByteArray> pendingCurveBrushes() const;
     std::function<void()> requestWads;
+    std::function<bool()> supportsSolidHint;
     std::function<QString(QWidget*)> addTextureImage;
     std::function<Result<bool>(const QString&)> useMaterialSource;
     std::function<Result<bool>(const QStringList&, const QList<SurfaceEdit>&)> paintWithMaterialSources;
@@ -136,6 +137,7 @@ class MapEditor final : public QWidget {
     bool gridSnap{true};
     bool grid3d{}, uvGrid{}, ignoreGroups{}, drawLinks{}, selectOnHover{};
     bool cordonEnabled{}, cordonViews{true}, dynamicSky{}, entityOpacity{};
+    bool transparentToolTextures{};
     QVector3D cordonLow{-256,-256,-256}, cordonHigh{256,256,256};
     QList<QPair<QVector3D,QVector3D>> entityLinks;
     void configureViewTimers();
@@ -154,6 +156,7 @@ class MapEditor final : public QWidget {
     quint64 revision{};
     int entity{-1}, brush{-1};
     BrushKeys solids;
+    QList<BrushKeys> selectionBatches;
     QVector3D selectionDelta;
     std::optional<QMatrix4x4> modelRotationPreview;
     std::optional<float> scalePreview;
@@ -161,7 +164,7 @@ class MapEditor final : public QWidget {
     QAction* linkAction{};
     std::optional<DoorConnection> doorLink;
     void connectSelectedEntities();
-    void setSelection(BrushKeys keys, int point = -1, std::optional<DoorConnection> link = {});
+    void setSelection(BrushKeys keys, int point = -1, std::optional<DoorConnection> link = {}, bool additive = false);
     BrushKeys expandGroups(BrushKeys keys) const;
     void selectHit(int owner, int index, bool toggle, bool keepMembers);
     void groupSelection(bool ungroup);
@@ -300,9 +303,7 @@ class MapEditor final : public QWidget {
     BrushKeys curveControlsFor;
     QPushButton *curveButton{}, *confirmCurvesButton{}, *clearCurvesButton{}, *extendStrokeButton{};
     QPushButton* pointLinkButton{};
-    QPushButton *seamButton{}, *cancelSeamButton{};
-    BrushKeys seamRoad;
-    void startRoadSeam();
+    QPushButton* vertexDockButton{};
     QLabel* pointLinkHelp{};
     std::optional<QVector3D> pointLinkSource, pointLinkHover;
     int previousPrimitiveIndex{};
@@ -347,6 +348,8 @@ class MapEditor final : public QWidget {
     QVector3D handleDelta;
     std::optional<BrushReshape> pendingShape;
     std::optional<BrushScene> shapePreview, rockPreview;
+    QList<DockProfile> dockPreviewCandidates;
+    int dockPreviewIndex{-1};
     QComboBox* clipSide;
     std::optional<BrushStamp> pasteStamp;
     std::optional<BrushClipboard> pasteSolids;

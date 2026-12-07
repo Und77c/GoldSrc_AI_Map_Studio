@@ -15,11 +15,48 @@ void BrushSurface::setTextureMapping(const MapFace& face) {
     shift = {face.shift[0], face.shift[1]};
 }
 int textureDisplayGroup(const QString& name) {
-    if(name=="NODRAW" || name=="NULL") return NoDrawGroup;
+    if(name=="NODRAW" || name=="NULL" || name=="SOLIDHINT") return NoDrawGroup;
     if(name=="HINT" || name=="SKIP") return HintGroup;
     if(name=="CLIP" || name=="PLAYERCLIP" || name=="MONSTERCLIP") return ClipGroup;
     if(name=="AAATRIGGER" || name=="TRIGGER") return TriggerGroup;
     return 0;
+}
+namespace {
+bool isOpaqueJointTexture(const QString& name) {
+    return !(name.startsWith('!') || name.startsWith('{') || name.startsWith('@') ||
+             name.startsWith("SKY") || name.startsWith("ENV_SKY") || name.startsWith("CONTENT") ||
+             name.startsWith("CLIP") || name.startsWith("BEVEL") || name.startsWith("TRANSLUCENT") ||
+             name == "NOCLIP" || name == "NULLNOCLIP" || name == "ORIGIN" ||
+             name == "BOUNDINGBOX" || name == "DONTCHOP" || name == "SPLITFACE" ||
+             (textureDisplayGroup(name) & (HintGroup | ClipGroup | TriggerGroup)));
+}
+}
+bool isOpaqueJointBrush(const SceneBrush& brush) {
+    return std::all_of(brush.faces.cbegin(), brush.faces.cend(), [](const auto& face) {
+        return isOpaqueJointTexture(face.texture.toUpper());
+    });
+}
+bool isVisibleSolidTexture(const QString& texture) {
+    const auto name = texture.toUpper();
+    return validBrushTexture(texture) && !textureDisplayGroup(name) && isOpaqueJointTexture(name);
+}
+bool jointCoversFace(const BrushSurface& face, const SceneBrush& adjacent) {
+    constexpr float jointTolerance = .001f;
+    const auto point = face.vertices.first();
+    for (int axis = 0; axis < 3; ++axis) {
+        if (point[axis] < adjacent.low[axis] - jointTolerance || point[axis] > adjacent.high[axis] + jointTolerance)
+            return false;
+    }
+    const bool opposite = std::any_of(adjacent.faces.cbegin(), adjacent.faces.cend(), [&](const auto& back) {
+        return (back.inward + face.inward).length() < .0001f &&
+               std::abs(back.distance + face.distance) <= jointTolerance;
+    });
+    // The neighbor is convex. Containment of all vertices proves containment of the entire face.
+    return opposite && std::all_of(face.vertices.cbegin(), face.vertices.cend(), [&](auto vertex) {
+        return std::all_of(adjacent.faces.cbegin(), adjacent.faces.cend(), [&](const auto& boundary) {
+            return QVector3D::dotProduct(vertex, boundary.inward) >= boundary.distance - jointTolerance;
+        });
+    });
 }
 bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
                       const QString& classname) {
@@ -39,7 +76,7 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
     bool noDraw = true, clip = true, hint = false, hintOrSkip = true, trigger = true;
     for (const auto& surface : solid.faces) {
         const auto name = surface.texture.toUpper();
-        noDraw &= name == "NULL" || name == "NODRAW";
+        noDraw &= textureDisplayGroup(name) == NoDrawGroup;
         clip &= name == "CLIP" || name == "PLAYERCLIP" || name == "MONSTERCLIP";
         hint |= name == "HINT";
         hintOrSkip &= name == "HINT" || name == "SKIP";

@@ -14,6 +14,7 @@ struct BuildMapRevision {
     MapDocument map;
     QString reason;
     QString unfilteredMapHash;
+    QString preTerrainLayerMapHash;
     static BuildMapRevision capture(const MapDraft& draft);
     QJsonObject identity() const;
 };
@@ -37,7 +38,7 @@ bool validBuildFileName(const QString& name);
 Result<BuildSnapshot> freezeInputs(const Project&, const std::optional<BuildMapRevision>&,
                                    const QDir& workspace, const FgdCatalog& fgd, QList<Error>& problems,
                                    const QString& hullFile = {}, const SeedResourceReferences* seedInputs = nullptr,
-                                   const QString& pendingModelDirectory = {});
+                                   const QString& pendingModelDirectory = {}, const QString& compilerWad = {});
 Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expectedId);
 Result<BuildSnapshot> reuseSnapshot(const Project&, const QString& previousBuild, const QDir& workspace,
                                     const QString& expectedId, const FgdCatalog& fgd, QList<Error>& problems,

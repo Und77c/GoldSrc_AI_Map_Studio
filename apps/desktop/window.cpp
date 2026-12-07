@@ -608,7 +608,9 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     visQuality.setCurrentIndex(qMax(0, visQuality.findData(savedVis)));
     extraRad.setChecked(settings.value("extraRad", false).toBool());
     auto refresh = [this] {
-        toolInfo.setPlainText(toolDir.text().isEmpty() && stagePaths("editor/compiler/programs").isEmpty()
+        const auto bundled = bundledCompilerDirectory(Family(family.currentIndex()),
+            ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
+        toolInfo.setPlainText(toolDir.text().isEmpty() && stagePaths("editor/compiler/programs").isEmpty() && bundled.isEmpty()
                                   ? uiText("尚未配置编译器。") : uiText("尚未检测，请点击「检测编译器」。"));
     };
     connect(&family, &QComboBox::currentIndexChanged, this, [this, refresh](int index) {
@@ -1009,7 +1011,10 @@ void Window::startBuild(BuildRequest req, std::optional<GamePlaytest> playtest) 
     req.useMap2Prop = settings.value("editor/build/useMap2Prop").toBool();
     req.map2PropProgram = settings.value("editor/build/map2PropProgram").toString();
     req.studioMdlProgram = settings.value("editor/build/studioMdlProgram").toString();
-    req.toolDirectory = toolDir.text();
+    req.toolDirectory = toolDir.text().trimmed();
+    if (req.toolDirectory.isEmpty())
+        req.toolDirectory = bundledCompilerDirectory(Family(family.currentIndex()),
+            ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
     req.programs = stagePaths("editor/compiler/programs");
     req.stageArguments = stagePaths("editor/build/stageArguments");
     req.expectedOutputs = stagePaths("editor/build/expectedOutputs");

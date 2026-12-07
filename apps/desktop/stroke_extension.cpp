@@ -1,4 +1,5 @@
 #include "selection_curve.h"
+#include "brush_reshape.h"
 #include "core/map_core/source.h"
 #include "ui_language.h"
 #include <QPainterPath>
@@ -34,10 +35,31 @@ float terrainHeightAt(const QList<const SceneBrush*>& brushes, QVector3D xy, boo
     return std::isfinite(surface) ? surface : fallback;
 }
 struct Station { QVector3D center, across; float distance; };
+
+bool coversStrokeJoint(const SceneBrush& piece, const BrushSurface& face, const SceneBrush& adjacent) {
+    if (!jointCoversFace(face,adjacent)) return false;
+    constexpr float edgeMargin = .125f;
+    auto samePlane = [](QVector3D normal, float distance, const BrushSurface& boundary) {
+        return (boundary.inward-normal).length() < .0001f && std::abs(boundary.distance-distance) <= .001f;
+    };
+    // When the neighbor ends at a fold, independent plane rounding in CSG can expose a thin strip.
+    // A shared flank stays aligned. Otherwise leave ordinary material near the neighbor's edge.
+    for (const auto& boundary : adjacent.faces) {
+        if (samePlane(-face.inward,-face.distance,boundary)) continue;
+        const bool nearEdge = std::any_of(face.vertices.cbegin(),face.vertices.cend(),[&](auto vertex) {
+            return dot(vertex,boundary.inward)-boundary.distance < edgeMargin;
+        });
+        if (nearEdge && std::none_of(piece.faces.cbegin(),piece.faces.cend(),[&](const auto& flank) {
+            return samePlane(boundary.inward,boundary.distance,flank);
+        })) return false;
+    }
+    return true;
+}
 }
 
 Result<StrokeExtension> extendAlongStroke(const MapDraft& draft, const BrushScene& scene, const BrushKeys& keys,
-                                          const QList<QPointF>& path, double pickDistance) {
+                                          const QList<QPointF>& path, double pickDistance, bool allowSolidHint,
+                                          const QString& activeTexture) {
     if (keys.isEmpty() || path.size()<2) return invalid("请选择固体，再从外侧边缘向外画线。");
     if (path.size()>512) return invalid("路径拐点过多，请分几笔续建。");
     StrokeExtension result;
@@ -54,10 +76,7 @@ Result<StrokeExtension> extendAlongStroke(const MapDraft& draft, const BrushScen
         if (brush.entity!=result.owner || brush.sourceDigest!=doc.sha256())
             return invalid("请选择同一实体中的固体，然后重新画线。");
         sources.append(&brush);
-        const auto bytes=doc.view(originals[brush.index].span);
-        terrain &= bytes.contains("// GAMS-PRIMITIVE mountain") || bytes.contains("// GAMS-PRIMITIVE freehand-mountain") ||
-                   bytes.contains("// GAMS-PRIMITIVE cliff") || bytes.contains("// GAMS-PRIMITIVE freehand-cliff") ||
-                   bytes.contains("// GAMS-EXTENDED-TERRAIN");
+        terrain &= isGeneratedTerrainBrush(doc.view(originals[brush.index].span));
     }
     if (sources.size()!=keys.size()) return invalid("选区中有无法读取的固体。");
     const QVector3D pen(path.first()), initial=QVector3D(path[1]-path[0]).normalized();
@@ -147,6 +166,20 @@ Result<StrokeExtension> extendAlongStroke(const MapDraft& draft, const BrushScen
             if (strip.intersects(footprints[k])) return invalid("笔画与前面的山段相交，请拉开路径。");
         footprints.append(strip);
     }
+    QString fallbackTexture;
+    for (const auto* source : sources) {
+        const auto visible = std::find_if(source->faces.cbegin(), source->faces.cend(), [](const auto& face) {
+            return isVisibleSolidTexture(face.texture);
+        });
+        if (visible != source->faces.cend()) {
+            fallbackTexture = visible->texture;
+            break;
+        }
+    }
+    if (fallbackTexture.isEmpty() && isVisibleSolidTexture(activeTexture)) fallbackTexture = activeTexture;
+    QList<QList<qsizetype>> solidHintFaces;
+    bool hasSolidHint = false;
+    bool splitTerrain = false;
     for (const auto& cap : caps) {
         const auto& original=originals[cap.brush->index];
         const auto& first=cap.face->vertices;
@@ -168,23 +201,70 @@ Result<StrokeExtension> extendAlongStroke(const MapDraft& draft, const BrushScen
             }
             const auto& prev=stations[i-1];
             const auto tangent=(s.center-prev.center).normalized();
+            StrokeSectorMaterials materials{fallbackTexture,terrain};
             auto bytes=curveSector(*cap.brush,doc,original,back+front,origin,.5f*(prev.center+s.center),
-                                   dot(normal,tangent),dot(across,tangent));
+                                   dot(normal,tangent),dot(across,tangent),&materials);
             if (!bytes) return bytes.error();
-            auto block=bytes.value();
-            if (terrain) block.insert(2,"// GAMS-EXTENDED-TERRAIN\n");
-            result.bytes+=block; ++result.count;
+            result.count += int(materials.solidHintFaces.size());
+            splitTerrain |= materials.solidHintFaces.size()>1;
+            if (result.count>2048) return invalid("这段路径生成的固体过多，请分段绘制。");
+            for (const auto& marked : materials.solidHintFaces) hasSolidHint |= !marked.isEmpty();
+            solidHintFaces.append(std::move(materials.solidHintFaces));
+            result.bytes+=bytes.value();
             back=front;
         }
     }
     if (result.bytes.size()+doc.originalBytes().size()>maxMapBytes) return invalid("生成后超过 MAP 大小限制。");
-    const auto parsed=MapDocument::parse("{\n\"classname\" \"worldspawn\"\n"+result.bytes+"}\n");
+    const QByteArray prefix = "{\n\"classname\" \"worldspawn\"\n";
+    const auto parsed=MapDocument::parse(prefix+result.bytes+"}\n");
     if (!parsed || parsed.value().entities().size()!=1 ||
         parsed.value().entities().first().brushes.size()!=result.count) return invalid("无法读取续建的固体。");
-    for (const auto& brush : parsed.value().entities().first().brushes) {
-        QList<BrushPolygon> faces; QVector3D low,high;
-        if (!meshBrushPlanes(brush,faces,low,high)) return invalid("路径太窄或转角太急，无法生成闭合固体。");
-        for (const auto& face : faces) result.faces.append(face.vertices);
+    const bool checkJoints = allowSolidHint && hasSolidHint &&
+        draft.firstValue(result.owner,"classname").compare("worldspawn",Qt::CaseInsensitive)==0;
+    const auto& brushes = parsed.value().entities().first().brushes;
+    QList<SceneBrush> pieces;
+    for (qsizetype index = 0; index < brushes.size(); ++index) {
+        if (checkJoints) {
+            SceneBrush piece{result.owner, int(index)};
+            if (!SceneBrush::mesh(parsed.value(),brushes[index],piece))
+                return invalid("路径太窄或转角太急，无法生成闭合固体。");
+            for (const auto& face : piece.faces) result.faces.append(face.vertices);
+            pieces.append(std::move(piece));
+        } else {
+            QList<BrushPolygon> faces; QVector3D low,high;
+            if (!meshBrushPlanes(brushes[index],faces,low,high))
+                return invalid("路径太窄或转角太急，无法生成闭合固体。");
+            for (const auto& face : faces) result.faces.append(face.vertices);
+        }
+    }
+    if (checkJoints) {
+        QList<const SceneBrush*> neighbors;
+        for (const auto* source : sources)
+            if (isOpaqueJointBrush(*source)) neighbors.append(source);
+        for (const auto& piece : std::as_const(pieces))
+            if (isOpaqueJointBrush(piece)) neighbors.append(&piece);
+        // Only restore a material inherited from the starting brush after checking the actual new face.
+        // Replace spans backwards so that all offsets still refer to the parsed draft.
+        for (qsizetype index = pieces.size(); index-- > 0;) {
+            const auto& piece = std::as_const(pieces)[index];
+            if (solidHintFaces[index].isEmpty() || !isOpaqueJointBrush(piece)) continue;
+            for (qsizetype candidate = solidHintFaces[index].size(); candidate-- > 0;) {
+                const auto side = solidHintFaces[index][candidate];
+                const auto& face = piece.faces[side];
+                // On split terrain, VHLT can drop an exterior triangle when an oblique seam
+                // also carries SOLIDHINT. Keep those seam planes eligible for BSP partitioning.
+                const auto n = face.inward;
+                if (splitTerrain && std::max({std::abs(n.x()),std::abs(n.y()),std::abs(n.z())}) < .999999f)
+                    continue;
+                if (std::none_of(neighbors.cbegin(),neighbors.cend(),[&](const auto* adjacent) {
+                    return adjacent != &piece && coversStrokeJoint(piece,face,*adjacent);
+                })) continue;
+                const auto token = brushes[index].faces[side].texture;
+                result.bytes.replace(token.begin-prefix.size(),token.end-token.begin,"SOLIDHINT");
+            }
+        }
+        if (result.bytes.size()+doc.originalBytes().size()>maxMapBytes)
+            return invalid("生成后超过 MAP 大小限制。");
     }
     return result;
 }

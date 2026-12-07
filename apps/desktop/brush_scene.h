@@ -50,6 +50,9 @@ struct SceneBrush {
     QList<BrushPlane> bevels;
     bool axisAlignedBox{};
 };
+bool isOpaqueJointBrush(const SceneBrush&);
+bool isVisibleSolidTexture(const QString&);
+bool jointCoversFace(const BrushSurface&, const SceneBrush&);
 struct ScenePoint {
     int entity;
     QVector3D position;

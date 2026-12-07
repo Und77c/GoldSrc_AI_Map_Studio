@@ -201,6 +201,47 @@ TEST_P(BrushRendererTest, WorldAndUvGridsMatchSoftwareWhileTurning) {
         }
     }
 }
+TEST_P(BrushRendererTest, ToolFacesBlendBackToFrontAndRemainPickable) {
+    auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value());
+    ASSERT_TRUE(draft.addBox({24,-12,-12}, {28,12,12}, "WALL"));
+    ASSERT_TRUE(draft.addBox({64,-40,-40}, {68,40,40}, "WALL"));
+    ASSERT_TRUE(draft.addBox({40,-24,-24}, {44,24,24}, "AAATRIGGER"));
+    auto scene = BrushScene::build(draft);
+    for (auto& face : scene.brushes[0].faces)
+        if (face.inward.x() > .99f) face.texture = "clip";
+    QHash<QString,QImage> textures;
+    for (const auto& [name, color] : {std::pair{"CLIP", Qt::red}, {"AAATRIGGER", Qt::blue}, {"WALL", Qt::green}}) {
+        QImage tile(2,2,QImage::Format_ARGB32);
+        tile.fill(color);
+        textures.insert(name, tile);
+    }
+    EditorCamera camera{{0,0,0}, 0, 0};
+    const QSize size(96,64);
+    const QPoint pixel(49,30);
+    const auto style = RenderStyle::Textured;
+    WalkGpu gpu(GetParam());
+    for (bool hardware : {false, true}) {
+        for (bool cache : {false, true}) {
+            camera.cacheStaticBrushes = cache;
+            for (bool transparent : {false, true, true, false}) {
+                camera.transparentToolTextures = transparent;
+                auto frame = hardware ? renderMapGpu(gpu, scene, camera, size, textures, -1,-1, {},{}, style,false)
+                                      : renderMap(scene, camera, size, textures, -1,-1, 0, {},{}, style,false);
+                if (hardware && frame.isNull() && !cache && !transparent) GTEST_SKIP() << "GPU unavailable";
+                ASSERT_FALSE(frame.isNull());
+                EXPECT_EQ(frame.pixel(pixel), transparent ? qRgb(128,63,63) : qRgb(255,0,0));
+            }
+        }
+    }
+    camera.transparentToolTextures = true;
+    const auto hit = pickMapSurface(scene, camera, size, pixel, textures, 0, style);
+    ASSERT_TRUE(hit);
+    EXPECT_EQ(hit->brush, scene.brushes[0].index);
+    auto filtered = renderMap(scene, camera, size, textures, -1,-1, ClipGroup | TriggerGroup, {},{}, style,false);
+    EXPECT_EQ(filtered.pixel(pixel), qRgb(0,255,0));
+}
 TEST_P(BrushRendererTest, StaticBrushBufferTracksViewSceneMaterialsAndEditing) {
     const auto map = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
     ASSERT_TRUE(map);

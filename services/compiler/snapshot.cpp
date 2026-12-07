@@ -8,6 +8,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QTemporaryDir>
+#include <algorithm>
 
 namespace gams {
 bool validBuildFileName(const QString& name) {
@@ -153,6 +154,8 @@ QJsonObject BuildMapRevision::identity() const {
         result["visible_only"] = true;
         result["unfiltered_map_sha256"] = unfilteredMapHash;
     }
+    if (!preTerrainLayerMapHash.isEmpty())
+        result["pre_terrain_layer_map_sha256"] = preTerrainLayerMapHash;
     return result;
 }
 QJsonObject BuildSnapshot::record() const {
@@ -215,7 +218,7 @@ QJsonArray BuildSnapshot::legacyInputs() const {
 Result<BuildSnapshot> freezeInputs(const Project& p, const std::optional<BuildMapRevision>& draft,
                                    const QDir& workspace, const FgdCatalog& fgd, QList<Error>& problems,
                                    const QString& hullFile, const SeedResourceReferences* seedInputs,
-                                   const QString& pendingModelDirectory) {
+                                   const QString& pendingModelDirectory, const QString& compilerWad) {
     QTemporaryDir temp(workspace.filePath(".capture-XXXXXX"));
     if (!temp.isValid())
         return error("Cannot create private snapshot directory", workspace.path());
@@ -266,6 +269,20 @@ Result<BuildSnapshot> freezeInputs(const Project& p, const std::optional<BuildMa
         auto result = collect(wad, name, "wad");
         if (!result)
             return result.error();
+    }
+    if (!compilerWad.isEmpty()) {
+        const auto name = QStringLiteral("sdhlt.wad");
+        const auto key = name.toCaseFolded();
+        if (!names.contains(key)) {
+            const auto result = collect(compilerWad, name, "wad");
+            if (!result) return result.error();
+        }
+        const auto field = worldWads(mapBytes.value());
+        if (field && (!field.value() || std::none_of(field.value()->refs.cbegin(), field.value()->refs.cend(),
+                [&](QString ref) {
+                    return QFileInfo(ref.trimmed().replace('\\', '/')).fileName().compare(name, Qt::CaseInsensitive) == 0;
+                })))
+            snapshot.identity["automatic_compiler_wad"] = name;
     }
     if (!hullFile.isEmpty()) {
         auto result = collect(QFileInfo(mapPath).dir().absoluteFilePath(hullFile), "input.hull", "hull");

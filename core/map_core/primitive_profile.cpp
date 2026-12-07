@@ -1,4 +1,5 @@
 #include "primitive_profile.h"
+#include "terrain_seam.h"
 #include "draft.h"
 #include <algorithm>
 #include <cmath>
@@ -449,7 +450,7 @@ QList<PrimitiveSolid> terrainGeometry(BrushPrimitive shape, const Point& size, i
         for (auto& vertex : station) {
             const double relief = seed ? .30 * (vertex.bottom[2] - minBase) / (maxBase - minBase) : 0.;
             vertex.top[2] = relief + (1. - relief) * vertex.top[2] / peak;
-            vertex.bottom[2] = cliff ? relief : 0.;
+            vertex.bottom[2] = 0.;
         }
     QList<PrimitiveSolid> solids;
     for (int i = 0; i < segments; ++i) for (int j = 0; j < bands; ++j) {
@@ -505,6 +506,40 @@ bool orientConvexFaces(PrimitiveSolid& solid) {
     return true;
 }
 } // namespace
+
+bool terrainStripJoined(const QList<PrimitiveSolid>& solids, qsizetype spans, bool closed) {
+    if (spans <= 0 || solids.size() % 8 || solids.size() / 8 != spans)
+        return false;
+    // The full side must coincide, including the crest. Its winding is opposite in the neighbour.
+    auto shareSide = [](const PrimitiveSolid& a, const PrimitiveSolid& b) {
+        for (const auto& face : a) {
+            if (face.size() != 4) continue;
+            for (const auto& other : b) {
+                if (other.size() != 4) continue;
+                const auto start = other.indexOf(face[0]);
+                if (start >= 0 && face[1] == other[(start + 3) % 4] &&
+                    face[2] == other[(start + 2) % 4] && face[3] == other[(start + 1) % 4])
+                    return true;
+            }
+        }
+        return false;
+    };
+    for (qsizetype span = 0; span < spans; ++span) {
+        for (int band = 0; band < 4; ++band) {
+            const auto first = 8 * span + 2 * band;
+            if (!shareSide(solids[first], solids[first + 1])) return false;
+            if (band < 3 && !shareSide(solids[first + 1], solids[first + 2])) return false;
+            if (span + 1 < spans || closed) {
+                // Alternating diagonals decide which triangle touches each cross section.
+                const auto next = (span + 1) % spans;
+                const auto endPiece = first + (span + band) % 2;
+                const auto startPiece = 8 * next + 2 * band + 1 - (next + band) % 2;
+                if (!shareSide(solids[endPiece], solids[startPiece])) return false;
+            }
+        }
+    }
+    return true;
+}
 
 std::array<double,6> terrainPhases(quint32 seed) {
     std::array<double,6> phase{};
@@ -598,6 +633,9 @@ Result<QList<PrimitiveSolid>> primitiveGeometry(BrushPrimitive shape, Point low,
         if (!orientConvexFaces(solid))
             return Error{"brush.edit", "固体面重合或无法构成凸体，请增大尺寸或减少分段。", "MAP"};
     }
+    if ((shape == BrushPrimitive::Cliff || shape == BrushPrimitive::Mountain) &&
+        !terrainStripJoined(solids, sides, false))
+        return Error{"brush.edit", "地形分块缺失或接缝未闭合。", "MAP"};
     return solids;
 }
 } // namespace gams

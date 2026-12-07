@@ -855,14 +855,21 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* mainDir = pathField(mainTools, uiText("可执行文件目录"), toolDir.text(), true);
     mainDir->setObjectName("configurationToolDirectory");
     auto* architecture = architectureField(mainTools, mainFamily, settings.value("editor/compiler/architecture").toInt());
+    auto* useBundledCompiler = new QPushButton(uiText("使用内置工具组"));
+    useBundledCompiler->setObjectName("useBundledCompiler");
+    mainTools->addWidget(useBundledCompiler);
     auto* companions = new QLabel;
     companions->setObjectName("configurationCompilerResources");
     companions->setTextFormat(Qt::PlainText);
     companions->setWordWrap(true);
     mainTools->addWidget(companions);
     auto showCompanions = [=] {
-        const auto resources = compilerResources(Family(mainFamily->currentIndex()), mainDir->text(),
-                ToolArchitecture(architecture->currentData().toInt()));
+        const auto selected = Family(mainFamily->currentIndex());
+        const auto targetArchitecture = ToolArchitecture(architecture->currentData().toInt());
+        const auto bundled = bundledCompilerDirectory(selected, targetArchitecture);
+        mainDir->setPlaceholderText(bundled);
+        useBundledCompiler->setEnabled(!bundled.isEmpty());
+        const auto resources = compilerResources(selected, mainDir->text(), targetArchitecture);
         const auto files = resources.fgds + resources.wads;
         companions->setText(files.isEmpty()
             ? uiText("未找到配套的 FGD 或 WAD。共享资源目录") + "\n" + sharedCompilerResourceDirectory()
@@ -914,6 +921,11 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             if (!choice->currentIndex()) program->clear();
         });
     }
+    connect(useBundledCompiler, &QPushButton::clicked, &dialog, [=] {
+        mainDir->clear();
+        for (int i = 0; i < stageNames.size(); ++i)
+            if (!familyFields[i]->currentIndex()) programFields.value(stageNames[i])->clear();
+    });
     connect(update, &QPushButton::clicked, &dialog, [&] {
         const auto selected = selectCompilerUpdate(&dialog, *mainFamily, mainDir->text(), architecture->currentData().toInt());
         if (!selected) return;

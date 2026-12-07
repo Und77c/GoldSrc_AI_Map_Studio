@@ -748,14 +748,16 @@ TEST(Desktop, CompilerResourcesSelectOnlyTheMatchingPair) {
     EXPECT_TRUE(resolve(Family::SDHLT).wads.isEmpty());
     const auto sdWad = file("shared/sdhlt.wad");
     EXPECT_EQ(resolve(Family::SDHLT).wads, QStringList{sdWad});
-    for (const auto family : {Family::ZHLT, Family::VHLT, Family::ValveSDK, Family::UnifiedHLTools, Family::Mock}) {
+    for (const auto family : {Family::ZHLT, Family::VHLT, Family::ValveSDK, Family::Mock}) {
         SCOPED_TRACE(familyNames[int(family)].toStdString());
         const auto files = resolve(family);
         EXPECT_EQ(files.fgds, QStringList{zhlt});
         EXPECT_EQ(files.wads, QStringList{wad});
     }
+    EXPECT_EQ(resolve(Family::UnifiedHLTools).wads, QStringList{sdWad});
+    EXPECT_EQ(resolve(Family::UnifiedHLTools).fgds, QStringList{zhlt});
     const auto local = file("tools/zhlt.wad");
-    EXPECT_EQ(resolve(Family::UnifiedHLTools).wads, QStringList{local});
+    EXPECT_EQ(resolve(Family::UnifiedHLTools).wads, (QStringList{local,sdWad}));
     EXPECT_EQ(resolve(Family::SDHLT).wads, QStringList{sdWad});
 }
 TEST(Desktop, CompilerResourcesFollowApplyActivationAndRestart) {

@@ -16,6 +16,7 @@ Hover over an icon to read its name. The Map toolbar runs across the top, the Vi
 | Vertex editing | Convex keeps vertices on the convex boundary. Merge Faces combines coplanar faces. Weld joins coincident vertices. |
 | Build and display | The play triangle opens F9. Display options show masked textures, entity transparency, target links, models in 2D, the sky and animated textures or transparency effects. |
 | Helper solids | ND, HI, CL and TR filter NODRAW/NULL, HINT, CLIP and TRIGGER. Check these and the cordon if an object disappears or cannot be selected. |
+| Special texture transparency | Click the overlapping glass panes next to α to see through CLIP, AAATRIGGER and other helper surfaces in the 3D editor. Faces remain selectable. Click again to restore their opacity. |
 | Undo and navigation | Use the end arrows to undo or redo. The next button returns to the map. |
 
 ## Left mapping toolbar

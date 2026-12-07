@@ -103,7 +103,8 @@ class Window final : public QMainWindow {
     QString untitledMapPath;
     static void updateAppearanceStyle();
     bool reviewEditorBuild(CompileAction action, const QString& visMode, const QString& radMode,
-                           const QString& historicalProfile = {}, std::optional<GamePlaytest>* playtest = nullptr);
+                           const QString& historicalProfile = {}, std::optional<GamePlaytest>* playtest = nullptr,
+                           bool* terrainLayers = nullptr);
     QPair<QString, QString> editorBuildModes() const;
     void setupEditor(QMenu* file);
     void saveLastWindow();

@@ -1,4 +1,5 @@
 #pragma once
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QJsonObject>
@@ -24,16 +25,18 @@ class CompileOptions final : public QDialog {
                    const QString& historicalProfile = {}, CompileAction action = CompileAction::SaveOptions,
                    const QString& seedDirectory = {}, std::function<bool(bool)> prepareBuild = {},
                    std::function<void()> configureTools = {},
-                   std::function<QMap<Stage, Family>()> stageFamilies = {});
+                   std::function<QMap<Stage, Family>()> stageFamilies = {}, bool offerTerrainLayers = false);
     static QString selectedProfileName(const QSettings& settings, const QString& visMode, const QString& radMode);
     QString seedDirectory() const;
     QString visMode() const { return vis.currentData().toString(); }
     QString radMode() const { return rad.currentData().toString(); }
+    bool useTerrainLayers() const { return layeredTerrain && layeredTerrain->isEnabled() && layeredTerrain->isChecked(); }
 
   private:
     QVariantMap copyPlans;
     bool validProfilePlan{};
     QComboBox csg, bsp, vis, rad;
     QLineEdit* seed{};
+    QCheckBox* layeredTerrain{};
 };
 } // namespace gams

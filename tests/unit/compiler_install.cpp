@@ -69,6 +69,24 @@ TEST_F(CompilerInstall, InstallsBesideGamsAndRecognizesOnlyCompleteLocalToolsets
     ASSERT_TRUE(QFile::remove(QDir(installed.value().directory).filePath("hltools.exe")));
     EXPECT_FALSE(hasInstalledCompiler(*adapter, destination, installed.value().directory));
 }
+TEST_F(CompilerInstall, BundledDefaultsRequireACompleteToolsetForTheChosenFamily) {
+    const auto base = root.filePath("compiler-toolsets");
+    const auto sd = QDir(base).filePath("sdhlt");
+    const auto unified = QDir(base).filePath("hltools");
+    ASSERT_TRUE(QDir().mkpath(sd + "/tools/Win64") && QDir().mkpath(unified));
+    const auto sdAdapter = adapterFor(Family::SDHLT);
+    for (int i = 0; i < stageNames.size() - 1; ++i)
+        ASSERT_TRUE(QFile::copy(MOCK_PROGRAM, QDir(sd).filePath("tools/Win64/" + sdAdapter->candidates(Stage(i)).first())));
+    EXPECT_TRUE(bundledCompilerDirectory(Family::SDHLT, ToolArchitecture::Auto, root.path()).isEmpty());
+    ASSERT_TRUE(QFile::copy(MOCK_PROGRAM, QDir(sd).filePath("tools/Win64/" + sdAdapter->candidates(Stage::RAD).first())));
+    EXPECT_EQ(bundledCompilerDirectory(Family::SDHLT, ToolArchitecture::Auto, root.path()), QFileInfo(sd).canonicalFilePath());
+    const auto tool = adapterFor(Family::UnifiedHLTools)->candidates(Stage::CSG).first();
+    ASSERT_TRUE(QFile::copy(MOCK_PROGRAM, QDir(unified).filePath(tool)));
+    EXPECT_EQ(bundledCompilerDirectory(Family::UnifiedHLTools, ToolArchitecture::Auto, root.path()),
+              QFileInfo(unified).canonicalFilePath());
+    EXPECT_TRUE(bundledCompilerDirectory(Family::VHLT, ToolArchitecture::Auto, root.path()).isEmpty());
+    EXPECT_TRUE(sdAdapter->resolveProgram(Stage::CSG, unified).isEmpty());
+}
 TEST_F(CompilerInstall, RejectsCorruptionMissingStagesAndUnexpectedVersions) {
     auto adapter = adapterFor(Family::SDHLT);
     const auto data = zip({{adapter->candidates(Stage::CSG).first(), program}});

@@ -49,8 +49,11 @@ int main(int argc, char** argv) {
         }
         return input.open(QIODevice::WriteOnly) && input.write(bytes) == bytes.size() ? 0 : 14;
     }
-    const auto stage = QFileInfo(app.applicationFilePath()).baseName().section('_', -1);
-    const bool sdkVis = QFileInfo(app.applicationFilePath()).baseName() == "vis";
+    const auto executableName = QFileInfo(app.applicationFilePath()).completeBaseName().toLower();
+    const bool unified = executableName == "hltools";
+    const auto stage = unified ? app.arguments().value(1) : executableName.startsWith("sdhl")
+        ? executableName.mid(4,3) : executableName.section('_', -1);
+    const bool sdkVis = executableName == "vis";
     if (sdkVis && argc == 1) {
         puts("vis.exe v1.3 (Dec 30 1998)\nusage: vis [-threads #] [-level 0-4] bspfile");
         return 1;
@@ -59,8 +62,6 @@ int main(int argc, char** argv) {
         puts("Unknown option -level");
         return 1;
     }
-    const bool unified = stage == "hltools";
-    const auto executableName = QFileInfo(app.applicationFilePath()).completeBaseName().toLower();
     if (argc == 1 && executableName.startsWith("sdhl")) {
         printf("%s v1.0.0 test\nusage: mapfile\n", qPrintable(executableName));
         return 1;
@@ -123,7 +124,7 @@ int main(int argc, char** argv) {
         puts("Error opening gamsprobeabsent: no such file");
         return 1;
     }
-    if (app.arguments().last() != "level")
+    if (app.arguments().last() != "level" && !(unified && stage == "csg" && app.arguments().last() == "level.map"))
         return 2;
     QFile map("level.map");
     if (!map.open(QIODevice::ReadOnly))

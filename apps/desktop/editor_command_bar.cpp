@@ -19,7 +19,125 @@
 
 namespace gams {
 namespace {
+QIcon toolIcon(const QString& id) {
+    QPixmap image(48, 48);
+    image.fill(Qt::transparent);
+    QPainter p(&image);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(2, 2);
+    const QColor ink("#344452"), lavender("#cbb1f2"), violet("#9071b9");
+    const QColor mint("#94d9b2"), teal("#529b93"), glass("#a8eafa"), amber("#ffcb70");
+    auto pen = [&](QColor color, qreal width = 1.5) {
+        p.setPen(QPen(color, width, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    };
+    auto shape = [&](const QColor& fill) { pen(ink); p.setBrush(fill); };
+    auto node = [&](QPointF center) {
+        shape(amber);
+        p.drawEllipse(center, 2.1, 2.1);
+    };
+    if (id == "hollowBrush") {
+        shape(mint);
+        p.drawPolygon(QPolygonF{{2,7},{12,2},{22,7},{22,17},{12,22},{2,17}});
+        p.drawPolygon(QPolygonF{{2,7},{12,12},{22,7},{12,2}});
+        p.setBrush(ink);
+        p.drawPolygon(QPolygonF{{7,7},{12,4.7},{17,7},{12,9.4}});
+        p.drawLine(12,12,12,21);
+    } else if (id == "barFaceAxes") {
+        shape(violet);
+        p.drawPolygon(QPolygonF{{2,9},{15,5},{22,13},{9,19}});
+        pen(amber, 2);
+        p.drawPolyline(QPolygonF{{6,4},{7,15},{20,11}});
+        p.drawPolyline(QPolygonF{{3,7},{6,3},{9,6}});
+        p.drawPolyline(QPolygonF{{17,9},{21,11},{19,15}});
+    } else if (id == "barVertexCheck") {
+        shape(lavender);
+        p.drawPolygon(QPolygonF{{3,8},{11,2},{19,6},{17,15},{7,18}});
+        const QPolygonF check{{10,16},{14,20},{22,10}};
+        pen(ink, 4.6); p.drawPolyline(check);
+        pen(mint, 2.5); p.drawPolyline(check);
+    } else if (id == "barCoplanar") {
+        shape(lavender);
+        p.drawPolygon(QPolygonF{{2,10},{16,4},{22,14},{8,20}});
+        pen(violet, 1.5);
+        p.drawLine(9,7,11,10);
+        p.drawLine(13,14,15,17);
+        pen(ink, 2);
+        p.drawLine(5,14,10,12);
+        p.drawLine(14,10,19,8);
+    } else if (id == "barWeld") {
+        pen(lavender, 2);
+        p.drawPolyline(QPolygonF{{3,4},{12,12},{3,20}});
+        p.drawPolyline(QPolygonF{{21,4},{12,12},{21,20}});
+        node({12,12});
+    } else if (id == "barToolTransparency") {
+        shape(teal);
+        p.drawRoundedRect(QRectF(2,3,13,14), 1.5, 1.5);
+        p.setPen(Qt::NoPen);
+        p.setBrush(mint);
+        p.drawRect(QRectF(3,4,5,5));
+        p.drawRect(QRectF(8,9,6,6));
+        pen(ink, 2.8);
+        p.setBrush(QColor(123,215,234,125));
+        const QRectF front(9,9,12.5,12);
+        p.drawRoundedRect(front, 1.5, 1.5);
+        pen(glass, 1.4);
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(front, 1.5, 1.5);
+        p.drawLine(12,17,17,12);
+    } else if (id == "barOpacity") {
+        QPainterPath drop;
+        drop.moveTo(12,2);
+        drop.cubicTo(10,6,4,11,4,15);
+        drop.cubicTo(4,24,20,24,20,15);
+        drop.cubicTo(20,11,14,6,12,2);
+        shape(mint);
+        p.drawPath(drop);
+        p.setClipPath(drop);
+        p.fillRect(QRectF(12,1,10,22), teal);
+        p.setClipping(false);
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(drop);
+    } else if (id == "barLinks") {
+        p.translate(12,12);
+        p.rotate(-38);
+        p.setBrush(Qt::NoBrush);
+        for (auto color : {ink, mint}) {
+            pen(color, color == ink ? 4.2 : 2.2);
+            p.drawRoundedRect(QRectF(-11,-3.5,9,7), 3, 3);
+            p.drawRoundedRect(QRectF(2,-3.5,9,7), 3, 3);
+            p.drawLine(-4,0,4,0);
+        }
+    } else if (id == "barModels") {
+        shape(mint);
+        p.drawPolygon(QPolygonF{{2,7},{12,2},{22,7},{12,13}});
+        p.drawPolygon(QPolygonF{{2,7},{12,13},{12,22},{2,16}});
+        p.setBrush(teal);
+        p.drawPolygon(QPolygonF{{12,13},{22,7},{22,16},{12,22}});
+    } else if (id == "barSky") {
+        shape(amber);
+        p.drawEllipse(QRectF(12,2,9,9));
+        QPainterPath cloud;
+        cloud.moveTo(6,20);
+        cloud.cubicTo(0,20,0,12,6,12);
+        cloud.cubicTo(7,5,16,5,17,12);
+        cloud.cubicTo(24,11,24,20,18,20);
+        cloud.closeSubpath();
+        shape(glass);
+        p.drawPath(cloud);
+    } else if (id == "barAnimation") {
+        shape(teal);
+        p.drawRoundedRect(QRectF(2,3,20,18), 2, 2);
+        p.setPen(Qt::NoPen);
+        p.setBrush(mint);
+        for (int x : {4,18})
+            for (int y : {5,11,17}) p.drawRect(QRectF(x,y,2,2));
+        p.setBrush(Qt::white);
+        p.drawPolygon(QPolygonF{{9,7},{16,12},{9,17}});
+    }
+    return QIcon(image);
+}
 QIcon symbol(const QString& id, const QString& glyph, QColor color) {
+    if (glyph.isEmpty()) return toolIcon(id);
     QPixmap image(44, 44);
     image.fill(Qt::transparent);
     QPainter p(&image);
@@ -348,7 +466,7 @@ void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build
     add(clockwiseAction, "↷");
     group(QColor("#42765a"));
     add(carveAction, uiText("刻"));
-    add(hollowAction, uiText("空"));
+    add(hollowAction, {});
     mergeCommand = command("mergeBrushes", uiText("将同一实体内的选中固体合为一个凸包（填满间隙）"), uiText("合"),
                            [this] { mergeBrushes(); });
     shortcut(mergeCommand, QKeySequence("Ctrl+Shift+M"));
@@ -388,21 +506,23 @@ void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build
     shortcut(move, QKeySequence("Shift+L"));
     shortcut(scale, QKeySequence("Ctrl+Shift+L"));
     shortcut(uv, QKeySequence("Ctrl+Alt+L"));
-    toggle("barFaceAxes", uiText("新建固体纹理沿面投影（关闭时沿世界轴）"), uiText("轴"), faceAxes, "editor/bar/faceAxes",
+    toggle("barFaceAxes", uiText("新建固体纹理沿面投影（关闭时沿世界轴）"), {}, faceAxes, "editor/bar/faceAxes",
            repaint);
-    toggle("barVertexCheck", uiText("顶点操作时保持凸体边界"), uiText("凸"), strictVertices, "editor/bar/strictVertices",
+    toggle("barVertexCheck", uiText("顶点操作时保持凸体边界"), {}, strictVertices, "editor/bar/strictVertices",
            repaint);
-    toggle("barCoplanar", uiText("顶点操作时自动合并共面"), uiText("面"), mergeCoplanar, "editor/bar/coplanar", repaint);
-    toggle("barWeld", uiText("顶点重合时自动焊接"), uiText("焊"), weldVertices, "editor/bar/weld", repaint);
+    toggle("barCoplanar", uiText("顶点操作时自动合并共面"), {}, mergeCoplanar, "editor/bar/coplanar", repaint);
+    toggle("barWeld", uiText("顶点重合时自动焊接"), {}, weldVertices, "editor/bar/weld", repaint);
     group(QColor("#3a7954"));
     add(build, "▶");
     toggle("barMasked", uiText("显示透明纹理的镂空区域"), "α", maskedTextures, "editor/render/alpha", rendering);
-    toggle("barOpacity", uiText("按实体的 rendermode 和 renderamt 显示透明度"), uiText("半"), entityOpacity,
+    toggle("barToolTransparency", uiText("特殊纹理透明"), {}, transparentToolTextures,
+           "editor/bar/transparentToolTextures", repaint);
+    toggle("barOpacity", uiText("按实体的 rendermode 和 renderamt 显示透明度"), {}, entityOpacity,
            "editor/bar/opacity", repaint);
-    toggle("barLinks", uiText("显示实体目标连线"), uiText("链"), drawLinks, "editor/bar/links", refresh);
-    toggle("barModels", uiText("二维视图显示模型"), uiText("模"), gridModels, "editor/grid/models", repaint);
-    toggle("barSky", uiText("在 SKY 表面预览动态天空"), uiText("天"), dynamicSky, "editor/bar/sky", rendering);
-    toggle("barAnimation", uiText("播放动画纹理和实体透明度特效"), uiText("动"), textureAnimation,
+    toggle("barLinks", uiText("显示实体目标连线"), {}, drawLinks, "editor/bar/links", refresh);
+    toggle("barModels", uiText("二维视图显示模型"), {}, gridModels, "editor/grid/models", repaint);
+    toggle("barSky", uiText("在 SKY 表面预览动态天空"), {}, dynamicSky, "editor/bar/sky", rendering);
+    toggle("barAnimation", uiText("播放动画纹理和实体透明度特效"), {}, textureAnimation,
            "editor/render/animateTextures", rendering);
     for (auto entry :
          {std::pair{NoDrawGroup, "ND"}, {HintGroup, "HI"}, {ClipGroup, "CL"}, {TriggerGroup, "TR"}})

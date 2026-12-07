@@ -44,22 +44,47 @@ QByteArray faceLine(const MapDocument& doc, const MapFace& donor, const Plane& p
     pos = original.indexOf(')', pos + 1);
     return point(p.a) + " " + point(p.b) + " " + point(p.c) + original.mid(pos + 1);
 }
-// Solve two planar texture gradients from the original UVs at three moved corners.
-Result<QByteArray> lockedFace(const MapDocument& doc, const MapFace& face, const BrushSurface& surface,
-                              const Plane& plane, const std::array<QVector3D, 3>& old) {
-    const auto a = plane.b - plane.a, b = plane.c - plane.a, n = plane.normal();
-    const float det = dot(a, cross(b, n));
-    if (std::abs(det) < 1e-7f)
-        return invalid(uiText("此面无法锁定 UV。"));
-    const auto basis = classicTextureBasis(n);
+QByteArray faceMaterial(const MapDocument& doc, const MapFace& face, const Plane& plane) {
     auto token = face.texture;
     if (doc.view({token.begin - 1, token.begin}) == "\"") {
         --token.begin;
         ++token.end;
     }
-    auto line =
-        point(plane.a) + " " + point(plane.b) + " " + point(plane.c) + " " + doc.view(token).toByteArray();
+    return point(plane.a) + " " + point(plane.b) + " " + point(plane.c) + " " + doc.view(token).toByteArray();
+}
+bool hasStableTextureAxes(QVector3D normal, QVector3D u, QVector3D v) {
+    // Leave room for BSP plane rounding. Near-collinear projections can pass
+    // the source check and still collapse when RAD reconstructs the face.
+    return std::abs(dot(normal, cross(u.normalized(), v.normalized()))) >= .02f;
+}
+QByteArray projectedFaceLine(const MapDocument& doc, const MapFace& face, const Plane& plane) {
+    if (face.projection != MapProjection::Valve220)
+        return faceLine(doc, face, plane);
+    const auto normal = plane.normal();
+    const auto axes = textureVectors(face, normal);
+    auto vector = [](const auto& axis) { return QVector3D(float(axis[0]), float(axis[1]), float(axis[2])); };
+    if (hasStableTextureAxes(normal, vector(axes[0]), vector(axes[1])))
+        return faceLine(doc, face, plane);
+    const auto basis = classicTextureBasis(normal);
+    auto number = [](double value) { return QByteArray::number(value, 'g', 15); };
+    auto result = faceMaterial(doc, face, plane);
+    for (int i = 0; i < 2; ++i)
+        result += " [ " + number(basis[i].x()) + " " + number(basis[i].y()) + " " +
+                  number(basis[i].z()) + " " + number(face.shift[i]) + " ]";
+    return result + " " + number(face.rotation) + " " + number(face.scale[0]) + " " + number(face.scale[1]);
+}
+// Solve two planar texture gradients from the original UVs at three moved corners.
+Result<QByteArray> lockedFace(const MapDocument& doc, const MapFace& face, const BrushSurface& surface,
+                              const Plane& plane, const std::array<QVector3D, 3>& old,
+                              float minimumAxisRatio = 0) {
+    const auto a = plane.b - plane.a, b = plane.c - plane.a, n = plane.normal();
+    const float det = dot(a, cross(b, n));
+    if (std::abs(det) < 1e-7f)
+        return invalid(uiText("此面无法锁定 UV。"));
+    const auto basis = classicTextureBasis(n);
+    auto line = faceMaterial(doc, face, plane);
     std::array<double, 2> shifts{}, scales{}, h{}, v{};
+    std::array<QVector3D, 2> mappedAxes;
     auto number = [](double value) { return QByteArray::number(value, 'g', 13); };
     for (int k = 0; k < 2; ++k) {
         const auto grad = k ? surface.v : surface.u;
@@ -67,9 +92,10 @@ Result<QByteArray> lockedFace(const MapDocument& doc, const MapFace& face, const
         shifts[k] = (k ? surface.shift.y() : surface.shift.x()) + dot(grad, old[0]) - dot(vec, plane.a);
         if (face.projection == MapProjection::Valve220) {
             const auto length = vec.length();
-            if (length < 1e-8f)
+            if (length < std::max(1e-8f, grad.length() * minimumAxisRatio))
                 return invalid(uiText("移动会压扁纹理。"));
             vec /= length;
+            mappedAxes[k] = vec;
             scales[k] = 1. / length;
             line += " [ " + number(vec.x()) + " " + number(vec.y()) + " " + number(vec.z()) + " " +
                     number(shifts[k]) + " ]";
@@ -82,6 +108,8 @@ Result<QByteArray> lockedFace(const MapDocument& doc, const MapFace& face, const
             v[k] = dot(vec, basis[1]);
         }
     }
+    if (face.projection == MapProjection::Valve220 && !hasStableTextureAxes(n, mappedAxes[0], mappedAxes[1]))
+        return invalid(uiText("移动会压扁纹理。"));
     double rotation = face.rotation;
     if (face.projection == MapProjection::Classic) {
         const double len = std::hypot(h[0], v[0]), angle = std::atan2(-v[0], h[0]);
@@ -157,6 +185,26 @@ struct Fragment {
         return SceneBrush::mesh(doc, brush, mesh);
     }
 };
+
+// Leave the upper longitudinal half in rest, and return the lower half in left.
+bool splitAtStation(Fragment& rest, Fragment& left, QVector3D axis, double station) {
+    const auto& mesh = rest.mesh;
+    auto center = (mesh.low + mesh.high) * .5f;
+    center += axis * float(station - dot(center, axis));
+    const QVector3D across(-axis.y(), axis.x(), 0);
+    const Plane cut{center, center + across * 64, center + QVector3D(0, 0, 64)};
+    int donor = 0;
+    for (int i = 1; i < mesh.faces.size(); ++i)
+        if (std::abs(dot(mesh.faces[i].inward, axis)) > std::abs(dot(mesh.faces[donor].inward, axis)))
+            donor = i;
+    auto half = [&](bool right) {
+        return halfBrush(rest.doc, rest.brush, mesh, right ? axis : -axis, center,
+                         faceLine(rest.doc, rest.brush.faces[donor], right ? cut : Plane{cut.a, cut.c, cut.b}),
+                         donor);
+    };
+    const auto low = half(false), high = half(true);
+    return left.load(low) && rest.load(high);
+}
 
 // nullopt means no volume intersection; an empty replacement means complete containment.
 Result<std::optional<QByteArray>> subtractBrush(const MapDraft& draft, const SceneBrush& target,
@@ -287,10 +335,59 @@ struct Hull {
         return result;
     }
 };
+
+QList<QList<Plane>> splitFoldedTerrain(const QList<Plane>& planes) {
+    if (planes.size() != 7) return {planes};
+    constexpr float planeTolerance = .001f;
+    QList<Plane> roof, base, walls;
+    for (const auto& plane : planes) {
+        const auto z = plane.normal().z();
+        if (z < -planeTolerance) roof.append(plane);
+        else if (std::abs(z) <= .00001f) walls.append(plane);
+        else if (z > .99999f) base.append(plane);
+    }
+    if (roof.size() != 2 || base.size() != 1 || walls.size() != 4) return {planes};
+
+    // Carry the original face planes into the two prisms. The vertical cut follows the fold.
+    // This keeps the envelope and the station seam independent of the compiler's hull expansion.
+    QList<QVector3D> fold;
+    QVector3D outer;
+    const auto first = roof[0], second = roof[1];
+    const auto otherNormal = second.normal();
+    for (const auto p : {first.a,first.b,first.c}) {
+        if (std::abs(dot(otherNormal,p-second.a)) <= planeTolerance) fold.append(p);
+        else outer = p;
+    }
+    if (fold.size() != 2) return {planes};
+    Plane cut{fold[0],fold[1],fold[0]+QVector3D(0,0,64)};
+    if (dot(cut.normal(),outer-cut.a) < 0) std::swap(cut.b,cut.c);
+    if (dot(cut.normal(),outer-cut.a) <= planeTolerance) return {planes};
+
+    QList<QList<Plane>> pieces;
+    for (const auto& top : roof) {
+        const auto normal = cut.normal();
+        auto side = [&](QVector3D p) { return dot(normal,p-cut.a); };
+        const auto topSides = {side(top.a),side(top.b),side(top.c)};
+        if (*std::min_element(topSides.begin(),topSides.end()) < -planeTolerance ||
+            *std::max_element(topSides.begin(),topSides.end()) <= planeTolerance) return {planes};
+        QList<Plane> piece;
+        for (const auto& plane : planes) {
+            if (plane.normal().z() > .99999f || (plane.a == top.a && plane.b == top.b && plane.c == top.c) ||
+                (std::abs(plane.normal().z()) <= .00001f &&
+                 std::max({side(plane.a),side(plane.b),side(plane.c)}) > planeTolerance))
+                piece.append(plane);
+        }
+        if (piece.size() != 4) return {planes};
+        piece.append(cut);
+        pieces.append(std::move(piece));
+        std::swap(cut.b,cut.c);
+    }
+    return pieces;
+}
 } // namespace
 Result<QByteArray> curveSector(const SceneBrush& source, const MapDocument& doc, const MapBrush& brush,
                                const QList<QVector3D>& vertices, QVector3D sourceCenter, QVector3D sectionCenter,
-                               float cosine, float sine) {
+                               float cosine, float sine, StrokeSectorMaterials* strokeMaterials) {
     Hull hull;
     hull.points = vertices;
     if (!hull.build()) return invalid(uiText("弯道截面重叠，请调整半径或固体位置。"));
@@ -299,19 +396,54 @@ Result<QByteArray> curveSector(const SceneBrush& source, const MapDocument& doc,
     auto unrotate = [&](QVector3D v) {
         return QVector3D(cosine*v.x() + sine*v.y(), -sine*v.x() + cosine*v.y(), v.z());
     };
-    QByteArray bytes("{\n");
-    for (const auto& plane : planes) {
-        const auto n = unrotate(plane.normal());
-        const auto donor = std::max_element(source.faces.cbegin(), source.faces.cend(), [&](const auto& a, const auto& b) {
-            return dot(a.inward, n) < dot(b.inward, n);
-        });
-        const auto& face = brush.faces[donor - source.faces.cbegin()];
-        std::array<QVector3D,3> anchors{plane.a, plane.b, plane.c};
-        for (auto& v : anchors) v = sourceCenter + unrotate(v - sectionCenter);
-        const auto locked = lockedFace(doc, face, *donor, plane, anchors);
-        bytes += (locked ? locked.value() : faceLine(doc, face, plane)) + '\n';
+    const bool terrain = strokeMaterials && strokeMaterials->terrain;
+    const auto pieces = terrain ? splitFoldedTerrain(planes) : QList<QList<Plane>>{planes};
+    QByteArray bytes;
+    for (const auto& piece : pieces) {
+        if (strokeMaterials) strokeMaterials->solidHintFaces.emplaceBack();
+        bytes += terrain ? "{\n// GAMS-EXTENDED-TERRAIN\n" : "{\n";
+        for (qsizetype side = 0; side < piece.size(); ++side) {
+            const auto& plane = piece[side];
+            const auto n = unrotate(plane.normal());
+            auto donor = std::max_element(source.faces.cbegin(), source.faces.cend(), [&](const auto& a, const auto& b) {
+                return dot(a.inward, n) < dot(b.inward, n);
+            });
+            const bool replacesSolidHint = strokeMaterials && donor->texture.compare("SOLIDHINT", Qt::CaseInsensitive) == 0;
+            if (replacesSolidHint) {
+                strokeMaterials->solidHintFaces.last().append(side);
+                donor = source.faces.cend();
+                for (auto f = source.faces.cbegin(); f != source.faces.cend(); ++f) {
+                    if (isVisibleSolidTexture(f->texture) &&
+                        (donor == source.faces.cend() || dot(f->inward, n) > dot(donor->inward, n)))
+                        donor = f;
+                }
+                if (donor == source.faces.cend()) {
+                    if (strokeMaterials->fallbackTexture.isEmpty())
+                        return invalid(uiText("请先为续建的外露面选择普通纹理。"));
+                    bytes += point(plane.a) + " " + point(plane.b) + " " + point(plane.c) + " " +
+                             strokeMaterials->fallbackTexture.toLatin1();
+                    if (brush.faces.first().projection == MapProjection::Valve220) {
+                        for (const auto& axis : classicTextureBasis(plane.normal()))
+                            bytes += " [ " + QByteArray::number(axis.x()) + " " + QByteArray::number(axis.y()) + " " +
+                                     QByteArray::number(axis.z()) + " 0 ]";
+                    } else {
+                        bytes += " 0 0";
+                    }
+                    bytes += " 0 1 1\n";
+                    continue;
+                }
+            }
+            const auto& face = brush.faces[donor - source.faces.cbegin()];
+            std::array<QVector3D,3> anchors{plane.a, plane.b, plane.c};
+            for (auto& v : anchors) v = sourceCenter + unrotate(v - sectionCenter);
+            // A replacement donor can be almost perpendicular. After normalization its axis looks valid,
+            // even though the resulting scale is too large for the compiler to use.
+            const auto locked = lockedFace(doc, face, *donor, plane, anchors, replacesSolidHint ? .02f : 0.f);
+            bytes += (locked ? locked.value() : projectedFaceLine(doc, face, plane)) + '\n';
+        }
+        bytes += "}\n";
     }
-    return bytes + "}\n";
+    return bytes;
 }
 QList<QVector3D> brushCorners(const SceneBrush& brush) {
     QList<QVector3D> corners;
@@ -320,6 +452,55 @@ QList<QVector3D> brushCorners(const SceneBrush& brush) {
             if (!contains(corners, p))
                 corners << p;
     return corners;
+}
+bool isGeneratedTerrainBrush(QByteArrayView bytes) {
+    return bytes.contains("// GAMS-PRIMITIVE mountain") || bytes.contains("// GAMS-PRIMITIVE freehand-mountain") ||
+           bytes.contains("// GAMS-PRIMITIVE cliff") || bytes.contains("// GAMS-PRIMITIVE freehand-cliff") ||
+           bytes.contains("// GAMS-EXTENDED-TERRAIN");
+}
+
+Result<MapDocument> terrainLayersForCompile(const MapDocument& doc) {
+    constexpr float baseThickness = 4;
+    MapReplacements edits;
+    QByteArray detail;
+    for (const auto& world : doc.entities()) {
+        if (world.region != MapRegion::Known ||
+            std::none_of(world.pairs.cbegin(),world.pairs.cend(),[&](const auto& pair) {
+                return doc.view(pair.key).compare("classname",Qt::CaseInsensitive) == 0 &&
+                       doc.view(pair.value).compare("worldspawn",Qt::CaseInsensitive) == 0;
+            })) continue;
+        for (const auto& source : world.brushes) {
+            if (!isGeneratedTerrainBrush(doc.view(source.span))) continue;
+            SceneBrush mesh{};
+            if (!SceneBrush::mesh(doc,source,mesh) || !isOpaqueJointBrush(mesh)) continue;
+            const QVector3D up(0,0,1);
+            const auto bottom = std::find_if(mesh.faces.cbegin(),mesh.faces.cend(),[&](const auto& face) {
+                return (face.inward-up).lengthSquared() < 1e-10f;
+            });
+            const auto material = std::find_if(mesh.faces.cbegin(),mesh.faces.cend(),[](const auto& face) {
+                return isVisibleSolidTexture(face.texture);
+            });
+            if (bottom == mesh.faces.cend() || material == mesh.faces.cend()) continue;
+            const float z = bottom->distance + baseThickness;
+            if (mesh.high.z() <= z + tolerance) continue;
+
+            const QVector3D origin(mesh.low.x(),mesh.low.y(),z);
+            const Plane cut{origin,origin+QVector3D(64,0,0),origin+QVector3D(0,64,0)};
+            const auto& donor = source.faces[material-mesh.faces.cbegin()];
+            const int last = int(source.faces.size())-1;
+            auto lower = halfBrush(doc,source,mesh,-up,origin,projectedFaceLine(doc,donor,{cut.a,cut.c,cut.b}),last);
+            auto upper = halfBrush(doc,source,mesh,up,origin,projectedFaceLine(doc,donor,cut),last);
+            Fragment part{doc,source,mesh};
+            if (!part.load(lower) || !part.load(upper)) continue;
+            edits.insert(source.span.begin,{source.span,std::move(lower)});
+            detail += upper + '\n';
+        }
+    }
+    if (detail.isEmpty()) return doc;
+    const auto rewritten = rewriteMapSpans(doc.originalBytes(),0,edits);
+    if (!rewritten) return rewritten.error();
+    return MapDocument::parse(rewritten.value() +
+        "\n{\n\"classname\" \"func_detail\"\n\"zhlt_detaillevel\" \"1\"\n\"zhlt_clipnodedetaillevel\" \"1\"\n" + detail + "}\n");
 }
 namespace {
 PrimitivePoint coordinates(QVector3D p) { return {p.x(), p.y(), p.z()}; }
@@ -897,7 +1078,6 @@ Result<BrushReshape> BrushReshape::fitCliffToRoad(const MapDraft& draft, const B
     const auto& [axis, stops] = seam.value();
     if (std::all_of(stops.cbegin(), stops.cend(), [](const auto& s) { return s.offset.length() < .002f; }))
         return invalid(uiText("岩壁脚已与路边贴合。"));
-    const QVector3D across(-axis.y(), axis.x(), 0);
     int count = 0;
     return stageSelection(draft, scene, cliff, [&](const SceneBrush& b) -> Result<std::optional<BrushReshape>> {
         double low = std::numeric_limits<double>::infinity(), high = -low;
@@ -921,25 +1101,8 @@ Result<BrushReshape> BrushReshape::fitCliffToRoad(const MapDraft& draft, const B
             };
             Fragment piece = rest;
             const bool split = stop + 1 != stops.cend() && end.distance < high - .002;
-            if (split) {
-                auto center = (b.low + b.high) * .5f;
-                center += axis * float(end.distance - coordinate(center));
-                const Plane cut{center, center + across * 64, center + QVector3D(0, 0, 64)};
-                int donor = 0;
-                for (int i = 1; i < rest.mesh.faces.size(); ++i)
-                    if (std::abs(dot(rest.mesh.faces[i].inward, axis)) >
-                        std::abs(dot(rest.mesh.faces[donor].inward, axis)))
-                        donor = i;
-                auto half = [&](bool right) {
-                    return halfBrush(
-                        rest.doc, rest.brush, rest.mesh, right ? axis : -axis, center,
-                        faceLine(rest.doc, rest.brush.faces[donor], right ? cut : Plane{cut.a, cut.c, cut.b}),
-                        donor);
-                };
-                const auto leftBytes = half(false), rightBytes = half(true);
-                if (!piece.load(leftBytes) || !rest.load(rightBytes))
-                    return invalid(uiText("接缝切面太薄，无法生成闭合固体。"));
-            }
+            if (split && !splitAtStation(rest, piece, axis, end.distance))
+                return invalid(uiText("接缝切面太薄，无法生成闭合固体。"));
             QList<QList<QByteArray>> lines(piece.mesh.faces.size());
             for (int i = 0; i < piece.mesh.faces.size(); ++i) {
                 const auto& face = piece.mesh.faces[i];
@@ -1090,18 +1253,11 @@ Result<BrushReshape> BrushReshape::hollow(const MapDraft& draft, const SceneBrus
         return invalid(uiText("未生成有效的墙体。"));
     return prepare(draft, solid.entity, solid.index, walls);
 }
-Result<BrushReshape> BrushReshape::drag(const MapDraft& draft, const SceneBrush& solid,
-                                        const QList<QVector3D>& handles, QVector3D delta,bool strict,bool weld,bool lockUv,bool mergeCoplanar) {
-    if (!current(draft, solid))
-        return invalid(uiText("请选择当前草稿中的固体。"));
-    if (handles.isEmpty() || delta.isNull())
-        return invalid(uiText("请拖动顶点到另一个网格位置。"));
-    auto corners = brushCorners(solid);
-    for (auto h : handles)
-        if (!contains(corners, h))
-            return invalid(uiText("顶点已改变，请重新选择。"));
+namespace {
+Result<QByteArray> reshapeCorners(const MapDocument& doc, const MapBrush& source, const SceneBrush& solid,
+                                  const QList<QVector3D>& corners, const std::function<QVector3D(QVector3D)>& moved,
+                                  bool strict, bool weld, bool lockUv, bool mergeCoplanar) {
     Hull hull;
-    auto moved = [&](QVector3D p) { return contains(handles, p) ? p + delta : p; };
     for (auto p : corners) {
         auto q = moved(p);
         for (int i = 0; i < 3; ++i)
@@ -1126,7 +1282,6 @@ Result<BrushReshape> BrushReshape::drag(const MapDraft& draft, const SceneBrush&
         if (strict && !boundary)
             return invalid(uiText("顶点会陷入固体内部，请缩短拖动距离。"));
     }
-    const auto& source = sourceBrush(draft, solid);
     QList<QList<QByteArray>> lines(source.faces.size());
     for (const auto& plane : facets) {
         const auto n = plane.normal();
@@ -1170,17 +1325,206 @@ Result<BrushReshape> BrushReshape::drag(const MapDraft& draft, const SceneBrush&
         if(lockUv) {
             std::array<QVector3D,3> old{plane.a,plane.b,plane.c};
             bool changed=false;
-            for(auto& pos : old) for(auto h:handles) if(near(h+delta,pos)) {pos=h;changed=true;break;}
+            for (auto& pos : old) {
+                for (auto corner : corners) {
+                    const auto dest = moved(corner);
+                    if (dest != corner && near(dest,pos)) { pos = corner; changed = true; break; }
+                }
+            }
             if(changed) {
-                auto mapped=lockedFace(draft.document(),face,solid.faces[donor],plane,old);
+                auto mapped=lockedFace(doc,face,solid.faces[donor],plane,old);
                 if(!mapped) return mapped.error();
                 lines[donor]<<mapped.value();
                 continue;
             }
         }
-        lines[donor] << (unchanged ? draft.document().view(face.span).toByteArray()
-                                   : faceLine(draft.document(), face, plane));
+        lines[donor] << (unchanged ? doc.view(face.span).toByteArray()
+                                   : projectedFaceLine(doc, face, plane));
     }
-    return prepare(draft, solid.entity, solid.index, {rewrite(draft.document(), source, lines)});
+    return rewrite(doc, source, lines);
+}
+} // namespace
+Result<BrushReshape> BrushReshape::drag(const MapDraft& draft, const SceneBrush& solid,
+                                        const QList<QVector3D>& handles, QVector3D delta,bool strict,bool weld,bool lockUv,bool mergeCoplanar) {
+    if (!current(draft, solid))
+        return invalid(uiText("请选择当前草稿中的固体。"));
+    if (handles.isEmpty() || delta.isNull())
+        return invalid(uiText("请拖动顶点到另一个网格位置。"));
+    auto corners = brushCorners(solid);
+    for (auto h : handles)
+        if (!contains(corners, h))
+            return invalid(uiText("顶点已改变，请重新选择。"));
+    const auto bytes = reshapeCorners(draft.document(), sourceBrush(draft,solid), solid, corners,
+        [&](QVector3D p) { return contains(handles,p) ? p+delta : p; }, strict, weld, lockUv, mergeCoplanar);
+    if (!bytes) return bytes.error();
+    return prepare(draft, solid.entity, solid.index, {bytes.value()});
+}
+Result<BrushReshape> BrushReshape::flattenBase(const MapDraft& draft, const BrushScene& scene,
+                                               const BrushKeys& keys, bool lockUv) {
+    float ground = std::numeric_limits<float>::infinity();
+    for (const auto& b : scene.brushes)
+        if (keys.contains({b.entity, b.index})) ground = std::min(ground, b.low.z());
+    return stageSelection(draft, scene, keys, [&](const SceneBrush& b) -> Result<std::optional<BrushReshape>> {
+        QList<QVector3D> bottom;
+        for (const auto& f : b.faces) {
+            if (f.inward.z() <= 1e-5f) continue;
+            for (const auto p : f.vertices)
+                if (p.z() > ground + tolerance && !contains(bottom, p)) bottom.append(p);
+        }
+        if (bottom.isEmpty()) return std::optional<BrushReshape>{};
+        for (const auto& f : b.faces) {
+            if (f.inward.z() >= -1e-5f) continue;
+            for (const auto p : f.vertices)
+                if (contains(bottom, p)) return invalid(uiText("顶面和底面共用待移动的顶点，无法只拉平底面。"));
+        }
+        const auto moved = [&](QVector3D p) {
+            if (contains(bottom, p)) p.setZ(ground);
+            return p;
+        };
+        const auto bytes = reshapeCorners(draft.document(), sourceBrush(draft, b), b, brushCorners(b),
+                                          moved, true, false, lockUv, true);
+        if (!bytes) return bytes.error();
+        auto plan = prepare(draft, b.entity, b.index, {bytes.value()});
+        if (!plan) return plan.error();
+        return std::optional{std::move(plan.value())};
+    });
+}
+Result<QList<DockProfile>> BrushReshape::dockCandidates(const MapDraft& draft, const BrushScene& scene,
+                                                       const BrushKeys& keys, const BrushKeys& fixed,
+                                                       int hiddenGroups) {
+    if (keys.isEmpty() || fixed.isEmpty() || keys.intersects(fixed))
+        return invalid(uiText("先选要变形的组合，再按住 Ctrl 加选固定的组合。"));
+    QList<const SceneBrush*> selected, targets;
+    QSet<QUuid> movingGroups, fixedGroups;
+    for (const auto& b : scene.brushes) {
+        const auto key = qMakePair(b.entity, b.index);
+        const bool moving = keys.contains(key);
+        if (!moving && !fixed.contains(key))
+            continue;
+        if (!current(draft, b) || (b.displayGroups & hiddenGroups))
+            return invalid(uiText("固体已改变，请重新选择。"));
+        (moving ? selected : targets).append(&b);
+        if (!b.group.isNull())
+            (moving ? movingGroups : fixedGroups).insert(b.group);
+    }
+    if (selected.size() != keys.size() || targets.size() != fixed.size())
+        return invalid(uiText("固体已改变，请重新选择。"));
+    if (movingGroups.intersects(fixedGroups))
+        return invalid(uiText("先选要变形的组合，再按住 Ctrl 加选固定的组合。"));
+    return vertexDockProfiles(selected, targets);
+}
+
+namespace {
+bool hasSlopedTop(const SceneBrush& brush) {
+    return std::any_of(brush.faces.cbegin(), brush.faces.cend(), [](const auto& face) {
+        return face.inward.z() < -.001f && face.inward.z() > -.99999f;
+    });
+}
+QByteArray markBuriedDockFaces(QByteArray bytes, const SceneBrush& moving,
+                               const QList<const SceneBrush*>& fixed, const QList<QVector3D>& movedCorners) {
+    const auto parsed = MapDocument::parse("{\n" + bytes + "\n}");
+    if (!parsed || parsed.value().entities().size() != 1 ||
+        parsed.value().entities().first().brushes.size() != 1)
+        return bytes;
+    const auto& original = parsed.value().entities().first().brushes.first();
+    SceneBrush piece{moving.entity, moving.index};
+    if (!SceneBrush::mesh(parsed.value(), original, piece) || !isOpaqueJointBrush(piece))
+        return bytes;
+    const bool slope = hasSlopedTop(piece);
+    for (qsizetype side = piece.faces.size(); side-- > 0;) {
+        const auto& face = piece.faces[side];
+        if (face.texture.compare("SOLIDHINT", Qt::CaseInsensitive) == 0 ||
+            std::none_of(face.vertices.cbegin(), face.vertices.cend(),
+                         [&](auto p) { return contains(movedCorners, p); }))
+            continue;
+        const bool buried = std::any_of(fixed.cbegin(), fixed.cend(), [&](const SceneBrush* target) {
+            return target->entity == piece.entity && (slope || hasSlopedTop(*target)) && jointCoversFace(face, *target);
+        });
+        if (buried) {
+            const auto texture = original.faces[side].texture;
+            bytes.replace(texture.begin - 2, texture.end - texture.begin, "SOLIDHINT");
+        }
+    }
+    return bytes;
+}
+} // namespace
+
+Result<BrushReshape> BrushReshape::dockVertexRow(const MapDraft& draft, const BrushScene& scene,
+                                                const BrushKeys& keys, const BrushKeys& fixed,
+                                                int hiddenGroups, bool lockUv, std::optional<qsizetype> candidate,
+                                                bool solidHint) {
+    const auto profiles = dockCandidates(draft, scene, keys, fixed, hiddenGroups);
+    if (!profiles)
+        return profiles.error();
+    if ((!candidate && profiles.value().size() != 1) ||
+        (candidate && (*candidate < 0 || *candidate >= profiles.value().size())))
+        return invalid(uiText("请选择要对接的候选边。"));
+    const auto& row = profiles.value()[candidate.value_or(0)];
+    auto moved = [&](QVector3D p) { return row.destination(p); };
+    QList<const SceneBrush*> solidTargets;
+    if (solidHint)
+        for (const auto& target : scene.brushes)
+            if (fixed.contains({target.entity, target.index}) &&
+                draft.firstValue(target.entity, "classname").compare("worldspawn", Qt::CaseInsensitive) == 0 &&
+                isOpaqueJointBrush(target))
+                solidTargets.append(&target);
+    int pieceCount = 0;
+    return stageSelection(draft, scene, keys, [&](const SceneBrush& b) -> Result<std::optional<BrushReshape>> {
+        const auto corners = brushCorners(b);
+        double first = std::numeric_limits<double>::infinity(), last = -first;
+        bool touches = false;
+        for (auto p : corners) {
+            const double u = dot(p, row.along);
+            first = std::min(first, u);
+            last = std::max(last, u);
+            touches |= !near(p, moved(p));
+        }
+        QList<double> cuts;
+        for (const auto& station : row.stations) {
+            if (station.distance <= first + tolerance || station.distance >= last - tolerance)
+                continue;
+            auto inside = [&](QVector3D p) {
+                return std::all_of(b.faces.cbegin(), b.faces.cend(),
+                                   [&](const auto& f) { return dot(p, f.inward) >= f.distance - tolerance; });
+            };
+            if (touches || inside(station.top) || inside(station.bottom))
+                cuts.append(station.distance);
+        }
+        if (!touches && cuts.isEmpty())
+            return std::optional<BrushReshape>{};
+        pieceCount += int(cuts.size()) + 1;
+        if (pieceCount > 8192)
+            return invalid(uiText("本次接缝分块过多，请分段操作。"));
+        Fragment rest{draft.document(), sourceBrush(draft, b), b};
+        QList<QByteArray> pieces;
+        bool changed = false;
+        for (qsizetype i = 0; i <= cuts.size(); ++i) {
+            Fragment piece = rest;
+            if (i < cuts.size() && !splitAtStation(rest, piece, row.along, cuts[i]))
+                return invalid(uiText("接缝切面太薄，无法生成闭合固体。"));
+            const auto vertices = brushCorners(piece.mesh);
+            if (std::none_of(vertices.cbegin(), vertices.cend(), [&](auto p) { return !near(p, moved(p)); })) {
+                pieces.append(piece.doc.view(piece.brush.span).toByteArray());
+                continue;
+            }
+            const auto bytes =
+                reshapeCorners(piece.doc, piece.brush, piece.mesh, vertices, moved, true, false, lockUv, true);
+            if (!bytes)
+                return bytes.error();
+            changed = true;
+            QList<QVector3D> movedCorners;
+            if (!solidTargets.isEmpty())
+                for (auto vertex : vertices)
+                    if (!near(vertex, moved(vertex))) movedCorners.append(moved(vertex));
+            pieces.append(movedCorners.isEmpty() ? bytes.value()
+                                                 : markBuriedDockFaces(bytes.value(), b, solidTargets, movedCorners));
+        }
+        if (!changed)
+            return std::optional<BrushReshape>{};
+        auto plan = prepare(draft, b.entity, b.index, pieces);
+        if (!plan)
+            return plan.error();
+        return std::optional{std::move(plan.value())};
+    });
 }
 } // namespace gams

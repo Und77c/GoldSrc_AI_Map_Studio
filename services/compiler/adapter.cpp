@@ -1,4 +1,5 @@
 #include "adapter.h"
+#include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -151,13 +152,63 @@ ToolArchitecture windowsToolArchitecture(const QString& program) {
     default: return ToolArchitecture::Auto;
     }
 }
+QString bundledCompilerDirectory(Family family, ToolArchitecture architecture, const QString& applicationDirectory) {
+    const auto name = family == Family::SDHLT ? "sdhlt" : family == Family::UnifiedHLTools ? "hltools" : nullptr;
+    if (!name) return {};
+    const QDir app(applicationDirectory.isEmpty() ? QCoreApplication::applicationDirPath() : applicationDirectory);
+    const auto directory = app.filePath(QStringLiteral("compiler-toolsets/") + QString::fromLatin1(name));
+    auto adapter = adapterFor(family);
+    adapter->architecture = architecture;
+    for (int i = 0; i < stageNames.size(); ++i)
+        if (adapter->resolveProgram(Stage(i), directory).isEmpty()) return {};
+    return QFileInfo(directory).canonicalFilePath();
+}
+
+QString sharedCompilerResourceDirectory() {
+    return QDir(QCoreApplication::applicationDirPath()).filePath("compiler-toolsets/shared");
+}
+
+QStringList compilerResourceDirectories(const QString& directory, const QString& program,
+                                        const QString& sharedDirectory) {
+    QStringList roots;
+    const auto path = program.isEmpty() ? directory.trimmed() : QFileInfo(program).absolutePath();
+    if (!path.isEmpty() && QDir(path).exists()) {
+        QDir package(path);
+        roots << package.absolutePath();
+        const QStringList architectures{"win32", "win64", "x86", "x64"};
+        if (architectures.contains(package.dirName(), Qt::CaseInsensitive) && package.cdUp())
+            roots << package.absolutePath();
+        const QStringList bins{"tools", "bin"};
+        if (bins.contains(package.dirName(), Qt::CaseInsensitive) && package.cdUp())
+            roots << package.absolutePath();
+        for (const auto& bin : bins) roots << package.filePath(bin);
+    }
+    if (!sharedDirectory.isEmpty()) roots << sharedDirectory;
+    roots.removeDuplicates();
+    return roots;
+}
+
+QString findCompilerResource(const QStringList& roots, const QStringList& names) {
+    for (const auto& root : roots) for (const auto& name : names) {
+        const auto files = QDir(root).entryInfoList({name}, QDir::Files | QDir::Readable);
+        if (!files.isEmpty()) return files.first().canonicalFilePath();
+    }
+    return {};
+}
+
+bool usesSdhltToolWad(Family family) {
+    return family == Family::SDHLT || family == Family::UnifiedHLTools;
+}
+
 QString CompilerAdapter::resolveProgram(Stage stage, const QString& directory, const QString& explicitProgram) const {
     if (!explicitProgram.isEmpty()) {
         const QFileInfo file(explicitProgram);
         return file.isAbsolute() && file.isFile() && file.isExecutable() ? file.canonicalFilePath() : QString();
     }
-    const QDir tools(directory.trimmed());
-    if (directory.trimmed().isEmpty() || !tools.exists()) return {};
+    const auto specified = directory.trimmed();
+    const auto resolved = specified.isEmpty() ? bundledCompilerDirectory(family(), architecture) : specified;
+    const QDir tools(resolved);
+    if (resolved.isEmpty() || !tools.exists()) return {};
     const bool selectable = family() == Family::SDHLT || family() == Family::UnifiedHLTools;
     const bool strict = selectable && architecture != ToolArchitecture::Auto;
     QStringList roots{tools.absolutePath()};

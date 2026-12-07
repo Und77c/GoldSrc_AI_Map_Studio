@@ -2000,6 +2000,39 @@ TEST_F(EditorLayoutTest, ManualSearchJumpsToMatchingParagraphAndTableRow) {
     EXPECT_FALSE(empty->isVisible());
     EXPECT_EQ(page, chapters->currentWidget());
 }
+TEST_F(EditorLayoutTest, MapToolPictogramsRemainDistinctAtToolbarSize) {
+    prefs.setValue("appearance/theme", "dark");
+    Window window;
+    auto* bar = window.findChild<QToolBar*>("mapFileBar");
+    ASSERT_TRUE(bar);
+    QList<QImage> seen;
+    for (const char* id : {"hollowBrush", "barFaceAxes", "barVertexCheck", "barCoplanar", "barWeld",
+                           "barToolTransparency", "barOpacity", "barLinks", "barModels", "barSky", "barAnimation"}) {
+        auto* action = window.findChild<QAction*>(id);
+        ASSERT_TRUE(action && bar->actions().contains(action)) << id;
+        const auto icon = action->icon().pixmap(bar->iconSize()).toImage().convertToFormat(QImage::Format_ARGB32);
+        ASSERT_FALSE(icon.isNull()) << id;
+        QSet<QRgb> colors;
+        for (int y = 0; y < icon.height(); ++y)
+            for (int x = 0; x < icon.width(); ++x)
+                if (qAlpha(icon.pixel(x,y)) == 255) colors.insert(icon.pixel(x,y));
+        EXPECT_GT(colors.size(), 1) << id;
+        EXPECT_FALSE(seen.contains(icon)) << id;
+        EXPECT_FALSE(action->toolTip().isEmpty()) << id;
+        seen.append(icon);
+    }
+    const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!dir.isEmpty()) {
+        openRoom(window);
+        window.resize(2180, 780);
+        QApplication::processEvents();
+        const auto first = bar->actionGeometry(window.findChild<QAction*>("barMoveLock"));
+        const auto last = bar->actionGeometry(window.findChild<QAction*>("displayGroup8"));
+        ASSERT_TRUE(first.isValid() && last.isValid());
+        EXPECT_TRUE(bar->grab(first.united(last).adjusted(-2,-2,2,2))
+                        .save(QDir(dir).filePath("map-tool-icons.png")));
+    }
+}
 TEST_F(EditorLayoutTest, ClassicCommandBarChangesPixelsVisibilityAndExports) {
     Window window;
     openRoom(window);
@@ -2019,7 +2052,7 @@ TEST_F(EditorLayoutTest, ClassicCommandBarChangesPixelsVisibilityAndExports) {
           "copyBrush",       "pasteBrush",     "barCordon",      "barCordonEdit",       "barCenterOnly",
           "barAuto2d",       "barAuto3d",      "barMoveLock",    "barScaleLock",        "barUvLock",
           "barFaceAxes",     "barVertexCheck", "barWeld",        "barCoplanar",         "compileEditorDraft",
-          "barMasked",       "barOpacity",     "barLinks",       "barModels",           "barSky",
+          "barMasked",       "barToolTransparency", "barOpacity", "barLinks", "barModels", "barSky",
           "barAnimation",    "displayGroup1",  "displayGroup2",  "displayGroup4",       "displayGroup8"}) {
         auto* a = window.findChild<QAction*>(id);
         ASSERT_TRUE(a) << id;
@@ -2028,6 +2061,12 @@ TEST_F(EditorLayoutTest, ClassicCommandBarChangesPixelsVisibilityAndExports) {
     }
     const auto before = draft.document().originalBytes();
     const auto rev = draft.revision();
+    auto* tools = window.findChild<QAction*>("barToolTransparency");
+    ASSERT_TRUE(tools->isCheckable());
+    const bool initial = tools->isChecked();
+    tools->trigger();
+    EXPECT_NE(tools->isChecked(), initial);
+    tools->trigger();
     const auto image = camera->grab().toImage();
     auto* gridButton =
         qobject_cast<QToolButton*>(bar->widgetForAction(window.findChild<QAction*>("barGrid3d")));

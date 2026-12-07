@@ -91,7 +91,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
                                QWidget* parent, const QString& historicalProfile, CompileAction action,
                                const QString& seedPath, std::function<bool(bool)> prepareBuild,
                                std::function<void()> configureTools,
-                               std::function<QMap<Stage, Family>()> stageFamilies) : QDialog(parent) {
+                               std::function<QMap<Stage, Family>()> stageFamilies, bool offerTerrainLayers) : QDialog(parent) {
     const bool history = !historicalProfile.isNull();
     const auto dialogTitle = history ? uiText("将历史设置用于下一次 F9") : uiText("运行地图 (Run Map)");
     setWindowTitle(dialogTitle);
@@ -401,6 +401,12 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     playtest->setToolTip(uiText("将本次 BSP 和所需资源复制到配置的 Mod 目录，然后启动游戏。"));
     layout->addWidget(playtest);
     layout->addWidget(visible);
+    if (offerTerrainLayers && action == CompileAction::StartBuild) {
+        layeredTerrain = new QCheckBox(uiText("生成的地形分层编译（VHLT）"));
+        layeredTerrain->setObjectName("compileTerrainLayers");
+        layeredTerrain->setToolTip(uiText("在编译副本中保留地形的世界底层，上部使用实心细节层。仅用于上部不承担封图的地面。"));
+        layout->addWidget(layeredTerrain);
+    }
     auto* volume = new QDoubleSpinBox;
     volume->setObjectName("smallBrushVolume");
     volume->setDecimals(4);
@@ -524,6 +530,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         }
         selectVisible();
         playtest->setEnabled(entities || bsp.currentData() != "off" || visMode() != "off" || radMode() != "off");
+        if (layeredTerrain) layeredTerrain->setEnabled(csg.currentData() == "normal" && bsp.currentData() == "normal");
         syncCommandButtons(commands->currentRow());
         const bool needsSeed = entities || csg.currentData() == "off" ||
             (bsp.currentData() == "off" && (visMode() != "off" || radMode() != "off"));

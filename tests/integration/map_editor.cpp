@@ -3,6 +3,7 @@
 #include "core/map_core/brush_group.h"
 #include "apps/desktop/compile_options.h"
 #include "apps/desktop/brush_scene.h"
+#include "apps/desktop/brush_reshape.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/window.h"
@@ -15,6 +16,7 @@
 #include "core/assets/index.h"
 #include "core/bsp_core/bsp.h"
 #include "core/mdl_core/model.h"
+#include "services/compiler/map_diagnostics.h"
 #include <QApplication>
 #include <QCheckBox>
 #include <QDialogButtonBox>
@@ -797,6 +799,265 @@ TEST(MapEditor, StrokeExtensionJoinsAllMountainCapsAndUndoesAsOneEdit) {
     EXPECT_EQ(draft.document().originalBytes(),original);
 }
 
+TEST(MapEditor, StrokeExtensionKeepsSolidHintOnlyOnNewFullyBuriedFaces) {
+    enum class Contact { Partial, Flat, Fold };
+    for (const bool supported : {false,true}) for (const auto contact : {Contact::Partial,Contact::Flat,Contact::Fold}) {
+        SCOPED_TRACE(testing::Message() << supported << '/' << int(contact));
+        MapDraft draft(MapDocument::parse(emptyMap()).value());
+        const auto id = draft.entityIdAt(0);
+        ASSERT_TRUE(draft.addBox({-64,0,0},{0,16,32},"STONE"));
+        ASSERT_TRUE(draft.addBox({-64,-16,0},{0,0,contact == Contact::Partial ? 16. : 32.},"BRICK"));
+        if (contact == Contact::Fold) {
+            const auto scene = BrushScene::build(draft);
+            QList<QVector3D> handles;
+            for (const auto corner : brushCorners(scene.brushes.last()))
+                if (corner.y() < -15 && corner.z() > 31) handles.append(corner);
+            ASSERT_EQ(handles.size(),2);
+            auto fold = BrushReshape::dragSelection(draft,scene,{{id,1}},handles,{0,0,8});
+            ASSERT_TRUE(fold);
+            ASSERT_TRUE(fold.value().commit(draft));
+        }
+        const auto original = BrushScene::build(draft);
+        QList<SurfaceEdit> marked;
+        for (int face = 0; face < original.brushes.first().faces.size(); ++face) {
+            const auto normal = original.brushes.first().faces[face].inward;
+            if (normal.y() > .999f || normal.x() < -.999f)
+                marked.append({{id,0,face},"solidHint",{}});
+        }
+        ASSERT_EQ(marked.size(),2);
+        ASSERT_TRUE(draft.paintFaces(draft.revision(),marked));
+        const auto before = draft.document().originalBytes();
+        const auto next = extendAlongStroke(draft,BrushScene::build(draft),{{id,0},{id,1}},
+                                            {{0,0},{64,0},{128,0}},8,supported);
+        ASSERT_TRUE(next) << next.error().message.toStdString();
+        const auto& run = next.value();
+        ASSERT_EQ(run.count,4);
+        EXPECT_EQ(run.bytes.count(" SOLIDHINT "),supported ? (contact == Contact::Flat ? 3 : 1) : 0);
+        ASSERT_TRUE(draft.appendStrokeExtension(run.document,run.revision,run.owner,run.bytes,run.count));
+        const auto extended = BrushScene::build(draft);
+        ASSERT_EQ(extended.omitted,0);
+        for (const auto& brush : extended.brushes.sliced(2)) for (const auto& face : brush.faces) {
+            if (face.texture == "SOLIDHINT") {
+                EXPECT_TRUE(std::any_of(extended.brushes.cbegin(),extended.brushes.cend(),[&](const auto& other) {
+                    return brush.index != other.index && jointCoversFace(face,other);
+                }));
+            } else {
+                EXPECT_TRUE(face.texture == "STONE" || face.texture == "BRICK");
+            }
+            if (face.inward.x() < -.999f && std::abs(face.distance + 128) < .01f)
+                EXPECT_EQ(face.texture,brush.low.y() >= 0 ? "STONE" : "BRICK");
+        }
+        ASSERT_TRUE(draft.undo());
+        EXPECT_EQ(draft.document().originalBytes(),before);
+    }
+}
+
+TEST(MapEditor, StrokeExtensionCanUseActiveTextureWhenAllSourceFacesUseSolidHint) {
+    for (const bool valve : {false,true}) {
+        const auto bytes = valve ? QByteArray("{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n") : emptyMap();
+        MapDraft draft(MapDocument::parse(bytes).value());
+        ASSERT_TRUE(draft.addBox({-64,-16,0},{0,16,32},"SOLIDHINT"));
+        const auto scene = BrushScene::build(draft);
+        const BrushKeys keys{{draft.entityIdAt(0),0}};
+        const QList<QPointF> path{{0,0},{64,0}};
+        EXPECT_FALSE(extendAlongStroke(draft,scene,keys,path,8,false,"NULL"));
+        const auto next = extendAlongStroke(draft,scene,keys,path,8,false,"STONE");
+        ASSERT_TRUE(next) << next.error().message.toStdString();
+        EXPECT_EQ(next.value().bytes.count(" STONE "),6);
+        EXPECT_FALSE(next.value().bytes.contains(" SOLIDHINT "));
+    }
+}
+
+TEST(MapEditor, StrokeExtensionSplitsFoldedTerrainRoofWithoutMovingItsPlanes) {
+    MapDraft draft(MapDocument::parse(emptyMap()).value());
+    ASSERT_TRUE(draft.addBox({-64,-24,0},{0,24,64},"STONE"));
+    const auto scene = BrushScene::build(draft);
+    const auto& document = draft.document();
+    const auto& brush = document.entities().first().brushes.first();
+    const QList<QVector3D> vertices{{0,-24,0},{0,24,0},{96,-24,0},{96,24,0},
+                                    {0,-24,44},{0,24,80},{96,-24,32},{96,24,52}};
+    const auto whole = curveSector(scene.brushes.first(),document,brush,vertices,{},{},1,0);
+    ASSERT_TRUE(whole);
+    StrokeSectorMaterials terrain{"STONE",true};
+    const auto split = curveSector(scene.brushes.first(),document,brush,vertices,{},{},1,0,&terrain);
+    ASSERT_TRUE(split);
+    const QByteArray world = "{\n\"classname\" \"worldspawn\"\n";
+    const auto original = MapDocument::parse(world+whole.value()+"}\n");
+    const auto replacement = MapDocument::parse(world+split.value()+"}\n");
+    ASSERT_TRUE(original && replacement);
+    const auto& oldBrush = original.value().entities().first().brushes.first();
+    const auto& pieces = replacement.value().entities().first().brushes;
+    ASSERT_EQ(oldBrush.faces.size(),7);
+    ASSERT_EQ(pieces.size(),2);
+    const auto originalVolume = convexBrushVolume(oldBrush);
+    ASSERT_TRUE(originalVolume);
+    double volume = 0;
+    for (const auto& piece : pieces) {
+        ASSERT_EQ(piece.faces.size(),5);
+        const auto part = convexBrushVolume(piece);
+        ASSERT_TRUE(part);
+        volume += *part;
+        for (const auto& face : piece.faces.sliced(0,4)) {
+            EXPECT_TRUE(std::any_of(oldBrush.faces.cbegin(),oldBrush.faces.cend(),[&](const auto& source) {
+                return face.points == source.points;
+            }));
+        }
+    }
+    EXPECT_NEAR(volume,*originalVolume,.01);
+    EXPECT_EQ(pieces[0].faces.last().points[0],pieces[1].faces.last().points[0]);
+    EXPECT_EQ(pieces[0].faces.last().points[1],pieces[1].faces.last().points[2]);
+    EXPECT_EQ(pieces[0].faces.last().points[2],pieces[1].faces.last().points[1]);
+}
+
+TEST(MapEditor, StrokeExtensionCliffDocksAfterOpeningAndCompilesWithoutRepainting) {
+    const auto native = qEnvironmentVariable("GAMS_TEST_TERRAIN_ZHLT");
+    const auto root = qEnvironmentVariable("GAMS_EDITOR_QA_ROOT", QDir::tempPath());
+    QTemporaryDir temp(QDir(root).filePath("cliff-dock-XXXXXX"));
+    ASSERT_TRUE(temp.isValid());
+    if (qEnvironmentVariableIsSet("GAMS_EDITOR_QA_ROOT")) temp.setAutoRemove(false);
+    RecordProperty("sample_project", temp.path().toStdString());
+    const QByteArray world = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n\"wad\" \"grid.wad\"\n}\n";
+    const auto sourcePath = temp.filePath("room.map");
+    QFile source(sourcePath);
+    ASSERT_TRUE(source.open(QIODevice::WriteOnly));
+    ASSERT_EQ(source.write(world), world.size());
+    source.close();
+    const auto wad = temp.filePath("grid.wad");
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/grid.wad"), wad));
+
+    Window window;
+    window.show();
+    ASSERT_TRUE(window.createProject({temp.path(), sourcePath, {}, {}, {wad}}));
+    window.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::ZHLT));
+    window.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+    window.findChild<QSpinBox*>("buildThreads")->setValue(1);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio && studio->activeDraft());
+    auto& draft = *studio->activeDraft();
+    const int id = draft.entityIdAt(0);
+    FreehandStroke stroke;
+    stroke.points = {{-432,-96},{-344,-33},{-260,-55},{-174,-87},{-88,0},{0,0}};
+    stroke.pointsAreControls = true;
+    stroke.terrain = StrokeTerrain::Cliff;
+    stroke.width = 96;
+    stroke.base = -16;
+    stroke.seed = 37;
+    stroke.terrainSegments = 18;
+    stroke.pointHeights = {80,134,102,176,118,144};
+    ASSERT_TRUE(draft.addFreehand(stroke, "GRID"));
+    const auto initial = BrushScene::build(draft);
+    ASSERT_EQ(initial.brushes.size(), 136);
+    BrushKeys cliff, fixed;
+    for (const auto& brush : initial.brushes) {
+        cliff.insert({id,brush.index});
+        for (const auto& face : brush.faces)
+            if (face.inward.x() < -.9999f && std::abs(face.distance) < .002f)
+                fixed.insert({id,brush.index});
+    }
+    ASSERT_EQ(fixed.size(), 4);
+    const auto extension = extendAlongStroke(draft, initial, cliff, {{0,0},{136,0},{256,64},{369,38},{498,121}}, 8);
+    ASSERT_TRUE(extension) << extension.error().message.toStdString();
+    const auto& ext = extension.value();
+    ASSERT_GT(ext.count, 84);
+    ASSERT_TRUE(draft.appendStrokeExtension(ext.document, ext.revision, ext.owner, ext.bytes, ext.count));
+    BrushKeys moving;
+    QList<QVector3D> handles;
+    for (const auto& brush : BrushScene::build(draft).brushes) {
+        if (brush.index < initial.brushes.size() || std::abs(brush.low.x()) > .002f) continue;
+        moving.insert({id,brush.index});
+        for (auto corner : brushCorners(brush))
+            if (std::abs(corner.x()) < .002f) handles.append(corner);
+    }
+    ASSERT_GE(moving.size(), 4);
+    ASSERT_FALSE(handles.isEmpty());
+
+    // The four floor panels leave a 20 by 8 window that only the rock joint can seal.
+    constexpr double r = 672, wall = 16, base = -16, roof = 272;
+    ASSERT_TRUE(draft.addBox({-r,-r,base-wall},{-8,r,base},"GRID"));
+    ASSERT_TRUE(draft.addBox({12,-r,base-wall},{r,r,base},"GRID"));
+    ASSERT_TRUE(draft.addBox({-8,-r,base-wall},{12,-4,base},"GRID"));
+    ASSERT_TRUE(draft.addBox({-8,4,base-wall},{12,r,base},"GRID"));
+    ASSERT_TRUE(draft.addBox({-r-wall,-r-wall,base-wall},{-r,r+wall,roof},"GRID"));
+    ASSERT_TRUE(draft.addBox({r,-r-wall,base-wall},{r+wall,r+wall,roof},"GRID"));
+    ASSERT_TRUE(draft.addBox({-r,-r-wall,base-wall},{r,-r,roof},"GRID"));
+    ASSERT_TRUE(draft.addBox({-r,r,base-wall},{r,r+wall,roof},"GRID"));
+    ASSERT_TRUE(draft.addBox({-r-wall,-r-wall,roof},{r+wall,r+wall,roof+wall},"GRID"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname","info_player_start"},{"origin","0 -576 64"}}));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname","light"},{"origin","0 0 232"},
+                                                    {"_light","255 242 229 400"}}));
+    auto check = [&](QString phase) {
+        SCOPED_TRACE(phase.toStdString());
+        const auto copy = MapDocument::parse(draft.document().originalBytes());
+        ASSERT_TRUE(copy);
+        const auto& brushes = copy.value().entities().first().brushes;
+        ASSERT_GE(brushes.size(), initial.brushes.size()+ext.count+9);
+        EXPECT_EQ(BrushScene::build(draft).omitted, 0);
+        for (int i = 0; i < brushes.size(); ++i) {
+            const auto volume = convexBrushVolume(brushes[i]);
+            EXPECT_TRUE(volume && *volume > 0) << i;
+        }
+        for (const auto& finding : checkMapInput(copy.value(), false))
+            ADD_FAILURE() << finding.rule_id.toStdString() << " " << finding.location.toStdString();
+        QFile snapshot(temp.filePath(phase + ".map"));
+        ASSERT_TRUE(snapshot.open(QIODevice::WriteOnly));
+        const auto bytes = copy.value().originalBytes();
+        ASSERT_EQ(snapshot.write(bytes), bytes.size());
+    };
+    auto compile = [&](const char* phase, bool expectLeak) {
+        SCOPED_TRACE(phase);
+        auto* history = window.findChild<QListWidget*>("history");
+        const int count = history->count();
+        const auto bytes = draft.document().originalBytes();
+        bool confirmed = false;
+        window.activateWindow();
+        ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+        QTimer::singleShot(0, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!dialog) return;
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* vis = dialog->findChild<QComboBox*>("editorVisMode");
+            auto* play = dialog->findChild<QCheckBox*>("playtestAfterBuild");
+            ASSERT_TRUE(vis && play);
+            vis->setCurrentIndex(vis->findData("fast"));
+            play->setChecked(false);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+            confirmed = true;
+        });
+        QTest::keyClick(&window, Qt::Key_F9);
+        ASSERT_TRUE(confirmed);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !window.busy() && history->count() == count+1; }, 60000));
+        const QDir output(history->item(0)->data(Qt::UserRole).toString());
+        RecordProperty(phase, output.absolutePath().toStdString());
+        QFile manifest(output.filePath("manifest.json")), logFile(output.filePath("build.log"));
+        ASSERT_TRUE(manifest.open(QIODevice::ReadOnly) && logFile.open(QIODevice::ReadOnly));
+        const auto build = QJsonDocument::fromJson(manifest.readAll()).object();
+        const auto log = logFile.readAll();
+        EXPECT_EQ(log.contains("LEAK in hull"), expectLeak) << log.toStdString();
+        EXPECT_EQ(QFileInfo(output.filePath("level.lin")).size() > 0, expectLeak);
+        if (!expectLeak) {
+            ASSERT_EQ(build["status"], "succeeded") << log.toStdString();
+            const auto stages = build["stages"].toArray();
+            ASSERT_EQ(stages.size(),4);
+            for (const auto& stage : stages) EXPECT_EQ(stage.toObject()["exit_code"].toInt(-1),0);
+            EXPECT_GT(QFileInfo(output.filePath("level.bsp")).size(),0);
+        }
+        EXPECT_EQ(draft.document().originalBytes(),bytes);
+    };
+
+    ASSERT_NO_FATAL_FAILURE(check("extended"));
+    if (!native.isEmpty()) ASSERT_NO_FATAL_FAILURE(compile("extended_f9",false));
+    const auto drag = BrushReshape::dragSelection(draft, BrushScene::build(draft), moving, handles, {4,0,0});
+    ASSERT_TRUE(drag) << drag.error().message.toStdString();
+    ASSERT_TRUE(drag.value().commit(draft));
+    ASSERT_NO_FATAL_FAILURE(check("cracked"));
+    if (!native.isEmpty()) ASSERT_NO_FATAL_FAILURE(compile("cracked_f9",true));
+    const auto dock = BrushReshape::dockVertexRow(draft, BrushScene::build(draft), moving, fixed);
+    ASSERT_TRUE(dock) << dock.error().message.toStdString();
+    ASSERT_TRUE(dock.value().commit(draft));
+    ASSERT_NO_FATAL_FAILURE(check("repaired"));
+    ASSERT_NO_FATAL_FAILURE(compile("repaired_f9",false));
+}
+
 TEST(MapEditor, StrokeExtensionDrawsFromSelectionPreviewsCancelsAndCommits) {
     Window window;
     window.setAttribute(Qt::WA_DontShowOnScreen);
@@ -968,7 +1229,7 @@ TEST(MapEditor, MovePrimitiveBetweenViewsAndEditItsProfileBeforeEnter) {
     editor->undo(false);
     EXPECT_EQ(draft.document().originalBytes(), original);
 }
-TEST(MapEditor, RandomTerrainKeepsMountainBasesLevelAndVariesCliffBases) {
+TEST(MapEditor, RandomMountainsAndCliffsKeepAllBaseVerticesLevel) {
     for (auto shape : {BrushPrimitive::Mountain, BrushPrimitive::Cliff, BrushPrimitive::Rock}) {
         auto make = [shape](quint32 seed) {
             return primitiveGeometry(shape, {-128,-64,-32}, {128,64,64}, 2, 8, true, seed);
@@ -984,27 +1245,34 @@ TEST(MapEditor, RandomTerrainKeepsMountainBasesLevelAndVariesCliffBases) {
             ASSERT_TRUE(other);
             EXPECT_NE(first.value(), other.value());
             if (shape == BrushPrimitive::Rock) continue;
-            bool changedTop = false, changedBottom = false;
+            bool changedTop = false;
             double lowest = 64, highestBottom = -32, highest = -32;
             for (int i = 0; i < other.value().size(); ++i) {
                 const auto& piece = other.value()[i];
                 const auto& old = first.value()[i];
                 for (int j = 0; j < 3; ++j) {
                     changedTop |= piece[0][j][2] != old[0][j][2];
-                    changedBottom |= piece[1][j][2] != old[1][j][2];
                     lowest = std::min(lowest,piece[1][j][2]);
                     highestBottom = std::max(highestBottom,piece[1][j][2]);
                     highest = std::max(highest,piece[0][j][2]);
                 }
             }
             EXPECT_TRUE(changedTop);
-            EXPECT_EQ(changedBottom,shape == BrushPrimitive::Cliff);
             EXPECT_EQ(lowest,-32);
-            if (shape == BrushPrimitive::Mountain)
-                EXPECT_EQ(highestBottom,-32);
-            else
-                EXPECT_GT(highestBottom,-12);
+            EXPECT_EQ(highestBottom,-32);
             EXPECT_EQ(highest,64);
+        }
+    }
+}
+
+TEST(MapEditor, CliffBaseUsesDrawingBoundsWithOrWithoutGridRounding) {
+    for (bool integer : {false,true}) for (int axis : {0,1,2}) {
+        auto mesh = primitiveGeometry(BrushPrimitive::Cliff, {-80,-64,-13.75}, {80,64,65.5},
+                                      axis, 5, integer, 49);
+        ASSERT_TRUE(mesh);
+        for (const auto& brush : mesh.value()) {
+            ASSERT_GE(brush.size(),2);
+            for (const auto& p : brush[1]) EXPECT_EQ(p[2],integer ? -14. : -13.75);
         }
     }
 }

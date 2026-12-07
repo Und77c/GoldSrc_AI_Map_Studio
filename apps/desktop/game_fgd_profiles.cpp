@@ -1,6 +1,5 @@
 #include "game_fgd_profiles.h"
 #include <QDir>
-#include <QCoreApplication>
 
 namespace gams {
 namespace {
@@ -21,10 +20,6 @@ const QMap<QString, QStringList>& bundledProfiles() {
 }
 }
 
-QString sharedCompilerResourceDirectory() {
-    return QDir(QCoreApplication::applicationDirPath()).filePath("compiler-toolsets/shared");
-}
-
 QString map2PropDefinition(const QString& program, const QString& overrideFile) {
     if (!overrideFile.trimmed().isEmpty()) return QDir::fromNativeSeparators(overrideFile.trimmed());
     if (program.trimmed().isEmpty()) return {};
@@ -40,32 +35,23 @@ QString configuredMap2PropDefinition(const QSettings& settings) {
 CompilerResources compilerResources(Family family, const QString& directory, ToolArchitecture architecture,
                                     const QString& sharedDirectory) {
     CompilerResources resources;
-    QList<QDir> roots;
-    if (!directory.trimmed().isEmpty() && QDir(directory.trimmed()).exists()) {
-        const auto adapter = adapterFor(family);
-        adapter->architecture = architecture;
-        const auto program = adapter->resolveProgram(Stage::CSG, directory);
-        QDir package(program.isEmpty() ? directory.trimmed() : QFileInfo(program).absolutePath());
-        roots << package;
-        const QStringList archFolders{"win32", "win64", "x86", "x64"};
-        if (archFolders.contains(package.dirName(), Qt::CaseInsensitive) && package.cdUp()) roots << package;
-        const QStringList binFolders{"tools", "bin"};
-        if (binFolders.contains(package.dirName(), Qt::CaseInsensitive) && package.cdUp()) roots << package;
-        for (const auto& sub : binFolders) roots << QDir(package.filePath(sub));
-    }
-    if (!sharedDirectory.isEmpty()) roots << QDir(sharedDirectory);
-    auto add = [&](QStringList& files, const QString& name) {
-        for (const auto& root : roots) {
-            const auto matches = root.entryInfoList({name}, QDir::Files | QDir::Readable);
-            if (!matches.isEmpty()) {
-                files << matches.first().canonicalFilePath();
-                return;
-            }
-        }
+    const auto specified = directory.trimmed();
+    const auto resolved = specified.isEmpty() ? bundledCompilerDirectory(family, architecture) : specified;
+    auto adapter = adapterFor(family);
+    adapter->architecture = architecture;
+    const auto program = resolved.isEmpty() ? QString{} : adapter->resolveProgram(Stage::CSG, resolved);
+    const auto roots = compilerResourceDirectories(resolved, program, sharedDirectory);
+    auto add = [&](QStringList& files, const QStringList& names) {
+        const auto file = findCompilerResource(roots, names);
+        if (!file.isEmpty() && !files.contains(file)) files << file;
     };
     const QString base = family == Family::SDHLT ? QStringLiteral("sdhlt") : QStringLiteral("zhlt");
-    add(resources.fgds, base + ".fgd");
-    add(resources.wads, base + ".wad");
+    add(resources.fgds, {base + ".fgd"});
+    if (family == Family::UnifiedHLTools) {
+        add(resources.wads, {"hltools.wad", "sdhlt.wad", "zhlt.wad"});
+        add(resources.wads, {"sdhlt.wad"});
+    } else
+        add(resources.wads, {base + ".wad"});
     return resources;
 }
 
