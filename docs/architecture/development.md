@@ -1554,3 +1554,13 @@ GitHub 分发包提供 Windows x86 与 x64。x86 从 Qt Base 6.8.1 原版源码�
 检查了内置 Counter-Strike、SDHLT、ZHLT 三份简体中文 FGD。将「新关卡单元」「给予远跳模块」「详细编译日志」「自动检测 WAD」「彩色 RAD 调试光照」的二元开关统一为「是」「否」。保留原动画名称和模式、类型选项。
 
 **实测**　逐项对比了 172 处下拉选项定义的原值与默认值，并核对所有动画序列。Windows 原生和离屏模式各通过 8 项相关测试，主程序通过 `Start-GAMS.cmd --smoke-test`。[原生测试](../../build_qa/editor/chinese-binary-switches-windows.xml) · [离屏测试](../../build_qa/editor/chinese-binary-switches-offscreen.xml)
+
+## 2026-12-10 · 按 FGD 显示实体朝向
+
+当前 FGD 为实体类声明 `angles` 或 `angle`（含继承字段）时，透视图和有对应方向投影的二维视图会画出箭头。传送目的地始终用绿色小方块表示，符合条件时持续显示箭头。其他实体在选中时显示，每个固体实体从其可见固体的包围盒中心画一支箭头。方向优先读取实体的角度值，缺失时读取 FGD 默认值。支持旧式 `angle` 中的 `-1` 向上和 `-2` 向下。
+
+**实测**　用合成 MAP 和 FGD 覆盖继承、默认值、旧式角度、未声明角度字段、以及切换 FGD 后的箭头刷新。合成 `func_door` 在侧视图和透视图中显示向下的箭头，取消选择后消失。MSVC 2022 x64 Release 构建完成。Windows 原生通过 11 项相关界面测试，离屏通过 10 项，跳过的 OpenGL 用例已在原生环境通过。新版主程序通过 `Start-GAMS.cmd --smoke-test`。[透视图截图](../../build_qa/editor/fgd-direction-screens/fgd-selected-door-perspective.png) · [原生测试](../../build_qa/editor/fgd-direction-windows.xml) · [离屏测试](../../build_qa/editor/fgd-direction-offscreen.xml)
+
+推送前，将朝向改动应用到 GitHub `main` 的源码并单独构建。Windows 原生和离屏模式各通过 12 项相关测试，主程序通过启动检查。[原生测试](../../build_qa/fgd-direction-publish/windows.xml) · [离屏测试](../../build_qa/fgd-direction-publish/offscreen.xml)
+
+**未验证**　真实地图中的显示效果。

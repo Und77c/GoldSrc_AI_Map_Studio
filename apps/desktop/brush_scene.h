@@ -9,6 +9,7 @@
 #include <optional>
 
 namespace gams {
+class FgdCatalog;
 struct BrushSurface {
     QVector3D inward;
     float distance{};
@@ -61,8 +62,9 @@ struct ScenePoint {
     QVector3D position;
     QString classname;
     int renderMode{}, renderAmount{255}, renderEffect{};
-    QVector3D forward{1, 0, 0};
+    QVector3D forward;
 };
+QVector3D entityFacing(const MapDraft& draft, int entity, const FgdCatalog& catalog, bool solid);
 struct WalkerStep {
     std::optional<float> takeoffSpeed;
     std::optional<QPointF> groundContact;
@@ -72,7 +74,8 @@ struct BrushScene {
     QList<ScenePoint> points;
     int omitted{};
     QHash<int, QString> entityLabels;
-    static BrushScene build(const MapDraft& draft);
+    static BrushScene build(const MapDraft& draft, const FgdCatalog* catalog = nullptr);
+    void refreshTeleportDirections(const MapDraft& draft, const FgdCatalog& catalog);
     bool blocksCamera(QVector3D origin, WalkerHull hull = {}) const;
     std::optional<float> standingOrigin(const SceneBrush&, QVector3D position, WalkerHull hull = {}) const;
     static constexpr int defaultWalkSpeed = 250;

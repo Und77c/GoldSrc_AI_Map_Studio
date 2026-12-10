@@ -663,7 +663,8 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
         const auto p = view(point.position);
         const bool centerClipped = p.z() < 1 || (camera.farClip > 0 && p.z() > camera.farClip);
         const bool teleport = point.isTeleportDestination();
-        const float depthExtent = teleport ? teleportArrowLength + teleportArrowHeadHalfWidth : cubeDepthExtent;
+        const bool direction = teleport && !point.forward.isNull();
+        const float depthExtent = direction ? teleportArrowLength + teleportArrowHeadHalfWidth : cubeDepthExtent;
         if (p.z() + depthExtent < 1 || (camera.farClip > 0 && p.z() - depthExtent > camera.farClip)) return;
         const auto* sprite = camera.models ? camera.models->sprite(point.entity) : nullptr;
         if (sprite) {
@@ -790,11 +791,11 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
             }
             drawMarkerFace(std::move(face), colors[axis], tint);
         }
-        if (teleport) {
+        if (direction) {
             const auto verts = teleportArrowTriangles(point, camera);
             for (size_t i = 0; i < verts.size(); i += 3)
                 drawMarkerFace({{view(verts[i]), {}, {}}, {view(verts[i + 1]), {}, {}}, {view(verts[i + 2]), {}, {}}},
-                               teleportArrowColor, SelectionTint::None);
+                               entityDirectionColor, SelectionTint::None);
         }
     };
     QList<const SceneBrush*> softwareBrushes;

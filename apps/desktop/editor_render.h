@@ -12,7 +12,7 @@ inline constexpr QRgb pointMarkerLight = qRgb(204, 138, 255);
 inline constexpr QRgb pointMarkerDark = qRgb(132, 68, 185);
 inline constexpr std::array<QRgb, 3> pointMarkerColors{pointMarkerDark, qRgb(168, 96, 218), pointMarkerLight};
 inline constexpr std::array<QRgb, 3> teleportMarkerColors{qRgb(22, 134, 48), qRgb(38, 184, 66), qRgb(75, 233, 103)};
-inline constexpr QRgb teleportArrowColor = qRgb(183, 255, 149);
+inline constexpr QRgb entityDirectionColor = qRgb(183, 255, 149);
 enum class RenderStyle { Shaded, Textured, Flat, Wireframe };
 class MapModels;
 class EditorSky;

@@ -346,7 +346,8 @@ class MapViewport final : public QWidget {
     QVector3D playerOrigin() const { return walkOrigin; }
     const BrushScene& prepareWalk(const MapDraft& draft) {
         return simulation.emplace(draft, e.hiddenEntities.isEmpty() && e.hiddenBrushes.isEmpty() &&
-            !e.layers.groups.values().contains(false) && !e.cordonEnabled ? e.scene : BrushScene::build(draft), e.previewRadPath).scene();
+            !e.layers.groups.values().contains(false) && !e.cordonEnabled ? e.scene :
+            BrushScene::build(draft, &e.studio.catalog()), e.previewRadPath).scene();
     }
     void resetRenderer() {
         walkGpu.reset();
@@ -1323,6 +1324,70 @@ class MapViewport final : public QWidget {
         painter.drawImage(padded.topLeft(), *image);
         return bounds;
     }
+    static void drawDirectionArrow(QPainter& p, const QLineF& line) {
+        const auto length = line.length();
+        if (length < 1) return;
+        const auto direction = (line.p2() - line.p1()) / length;
+        const auto headLength = std::min(7., length * .4);
+        const auto base = line.p2() - direction * headLength;
+        const QPointF side(-direction.y() * headLength * .5, direction.x() * headLength * .5);
+        const QPointF head[]{base - side, line.p2(), base + side};
+        p.setPen(QPen(QColor(entityDirectionColor), 2));
+        p.drawLine(line);
+        p.drawPolyline(head, 3);
+    }
+    void drawGridDirection(QPainter& p, QPointF center, QVector3D forward) const {
+        const QPointF facing(forward[horizontal()], -forward[vertical()]);
+        const auto length = std::hypot(facing.x(), facing.y());
+        if (length <= .001) return;
+        const auto direction = facing / length;
+        drawDirectionArrow(p, QLineF(center + direction * 6, center + direction * 24));
+    }
+    void drawSelectedDirections(QPainter& p, const BrushScene& shown) const {
+        const auto* draft = e.studio.activeDraft();
+        if (!draft || (e.solids.isEmpty() && e.entity < 0)) return;
+        const auto& catalog = e.studio.catalog();
+        const auto projection = sceneCamera();
+        const auto draw = [&](QVector3D center, QVector3D forward) {
+            if (forward.isNull()) return;
+            if (kind != Perspective) {
+                drawGridDirection(p, screen(center), forward);
+            } else if (auto line = projectSegment(center, center + forward * 40.f, projection, size())) {
+                // The segment projection clips its endpoints in near-to-far order.
+                if (QVector3D::dotProduct(forward, projection.forward()) < 0)
+                    line->setPoints(line->p2(), line->p1());
+                drawDirectionArrow(p, *line);
+            }
+        };
+        if (e.solids.isEmpty()) {
+            const auto point = std::find_if(shown.points.cbegin(), shown.points.cend(),
+                                            [&](const auto& p) { return p.entity == e.entity; });
+            if (point != shown.points.cend() && !point->isTeleportDestination())
+                draw(point->position, entityFacing(*draft, point->entity, catalog, false));
+            return;
+        }
+
+        QHash<int, QVector3D> directions;
+        for (const auto& [entity, brush] : e.solids)
+            if (!directions.contains(entity)) directions.insert(entity, entityFacing(*draft, entity, catalog, true));
+        directions.removeIf([](QHash<int, QVector3D>::iterator it) { return it.value().isNull(); });
+        if (directions.isEmpty()) return;
+        QHash<int, MapEditor::Bounds> bounds;
+        for (const auto& solid : shown.brushes) {
+            if (!directions.contains(solid.entity) || (solid.displayGroups & e.viewportHiddenGroups())) continue;
+            auto it = bounds.find(solid.entity);
+            if (it == bounds.end()) {
+                bounds.insert(solid.entity, {solid.low, solid.high});
+                continue;
+            }
+            for (int axis = 0; axis < 3; ++axis) {
+                it->low[axis] = std::min(it->low[axis], solid.low[axis]);
+                it->high[axis] = std::max(it->high[axis], solid.high[axis]);
+            }
+        }
+        for (auto it = bounds.cbegin(); it != bounds.cend(); ++it)
+            draw((it->low + it->high) * .5f, directions.value(it.key()));
+    }
     void drawGridScene(QPainter& p, const BrushScene& shown, int selectedEntity, int selectedBrush,
                        const BrushKeys& selectedKeys, bool ghost, QVector3D delta, QRectF& selectedBounds) {
         p.fillRect(rect(), QColor("#1c2127"));
@@ -1429,20 +1494,7 @@ class MapViewport final : public QWidget {
                 p.fillRect(QRectF(marker.center(), cell), QColor(pointMarkerLight));
             }
             p.drawRect(marker);
-            if (teleport) {
-                const QPointF facing(entity.forward[horizontal()], -entity.forward[vertical()]);
-                const double length = std::hypot(facing.x(), facing.y());
-                if (length > .001) {
-                    const auto direction = facing / length;
-                    const auto tip = xy + direction * 24;
-                    const auto base = tip - direction * 6;
-                    const QPointF side(-direction.y() * 3, direction.x() * 3);
-                    p.setPen(QPen(QColor(teleportArrowColor), 2));
-                    p.drawLine(xy + direction * 6, tip);
-                    const QPointF head[]{base - side, tip, base + side};
-                    p.drawPolyline(head, 3);
-                }
-            }
+            if (teleport) drawGridDirection(p, xy, entity.forward);
             if (e.showEntityNames && bounds.intersects(rect())) labelBounds.insert(entity.entity, bounds);
         }
         p.setPen(entityColor);
@@ -1694,6 +1746,8 @@ class MapViewport final : public QWidget {
                 p.drawRect(QRectF(*hover-QPointF(5,5), QSizeF(10,10)));
             }
         }
+        if (!walking && !e.pasteSolids && !e.pastePointStamp && !ghost)
+            drawSelectedDirections(p, shown);
         if (!walking && e.tool->currentIndex() == Vertex) {
             const auto& vertices = e.handles.isEmpty() ? e.selectedVertices : e.handles;
             for (const auto& solid : e.scene.brushes) {
@@ -3461,6 +3515,7 @@ void MapEditor::refreshFgd() {
     models.preloadFgdAssets(studio.fgdPaths());
     fgdPreload.setFuture(models.preloadLocalFgdAssets(studio.catalog()));
     if (const auto* draft = studio.activeDraft(); draft && draft->documentId() == document) {
+        scene.refreshTeleportDirections(*draft, studio.catalog());
         refreshModels(*draft);
         updateViews();
     }
@@ -6192,6 +6247,7 @@ void MapEditor::rebuildScene(const MapDraft& draft) {
     } else {
         scene = BrushScene::build(draft);
     }
+    scene.refreshTeleportDirections(draft, studio.catalog());
     renderedBrushBounds.clear();
     for (const auto& b : scene.brushes)
         renderedBrushBounds.insert({b.entity,b.index}, {b.low,b.high});

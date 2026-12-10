@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "core/fgd/catalog.h"
 #include "core/map_core/brush_group.h"
 #include "brush_rotation.h"
 #include "brush_scene.h"
@@ -31,14 +32,33 @@ bool isOpaqueJointTexture(const QString& name) {
              name == "BOUNDINGBOX" || name == "DONTCHOP" || name == "SPLITFACE" ||
              (textureDisplayGroup(name) & (HintGroup | ClipGroup | TriggerGroup)));
 }
-QVector3D teleportForward(const MapDraft& draft, int id) {
-    const auto angles = parseMapVector(draft.firstValue(id, "angles").toLatin1());
-    const double yaw = angles ? angles.value()[1] : draft.firstValue(id, "angle").toDouble();
-    const double pitch = angles ? angles.value()[0] : 0;
-    const auto y = qDegreesToRadians(std::isfinite(yaw) ? std::remainder(yaw, 360.) : 0.);
-    const auto p = qDegreesToRadians(std::remainder(pitch, 360.));
-    return {float(std::cos(y) * std::cos(p)), float(std::sin(y) * std::cos(p)), float(-std::sin(p))};
 }
+QVector3D entityFacing(const MapDraft& draft, int entity, const FgdCatalog& catalog, bool solid) {
+    const auto classname = draft.firstValue(entity, "classname");
+    const auto* anglesField = catalog.field(classname, "angles");
+    const auto* angleField = catalog.field(classname, "angle");
+    if (!anglesField && !angleField) return {};
+
+    using Angles = BrushRotation::Vec;
+    auto read = [](const QString& angles, const QString& angle) -> std::optional<Angles> {
+        if (!angles.isEmpty())
+            if (const auto parsed = parseMapVector(angles.toLatin1()); parsed) return parsed.value();
+        bool ok = false;
+        const auto yaw = angle.toDouble(&ok);
+        if (!ok || !std::isfinite(yaw)) return {};
+        if (yaw == -1 || yaw == -2) return Angles{yaw == -1 ? -90. : 90., 0, 0};
+        return Angles{0, yaw, 0};
+    };
+    auto orientation = read(draft.firstValue(entity, "angles"), draft.firstValue(entity, "angle"));
+    if (!orientation)
+        orientation = read(anglesField ? anglesField->defaultValue.value_or(QString{}) : QString{},
+                           angleField ? angleField->defaultValue.value_or(QString{}) : QString{});
+    const auto [pitch, yaw, roll] = orientation.value_or(Angles{});
+    if (solid && pitch == 0 && roll == 0 && (yaw == -1 || yaw == -2))
+        return {0, 0, yaw == -1 ? 1.f : -1.f};
+    const auto p = qDegreesToRadians(std::remainder(pitch, 360.));
+    const auto y = qDegreesToRadians(std::remainder(yaw, 360.));
+    return {float(std::cos(y) * std::cos(p)), float(std::sin(y) * std::cos(p)), float(-std::sin(p))};
 }
 bool isOpaqueJointBrush(const SceneBrush& brush) {
     return std::all_of(brush.faces.cbegin(), brush.faces.cend(), [](const auto& face) {
@@ -97,7 +117,7 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
                           (trigger || classname.startsWith("trigger_", Qt::CaseInsensitive) ? TriggerGroup : 0);
     return true;
 }
-BrushScene BrushScene::build(const MapDraft& draft) {
+BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
     BrushScene scene;
     for (int row = 0; row < draft.document().entities().size(); ++row) {
         const int id = draft.entityIdAt(row);
@@ -135,12 +155,14 @@ BrushScene BrushScene::build(const MapDraft& draft) {
             position[i] = values[i].toFloat(&ok);
             valid &= ok && std::isfinite(position[i]) && std::abs(position[i]) <= 65535;
         }
-        if (!valid) continue;
-        ScenePoint point{id, position, classname, mode, opacity, effect};
-        if (point.isTeleportDestination()) point.forward = teleportForward(draft, id);
-        scene.points << std::move(point);
+        if (valid) scene.points << ScenePoint{id, position, classname, mode, opacity, effect};
     }
+    if (catalog) scene.refreshTeleportDirections(draft, *catalog);
     return scene;
+}
+void BrushScene::refreshTeleportDirections(const MapDraft& draft, const FgdCatalog& catalog) {
+    for (auto& point : points)
+        if (point.isTeleportDestination()) point.forward = entityFacing(draft, point.entity, catalog, false);
 }
 // The expanded brush also has planes formed by a brush edge and a box edge.
 void SceneBrush::rebuildBevels() {

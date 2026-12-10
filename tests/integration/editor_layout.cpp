@@ -3608,7 +3608,7 @@ TEST_F(EditorLayoutTest, TeleportDestinationShowsGreenMarkerAndFacingInFourViews
                 const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
                 for (int x = 0; x < image.width(); ++x) {
                     green |= std::find(teleportMarkerColors.begin(), teleportMarkerColors.end(), row[x]) != teleportMarkerColors.end();
-                    arrow |= row[x] == teleportArrowColor;
+                    arrow |= row[x] == entityDirectionColor;
                     if (green && arrow) return true;
                 }
             }
@@ -3616,10 +3616,23 @@ TEST_F(EditorLayoutTest, TeleportDestinationShowsGreenMarkerAndFacingInFourViews
         }, 1500)) << name;
     }
     capture(window, "teleport-destination-marker.png");
+    studio->clearFgd();
+    auto* grid = editor->findChild<QWidget*>("topView");
+    ASSERT_TRUE(grid);
+    const auto noFgd = grid->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    bool green = false;
+    for (int y = 0; y < noFgd.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(noFgd.constScanLine(y));
+        green |= std::find(row, row + noFgd.width(), teleportMarkerColors[1]) != row + noFgd.width();
+        EXPECT_EQ(std::find(row, row + noFgd.width(), entityDirectionColor), row + noFgd.width());
+    }
+    EXPECT_TRUE(green);
     EXPECT_EQ(draft->document().originalBytes(), stored);
 }
 
 TEST_F(EditorLayoutTest, TeleportArrowProjectsMapAnglesAndRespectsBrushDepth) {
+    const auto fgd = FgdCatalog::read(csFgdChinese);
+    ASSERT_TRUE(fgd);
     const auto map = MapDocument::parse(R"({"classname" "worldspawn"}
         {"classname" "INFO_TELEPORT_DESTINATION" "origin" "0 120 0" "angles" "0 180 25"})");
     ASSERT_TRUE(map);
@@ -3637,26 +3650,101 @@ TEST_F(EditorLayoutTest, TeleportArrowProjectsMapAnglesAndRespectsBrushDepth) {
         QRect bounds;
         for (int y = 0; y < frame.height(); ++y)
             for (int x = 0; x < frame.width(); ++x)
-                if (frame.pixel(x, y) == teleportArrowColor) bounds |= QRect(x, y, 1, 1);
+                if (frame.pixel(x, y) == entityDirectionColor) bounds |= QRect(x, y, 1, 1);
         return bounds;
     };
-    auto scene = BrushScene::build(draft);
+    auto scene = BrushScene::build(draft, &fgd.value());
     ASSERT_EQ(scene.points.size(), 1);
     const auto left = arrowBounds(scene);
     ASSERT_TRUE(left.isValid());
     EXPECT_LT(left.right(), size.width() / 2);
     EXPECT_EQ(ids.pixel(left.center()), quint32(id + 1));
     ASSERT_TRUE(draft.apply(draft.revision(), {{PairAction::Set, id, angles, "angles", "-45 0 0"}}));
-    scene = BrushScene::build(draft);
+    scene = BrushScene::build(draft, &fgd.value());
     const auto upRight = arrowBounds(scene);
     ASSERT_TRUE(upRight.isValid());
     EXPECT_GT(upRight.left(), size.width() / 2);
     EXPECT_LT(upRight.bottom(), size.height() / 2);
 
     ASSERT_TRUE(draft.addBox({-64, 90, -32}, {64, 92, 32}, "GRID"));
-    scene = BrushScene::build(draft);
+    scene = BrushScene::build(draft, &fgd.value());
     EXPECT_FALSE(arrowBounds(scene).isValid());
     EXPECT_EQ(ids.pixel(upRight.center()), 0u);
+}
+
+TEST_F(EditorLayoutTest, EntityFacingReadsExplicitAnglesAndFgdDefaultsOnlyForDeclaredFields) {
+    const auto fgd = FgdCatalog::parse(R"(@BaseClass = Facing [angles(string) : "Facing" : "0 180 0"]
+        @PointClass base(Facing) = facing_point []
+        @SolidClass = legacy_door [angle(integer) : "Direction" : -1]
+        @PointClass = no_facing [])");
+    const auto map = MapDocument::parse(R"({"classname" "worldspawn"}
+        {"classname" "facing_point"}
+        {"classname" "facing_point" "angles" "90 0 25"}
+        {"classname" "legacy_door"}
+        {"classname" "legacy_door" "angles" "0 -2 0"}
+        {"classname" "no_facing" "angles" "0 90 0"}
+        {"classname" "unknown_entity" "angle" "90"})");
+    ASSERT_TRUE(fgd && map);
+    MapDraft draft(map.value());
+    const auto facing = [&](int row, bool solid = false) {
+        return entityFacing(draft, draft.entityIdAt(row), fgd.value(), solid);
+    };
+    EXPECT_LT((facing(1) - QVector3D(-1, 0, 0)).length(), 1e-5f);
+    EXPECT_LT((facing(2) - QVector3D(0, 0, -1)).length(), 1e-5f);
+    EXPECT_LT((facing(3, true) - QVector3D(0, 0, 1)).length(), 1e-5f);
+    EXPECT_EQ(facing(4, true), QVector3D(0, 0, -1));
+    EXPECT_TRUE(facing(5).isNull());
+    EXPECT_TRUE(facing(6).isNull());
+}
+
+TEST_F(EditorLayoutTest, SelectedFgdDoorShowsDirectionUntilItsFgdIsRemoved) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft->addBox({2048, 0, 1024}, {2080, 32, 1056}, "GRID"));
+    const auto brush = int(draft->document().entities().first().brushes.size() - 1);
+    const auto door = draft->convertBrushes({{draft->entityIdAt(0), brush}}, "func_door");
+    ASSERT_TRUE(door && !door.value().isEmpty());
+    const auto id = door.value().cbegin()->first;
+    ASSERT_TRUE(draft->apply(draft->revision(), {{PairAction::Append, id, 0, "angles", "90 0 0"}}));
+    studio->refreshDraft();
+    editor->locateEntity(id, true);
+    const auto stored = draft->document().originalBytes();
+    auto* side = editor->findChild<QWidget*>("sideView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(side && camera);
+    const auto viewImage = [](QWidget& view) {
+        return view.grab().toImage().convertToFormat(QImage::Format_RGB32);
+    };
+    const auto arrowBounds = [&](QWidget& view) {
+        const auto image = viewImage(view);
+        QRect bounds;
+        for (int y = 0; y < image.height(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            for (int x = 0; x < image.width(); ++x)
+                if (row[x] == entityDirectionColor) bounds |= QRect(x, y, 1, 1);
+        }
+        return bounds;
+    };
+    ASSERT_TRUE(QTest::qWaitFor([&] { return arrowBounds(*side).isValid(); }, 1500)) << "side view";
+    const qreal centerY = side->height() * .5 * side->devicePixelRatioF();
+    EXPECT_GT(arrowBounds(*side).top(), centerY);
+    const bool visibleInCamera = QTest::qWaitFor([&] { return arrowBounds(*camera).isValid(); }, 1500);
+    const auto screenshots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!screenshots.isEmpty())
+        EXPECT_TRUE(viewImage(*camera).save(QDir(screenshots).filePath("fgd-selected-door-perspective.png")));
+    ASSERT_TRUE(visibleInCamera) << "perspective view";
+    capture(window, "fgd-selected-door-direction.png");
+    editor->locateEntity(-1, false);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return arrowBounds(*side).isEmpty(); }, 1500));
+    editor->locateEntity(id, false);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return arrowBounds(*side).isValid(); }, 1500));
+    studio->clearFgd();
+    EXPECT_TRUE(QTest::qWaitFor([&] { return arrowBounds(*side).isEmpty(); }, 1500));
+    EXPECT_EQ(draft->document().originalBytes(), stored);
 }
 
 TEST_F(EditorLayoutTest, EnvSpriteRendersTimedFramesWithTransparentPixelsAndOcclusion) {
