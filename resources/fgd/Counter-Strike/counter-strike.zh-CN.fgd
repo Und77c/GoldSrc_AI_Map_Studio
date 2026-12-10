@@ -402,10 +402,11 @@
 		"" : "否"
 		1 : "是"
 	]
+	// 否时保留当前状态，是时清除先前关卡状态。
 	newunit(choices) : "新关卡单元" : "" = 
 	[
-		"" : "否，保留当前状态"
-		1 : "是，清除先前关卡状态"
+		"" : "否"
+		1 : "是"
 	]
 ]
 
@@ -1226,13 +1227,13 @@
 [
 	zhlt_invisible(choices) :"不可见" : "" =
 	[
-		"": "摇头"
-		1: "点头"
+		"": "否"
+		1: "是"
 	]
-	zhlt_noclip(choices) :"非实体" : "" =
+	zhlt_noclip(choices) :"可穿过" : "" =
 	[
-		"": "摇头"
-		1: "点头"
+		"": "否"
+		1: "是"
 	]
 	zhlt_lightflags(choices) :"光照标志（ZHLT 2.2+）" : "" =
 	[
@@ -2062,10 +2063,11 @@
 		7: "7 块电池（100 点护甲）"
 	]	
 
+	// 远跳模块属于非常规物品。
 	item_longjump (choices) : "给予远跳模块" : "" = 
 	[
 		"": "否"
-		1: "是（非常规物品）"
+		1: "是"
 	]
 
 	spark_shower (choices) : "产生火花" : "" = 
@@ -2201,7 +2203,7 @@
    	estimate(choices) :"估算编译时间" : "" =
 	[
 		"": "否"
-		1: "点头"
+		1: "是"
 	]
 
    	priority(choices) : "优先级" : "" =
@@ -2212,8 +2214,8 @@
 	]
     verbose(choices) : "详细编译日志" : "" =
     [
-        "" : "关"
-        1 : "开"
+        "" : "否"
+        1 : "是"
     ]
 
 hlcsg(choices) : "HLCSG" : 1 =
@@ -2224,8 +2226,8 @@ hlcsg(choices) : "HLCSG" : 1 =
     ]
     wadautodetect(choices) : "自动检测 WAD" : 1 =
     [
-        1 : "开"
-	"" : "关"
+        1 : "是"
+	"" : "否"
     ]
     noclipeconomy(choices) : "删除多余碰撞节点" : "" = 
     [
@@ -2289,8 +2291,8 @@ hlrad(choices) : "HLRAD" : 1 =
     lightdata(string) : "光照数据内存（KB）" : "6144"
     circus(choices) : "彩色 RAD 调试光照" : "" =
     [
-        "" : "关"
-        1 : "开"
+        "" : "否"
+        1 : "是"
     ]
 
 ]
@@ -2533,7 +2535,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 	gravity(integer) : "重力比例（0.0–1）" : 1
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2574,7 +2576,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 	]
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2583,7 +2585,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 	wait(integer) : "重置前延迟" : 10
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2591,7 +2593,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 [
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2626,7 +2628,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 [
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2640,7 +2642,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 	target(target_destination) : "炸弹爆炸时触发的目标"
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2758,7 +2760,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 	]
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2791,7 +2793,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 [
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2822,7 +2824,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
       disableongrenade(string) : "手雷命中后禁用"
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 
 ]
@@ -2847,7 +2849,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 [
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2871,7 +2873,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 [
 zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -2889,7 +2891,7 @@ zhlt_invisible(choices) :"不可见" : 1 =
 	m_iszYController(target_destination) : "Y 轴控制器"
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -3058,7 +3060,7 @@ zhlt_invisible(choices) :"不可见" : 1 =
 	target(target_destination) : "炮塔实体名"
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -3225,7 +3227,7 @@ zhlt_invisible(choices) :"不可见" : 1 =
 	target(target_destination) : "列车名称"
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -3267,7 +3269,7 @@ zhlt_invisible(choices) :"不可见" : 1 =
 	target(target_destination) : "载具名称"
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 
@@ -3275,7 +3277,7 @@ zhlt_invisible(choices) :"不可见" : 1 =
 [
 	zhlt_invisible(choices) :"不可见" : 1 =
 	[
-		1: "点头"
+		1: "是"
 	]
 ]
 

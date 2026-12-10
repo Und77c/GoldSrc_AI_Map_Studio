@@ -2487,6 +2487,74 @@ TEST_F(EditorLayoutTest, ChineseLightDisplaysTranslatedFieldsAndKeepsMapValues) 
     });
     EXPECT_EQ(draft->document().originalBytes(), before);
 }
+TEST_F(EditorLayoutTest, ChineseWallSwitchesUseYesAndNoWithOriginalValues) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto wall = draft->convertBrushes({{draft->entityIdAt(0), 0}}, "func_wall");
+    ASSERT_TRUE(wall && !wall.value().isEmpty());
+    const int id = wall.value().cbegin()->first;
+    studio->refreshDraft();
+    editor->locateEntity(id, true);
+    const auto before = draft->document().originalBytes();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        ASSERT_TRUE(table);
+        for (const auto& [key, label] : {std::pair{"zhlt_noclip", "可穿过"}, std::pair{"zhlt_invisible", "不可见"}}) {
+            const auto rows = table->findItems(key, Qt::MatchExactly);
+            ASSERT_EQ(rows.size(), 1);
+            EXPECT_EQ(rows.first()->data(Qt::UserRole + 1).toString(), label);
+            auto* choices = qobject_cast<QComboBox*>(table->cellWidget(rows.first()->row(), 1));
+            ASSERT_TRUE(choices);
+            EXPECT_EQ(choices->currentText(), "否");
+            EXPECT_TRUE(choices->currentData().toString().isEmpty());
+            const int yes = choices->findText("是");
+            ASSERT_GE(yes, 0);
+            EXPECT_EQ(choices->itemData(yes).toString(), "1");
+            choices->setCurrentIndex(yes);
+            choices->activated(yes);
+        }
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!dir.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(dir).filePath("chinese-wall-switches.png")));
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(draft->firstValue(id, "zhlt_noclip"), "1");
+    EXPECT_EQ(draft->firstValue(id, "zhlt_invisible"), "1");
+    ASSERT_TRUE(draft->undo());
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+
+TEST_F(EditorLayoutTest, ChineseFgdUsesYesAndNoForSwitchesAndKeepsAnimationNames) {
+    const auto catalog = FgdCatalog::read(csFgdChinese);
+    ASSERT_TRUE(catalog);
+    const auto* sequence = catalog.value().field("hostage_entity", "sequence");
+    ASSERT_TRUE(sequence);
+    const auto label = [](const FgdField& field, const QString& value) -> QString {
+        for (const auto& option : field.options)
+            if (option.value == value) return option.label;
+        return {};
+    };
+    for (const auto& [cls, key] : {std::pair{"worldspawn", "newunit"},
+                                  std::pair{"game_player_equip", "item_longjump"},
+                                  std::pair{"info_compile_parameters", "estimate"},
+                                  std::pair{"info_compile_parameters", "verbose"},
+                                  std::pair{"info_compile_parameters", "wadautodetect"},
+                                  std::pair{"info_compile_parameters", "circus"}}) {
+        SCOPED_TRACE(key);
+        const auto* field = catalog.value().field(cls, key);
+        ASSERT_TRUE(field && field->defaultValue);
+        EXPECT_EQ(label(*field, {}), "否");
+        EXPECT_EQ(label(*field, "1"), "是");
+        EXPECT_EQ(*field->defaultValue, qstrcmp(key, "wadautodetect") == 0 ? "1" : "");
+    }
+    EXPECT_EQ(label(*sequence, "59"), "点头");
+    EXPECT_EQ(label(*sequence, "60"), "摇头");
+}
+
 TEST_F(EditorLayoutTest, SparseLightShowsEveryFgdFieldInBothModes) {
     Window window;
     openRoom(window);
@@ -2647,6 +2715,186 @@ TEST_F(EditorLayoutTest, ObjectPropertyChoicesDisplayLabelsAndStoreMapValues) {
         EXPECT_EQ(d->firstValue(entity.value(),"rendermode"),accept ? "5" : "27");
     }
 }
+TEST_F(EditorLayoutTest, ObjectPropertiesPaletteStagesRenderColorAndKeepsRawRgbEditable) {
+    loadUiLanguage(prefs);
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto entity = draft->createPoint(draft->revision(), {{"classname", "cycler"}, {"origin", "0 0 16"}});
+    ASSERT_TRUE(entity);
+    studio->refreshDraft();
+    editor->locateEntity(entity.value(), true);
+    const auto revision = draft->revision();
+    const auto before = draft->document().originalBytes();
+    const auto screenshots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+
+    for (int visit = 0; visit < 3; ++visit) {
+        inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+            auto* table = dialog.findChild<QTableWidget*>("mapFields");
+            auto* smart = dialog.findChild<QPushButton*>("objectSmart");
+            ASSERT_TRUE(table && smart);
+            const auto keys = table->findItems("rendercolor", Qt::MatchExactly);
+            ASSERT_EQ(keys.size(), 1);
+            const int row = keys.first()->row();
+            auto* value = table->item(row, 1);
+            auto* button = qobject_cast<QToolButton*>(table->cellWidget(row, 2));
+            ASSERT_TRUE(value && button);
+            EXPECT_TRUE(value->flags() & Qt::ItemIsEditable);
+            EXPECT_EQ(value->text(), "0 0 0");
+            auto swatch = [&] {
+                const auto image = button->icon().pixmap(16, 16).toImage();
+                return image.isNull() ? QColor{} : image.pixelColor(8, 8);
+            };
+            EXPECT_EQ(swatch(), QColor(Qt::black));
+            auto pick = [&](const QColor& initial, const QColor& selected, bool accept, bool capture = false) {
+                bool opened = false;
+                QTimer inspect;
+                inspect.setSingleShot(true);
+                QObject::connect(&inspect, &QTimer::timeout, &dialog, [&] {
+                    auto* picker = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                    ASSERT_TRUE(picker && picker != &dialog);
+                    const auto close = qScopeGuard([&] { if (picker->isVisible()) picker->reject(); });
+                    ASSERT_EQ(picker->objectName(), "renderColorPicker");
+                    opened = true;
+                    EXPECT_EQ(picker->parentWidget(), &dialog);
+                    EXPECT_EQ(picker->windowTitle(), uiText("选择调色板颜色"));
+                    auto* red = picker->findChild<QSpinBox*>("renderColorRed");
+                    auto* green = picker->findChild<QSpinBox*>("renderColorGreen");
+                    auto* blue = picker->findChild<QSpinBox*>("renderColorBlue");
+                    auto* hue = picker->findChild<QSlider*>("renderColorHue");
+                    auto* plane = picker->findChild<QWidget*>("renderColorPlane");
+                    auto* preview = picker->findChild<QFrame*>("renderColorPreview");
+                    auto* buttons = picker->findChild<QDialogButtonBox*>();
+                    ASSERT_TRUE(red && green && blue && hue && plane && preview && buttons);
+                    const auto rgb = [&] { return QColor(red->value(), green->value(), blue->value()); };
+                    const auto previewColor = [&] { return preview->palette().color(QPalette::Window); };
+                    EXPECT_EQ(rgb(), initial);
+                    EXPECT_EQ(previewColor(), initial);
+                    for (auto* channel : {red, green, blue}) {
+                        EXPECT_EQ(channel->minimum(), 0);
+                        EXPECT_EQ(channel->maximum(), 255);
+                    }
+                    if (capture) {
+                        const QPoint center = hue->rect().center();
+                        const auto expectHueColor = [&] {
+                            EXPECT_EQ(rgb().rgb(), QColor::fromHsv(hue->value(), 255, 255).rgb());
+                            EXPECT_EQ(previewColor(), rgb());
+                        };
+                        QTest::mousePress(hue, Qt::LeftButton, {}, center);
+                        EXPECT_NEAR(hue->value(), 180, 2);
+                        expectHueColor();
+                        QTest::mouseRelease(hue, Qt::LeftButton, {}, center);
+                        QTest::mouseClick(hue, Qt::LeftButton, {}, QPoint(hue->width() - 1, center.y()));
+                        EXPECT_EQ(hue->value(), 359);
+                        expectHueColor();
+                        QTest::mouseClick(hue, Qt::LeftButton, {}, QPoint(0, center.y()));
+                        EXPECT_EQ(hue->value(), 0);
+                        expectHueColor();
+                        red->setValue(0);
+
+                        QStyleOptionSlider slider;
+                        slider.initFrom(hue);
+                        slider.orientation = hue->orientation();
+                        slider.minimum = hue->minimum();
+                        slider.maximum = hue->maximum();
+                        slider.sliderPosition = hue->sliderPosition();
+                        slider.sliderValue = hue->value();
+                        const auto start = hue->style()->subControlRect(QStyle::CC_Slider, &slider,
+                                                                       QStyle::SC_SliderHandle, hue).center();
+                        QTest::mousePress(hue, Qt::LeftButton, {}, start);
+                        QMouseEvent drag(QEvent::MouseMove, QPointF(center), QPointF(hue->mapToGlobal(center)),
+                                         Qt::NoButton, Qt::LeftButton, {});
+                        QApplication::sendEvent(hue, &drag);
+                        EXPECT_GT(hue->value(), 0);
+                        EXPECT_EQ(rgb().value(), 255);
+                        EXPECT_EQ(rgb().saturation(), 255);
+                        EXPECT_EQ(previewColor(), rgb());
+                        QTest::mouseRelease(hue, Qt::LeftButton, {}, center);
+                        hue->setValue(120);
+                        EXPECT_EQ(rgb(), QColor(0, 255, 0));
+                        QTest::mouseClick(plane, Qt::LeftButton, {}, QPoint(plane->width() - 1, 1));
+                        EXPECT_EQ(rgb(), QColor(0, 255, 0));
+                        QTest::keyClick(plane, Qt::Key_Down);
+                        EXPECT_EQ(rgb(), QColor(0, 250, 0));
+                        hue->setValue(240);
+                        EXPECT_EQ(rgb(), QColor(0, 0, 250));
+                        red->setValue(128);
+                        green->setValue(128);
+                        blue->setValue(128);
+                        hue->setValue(120);
+                        EXPECT_EQ(rgb(), QColor(0, 128, 0));
+                        EXPECT_EQ(previewColor(), rgb());
+                    }
+                    if (initial != selected) {
+                        const auto typeChannel = [](QSpinBox& channel, int amount) {
+                            auto* input = channel.findChild<QLineEdit*>();
+                            ASSERT_TRUE(input);
+                            input->selectAll();
+                            QTest::keyClicks(input, QString::number(amount));
+                            EXPECT_EQ(channel.value(), amount);
+                        };
+                        typeChannel(*red, selected.red());
+                        typeChannel(*green, selected.green());
+                        typeChannel(*blue, selected.blue());
+                        EXPECT_EQ(rgb(), selected);
+                        EXPECT_EQ(previewColor(), selected);
+                        EXPECT_EQ(hue->value(), selected.hsvHue());
+                    }
+                    if (capture && !screenshots.isEmpty())
+                        EXPECT_TRUE(picker->grab().save(QDir(screenshots).filePath("rendercolor-palette.png")));
+                    buttons->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+                });
+                table->scrollToItem(value);
+                inspect.start(0);
+                QTest::mouseClick(button, Qt::LeftButton);
+                EXPECT_TRUE(opened);
+            };
+
+            if (visit == 0) {
+                pick(Qt::black, Qt::black, true);
+                EXPECT_EQ(value->text(), "0 0 0");
+            } else {
+                smart->click();
+                ASSERT_EQ(table->cellWidget(row, 2), button);
+                table->setCurrentItem(value);
+                table->editItem(value);
+                auto* rgb = table->findChild<QLineEdit*>();
+                ASSERT_TRUE(rgb);
+                rgb->selectAll();
+                QTest::keyClicks(rgb, "12  34 56");
+                QTest::keyClick(rgb, Qt::Key_Return);
+                QTRY_COMPARE(value->text(), QStringLiteral("12  34 56"));
+                pick(QColor(12, 34, 56), QColor(12, 34, 56), true);
+                EXPECT_EQ(value->text(), "12  34 56");
+                EXPECT_EQ(swatch(), QColor(12, 34, 56));
+                value->setText("256 0 0");
+                EXPECT_FALSE(swatch().isValid());
+                pick(Qt::black, Qt::red, false);
+                EXPECT_EQ(value->text(), "256 0 0");
+                smart->click();
+                pick(Qt::black, QColor(63, 72, 204), true, visit == 2);
+                EXPECT_EQ(value->text(), "63 72 204");
+                EXPECT_EQ(swatch(), QColor(63, 72, 204));
+                if (visit == 2 && !screenshots.isEmpty())
+                    EXPECT_TRUE(dialog.grab().save(QDir(screenshots).filePath("rendercolor-property.png")));
+            }
+            EXPECT_EQ(draft->revision(), revision);
+            dialog.findChild<QDialogButtonBox*>()->button(visit == 1 ? QDialogButtonBox::Cancel : QDialogButtonBox::Ok)->click();
+        });
+        if (visit < 2) {
+            EXPECT_EQ(draft->revision(), revision);
+            EXPECT_EQ(draft->document().originalBytes(), before);
+        }
+    }
+    EXPECT_EQ(draft->firstValue(entity.value(), "rendercolor"), "63 72 204");
+    EXPECT_EQ(draft->revision(), revision + 1);
+    ASSERT_TRUE(draft->undo());
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+
 TEST_F(EditorLayoutTest, ObjectPropertiesStagesYawFlagsAndVisibility) {
     Window window;
     openRoom(window);
@@ -3335,6 +3583,80 @@ TEST_F(EditorLayoutTest, PurplePointCubeProjectsFacesAndPicksOnlyVisiblePixels) 
     scene.brushes = BrushScene::build(draft).brushes;
     renderMap(scene, camera, size, {}, -1, -1);
     EXPECT_EQ(ids.pixel(160, 120), 0u);
+}
+
+TEST_F(EditorLayoutTest, TeleportDestinationShowsGreenMarkerAndFacingInFourViews) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto teleport = draft->createPoint(draft->revision(), {{"classname", "info_teleport_destination"},
+        {"origin", "2048 0 1024"}, {"angles", "-30 180 0"}});
+    ASSERT_TRUE(teleport);
+    studio->refreshDraft();
+    editor->locateEntity(teleport.value(), true);
+    const auto stored = draft->document().originalBytes();
+    for (const auto* name : {"topView", "sideView", "frontView", "cameraView"}) {
+        auto* view = editor->findChild<QWidget*>(name);
+        ASSERT_TRUE(view);
+        EXPECT_TRUE(QTest::qWaitFor([&] {
+            const auto image = view->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            bool green = false, arrow = false;
+            for (int y = 0; y < image.height(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                for (int x = 0; x < image.width(); ++x) {
+                    green |= std::find(teleportMarkerColors.begin(), teleportMarkerColors.end(), row[x]) != teleportMarkerColors.end();
+                    arrow |= row[x] == teleportArrowColor;
+                    if (green && arrow) return true;
+                }
+            }
+            return false;
+        }, 1500)) << name;
+    }
+    capture(window, "teleport-destination-marker.png");
+    EXPECT_EQ(draft->document().originalBytes(), stored);
+}
+
+TEST_F(EditorLayoutTest, TeleportArrowProjectsMapAnglesAndRespectsBrushDepth) {
+    const auto map = MapDocument::parse(R"({"classname" "worldspawn"}
+        {"classname" "INFO_TELEPORT_DESTINATION" "origin" "0 120 0" "angles" "0 180 25"})");
+    ASSERT_TRUE(map);
+    MapDraft draft(map.value());
+    const int id = draft.entityIdAt(1);
+    const auto angles = draft.pairId(id, 2);
+    const QSize size(320, 240);
+    EditorCamera camera;
+    camera.yaw = 90;
+    camera.pitch = 0;
+    QImage ids;
+    camera.pointIds = &ids;
+    auto arrowBounds = [&](const BrushScene& scene) {
+        const auto frame = renderMap(scene, camera, size, {}, -1, -1);
+        QRect bounds;
+        for (int y = 0; y < frame.height(); ++y)
+            for (int x = 0; x < frame.width(); ++x)
+                if (frame.pixel(x, y) == teleportArrowColor) bounds |= QRect(x, y, 1, 1);
+        return bounds;
+    };
+    auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.points.size(), 1);
+    const auto left = arrowBounds(scene);
+    ASSERT_TRUE(left.isValid());
+    EXPECT_LT(left.right(), size.width() / 2);
+    EXPECT_EQ(ids.pixel(left.center()), quint32(id + 1));
+    ASSERT_TRUE(draft.apply(draft.revision(), {{PairAction::Set, id, angles, "angles", "-45 0 0"}}));
+    scene = BrushScene::build(draft);
+    const auto upRight = arrowBounds(scene);
+    ASSERT_TRUE(upRight.isValid());
+    EXPECT_GT(upRight.left(), size.width() / 2);
+    EXPECT_LT(upRight.bottom(), size.height() / 2);
+
+    ASSERT_TRUE(draft.addBox({-64, 90, -32}, {64, 92, 32}, "GRID"));
+    scene = BrushScene::build(draft);
+    EXPECT_FALSE(arrowBounds(scene).isValid());
+    EXPECT_EQ(ids.pixel(upRight.center()), 0u);
 }
 
 TEST_F(EditorLayoutTest, EnvSpriteRendersTimedFramesWithTransparentPixelsAndOcclusion) {

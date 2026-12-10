@@ -176,6 +176,7 @@ void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, 
     // Restrict hits and misses to this refresh so changes on disk are picked up on the next one.
     QHash<QPair<QString, QString>, QString> resolvedPaths;
     for (const auto& point : points) {
+        if (point.isTeleportDestination()) continue; // The editor draws its own marker and facing arrow.
         auto name = draft.firstValue(point.entity, "model");
         const auto cls = catalog.classes().constFind(point.classname.toLower());
         const auto* visual = cls != catalog.classes().cend() && cls->visual ? &*cls->visual : nullptr;

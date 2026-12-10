@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "core/map_core/brush_group.h"
+#include "brush_rotation.h"
 #include "brush_scene.h"
 #include <QtMath>
 #include <algorithm>
@@ -29,6 +30,14 @@ bool isOpaqueJointTexture(const QString& name) {
              name == "NOCLIP" || name == "NULLNOCLIP" || name == "ORIGIN" ||
              name == "BOUNDINGBOX" || name == "DONTCHOP" || name == "SPLITFACE" ||
              (textureDisplayGroup(name) & (HintGroup | ClipGroup | TriggerGroup)));
+}
+QVector3D teleportForward(const MapDraft& draft, int id) {
+    const auto angles = parseMapVector(draft.firstValue(id, "angles").toLatin1());
+    const double yaw = angles ? angles.value()[1] : draft.firstValue(id, "angle").toDouble();
+    const double pitch = angles ? angles.value()[0] : 0;
+    const auto y = qDegreesToRadians(std::isfinite(yaw) ? std::remainder(yaw, 360.) : 0.);
+    const auto p = qDegreesToRadians(std::remainder(pitch, 360.));
+    return {float(std::cos(y) * std::cos(p)), float(std::sin(y) * std::cos(p)), float(-std::sin(p))};
 }
 }
 bool isOpaqueJointBrush(const SceneBrush& brush) {
@@ -126,8 +135,10 @@ BrushScene BrushScene::build(const MapDraft& draft) {
             position[i] = values[i].toFloat(&ok);
             valid &= ok && std::isfinite(position[i]) && std::abs(position[i]) <= 65535;
         }
-        if (valid)
-            scene.points << ScenePoint{id, position, classname, mode, opacity, effect};
+        if (!valid) continue;
+        ScenePoint point{id, position, classname, mode, opacity, effect};
+        if (point.isTeleportDestination()) point.forward = teleportForward(draft, id);
+        scene.points << std::move(point);
     }
     return scene;
 }

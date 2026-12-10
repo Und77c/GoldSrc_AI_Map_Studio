@@ -1603,6 +1603,8 @@
   "纹理或条目": "Texture or entry",
   "同名条目": "Duplicate name",
   "选择调色板颜色": "Choose palette color",
+  "色相": "Hue",
+  "饱和度": "Saturation",
   "打开 WAD…": "Open WAD…",
   "重新加载": "Reload",
   "按纹理名称筛选": "Filter by texture name",

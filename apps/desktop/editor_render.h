@@ -4,11 +4,15 @@
 #include <QImage>
 #include <QPolygonF>
 #include <QLineF>
+#include <array>
 #include <stop_token>
 namespace gams {
 inline constexpr float pointCubeHalfSize = 5.f;
 inline constexpr QRgb pointMarkerLight = qRgb(204, 138, 255);
 inline constexpr QRgb pointMarkerDark = qRgb(132, 68, 185);
+inline constexpr std::array<QRgb, 3> pointMarkerColors{pointMarkerDark, qRgb(168, 96, 218), pointMarkerLight};
+inline constexpr std::array<QRgb, 3> teleportMarkerColors{qRgb(22, 134, 48), qRgb(38, 184, 66), qRgb(75, 233, 103)};
+inline constexpr QRgb teleportArrowColor = qRgb(183, 255, 149);
 enum class RenderStyle { Shaded, Textured, Flat, Wireframe };
 class MapModels;
 class EditorSky;
@@ -33,6 +37,7 @@ struct EditorCamera {
     QVector3D forward() const;
     QVector3D right() const;
 };
+std::array<QVector3D, 9> teleportArrowTriangles(const ScenePoint& point, const EditorCamera& camera);
 QPolygonF projectPolygon(const QList<QVector3D>& vertices, const EditorCamera& camera, QSize size);
 std::optional<QLineF> projectSegment(QVector3D a, QVector3D b, const EditorCamera& camera, QSize size);
 struct MapSurfaceHit {

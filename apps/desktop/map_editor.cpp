@@ -1416,8 +1416,11 @@ class MapViewport final : public QWidget {
             auto xy = screen(entity.position);
             const QRectF marker(xy - QPointF(4, 4), QSizeF(8, 8));
             QRectF bounds = marker;
-            p.setPen(entity.entity == e.entity ? selectionColor : entityColor);
-            if (auto* model = e.gridModels ? e.models.get(entity.entity) : nullptr) {
+            const bool teleport = entity.isTeleportDestination();
+            p.setPen(entity.entity == e.entity ? selectionColor : teleport ? QColor(teleportMarkerColors[2]) : entityColor);
+            if (teleport) {
+                p.fillRect(marker, QColor(teleportMarkerColors[1]));
+            } else if (auto* model = e.gridModels ? e.models.get(entity.entity) : nullptr) {
                 bounds |= drawGridModel(p, entity.entity, *model);
             } else {
                 p.fillRect(marker, QColor(pointMarkerDark));
@@ -1426,6 +1429,20 @@ class MapViewport final : public QWidget {
                 p.fillRect(QRectF(marker.center(), cell), QColor(pointMarkerLight));
             }
             p.drawRect(marker);
+            if (teleport) {
+                const QPointF facing(entity.forward[horizontal()], -entity.forward[vertical()]);
+                const double length = std::hypot(facing.x(), facing.y());
+                if (length > .001) {
+                    const auto direction = facing / length;
+                    const auto tip = xy + direction * 24;
+                    const auto base = tip - direction * 6;
+                    const QPointF side(-direction.y() * 3, direction.x() * 3);
+                    p.setPen(QPen(QColor(teleportArrowColor), 2));
+                    p.drawLine(xy + direction * 6, tip);
+                    const QPointF head[]{base - side, tip, base + side};
+                    p.drawPolyline(head, 3);
+                }
+            }
             if (e.showEntityNames && bounds.intersects(rect())) labelBounds.insert(entity.entity, bounds);
         }
         p.setPen(entityColor);

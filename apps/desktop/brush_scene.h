@@ -54,10 +54,14 @@ bool isOpaqueJointBrush(const SceneBrush&);
 bool isVisibleSolidTexture(const QString&);
 bool jointCoversFace(const BrushSurface&, const SceneBrush&);
 struct ScenePoint {
+    bool isTeleportDestination() const {
+        return classname.compare("info_teleport_destination", Qt::CaseInsensitive) == 0;
+    }
     int entity;
     QVector3D position;
     QString classname;
     int renderMode{}, renderAmount{255}, renderEffect{};
+    QVector3D forward{1, 0, 0};
 };
 struct WalkerStep {
     std::optional<float> takeoffSpeed;

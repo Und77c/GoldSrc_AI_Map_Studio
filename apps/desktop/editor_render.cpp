@@ -23,6 +23,18 @@ QVector3D EditorCamera::right() const {
     const auto y = qDegreesToRadians(yaw);
     return {std::sin(y), -std::cos(y), 0};
 }
+static constexpr float teleportArrowLength = 28.f, teleportArrowHeadHalfWidth = 3.5f;
+std::array<QVector3D, 9> teleportArrowTriangles(const ScenePoint& point, const EditorCamera& camera) {
+    const auto start = point.position;
+    auto side = QVector3D::crossProduct(point.forward, camera.eye - start).normalized();
+    if (side.isNull()) side = camera.right();
+    const auto shaft = side * 0.9f;
+    const auto head = side * teleportArrowHeadHalfWidth;
+    const auto base = start + point.forward * 20.f;
+    const auto tip = start + point.forward * teleportArrowLength;
+    return {start - shaft, start + shaft, base + shaft, start - shaft, base + shaft, base - shaft,
+            base - head, base + head, tip};
+}
 namespace {
 using Vertex = WalkViewVertex;
 struct Pixel {
@@ -650,7 +662,9 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
             return;
         const auto p = view(point.position);
         const bool centerClipped = p.z() < 1 || (camera.farClip > 0 && p.z() > camera.farClip);
-        if (p.z() + cubeDepthExtent < 1 || (camera.farClip > 0 && p.z() - cubeDepthExtent > camera.farClip)) return;
+        const bool teleport = point.isTeleportDestination();
+        const float depthExtent = teleport ? teleportArrowLength + teleportArrowHeadHalfWidth : cubeDepthExtent;
+        if (p.z() + depthExtent < 1 || (camera.farClip > 0 && p.z() - depthExtent > camera.farClip)) return;
         const auto* sprite = camera.models ? camera.models->sprite(point.entity) : nullptr;
         if (sprite) {
             if (centerClipped || (hit && sprite->editorIcon)) return;
@@ -753,9 +767,17 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
         // Draw only the axis-aligned faces that face the eye. The same triangles
         // supply visible pixels, depth and picking IDs in both render backends.
         const QVector3D eye = camera.eye - point.position;
-        constexpr std::array<QRgb, 3> colors{pointMarkerDark, qRgb(168, 96, 218), pointMarkerLight};
+        const auto& colors = teleport ? teleportMarkerColors : pointMarkerColors;
         constexpr std::array<QPoint, 4> corners{QPoint(-1,-1), QPoint(1,-1), QPoint(1,1), QPoint(-1,1)};
         const auto tint = highlightSelection && point.entity == entity ? SelectionTint::CubeEdges : SelectionTint::None;
+        const auto drawMarkerFace = [&](QList<Vertex> face, QRgb color, SelectionTint faceTint) {
+            face = clipDepth(face, 1, true);
+            if (!face.isEmpty() && camera.farClip > 0)
+                face = clipDepth(face, camera.farClip, false);
+            for (int i = 2; i < face.size(); ++i)
+                triangle(image, depth, project(face[0]), project(face[i-1]), project(face[i]), nullptr,
+                         color, 1.f, faceTint, camera, false, alpha, false, nullptr, point.entity);
+        };
         for (int axis = 0; axis < 3; ++axis) {
             if (std::abs(eye[axis]) <= pointCubeHalfSize) continue;
             QVector3D offset;
@@ -766,12 +788,13 @@ static QImage rasterizeMap(const BrushScene& scene, const EditorCamera& camera, 
                 offset[(axis + 2) % 3] = corner.y() * pointCubeHalfSize;
                 face.append({view(point.position + offset), QPointF(corner), {}});
             }
-            face = clipDepth(face, 1, true);
-            if (!face.isEmpty() && camera.farClip > 0)
-                face = clipDepth(face, camera.farClip, false);
-            for (int i = 2; i < face.size(); ++i)
-                triangle(image, depth, project(face[0]), project(face[i-1]), project(face[i]), nullptr,
-                         colors[axis], 1.f, tint, camera, false, alpha, false, nullptr, point.entity);
+            drawMarkerFace(std::move(face), colors[axis], tint);
+        }
+        if (teleport) {
+            const auto verts = teleportArrowTriangles(point, camera);
+            for (size_t i = 0; i < verts.size(); i += 3)
+                drawMarkerFace({{view(verts[i]), {}, {}}, {view(verts[i + 1]), {}, {}}, {view(verts[i + 2]), {}, {}}},
+                               teleportArrowColor, SelectionTint::None);
         }
     };
     QList<const SceneBrush*> softwareBrushes;

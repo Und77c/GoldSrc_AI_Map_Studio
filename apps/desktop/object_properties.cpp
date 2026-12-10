@@ -10,14 +10,19 @@
 #include <QFileDialog>
 #include <QHeaderView>
 #include <QGridLayout>
+#include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QProxyStyle>
 #include <QScreen>
 #include <QScrollArea>
+#include <QSlider>
+#include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QToolButton>
 #include <QtMath>
 #include <cmath>
+#include <functional>
 
 namespace gams {
 namespace {
@@ -37,6 +42,222 @@ QString assetReference(const QFileInfo& file, const QStringList& roots, const QS
 }
 
 constexpr int implicitDefaultRole = Qt::UserRole + 2;
+
+bool isRenderColor(const QString& key) {
+    return key.compare("rendercolor", Qt::CaseInsensitive) == 0;
+}
+
+QColor renderColor(const QString& value) {
+    const auto parts = value.simplified().split(' ');
+    if (parts.size() != 3) return {};
+    int rgb[3];
+    for (int i = 0; i < 3; ++i) {
+        bool ok;
+        rgb[i] = parts[i].toInt(&ok);
+        if (!ok || rgb[i] < 0 || rgb[i] > 255) return {};
+    }
+    return QColor(rgb[0], rgb[1], rgb[2]);
+}
+
+void updateColorSwatch(QToolButton& button, const QColor& color) {
+    if (!color.isValid()) {
+        button.setIcon({});
+        return;
+    }
+    QPixmap swatch(16, 16);
+    swatch.fill(button.palette().color(QPalette::ButtonText));
+    QPainter painter(&swatch);
+    painter.fillRect(1, 1, 14, 14, color);
+    painter.end();
+    button.setIcon(QIcon(swatch));
+}
+
+class RenderColorPlane final : public QWidget {
+  public:
+    RenderColorPlane() {
+        setObjectName("renderColorPlane");
+        setAccessibleName(uiText("饱和度") + " / " + uiText("亮度"));
+        setMinimumWidth(270);
+        setFixedHeight(152);
+        setFocusPolicy(Qt::StrongFocus);
+        setCursor(Qt::CrossCursor);
+    }
+
+    std::function<void(QColor)> colorChanged;
+
+    void setColor(const QColor& color) {
+        if (color.hsvHue() >= 0) hue = color.hsvHue();
+        saturation = color.hsvSaturationF();
+        value = color.valueF();
+        update();
+    }
+
+    int currentHue() const { return hue; }
+
+    void setHue(int next) {
+        hue = next;
+        // Start with a visible color when the previous selection was black or gray.
+        select(saturation > 0 ? saturation : 1, value > 0 ? value : 1);
+    }
+
+  private:
+    int hue{};
+    qreal saturation{}, value{};
+
+    QRectF area() const { return QRectF(rect()).adjusted(1, 1, -1, -1); }
+
+    void paintEvent(QPaintEvent*) override {
+        const auto bounds = area();
+        QPainter painter(this);
+        QLinearGradient horizontal(bounds.topLeft(), bounds.topRight());
+        horizontal.setColorAt(0, Qt::white);
+        horizontal.setColorAt(1, QColor::fromHsv(hue, 255, 255));
+        painter.fillRect(bounds, horizontal);
+        QLinearGradient vertical(bounds.topLeft(), bounds.bottomLeft());
+        vertical.setColorAt(0, QColor(0, 0, 0, 0));
+        vertical.setColorAt(1, Qt::black);
+        painter.fillRect(bounds, vertical);
+        painter.setPen(palette().mid().color());
+        painter.drawRect(bounds);
+
+        const QPointF marker(bounds.left() + saturation * bounds.width(),
+                             bounds.top() + (1 - value) * bounds.height());
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(QPen(Qt::black, 3));
+        painter.drawEllipse(marker, 5, 5);
+        painter.setPen(QPen(Qt::white, 1.5));
+        painter.drawEllipse(marker, 5, 5);
+    }
+
+    void select(qreal nextSaturation, qreal nextValue) {
+        saturation = qBound(0., nextSaturation, 1.);
+        value = qBound(0., nextValue, 1.);
+        update();
+        const auto color = QColor::fromHsvF(hue / 360., saturation, value);
+        colorChanged(QColor::fromRgb(color.rgb()));
+    }
+
+    void selectAt(const QPointF& position) {
+        const auto bounds = area();
+        select((position.x() - bounds.left()) / bounds.width(), 1 - (position.y() - bounds.top()) / bounds.height());
+    }
+
+    void mousePressEvent(QMouseEvent* event) override {
+        if (event->button() == Qt::LeftButton) selectAt(event->position());
+    }
+
+    void mouseMoveEvent(QMouseEvent* event) override {
+        if (event->buttons() & Qt::LeftButton) selectAt(event->position());
+    }
+
+    void keyPressEvent(QKeyEvent* event) override {
+        constexpr qreal step = 0.02;
+        switch (event->key()) {
+            case Qt::Key_Left: select(saturation - step, value); break;
+            case Qt::Key_Right: select(saturation + step, value); break;
+            case Qt::Key_Up: select(saturation, value + step); break;
+            case Qt::Key_Down: select(saturation, value - step); break;
+            default: QWidget::keyPressEvent(event); break;
+        }
+    }
+};
+
+class HueSliderStyle final : public QProxyStyle {
+  public:
+    using QProxyStyle::QProxyStyle;
+
+    int styleHint(StyleHint hint, const QStyleOption* option, const QWidget* widget,
+                  QStyleHintReturn* result) const override {
+        const int baseHint = QProxyStyle::styleHint(hint, option, widget, result);
+        return hint == SH_Slider_AbsoluteSetButtons ? baseHint | Qt::LeftButton : baseHint;
+    }
+};
+
+QColor selectRenderColor(QWidget& parent, const QColor& initial) {
+    QDialog picker(&parent);
+    picker.setObjectName("renderColorPicker");
+    picker.setWindowTitle(uiText("选择调色板颜色"));
+    QVBoxLayout layout(&picker);
+    layout.setSizeConstraint(QLayout::SetFixedSize);
+    RenderColorPlane plane;
+    layout.addWidget(&plane);
+    HueSliderStyle hueStyle(QApplication::style()->name());
+    QSlider hue(Qt::Horizontal);
+    hue.setStyle(&hueStyle);
+    hue.setObjectName("renderColorHue");
+    hue.setAccessibleName(uiText("色相"));
+    hue.setRange(0, 359);
+    hue.setStyleSheet(QStringLiteral(
+        "QSlider::groove:horizontal { height: 10px; border-radius: 2px; "
+        "background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #f00, stop:0.167 #ff0, "
+        "stop:0.334 #0f0, stop:0.501 #0ff, stop:0.668 #00f, stop:0.835 #f0f, stop:1 #f00); } "
+        "QSlider::handle:horizontal { width: 9px; margin: -3px 0; border-radius: 2px; "
+        "border: 1px solid #333; background: #fff; }"));
+    layout.addWidget(&hue);
+
+    QHBoxLayout valueRow;
+    layout.addLayout(&valueRow);
+    QFrame preview;
+    preview.setObjectName("renderColorPreview");
+    preview.setFrameShape(QFrame::Box);
+    preview.setAutoFillBackground(true);
+    preview.setFixedSize(34, 24);
+    valueRow.addWidget(&preview);
+    valueRow.addStretch();
+    QLabel redLabel("R"), greenLabel("G"), blueLabel("B");
+    QSpinBox red, green, blue;
+    const auto addChannel = [&](QLabel& label, QSpinBox& input, const char* name) {
+        input.setObjectName(name);
+        input.setRange(0, 255);
+        input.setButtonSymbols(QAbstractSpinBox::NoButtons);
+        input.setAlignment(Qt::AlignCenter);
+        input.setFixedWidth(input.fontMetrics().horizontalAdvance("000") + 16);
+        label.setBuddy(&input);
+        valueRow.addWidget(&label);
+        valueRow.addWidget(&input);
+    };
+    addChannel(redLabel, red, "renderColorRed");
+    addChannel(greenLabel, green, "renderColorGreen");
+    addChannel(blueLabel, blue, "renderColorBlue");
+
+    QDialogButtonBox actions(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    actions.button(QDialogButtonBox::Ok)->setText(uiText("确定"));
+    actions.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
+    layout.addWidget(&actions);
+
+    QColor selected;
+    const auto showPreview = [&](const QColor& color) {
+        selected = color;
+        auto colors = preview.palette();
+        colors.setColor(QPalette::Window, color);
+        preview.setPalette(colors);
+    };
+    const auto syncRgb = [&](const QColor& color) {
+        const QSignalBlocker blockRed(red), blockGreen(green), blockBlue(blue);
+        red.setValue(color.red());
+        green.setValue(color.green());
+        blue.setValue(color.blue());
+    };
+    const auto setColor = [&](const QColor& color) {
+        plane.setColor(color);
+        const QSignalBlocker block(hue);
+        hue.setValue(plane.currentHue());
+        showPreview(color);
+    };
+    setColor(initial.isValid() ? initial : QColor(Qt::black));
+    syncRgb(selected);
+    plane.colorChanged = [&](const QColor& color) {
+        showPreview(color);
+        syncRgb(color);
+    };
+    QObject::connect(&hue, &QSlider::valueChanged, &plane, &RenderColorPlane::setHue);
+    const auto editRgb = [&] { setColor(QColor(red.value(), green.value(), blue.value())); };
+    for (auto* input : {&red, &green, &blue})
+        QObject::connect(input, &QSpinBox::valueChanged, &picker, editRgb);
+    QObject::connect(&actions, &QDialogButtonBox::accepted, &picker, &QDialog::accept);
+    QObject::connect(&actions, &QDialogButtonBox::rejected, &picker, &QDialog::reject);
+    return picker.exec() == QDialog::Accepted ? selected : QColor{};
+}
 
 QString propertyDefault(const FgdField& field) {
     if (field.defaultValue) return *field.defaultValue;
@@ -298,11 +519,21 @@ void Window::showMapProperties(int id) {
         }
         message.clear();
     };
-    auto refreshBrowseButton = [&](int row) {
+    auto pickColor = [&](const QPersistentModelIndex& target) {
+        const auto initial = renderColor(table.item(target.row(), 1)->text());
+        const auto color = selectRenderColor(dialog, initial);
+        if (!color.isValid() || !target.isValid()) return;
+        if (!initial.isValid() || color.rgb() != initial.rgb())
+            table.item(target.row(), 1)->setText(QString("%1 %2 %3").arg(color.red()).arg(color.green()).arg(color.blue()));
+        table.setCurrentCell(target.row(), 1);
+    };
+    auto refreshPickerButton = [&](int row) {
         const auto* key = table.item(row, 0);
-        if (!key) return;
+        const auto* value = table.item(row, 1);
+        if (!key || !value) return;
+        const bool color = isRenderColor(key->text());
         const auto type = resourceType(key->text());
-        if (type != "studio" && type != "sprite" && type != "sound") {
+        if (!color && type != "studio" && type != "sprite" && type != "sound") {
             if (table.cellWidget(row, 2)) table.removeCellWidget(row, 2);
             if (table.columnSpan(row, 1) != 2) table.setSpan(row, 1, 1, 2);
             return;
@@ -315,12 +546,17 @@ void Window::showMapProperties(int id) {
             const QPersistentModelIndex target(table.model()->index(row, 0));
             table.setCellWidget(row, 2, button);
             connect(button, &QToolButton::clicked, bindings.get(), [&, target] {
-                if (target.isValid()) pickResource(target.row(), resourceType(target.data().toString()));
+                if (!target.isValid()) return;
+                const auto key = target.data().toString();
+                if (isRenderColor(key)) pickColor(target);
+                else pickResource(target.row(), resourceType(key));
             });
         }
         const auto label = key->data(Qt::UserRole + 1).toString();
-        button->setToolTip(uiText("浏览…") + " " + (label.isEmpty() ? key->text() : label));
+        button->setToolTip((color ? uiText("选择调色板颜色") : uiText("浏览…")) + " " +
+                           (label.isEmpty() ? key->text() : label));
         button->setAccessibleName(button->toolTip());
+        updateColorSwatch(*button, color ? renderColor(value->text()) : QColor{});
     };
     auto syncChoice = [](QComboBox& box, const QString& value) {
         const QSignalBlocker block(box);
@@ -397,10 +633,12 @@ void Window::showMapProperties(int id) {
     });
     connect(&table, &QTableWidget::itemChanged, bindings.get(), [&](QTableWidgetItem* item) {
         if (item->column() == 0) {
-            refreshBrowseButton(item->row());
+            refreshPickerButton(item->row());
             refreshChoiceEditor(item->row());
         } else if (item->column() == 1) {
             syncYaw();
+            if (isRenderColor(table.item(item->row(), 0)->text()))
+                refreshPickerButton(item->row());
             if (auto* box = qobject_cast<QComboBox*>(table.cellWidget(item->row(), 1)))
                 syncChoice(*box, item->text());
             else
@@ -472,7 +710,7 @@ void Window::showMapProperties(int id) {
             item->setToolTip(tip);
             table.item(row, 1)->setToolTip(tip);
             refreshChoiceEditor(row);
-            refreshBrowseButton(row);
+            refreshPickerButton(row);
         }
         table.viewport()->update();
         syncYaw();

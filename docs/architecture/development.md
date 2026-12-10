@@ -1490,3 +1490,67 @@ GitHub 分发包提供 Windows x86 与 x64。x86 从 Qt Base 6.8.1 原版源码�
 **实测**　MSVC 2022 x64 Release。SDHLT 对合成房间完成四阶段编译，生成 15 个门户。示例初始机位位于叶子 6，PVS 包含 7 个叶子和 29 个候选世界面。13 项专项及表面回归测试通过，其中 4 项在 Windows 原生 Qt 平台再次通过。解压包的编辑器与合成示例入口均通过启动检查。
 
 **未验证**　真实地图、大图交互帧时和 CS 客户端 FPS。本次只运行合成样例。使用方法见 [3D 对照测试版](../qa/viewport-lab.md)。
+
+## 2026-12-10 · 实体特效颜色调色板
+
+对象属性的 `rendercolor` 行新增色块按钮。调色板从当前 RGB 值起步，提供预设色、颜色预览以及 RGB 和十六进制输入。原值可直接编辑，色块随数值更新。选色后将三个 0–255 的整数暂存到该行，对象属性确认后才应用到地图草稿。
+
+**实测**　MSVC 2022 x64 Release 构建成功。11 项界面测试在 Windows 原生 Qt 和离屏模式各通过一次。专项用例使用合成 `cycler` 实体，检查 FGD 默认色、手动输入、色块同步、两层取消、确认和撤销。对象属性和调色板的原生窗口均已截图。[对象属性](../../build_qa/editor/rendercolor-screens/rendercolor-property.png) · [调色板](../../build_qa/editor/rendercolor-screens/rendercolor-palette.png) · [原生测试](../../build_qa/editor/rendercolor-windows.xml) · [离屏测试](../../build_qa/editor/rendercolor-offscreen.xml)
+
+**未验证**　真实地图与游戏内渲染效果。
+
+## 2026-12-10 · 简化特效颜色调色板
+
+调色板改为紧凑窗口，保留选色区、色相条、预览色块和十六进制输入。选色区支持鼠标和方向键，十六进制输入接受带或不带 `#` 的六位色值。RGB 数字继续在原属性行中编辑。
+
+**实测**　MSVC 2022 x64 Release 构建及启动检查通过。11 项界面测试在 Windows 原生 Qt 和离屏模式各通过一次。合成 `cycler` 用例覆盖鼠标选色、键盘微调、十六进制输入及非法值、手动 RGB 编辑、确认、取消和撤销。[新版调色板](../../build_qa/editor/rendercolor-compact-screens/rendercolor-palette.png) · [原生测试](../../build_qa/editor/rendercolor-compact-windows.xml) · [离屏测试](../../build_qa/editor/rendercolor-compact-offscreen.xml)
+
+**未验证**　真实地图与游戏内渲染效果。
+
+## 2026-12-10 · 调色板改用 RGB 输入
+
+调色板下方并排显示 R、G、B 三个整数输入框，每项范围为 0–255。修改数值会同步色区位置、色相条和预览色块，图形选色也会回填三个输入框。预览和输入使用同一组 8 位颜色值。
+
+**实测**　MSVC 2022 x64 Release 构建及独立可执行文件启动检查通过。11 项界面测试在 Windows 原生 Qt 和离屏模式各通过一次。合成 `cycler` 用例覆盖 RGB 键盘输入、图形选色、预览同步、草稿确认、取消和撤销。[RGB 调色板](../../build_qa/editor/rendercolor-rgb-screens/rendercolor-palette.png) · [原生测试](../../build_qa/editor/rendercolor-rgb-windows.xml) · [离屏测试](../../build_qa/editor/rendercolor-rgb-offscreen.xml)
+
+已用标准 `gams` 目标重新构建主程序。运行 `Start-GAMS.cmd --smoke-test` 时，实际启动 `build_qa/editor/Release/gams.exe`，进程退出码为 0。主程序包含 R、G、B 三个输入控件。[主程序构建日志](../../build_qa/editor/rendercolor-rgb-main-build.log)
+
+**未验证**　真实地图与游戏内渲染效果。
+
+## 2026-12-10 · 修复首次拖动色相条时的 RGB 更新
+
+纯黑没有可见的色相。从纯黑拖动色相条时，调色板会立即选中该色相的鲜色，并同步 RGB 数字和预览。由灰色开始时保留原亮度，由已有颜色开始时保留亮度和饱和度。
+
+**实测**　合成 `cycler` 用例从 `0 0 0` 打开调色板，模拟按下并拖动滑块，确认松开鼠标前 RGB 和预览已经更新。11 项界面测试在 Windows 原生 Qt 和离屏模式各通过一次。MSVC 2022 Release 主程序通过 `Start-GAMS.cmd --smoke-test` 启动检查。[原生测试](../../build_qa/editor/rendercolor-first-drag-windows.xml) · [离屏测试](../../build_qa/editor/rendercolor-first-drag-offscreen.xml)
+
+**未验证**　真实地图与游戏内渲染效果。
+
+## 2026-12-10 · 色相条点击即定位
+
+左键按下色相条时，滑块立即定位到点击处，RGB 和预览色块同步更新。也可以继续拖动滑块调整颜色。
+
+**实测**　用合成 `cycler` 验证了点击色相条中央和两端、松开鼠标前 RGB 与预览同步，以及滑块拖动。11 项界面测试在 Windows 原生 Qt 和离屏模式各通过一次。MSVC 2022 Release 主程序通过 `Start-GAMS.cmd --smoke-test` 启动检查。[原生测试](../../build_qa/editor/rendercolor-hue-click-windows.xml) · [离屏测试](../../build_qa/editor/rendercolor-hue-click-offscreen.xml)
+
+**未验证**　真实地图与游戏内渲染效果。
+
+## 2026-12-10 · 传送目的地标记与朝向
+
+`info_teleport_destination` 在对象编辑视图中显示为绿色小方块。箭头用 `angles` 的俯仰和偏航计算，在透视图中参与墙面遮挡，在二维视图中沿对应平面投影。选中时方块沿用红色轮廓。缺少 `angles` 时读取 `angle`，两项都缺失时箭头指向正 X。
+
+**实测**　用合成 MAP 验证了简体中文 FGD 下的四视图标记、修改角度后的箭头、墙面遮挡和透视点选。Windows 原生运行通过 10 项测试，含 OpenGL 直绘和 Direct3D 11 回归。离屏通过 8 项，跳过的 2 项 OpenGL 测试已在原生环境通过。MSVC 2022 Release 主程序通过 `Start-GAMS.cmd --smoke-test`。[四视图截图](../../build_qa/editor/teleport-marker-screens/teleport-destination-marker.png) · [原生测试](../../build_qa/editor/teleport-marker-windows.xml) · [离屏测试](../../build_qa/editor/teleport-marker-offscreen.xml)
+
+**未验证**　真实地图和游戏内传送表现。
+
+## 2026-12-10 · 统一碰撞和显示开关的中文用词
+
+简体中文 Counter-Strike FGD 把 `zhlt_noclip` 显示为「可穿过」。该字段和 `zhlt_invisible` 的开关标签使用「是」「否」。18 处字段定义的键名、默认值和选项原值保持一致。
+
+**实测**　合成 `func_wall` 的属性窗口显示新标签，选择「是」仍写入原值 `1`，撤销可以恢复原稿。Windows 原生和离屏模式各通过 7 项相关测试。主程序通过 `Start-GAMS.cmd --smoke-test`。[对象属性截图](../../build_qa/editor/chinese-wall-switches-screens/chinese-wall-switches.png) · [原生测试](../../build_qa/editor/chinese-wall-switches-windows.xml) · [离屏测试](../../build_qa/editor/chinese-wall-switches-offscreen.xml)
+
+「估算编译时间」的 `estimate` 开关也使用「是」「否」，原值仍为 `1` 和空值。内置中文资源中保留人质动画第 59、60 项的「点头」「摇头」。
+
+**实测**　从内置 FGD 读取并核对了两项开关选项和两个动画名称。Windows 原生和离屏模式各通过 8 项相关测试，更新后的主程序通过 `Start-GAMS.cmd --smoke-test`。[原生测试](../../build_qa/editor/chinese-switch-labels-windows.xml) · [离屏测试](../../build_qa/editor/chinese-switch-labels-offscreen.xml)
+
+检查了内置 Counter-Strike、SDHLT、ZHLT 三份简体中文 FGD。将「新关卡单元」「给予远跳模块」「详细编译日志」「自动检测 WAD」「彩色 RAD 调试光照」的二元开关统一为「是」「否」。保留原动画名称和模式、类型选项。
+
+**实测**　逐项对比了 172 处下拉选项定义的原值与默认值，并核对所有动画序列。Windows 原生和离屏模式各通过 8 项相关测试，主程序通过 `Start-GAMS.cmd --smoke-test`。[原生测试](../../build_qa/editor/chinese-binary-switches-windows.xml) · [离屏测试](../../build_qa/editor/chinese-binary-switches-offscreen.xml)
