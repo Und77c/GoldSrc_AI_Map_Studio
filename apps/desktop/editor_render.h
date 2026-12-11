@@ -45,6 +45,7 @@ std::optional<QLineF> projectSegment(QVector3D a, QVector3D b, const EditorCamer
 struct MapSurfaceHit {
     QVector3D position, normal;
     int entity = -1, brush = -1;
+    QString texture;
     QVector3D placementOrigin(QVector3D low, QVector3D high) const;
 };
 std::optional<MapSurfaceHit> pickMapSurface(const BrushScene& scene, EditorCamera camera, QSize viewport,

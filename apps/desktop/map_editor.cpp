@@ -26,6 +26,7 @@
 #include <QCryptographicHash>
 #include <QContextMenuEvent>
 #include <QComboBox>
+#include <QStandardItemModel>
 #include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -256,8 +257,14 @@ class MapViewport final : public QWidget {
         modePicker.setObjectName("viewportModePicker");
         modePicker.move(6,5);
         modePicker.setToolTip(uiText("切换这个视图的投影和绘制模式"));
-        for (int mode : QList<int>{1, 3, 2} + ViewportLayout::perspectiveModes())
-            modePicker.addItem(ViewportLayout::modeTitle(mode),mode);
+        for (int mode : QList<int>{1, 3, 2} + ViewportLayout::perspectiveModes()) {
+            if (mode == ViewportLayout::perspectiveModes().first()) {
+                modePicker.addItem(uiText("3D 视图"));
+                auto* model = qobject_cast<QStandardItemModel*>(modePicker.model());
+                model->item(modePicker.count() - 1)->setFlags(Qt::NoItemFlags);
+            }
+            modePicker.addItem(ViewportLayout::modeMenuTitle(mode), mode);
+        }
         modePicker.setMaxVisibleItems(modePicker.count());
         modePicker.setSizeAdjustPolicy(QComboBox::AdjustToContents);
         modePicker.adjustSize();
@@ -267,7 +274,8 @@ class MapViewport final : public QWidget {
         walkSpeedReadout.move(7, 32);
         walkSpeedReadout.hide();
         connect(&modePicker,&QComboBox::activated,this,[this](int row) {
-            if (!walking) { setMode(modePicker.itemData(row).toInt()); setFocus(); }
+            const auto mode = modePicker.itemData(row);
+            if (!walking && mode.isValid()) { setMode(mode.toInt()); setFocus(); }
         });
         flyTimer.setInterval(16);
         connect(&flyTimer, &QTimer::timeout, this, [this] {
@@ -279,6 +287,7 @@ class MapViewport final : public QWidget {
         linkedGridTimer.setTimerType(Qt::PreciseTimer);
         connect(&linkedGridTimer, &QTimer::timeout, this, [this] { requestFrame(); });
         detailTimer.setSingleShot(true);
+        detailTimer.setTimerType(Qt::PreciseTimer);
         detailTimer.setInterval(150);
         connect(&detailTimer, &QTimer::timeout, this, [this] {
             invalidateCameraBackdrop();
@@ -356,7 +365,11 @@ class MapViewport final : public QWidget {
     void setMode(int mode) {
         if (property("viewMode").toInt() != mode) {
             clearGridImages();
-            previewLights.reset();
+            // Keep the last 3D lighting preview when comparing it with ordinary textures.
+            if (!ViewportLayout::perspectiveModes().contains(mode) ||
+                (previewLights && !previewLights->rad.isEmpty() &&
+                 !previewLights->lighting.matchesEmissionFile(previewLights->rad)))
+                previewLights.reset();
             smoothingGroups = {};
             interruptMouseGesture();
             unsetCursor();
@@ -393,7 +406,6 @@ class MapViewport final : public QWidget {
     }
     void configureRendering() {
         detailTimer.stop();
-        slowFullFrame = false;
         lastFrame = {};
         if (kind == Perspective && (e.textureAnimation || e.animateModels || e.dynamicSky || e.models.animatedSprites)) {
             if (!animationClock.isValid()) animationClock.start();
@@ -425,8 +437,9 @@ class MapViewport final : public QWidget {
         if (!walking) {
             e.lastNavigationInCamera = true;
             e.editNavigationClock.start();
+            // Refresh the point-picking image once the camera has settled.
+            if (!e.scene.points.isEmpty()) detailTimer.start();
         }
-        if (!walking && slowFullFrame) detailTimer.start();
         const auto previousCenter = e.center;
         if (e.followCamera) e.center = camera.eye;
         const bool guide = e.drawCamera || e.tool->currentIndex() == CameraTool;
@@ -487,7 +500,26 @@ class MapViewport final : public QWidget {
         requestFrame();
     }
 
+    QString textureUnderCursor(QPointF pos) const {
+        const auto hit = surfaceHit(pos);
+        return hit ? hit->texture : QString{};
+    }
+    void beginTextureLightPreview() {
+        const int mode = property("viewMode").toInt();
+        if (mode != 9 && mode != 10) {
+            beforeTextureLights = mode;
+            setMode(9);
+        }
+        previewLights.reset();
+    }
+    void endTextureLightPreview() {
+        previewLights.reset();
+        if (beforeTextureLights) setMode(*beforeTextureLights);
+        beforeTextureLights.reset();
+        requestFrame();
+    }
   private:
+    std::optional<int> beforeTextureLights;
     MapEditor& e;
     View kind;
     QComboBox modePicker{this};
@@ -990,21 +1022,32 @@ class MapViewport final : public QWidget {
         QString rad;
         WalkLighting::Shadows shadows;
         QList<SceneBrush> brushes;
+        QHash<QString, QImage> materials;
         WalkLighting lighting;
     };
     std::unique_ptr<PreviewLights> previewLights;
     WalkLighting* lightsForView(const BrushScene& shown, RenderStyle style) {
         const auto* draft = e.studio.activeDraft();
         if (!draft) return nullptr;
+        const auto& materials = e.materials->renderImages();
         auto shadows = WalkLighting::Shadows::DirectLight;
         if (style == RenderStyle::RayLighting)
             shadows = e.viewRenderer == ViewRenderer::Software ? WalkLighting::Shadows::Software : WalkLighting::Shadows::Hardware;
         if (!previewLights || previewLights->document != draft->documentId() ||
             previewLights->revision != draft->revision() || previewLights->rad != e.previewRadPath ||
-            previewLights->shadows != shadows || !previewLights->brushes.isSharedWith(shown.brushes)) {
+            previewLights->shadows != shadows || !previewLights->brushes.isSharedWith(shown.brushes) ||
+            !previewLights->materials.isSharedWith(materials) ||
+            (e.liveTextureLights && !previewLights->lighting.updatePreviewEmission(*e.liveTextureLights))) {
+            std::shared_ptr<VulkanRayDevice> device;
+            if (shadows == WalkLighting::Shadows::Hardware && !candidates.isEmpty() && candidates.first() == BrushApi::Vulkan) {
+                if (!walkGpu) walkGpu = std::make_unique<WalkGpu>(BrushApi::Vulkan);
+                device = walkGpu->rayDevice();
+            }
             previewLights.reset(new PreviewLights{draft->documentId(), draft->revision(), e.previewRadPath, shadows,
-                                                  shown.brushes, WalkLighting(*draft, shown, e.previewRadPath, shadows)});
+                                                  shown.brushes, materials, WalkLighting(*draft, shown, e.previewRadPath, shadows, std::move(device),
+                                                        e.liveTextureLights ? &*e.liveTextureLights : nullptr, &materials)});
         }
+        if (e.liveTextureLights) previewLights->lighting.setPreviewBounces(e.texturePreviewBounces);
         return &previewLights->lighting;
     }
     QElapsedTimer elapsed;
@@ -1012,7 +1055,6 @@ class MapViewport final : public QWidget {
     QTimer timer;
     QTimer repaintTimer, animationTimer, flyTimer;
     QTimer detailTimer, linkedGridTimer;
-    bool slowFullFrame{};
     std::unique_ptr<WalkGpu> walkGpu;
     QList<BrushApi> candidates;
     QString reportedRenderer;
@@ -1543,7 +1585,7 @@ class MapViewport final : public QWidget {
         if (moved) cameraMoved();
     }
     QSize frameSize() const {
-        const QSize maximum = e.powerSaving || detailTimer.isActive() ? QSize(480, 360) : QSize(900, 650);
+        const QSize maximum = e.powerSaving ? QSize(480, 360) : QSize(900, 650);
         return width() > maximum.width() || height() > maximum.height()
             ? size().scaled(maximum, Qt::KeepAspectRatio) : size();
     }
@@ -1939,7 +1981,7 @@ class MapViewport final : public QWidget {
                 if (!walking && e.drawLinks) viewCamera.targetLinks = e.entityLinks;
                 viewCamera.cacheStaticBrushes = e.staticBrushCacheEnabled && !walking && !e.shapePreview && !showRock;
                 if (!walking && !e.surfacePreview.empty()) viewCamera.surfacePreview = &e.surfacePreview;
-                if (walking) viewCamera.lighting = &simulation->lighting();
+                if (walking && !e.liveTextureLights) viewCamera.lighting = &simulation->lighting();
                 else if (renderStyle() == RenderStyle::LegacyLighting || renderStyle() == RenderStyle::RayLighting)
                     viewCamera.lighting = lightsForView(shown, renderStyle());
                 else if (renderStyle() == RenderStyle::SmoothingGroups)
@@ -1950,7 +1992,8 @@ class MapViewport final : public QWidget {
                 viewCamera.sky = &e.sky;
                 viewCamera.skySeconds = e.dynamicSky ? animationClock.elapsed()/1000.0 : 0;
 
-                bool selectionVisible = true;
+                // The red selection overlay would mask the texture light the user is tuning.
+                bool selectionVisible = !e.liveTextureLights.has_value();
                 if (!e.dragSelection) {
                     for (auto* widget : e.workspace->allViews()) {
                         auto* pane = static_cast<MapViewport*>(widget);
@@ -1958,8 +2001,7 @@ class MapViewport final : public QWidget {
                             pane->press != pane->last) { selectionVisible = false; break; }
                     }
                 }
-                const bool supersample = e.supersample && !detailTimer.isActive();
-                const auto pixels = supersample ? renderSize * 2 : renderSize;
+                const auto pixels = e.supersample ? renderSize * 2 : renderSize;
                 // The frame budget includes drawing time.
                 frameClock.start();
                 const auto* faces = !walking && e.tool->currentIndex() == FacePaint ? &e.textureFaces : nullptr;
@@ -2037,8 +2079,7 @@ class MapViewport final : public QWidget {
                         snapshot.moved.insert({selectedEntity,selectedBrush});
                     }
                 } else pickFrame.reset();
-                if (!directFrame && supersample) lastFrame = lastFrame.scaled(renderSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-                if (!walking && !detailTimer.isActive()) slowFullFrame = frameClock.elapsed() > 25;
+                if (!directFrame && e.supersample) lastFrame = lastFrame.scaled(renderSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
             } else if (!repaintTimer.isActive()) repaintTimer.start(qMax(1, int(minInterval - frameClock.elapsed()) + 1));
 #ifdef GAMS_VIEWPORT_LAB
             if (directFrame && target) {
@@ -2405,7 +2446,7 @@ class MapViewport final : public QWidget {
     enum class PickAction { Select, SelectForDrag, ContextMenu, ApplyTexture };
     std::optional<MapSurfaceHit> surfaceHit(QPointF cursor) const {
         if (!QRectF(rect()).contains(cursor)) return {};
-        const QSize pixels = frameSize() * (e.supersample && !detailTimer.isActive() ? 2 : 1);
+        const QSize pixels = frameSize() * (e.supersample ? 2 : 1);
         const QPoint sample(int(cursor.x() * pixels.width() / width()),
                             int(cursor.y() * pixels.height() / height()));
         return pickMapSurface(e.scene, sceneCamera(), pixels, sample, e.materials->renderImages(),
@@ -4428,6 +4469,12 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     });
     textureActions->addWidget(surfacePropertiesButton);
     textureForm->addRow(textureActions);
+    auto* emission = new QPushButton(uiText("纹理发光（RAD）…"));
+    emission->setObjectName("dockTextureLight");
+    connect(emission, &QPushButton::clicked, this, [this] {
+        if (editTextureLight) editTextureLight(material->text().trimmed());
+    });
+    textureForm->addRow(emission);
     auto* palette = materials->createPalette(texturePanel, material);
     auto* dockLayout = new QVBoxLayout;
     dockLayout->addLayout(textureForm);
@@ -4808,6 +4855,12 @@ void MapEditor::openSelectionMenu(const QPoint& globalPosition, MapViewport* pan
     menu->setAttribute(Qt::WA_DeleteOnClose);
     selectionMenu = menu;
     connect(menu, &QMenu::aboutToHide, this, [this] { selectionMenu = nullptr; });
+    if (pane->projection() == Perspective && editTextureLight) {
+        const auto texture = pane->textureUnderCursor(pane->mapFromGlobal(globalPosition));
+        if (!texture.isEmpty())
+            menu->addAction(uiText("纹理发光（RAD）…"), this, [this, texture] { editTextureLight(texture); })
+                ->setObjectName("faceTextureLight");
+    }
     if (entity >= 0 || !solids.isEmpty()) {
         menu->addAction(copyAction);
         menu->addAction(cutAction);
@@ -6655,6 +6708,35 @@ void MapEditor::rememberPickedAsset(int id, const QString& reference, const QStr
         refreshModels(*draft);
         updateViews();
     }
+}
+QWidget* MapEditor::beginTextureLightPreview() {
+    QWidget* target = nullptr;
+    for (auto* widget : workspace->allViews()) {
+        auto* view = static_cast<MapViewport*>(widget);
+        if (view->isVisible() && view->projection() == Perspective) {
+            if (!target || view == workspace->activeView()) target = view;
+            view->beginTextureLightPreview();
+        }
+    }
+    if (!target) {
+        target = workspace->activeView();
+        if (target) static_cast<MapViewport*>(target)->beginTextureLightPreview();
+    }
+    return target;
+}
+void MapEditor::previewTextureLights(const QHash<QString, QVector3D>& emission, int bounces) {
+    liveTextureLights = emission;
+    texturePreviewBounces = bounces;
+    for (auto* widget : workspace->allViews()) {
+        auto* view = static_cast<MapViewport*>(widget);
+        if (view->isVisible() && view->projection() == Perspective) view->requestFrame();
+    }
+}
+void MapEditor::endTextureLightPreview() {
+    liveTextureLights.reset();
+    texturePreviewBounces = 1;
+    for (auto* widget : workspace->allViews())
+        static_cast<MapViewport*>(widget)->endTextureLightPreview();
 }
 void MapEditor::setModelRoots(const QStringList& roots, const QStringList& installedRoots) {
     if (models.roots == roots && models.installedRoots == installedRoots) return;

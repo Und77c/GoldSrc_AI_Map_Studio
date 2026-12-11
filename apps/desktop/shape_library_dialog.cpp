@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QRandomGenerator>
 #include <QSignalBlocker>
 #include <QVBoxLayout>
 
@@ -40,10 +41,13 @@ QImage thumbnail(const BrushClipboard& shape, std::stop_token stop) {
 struct PreviewRequest {
     QString category, name;
     int preset;
+    std::optional<BrushClipboard> terrainTemplate;
+    quint32 seed{};
 };
 struct ShapePreview {
     BrushClipboard shape;
     QImage image;
+    bool canVary{};
 };
 using PreviewCache = QCache<QByteArray, ShapePreview>;
 
@@ -51,6 +55,11 @@ Result<ShapePreview> preparePreview(const ShapeLibrary& library, const PreviewRe
                                     PreviewCache& cache, std::stop_token stop) {
     const Error cancelled{"shape.cancelled", {}, {}};
     if (stop.stop_requested()) return cancelled;
+    if (request.terrainTemplate) {
+        auto variant = request.terrainTemplate->terrainVariation(request.seed, stop);
+        if (!variant) return variant.error();
+        return ShapePreview{variant.value(), thumbnail(variant.value(), stop), true};
+    }
     QByteArray bytes, key;
     if (request.preset >= 0) {
         key = QByteArray::number(request.preset);
@@ -65,7 +74,8 @@ Result<ShapePreview> preparePreview(const ShapeLibrary& library, const PreviewRe
     auto shape = request.preset >= 0 ? ShapeLibrary::terrain(request.preset) : BrushClipboard::read(bytes, stop);
     if (!shape) return shape.error();
     if (stop.stop_requested()) return cancelled;
-    ShapePreview result{shape.value(), thumbnail(shape.value(), stop)};
+    ShapePreview result{shape.value(), thumbnail(shape.value(), stop),
+                        request.preset < 0 && shape.value().canVaryTerrain()};
     if (stop.stop_requested()) return cancelled;
     // Charge serialized geometry and thumbnail pixels as in the original dialog cache.
     const auto cost = result.shape.bytes().size() + result.image.sizeInBytes();
@@ -106,6 +116,9 @@ std::optional<BrushClipboard> chooseLibraryShape(QWidget* parent, const ShapeLib
     layout->addWidget(&status);
     QDialogButtonBox buttons(QDialogButtonBox::Cancel);
     buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
+    auto* reroll = buttons.addButton(uiText("换个造型"), QDialogButtonBox::ActionRole);
+    reroll->setObjectName("rerollLibraryShape");
+    reroll->hide();
     auto* save = buttons.addButton(uiText("保存当前选区…"), QDialogButtonBox::ActionRole);
     save->setObjectName("saveLibrarySelection");
     save->setEnabled(bool(saveSelection));
@@ -115,6 +128,8 @@ std::optional<BrushClipboard> chooseLibraryShape(QWidget* parent, const ShapeLib
     place->setDefault(true);
     layout->addWidget(&buttons);
     std::optional<BrushClipboard> selected;
+    std::optional<BrushClipboard> terrainTemplate;
+    quint32 seed = QRandomGenerator::global()->generate();
     // Only the active worker accesses this dialog's cache. Its inputs outlive a closed dialog.
     auto cache = std::make_shared<PreviewCache>(2 * 1024 * 1024);
     QFutureWatcher<Result<ShapePreview>> watcher;
@@ -140,9 +155,16 @@ std::optional<BrushClipboard> chooseLibraryShape(QWidget* parent, const ShapeLib
         const auto result = watcher.result();
         if (!result) {
             status.setText(result.error().message);
+            // A failed reroll leaves the last valid preview available.
+            place->setEnabled(selected.has_value());
+            reroll->setEnabled(terrainTemplate.has_value());
+            placeWhenReady = false;
             return;
         }
         selected = result.value().shape;
+        if (result.value().canVary && !terrainTemplate) terrainTemplate = selected;
+        reroll->setVisible(terrainTemplate.has_value());
+        reroll->setEnabled(terrainTemplate.has_value());
         preview.setPixmap(QPixmap::fromImage(result.value().image));
         status.setText(uiText("%1 块固体").arg(selected->previewKeys().size()));
         place->setEnabled(true);
@@ -153,6 +175,8 @@ std::optional<BrushClipboard> chooseLibraryShape(QWidget* parent, const ShapeLib
         pending.reset();
         placeWhenReady = false;
         selected.reset();
+        terrainTemplate.reset();
+        reroll->hide();
         preview.clear();
         place->setEnabled(false);
         auto* item = shapes.currentItem();
@@ -165,6 +189,14 @@ std::optional<BrushClipboard> chooseLibraryShape(QWidget* parent, const ShapeLib
         pending = PreviewRequest{category.currentData().toString(), item->text(), preset.isValid() ? preset.toInt() : -1};
         startPending();
     };
+    QObject::connect(reroll, &QPushButton::clicked, &dialog, [&] {
+        if (!terrainTemplate || running) return;
+        reroll->setEnabled(false);
+        place->setEnabled(false);
+        status.setText(uiText("正在载入预览…"));
+        pending = PreviewRequest{{}, {}, -1, terrainTemplate, ++seed};
+        startPending();
+    });
     auto listCategory = [&](const QString& selectName = {}) {
         {
             const QSignalBlocker block(shapes);
@@ -189,7 +221,7 @@ std::optional<BrushClipboard> chooseLibraryShape(QWidget* parent, const ShapeLib
     QObject::connect(&category, &QComboBox::currentIndexChanged, &connections, [&] { listCategory(); });
     QObject::connect(&shapes, &QListWidget::currentRowChanged, &connections, refresh);
     QObject::connect(&shapes, &QListWidget::itemDoubleClicked, &connections, [&] {
-        if (selected) dialog.accept();
+        if (place->isEnabled()) dialog.accept();
         else placeWhenReady = running;
     });
     QObject::connect(save, &QPushButton::clicked, &dialog, [&] {

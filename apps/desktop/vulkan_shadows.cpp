@@ -1,10 +1,13 @@
 #include "vulkan_shadows.h"
 #include <vulkan/vulkan_raii.hpp>
+#include "brush_backend.h"
+#include <rhi/qrhi_platform.h>
 #include <QFile>
 #include <QDebug>
 #include <algorithm>
 #include <array>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 #include <cstring>
 
@@ -23,12 +26,32 @@ struct Acceleration {
     Buffer storage;
     vr::AccelerationStructureKHR structure{nullptr};
 };
-class ShadowDevice final : public VulkanShadows {
+// Vulkan-Hpp needs an instance dispatcher for the lifetime of the native device.
+struct RayInstance {
+    std::shared_ptr<QVulkanInstance> viewport;
+    vr::Instance handle{nullptr};
+    ~RayInstance() { if (viewport) handle.release(); }
+};
+}
+
+struct VulkanRayDevice {
     vr::Context context;
-    vr::Instance instance{nullptr};
+    RayInstance instance;
     vr::PhysicalDevice adapter{nullptr};
     vr::Device device{nullptr};
     vr::Queue queue{nullptr};
+    uint32_t family{}, scratchAlignment{};
+
+    ~VulkanRayDevice() {
+        if (instance.viewport && *device) instance.viewport->resetDeviceFunctions(*device);
+    }
+    bool open();
+};
+
+namespace {
+class ShadowScene final : public VulkanShadows {
+    std::shared_ptr<VulkanRayDevice> runtime;
+    const vr::Device& device;
     vr::CommandPool pool{nullptr};
     Acceleration bottom, top;
     Buffer queryBuffer;
@@ -38,14 +61,12 @@ class ShadowDevice final : public VulkanShadows {
     vr::DescriptorPool descriptorPool{nullptr};
     vr::DescriptorSet descriptors{nullptr};
     std::vector<bool> skyTriangles;
-    uint32_t scratchAlignment{};
-    static constexpr size_t capacity = 48 * 48;
 
     Buffer allocate(vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags flags) {
         Buffer result;
         result.buffer = device.createBuffer({{}, size, usage});
         const auto req = result.buffer.getMemoryRequirements();
-        const auto properties = adapter.getMemoryProperties();
+        const auto properties = runtime->adapter.getMemoryProperties();
         uint32_t i = 0;
         for (; i < properties.memoryTypeCount; ++i)
             if ((req.memoryTypeBits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags) break;
@@ -75,8 +96,8 @@ class ShadowDevice final : public VulkanShadows {
         cmd.end();
         vk::SubmitInfo info;
         info.setCommandBuffers(*cmd);
-        queue.submit(info);
-        queue.waitIdle();
+        runtime->queue.submit(info);
+        runtime->queue.waitIdle();
     }
     Acceleration build(vk::AccelerationStructureTypeKHR type, const vk::AccelerationStructureGeometryKHR& geometry,
                        uint32_t count) {
@@ -89,6 +110,7 @@ class ShadowDevice final : public VulkanShadows {
                                   Usage::eShaderDeviceAddress, Memory::eDeviceLocal);
         result.structure = device.createAccelerationStructureKHR({{}, *result.storage.buffer, 0,
                                                                   sizes.accelerationStructureSize, type});
+        const auto scratchAlignment = runtime->scratchAlignment;
         auto scratch = allocate(sizes.buildScratchSize + scratchAlignment, Usage::eStorageBuffer | Usage::eShaderDeviceAddress,
                                 Memory::eDeviceLocal);
         info.dstAccelerationStructure = *result.structure;
@@ -105,55 +127,11 @@ class ShadowDevice final : public VulkanShadows {
         });
         return result;
     }
-    bool openDevice() {
-        vk::ApplicationInfo app("GAMS lighting preview", 1, nullptr, 0, VK_API_VERSION_1_2);
-        instance = context.createInstance({{}, &app});
-        const std::array extensions{VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
-                                    VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
-        for (auto& gpu : instance.enumeratePhysicalDevices()) {
-            const auto props = gpu.getProperties();
-            if (props.apiVersion < VK_API_VERSION_1_2 || props.deviceType == vk::PhysicalDeviceType::eCpu) continue;
-            const auto supported = gpu.enumerateDeviceExtensionProperties();
-            if (!std::all_of(extensions.begin(), extensions.end(), [&](const char* name) {
-                return std::any_of(supported.begin(), supported.end(), [&](const auto& ext) {
-                    return std::strcmp(ext.extensionName, name) == 0;
-                });
-            })) continue;
-            auto features = gpu.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceBufferDeviceAddressFeatures,
-                vk::PhysicalDeviceAccelerationStructureFeaturesKHR, vk::PhysicalDeviceRayQueryFeaturesKHR>();
-            if (!features.get<vk::PhysicalDeviceRayQueryFeaturesKHR>().rayQuery ||
-                !features.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().accelerationStructure ||
-                !features.get<vk::PhysicalDeviceBufferDeviceAddressFeatures>().bufferDeviceAddress) continue;
-            const auto families = gpu.getQueueFamilyProperties();
-            const auto it = std::find_if(families.begin(), families.end(), [](const auto& q) {
-                return bool(q.queueFlags & vk::QueueFlagBits::eCompute);
-            });
-            if (it == families.end()) continue;
-            const uint32_t family = uint32_t(it - families.begin());
-            const float priority = 1;
-            vk::DeviceQueueCreateInfo queues({}, family, 1, &priority);
-            vk::PhysicalDeviceRayQueryFeaturesKHR ray(true);
-            vk::PhysicalDeviceAccelerationStructureFeaturesKHR accel;
-            accel.setAccelerationStructure(true).setPNext(&ray);
-            vk::PhysicalDeviceBufferDeviceAddressFeatures addresses;
-            addresses.setBufferDeviceAddress(true).setPNext(&accel);
-            vk::DeviceCreateInfo create;
-            create.setQueueCreateInfos(queues).setPEnabledExtensionNames(extensions).setPNext(&addresses);
-            adapter = std::move(gpu);
-            device = adapter.createDevice(create);
-            queue = device.getQueue(family, 0);
-            pool = device.createCommandPool({vk::CommandPoolCreateFlagBits::eTransient, family});
-            const auto limits = adapter.getProperties2<vk::PhysicalDeviceProperties2,
-                                                       vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
-            scratchAlignment = limits.get<vk::PhysicalDeviceAccelerationStructurePropertiesKHR>().minAccelerationStructureScratchOffsetAlignment;
-            return true;
-        }
-        return false;
-    }
-
   public:
+    explicit ShadowScene(std::shared_ptr<VulkanRayDevice> source)
+        : runtime(std::move(source)), device(runtime->device) {}
     bool initialize(const QList<SceneBrush>& brushes) {
-        if (brushes.isEmpty() || !openDevice()) return false;
+        pool = device.createCommandPool({vk::CommandPoolCreateFlagBits::eTransient, runtime->family});
         std::vector<QVector3D> vertices;
         for (const auto& brush : brushes)
             for (const auto& face : brush.faces)
@@ -178,7 +156,7 @@ class ShadowDevice final : public VulkanShadows {
         geometry.setGeometryType(vk::GeometryTypeKHR::eInstances);
         geometry.geometry.instances = vk::AccelerationStructureGeometryInstancesDataKHR(false, address(instances));
         top = build(vk::AccelerationStructureTypeKHR::eTopLevel, geometry, 1);
-        queryBuffer = allocate(capacity * sizeof(ShadowRay), Usage::eStorageBuffer, Memory::eHostVisible | Memory::eHostCoherent);
+        queryBuffer = allocate(batchCapacity * sizeof(ShadowRay), Usage::eStorageBuffer, Memory::eHostVisible | Memory::eHostCoherent);
 
         const auto stage = vk::ShaderStageFlagBits::eCompute;
         const std::array bindings{vk::DescriptorSetLayoutBinding(0, vk::DescriptorType::eAccelerationStructureKHR, 1, stage),
@@ -209,7 +187,7 @@ class ShadowDevice final : public VulkanShadows {
     }
     bool trace(std::span<ShadowRay> rays) override {
         if (rays.empty()) return true;
-        if (rays.size() > capacity) return false;
+        if (rays.size() > batchCapacity) return false;
         try {
             const auto count = uint32_t(rays.size());
             std::memcpy(queryBuffer.memory.mapMemory(0, rays.size_bytes()), rays.data(), rays.size_bytes());
@@ -232,12 +210,116 @@ class ShadowDevice final : public VulkanShadows {
     }
 };
 }
-std::unique_ptr<VulkanShadows> VulkanShadows::create(const QList<SceneBrush>& occluders) {
+bool VulkanRayDevice::open() {
+    const auto& viewport = instance.viewport;
+    if (viewport) {
+        // Qt may use a custom Vulkan loader. Only borrow its handles through a compatible dispatcher.
+        if (!qEnvironmentVariableIsEmpty("QT_VULKAN_LIB") &&
+            reinterpret_cast<PFN_vkGetInstanceProcAddr>(viewport->getInstanceProcAddr("vkGetInstanceProcAddr")) !=
+                context.getDispatcher()->vkGetInstanceProcAddr)
+            return false;
+        instance.handle = vr::Instance(context, viewport->vkInstance());
+    } else {
+        vk::ApplicationInfo app("GAMS lighting preview", 1, nullptr, 0, VK_API_VERSION_1_2);
+        instance.handle = context.createInstance({{}, &app});
+    }
+    auto devices = instance.handle.enumeratePhysicalDevices();
+    // QRhi's default is adapter zero. Keep its configured adapter for rasterization.
+    const auto viewportIndex = size_t(std::max(0, qEnvironmentVariableIntValue("QT_VK_PHYSICAL_DEVICE_INDEX")));
+    for (size_t i = 0; i < devices.size(); ++i) {
+        if (viewport && i != viewportIndex) continue;
+        auto& gpu = devices[i];
+        const auto props = gpu.getProperties();
+        if (props.apiVersion < VK_API_VERSION_1_2 || props.deviceType == vk::PhysicalDeviceType::eCpu) continue;
+        const auto supported = gpu.enumerateDeviceExtensionProperties();
+        auto supports = [&](const QByteArray& name) {
+            return std::any_of(supported.begin(), supported.end(), [&](const auto& ext) {
+                return name == ext.extensionName.data();
+            });
+        };
+        QByteArrayList enabled{VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                               VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+        if (!std::all_of(enabled.cbegin(), enabled.cend(), supports)) continue;
+        if (viewport) {
+            const auto requested = QRhiVulkanInitParams::preferredExtensionsForImportedDevice()
+                                 + qgetenv("QT_VULKAN_DEVICE_EXTENSIONS").split(';');
+            for (const auto& ext : requested)
+                if (!ext.isEmpty() && supports(ext) && !enabled.contains(ext)) enabled.append(ext);
+        }
+        if (supports("VK_KHR_portability_subset")) enabled.append("VK_KHR_portability_subset");
+        std::vector<const char*> names;
+        for (const auto& ext : std::as_const(enabled)) names.push_back(ext.constData());
+
+        auto features = gpu.getFeatures2<vk::PhysicalDeviceFeatures2, vk::PhysicalDeviceVulkan11Features,
+            vk::PhysicalDeviceVulkan12Features, vk::PhysicalDeviceAccelerationStructureFeaturesKHR,
+            vk::PhysicalDeviceRayQueryFeaturesKHR>();
+        auto& core = features.get<vk::PhysicalDeviceFeatures2>();
+        auto& v12 = features.get<vk::PhysicalDeviceVulkan12Features>();
+        if (!v12.bufferDeviceAddress || !features.get<vk::PhysicalDeviceRayQueryFeaturesKHR>().rayQuery ||
+            !features.get<vk::PhysicalDeviceAccelerationStructureFeaturesKHR>().accelerationStructure) continue;
+        const auto families = gpu.getQueueFamilyProperties();
+        vk::QueueFlags flags = vk::QueueFlagBits::eCompute;
+        if (viewport) flags |= vk::QueueFlagBits::eGraphics;
+        const auto it = std::find_if(families.begin(), families.end(), [&](const auto& q) {
+            return (q.queueFlags & flags) == flags;
+        });
+        if (it == families.end()) continue;
+        family = uint32_t(it - families.begin());
+        const float priority = 1;
+        vk::DeviceQueueCreateInfo queues({}, family, 1, &priority);
+        vk::PhysicalDeviceRayQueryFeaturesKHR ray(true);
+        vk::PhysicalDeviceAccelerationStructureFeaturesKHR accel;
+        accel.setAccelerationStructure(true).setPNext(&ray);
+        vk::PhysicalDeviceBufferDeviceAddressFeatures addresses;
+        addresses.setBufferDeviceAddress(true).setPNext(&accel);
+        vk::DeviceCreateInfo create;
+        create.setQueueCreateInfos(queues).setPEnabledExtensionNames(names).setPNext(&addresses);
+        if (viewport) {
+            // QRhi queries the supported core features of an imported device. Enable
+            // the same Vulkan 1.0-1.2 features as its native path plus ray queries.
+            core.features.robustBufferAccess = false;
+            v12.pNext = &accel;
+            create.pNext = &core;
+        }
+        adapter = std::move(gpu);
+        device = adapter.createDevice(create);
+        queue = device.getQueue(family, 0);
+        const auto limits = adapter.getProperties2<vk::PhysicalDeviceProperties2,
+                                                   vk::PhysicalDeviceAccelerationStructurePropertiesKHR>();
+        scratchAlignment = limits.get<vk::PhysicalDeviceAccelerationStructurePropertiesKHR>().minAccelerationStructureScratchOffsetAlignment;
+        return true;
+    }
+    return false;
+}
+
+std::shared_ptr<VulkanRayDevice> createViewportRayDevice(const std::shared_ptr<QVulkanInstance>& instance,
+                                                         QRhiVulkanNativeHandles& handles) {
     try {
-        auto result = std::make_unique<ShadowDevice>();
+        auto runtime = std::make_shared<VulkanRayDevice>();
+        runtime->instance.viewport = instance;
+        if (!runtime->open()) return {};
+        handles.physDev = *runtime->adapter;
+        handles.dev = *runtime->device;
+        handles.gfxQueueFamilyIdx = runtime->family;
+        return runtime;
+    } catch (const std::exception& e) {
+        qWarning() << "Vulkan viewport ray device:" << e.what();
+        return {};
+    }
+}
+
+std::unique_ptr<VulkanShadows> VulkanShadows::create(const QList<SceneBrush>& occluders,
+                                                     std::shared_ptr<VulkanRayDevice> device) {
+    if (occluders.isEmpty()) return {};
+    try {
+        if (!device) {
+            device = std::make_shared<VulkanRayDevice>();
+            if (!device->open()) return {};
+        }
+        auto result = std::make_unique<ShadowScene>(std::move(device));
         if (result->initialize(occluders)) return result;
     } catch (const std::exception& e) {
-        qWarning() << "Vulkan shadow device:" << e.what();
+        qWarning() << "Vulkan shadow scene:" << e.what();
     }
     return {};
 }

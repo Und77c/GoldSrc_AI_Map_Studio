@@ -1,5 +1,6 @@
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/shape_library_dialog.h"
+#include "core/map_core/freehand.h"
 #include <QLabel>
 #include "apps/desktop/entity_studio.h"
 #include <QApplication>
@@ -14,10 +15,142 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <gtest/gtest.h>
+#include <algorithm>
+#include <cmath>
 
 namespace gams {
 namespace {
 const QByteArray world = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n";
+
+TEST(ShapeLibrary, TerrainRerollsKeepSeamsFootprintMaterialsAndSavedSource) {
+    MapDraft draft(MapDocument::parse(world).value());
+    FreehandStroke stroke;
+    stroke.points = {{0, 0}, {100, 20}, {200, 0}};
+    stroke.terrain = StrokeTerrain::Mountain;
+    stroke.width = 96;
+    stroke.depth = 24;
+    stroke.integerPoints = true;
+    ASSERT_TRUE(draft.addFreehand(stroke, "MUD", false, .5));
+    BrushKeys keys;
+    const auto& brushes = draft.document().entities().first().brushes;
+    for (int i = 0; i < brushes.size(); ++i)
+        keys.insert({0, i});
+    auto bytes = draft.document().originalBytes();
+    const auto texture = brushes.first().faces.last().texture;
+    bytes.replace(texture.begin, texture.end - texture.begin, "WETMUD");
+    MapDraft painted(MapDocument::parse(bytes).value());
+    QTemporaryDir temp;
+    ShapeLibrary library(QDir(temp.path()));
+    ASSERT_TRUE(library.save("泥地", painted, keys, "terrain"));
+    const auto original = library.load("泥地", "terrain");
+    ASSERT_TRUE(original && original.value().canVaryTerrain());
+    const auto first = original.value().terrainVariation(13);
+    const auto second = original.value().terrainVariation(31);
+    ASSERT_TRUE(first && second);
+    EXPECT_NE(first.value().bytes(), second.value().bytes());
+    EXPECT_EQ(first.value().bytes(), original.value().terrainVariation(13).value().bytes());
+    EXPECT_EQ(original.value().bytes(), library.readEntry("泥地", "terrain").value());
+    EXPECT_EQ(library.savedNames("terrain").size(), 1);
+    BrushScene before, after;
+    original.value().appendPreview(before);
+    second.value().appendPreview(after);
+    ASSERT_EQ(before.brushes.size(), after.brushes.size());
+    EXPECT_LT((original.value().center() - second.value().center()).length(), .001);
+    QMap<QPair<int, int>, float> heights;
+    int changed = 0, shared = 0;
+    for (int i = 0; i < before.brushes.size(); ++i) {
+        const auto& a = before.brushes[i];
+        const auto& b = after.brushes[i];
+        EXPECT_NEAR(a.low.z(), b.low.z(), .001);
+        for (int j = 0; j < a.faces.size(); ++j) {
+            const auto& face = a.faces[j];
+            const auto& varied = b.faces[j];
+            EXPECT_EQ(face.texture, varied.texture);
+            EXPECT_EQ(face.u, varied.u);
+            EXPECT_EQ(face.v, varied.v);
+            if (face.inward.z() >= 0)
+                continue;
+            for (auto point : face.vertices) {
+                auto nearest =
+                    std::min_element(varied.vertices.begin(), varied.vertices.end(), [&](auto l, auto r) {
+                        return std::hypot(l.x() - point.x(), l.y() - point.y()) <
+                               std::hypot(r.x() - point.x(), r.y() - point.y());
+                    });
+                ASSERT_NE(nearest, varied.vertices.end());
+                EXPECT_NEAR(nearest->x(), point.x(), .001);
+                EXPECT_NEAR(nearest->y(), point.y(), .001);
+                if (std::abs(nearest->z() - point.z()) > .01)
+                    ++changed;
+                const auto xy = qMakePair(qRound(point.x()), qRound(point.y()));
+                if (heights.contains(xy)) {
+                    ++shared;
+                    EXPECT_NEAR(heights.value(xy), nearest->z(), .001);
+                }
+                heights.insert(xy, nearest->z());
+            }
+        }
+    }
+    EXPECT_GT(changed, 0);
+    EXPECT_GT(shared, 0);
+    std::stop_source stopped;
+    stopped.request_stop();
+    EXPECT_FALSE(original.value().terrainVariation(17, stopped.get_token()));
+}
+
+TEST(ShapeLibrary, RerollButtonPlacesLatestPreviewAndReopeningRestoresTemplate) {
+    QTemporaryDir temp;
+    ShapeLibrary library(QDir(temp.path()));
+    MapDraft draft(MapDocument::parse(world).value());
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain, {0, 0, 0}, {256, 128, 24}, 2, 4, "MUD"));
+    BrushKeys keys;
+    for (int i = 0; i < draft.document().entities().first().brushes.size(); ++i)
+        keys.insert({0, i});
+    ASSERT_TRUE(library.save("mud", draft, keys, "terrain"));
+    ASSERT_TRUE(draft.addBox({300, 0, 0}, {320, 20, 20}, "STONE"));
+    ASSERT_TRUE(library.save("box", draft, {{0, int(keys.size())}}, "terrain"));
+    const auto saved = library.readEntry("mud", "terrain").value();
+    QDialog parent;
+    for (bool vary : {true, false}) {
+        QTimer::singleShot(0, &parent, [&, vary] {
+            auto* dialog = parent.findChild<QDialog*>();
+            auto close = qScopeGuard([&] { dialog->reject(); });
+            auto* list = dialog->findChild<QListWidget*>();
+            auto* reroll = dialog->findChild<QPushButton*>("rerollLibraryShape");
+            auto* place = dialog->findChild<QPushButton*>("placeLibraryShape");
+            auto* preview = dialog->findChild<QLabel*>("shapePreview");
+            list->setCurrentItem(list->findItems("box", Qt::MatchExactly).first());
+            ASSERT_TRUE(QTest::qWaitFor([&] { return place->isEnabled(); }));
+            EXPECT_FALSE(reroll->isVisible());
+            list->setCurrentItem(list->findItems("mud", Qt::MatchExactly).first());
+            ASSERT_TRUE(QTest::qWaitFor([&] { return place->isEnabled(); }));
+            ASSERT_TRUE(reroll->isVisible());
+            if (vary)
+                for (int i = 0; i < 2; ++i) {
+                    const auto previous = preview->pixmap().toImage();
+                    reroll->click();
+                    EXPECT_FALSE(place->isEnabled());
+                    ASSERT_TRUE(QTest::qWaitFor([&] { return place->isEnabled(); }));
+                    EXPECT_NE(preview->pixmap().toImage(), previous);
+                }
+            close.dismiss();
+            place->click();
+        });
+        const auto chosen = chooseLibraryShape(&parent, library, {});
+        ASSERT_TRUE(chosen);
+        EXPECT_EQ(chosen->bytes() == saved, !vary);
+        EXPECT_EQ(library.readEntry("mud", "terrain").value(), saved);
+        MapDraft dest(MapDocument::parse(world).value());
+        ASSERT_TRUE(chosen->paste(dest, {64, 16, 8}));
+        BrushScene preview;
+        chosen->appendPreview(preview);
+        const auto placed = BrushScene::build(dest);
+        ASSERT_EQ(placed.brushes.size(), preview.brushes.size());
+        for (int i = 0; i < placed.brushes.size(); ++i)
+            EXPECT_NEAR(placed.brushes[i].high.z(), preview.brushes[i].high.z() + 8, .001);
+        ASSERT_TRUE(dest.undo());
+        EXPECT_EQ(dest.document().originalBytes(), world);
+    }
+}
 
 TEST(ShapeLibrary, EveryTerrainPresetCanBePlacedAndUndone) {
     const auto names = ShapeLibrary::terrainNames();

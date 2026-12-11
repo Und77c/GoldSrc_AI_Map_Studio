@@ -33,6 +33,7 @@ class ViewportLayout final : public QMainWindow {
     void setEditorActive(bool active);
     static const QList<int>& perspectiveModes();
     static QString modeTitle(int mode);
+    static QString modeMenuTitle(int mode);
 
   private:
     Factory create;

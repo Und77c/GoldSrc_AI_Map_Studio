@@ -80,6 +80,38 @@ TEST(Mdl, ReadsDeclaredPayloadAndFingerprintsCompleteFile) {
     ASSERT_TRUE(save(path, shortPayload));
     EXPECT_FALSE(mdl::open(path));
 }
+TEST(Mdl, Accepts64StudioTexturesAndRejectsOnePixelOverBudget) {
+    auto data = read(fixture());
+    constexpr int side = 512, count = 64, entrySize = 80;
+    const int table = int(data.size());
+    data.append(QByteArray((count + 1) * entrySize, 0));
+    const int pixels = int(data.size());
+    data.append(QByteArray(side * side + 768, char(17)));
+    // Shared file offsets still produce one decoded image per table entry.
+    for (int i = 0; i <= count; ++i) {
+        const int entry = table + i * entrySize;
+        put(data, entry + 68, i < count ? side : 1);
+        put(data, entry + 72, i < count ? side : 1);
+        put(data, entry + 76, pixels);
+    }
+    put(data, 72, int(data.size()));
+    put(data, 180, count);
+    put(data, 184, table);
+    QTemporaryDir dir;
+    const auto path = dir.filePath("texture_set.mdl");
+    ASSERT_TRUE(save(path, data));
+    const auto accepted = mdl::open(path);
+    ASSERT_TRUE(accepted) << accepted.error().message.toStdString();
+    ASSERT_EQ(accepted.value().textures.size(), count);
+    const auto& last = accepted.value().textures.last().image;
+    EXPECT_EQ(last.size(), QSize(side, side));
+    EXPECT_EQ(last.pixelIndex(side - 1, side - 1), 17);
+    put(data, 180, count + 1);
+    ASSERT_TRUE(save(path, data));
+    const auto rejected = mdl::open(path);
+    ASSERT_FALSE(rejected);
+    EXPECT_EQ(rejected.error().message, "Decoded texture budget exceeded");
+}
 TEST(Mdl, RepeatedRleAndTriangleStripOrdering) {
     auto b = read(fixture());
     int seq = get(b, 168), anim = get(b, seq + 124);

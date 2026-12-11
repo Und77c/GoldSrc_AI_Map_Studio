@@ -4,6 +4,7 @@
 #include "compile_profiles.h"
 #include "compiler_parameters.h"
 #include "services/compiler/build.h"
+#include "services/compiler/rad_arguments.h"
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <limits>
@@ -28,6 +29,19 @@ namespace gams {
 namespace {
 const QList<QPair<QString, QStringList>> builtInProfiles{
     {"只看结构", {"off", "off"}}, {"快速检查", {"fast", "normal"}}, {"标准编译", {"normal", "normal"}}};
+
+QString bounceDescription(const Result<QStringList>& args) {
+    if (!args) return uiText("请检查 RAD 参数");
+    std::optional<int> count;
+    for (qsizetype i = 0; i < args.value().size(); ++i) {
+        if (args.value()[i].compare("-bounce", Qt::CaseInsensitive) != 0) continue;
+        bool ok = false;
+        const int value = args.value().value(++i).toInt(&ok);
+        if (!ok || value < 0 || (count && *count != value)) return uiText("请检查 -bounce 参数");
+        count = value;
+    }
+    return count ? uiText("反射 %1 次").arg(*count) : uiText("反射次数由编译器决定");
+}
 }
 
 std::optional<RecordedBuildQuality> RecordedBuildQuality::fromManifest(const QJsonObject& manifest) {
@@ -91,7 +105,8 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
                                QWidget* parent, const QString& historicalProfile, CompileAction action,
                                const QString& seedPath, std::function<bool(bool)> prepareBuild,
                                std::function<void()> configureTools,
-                               std::function<QMap<Stage, Family>()> stageFamilies, bool offerTerrainLayers) : QDialog(parent) {
+                               std::function<QMap<Stage, Family>()> stageFamilies, bool offerTerrainLayers,
+                               std::function<void()> editLights, std::function<QString()> lightFilePath) : QDialog(parent) {
     const bool history = !historicalProfile.isNull();
     const auto dialogTitle = history ? uiText("将历史设置用于下一次 F9") : uiText("运行地图 (Run Map)");
     setWindowTitle(dialogTitle);
@@ -255,7 +270,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         setting->setCurrentIndex(setting->findData(mode));
     });
     auto* normalParameters = new QVBoxLayout;
-    stages->addLayout(normalParameters, 2, 0, 1, 2);
+    stages->addLayout(normalParameters, editLights ? 3 : 2, 0, 1, 2);
     normalParameters->addWidget(guide);
     auto* expertParameters = new QVBoxLayout;
     details->addRow(expertParameters);
@@ -386,6 +401,20 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     auto* gb = stageBox(uiText("运行 BSP"), bsp, {"off", "normal"}, 0, 1);
     auto* gv = stageBox(uiText("运行 VIS"), vis, {"off", "normal", "fast", "full"}, 1, 0);
     auto* gr = stageBox(uiText("运行 LIGHT（RAD）"), rad, {"off", "normal", "extra"}, 1, 1);
+    auto* radBox = qobject_cast<QGroupBox*>(gr->parent());
+    radBox->setObjectName("compileRadGroup");
+    auto reloadBounces = [this, lightFilePath] {
+        const auto path = lightFilePath ? lightFilePath() : QString{};
+        savedBounces = !path.isEmpty() && QFile::exists(path) ? readRadBounces(path)
+                                                              : Result<std::optional<int>>(std::nullopt);
+    };
+    reloadBounces();
+    QPushButton* textureLightsButton = nullptr;
+    if (editLights) {
+        textureLightsButton = new QPushButton(uiText("纹理发光（RAD）…"));
+        textureLightsButton->setObjectName("compileTextureLights");
+        stages->addWidget(textureLightsButton, 2, 1);
+    }
     auto* visible = new QCheckBox(uiText("仅编译可见对象"));
     visible->setObjectName("compileVisibleOnly");
     visible->setChecked(settings.value("editor/build/visibleOnly", false).toBool());
@@ -513,7 +542,19 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
                 if (mode == "fast") preview << "-fast";
                 if (mode == "extra") preview << "-extra";
                 const auto extra = stageOptionText(argumentFields[stage]->text());
-                if (!extra.isEmpty()) preview << extra;
+                if (stage == int(Stage::RAD)) {
+                    auto args = parseStageArguments(argumentFields[stage]->text(), Stage::RAD);
+                    if (savedBounces && savedBounces.value() && args) {
+                        args = withSavedRadBounces(args.value(), *savedBounces.value());
+                        for (const auto& arg : args.value())
+                            preview << (arg.isEmpty() || arg.contains(' ') ? '"' + arg + '"' : arg);
+                    } else if (!extra.isEmpty()) preview << extra;
+                    QString status;
+                    if (!run) status = uiText("本次跳过");
+                    else if (!savedBounces) status = uiText("无法读取 RAD 文件");
+                    else status = bounceDescription(args);
+                    radBox->setTitle(uiText("运行 LIGHT（RAD）") + " · " + status);
+                } else if (!extra.isEmpty()) preview << extra;
                 preview << stageMapOperand;
                 if (mode == "full") preview << ("[" + modes[stage]->currentText() + "]");
                 item->setText(preview.join(' '));
@@ -549,6 +590,13 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         add->setEnabled(validProfilePlan && !candidate.isEmpty() &&
                         profiles->findText(candidate) < 0 && profiles->findData(candidate, profileKeyRole) < 0);
     };
+    if (textureLightsButton) {
+        connect(textureLightsButton, &QPushButton::clicked, this, [editLights, reloadBounces, refresh] {
+            editLights();
+            reloadBounces();
+            refresh();
+        });
+    }
     connect(commands, &QListWidget::itemChanged, this, [=](QListWidgetItem* item) {
         auto* mode = modes[item->data(Qt::UserRole).toInt()];
         if ((mode->currentData() != "off") != (item->checkState() == Qt::Checked))

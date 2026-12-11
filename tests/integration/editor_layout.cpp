@@ -1906,6 +1906,70 @@ TEST_F(EditorLayoutTest, ThreeDViewNumericInputsSyncWithSlidersAndSaveOnApplyOrO
     EXPECT_EQ(prefs.value("editor/camera/fov").toInt(), 90);
 }
 
+TEST_F(EditorLayoutTest, TexturedCameraKeepsDetailWhileMovingAfterASlowFrame) {
+    prefs.setValue("extensions/viewRenderer", "vulkan");
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* view = window.findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(editor && view);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio && studio->activeDraft());
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft->replaceTexture(draft->revision(), "GRID", "GAMS_RELAY"));
+    studio->refreshDraft();
+    ASSERT_TRUE(editor->setWads({QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/wad/workshop.wad")}).isEmpty());
+    editor->frame();
+    view->setFixedSize(720, 400);
+    auto* modes = view->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(modes);
+    QString device;
+    editor->reportWalkRenderer = [&](const QString& name) {
+        device = name;
+        // Make the first frame after a mode switch slow, even on a fast GPU.
+        QTest::qSleep(45);
+    };
+    const auto resetReport = qScopeGuard([&] { editor->reportWalkRenderer = {}; });
+    for (bool powerSaving : {false, true}) {
+        for (bool antialias : {false, true}) {
+            prefs.setValue("editor/render/powerSaving", powerSaving);
+            prefs.setValue("editor/render/antialias", antialias);
+            editor->restoreConfiguration(prefs);
+            for (int direction : {1, -1, 0}) {
+                SCOPED_TRACE(testing::Message() << "powerSaving=" << powerSaving
+                    << " antialias=" << antialias << " direction=" << direction);
+                modes->activated(modes->findData(4)); // Wireframe, then textured.
+                view->repaint();
+                modes->activated(modes->findData(6));
+                const auto before = view->grab().toImage();
+                ASSERT_TRUE(device.contains("Vulkan")) << device.toStdString();
+                const auto pos = view->rect().center();
+                if (direction) {
+                    QWheelEvent move(pos, view->mapToGlobal(pos), {}, QPoint(0, direction * 120),
+                                     Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                    QApplication::sendEvent(view, &move);
+                } else {
+                    const auto to = pos + QPoint(32, 8);
+                    QTest::mousePress(view, Qt::RightButton, {}, pos);
+                    QTest::mouseMove(view, to);
+                    QTest::mouseRelease(view, Qt::RightButton, {}, to);
+                }
+                const auto moving = view->grab().toImage();
+                EXPECT_NE(moving, before);
+                QTest::qWait(220);
+                const auto settled = view->grab().toImage();
+                EXPECT_EQ(moving, settled);
+                const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+                if (!dir.isEmpty() && !powerSaving && !antialias && direction == 1) {
+                    EXPECT_TRUE(moving.save(QDir(dir).filePath("moving.png")));
+                    EXPECT_TRUE(settled.save(QDir(dir).filePath("settled.png")));
+                }
+            }
+        }
+    }
+    RecordProperty("renderer", device.toStdString());
+}
+
 TEST_F(EditorLayoutTest, FixedCameraViewportBenchmark) {
     const auto path = qEnvironmentVariable("GAMS_SYNTHETIC_VIEW_BENCHMARK");
     if (path.isEmpty()) GTEST_SKIP() << "Opt-in native viewport benchmark";

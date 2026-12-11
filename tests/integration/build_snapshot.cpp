@@ -134,6 +134,47 @@ TEST_F(SnapshotBuild, ResourcesAndOptionsHaveSeparateIdentitiesAndVerifiedReplay
     EXPECT_TRUE(manifest(corrupt)["stages"].toArray().isEmpty());
     EXPECT_FALSE(QFileInfo::exists(corrupt.directory + "/level.map"));
 }
+TEST_F(SnapshotBuild, RelightUsesCurrentSidecarWithConfiguredFileTakingPrecedence) {
+    const auto sidecar = root.filePath("base.rad");
+    ASSERT_TRUE(writeFile(sidecar, "GRID 240 100 50 600\n"));
+    req.includeVis = req.includeRad = false;
+    const auto seed = run();
+    ASSERT_EQ(seed.status, "succeeded");
+    EXPECT_EQ(contents(seed.directory + "/snapshot/input.rad"), contents(req.project.rad));
+    req.project.rad.clear();
+    req.single = Stage::RAD;
+    req.seedDirectory = seed.directory;
+    const auto relit = run();
+    ASSERT_EQ(relit.status, "succeeded") << contents(relit.directory + "/build.log").toStdString();
+    EXPECT_EQ(contents(relit.directory + "/snapshot/input.rad"), contents(sidecar));
+    EXPECT_EQ(contents(seed.directory + "/snapshot/input.rad"), "light");
+    const auto args = manifest(relit)["stages"].toArray().last().toObject()["argv"].toArray();
+    EXPECT_TRUE(args.contains("-lights") && args.contains("input.rad"));
+    ASSERT_TRUE(writeFile(req.project.map, original + "// other map revision\n"));
+    EXPECT_EQ(run().status, "failed");
+}
+TEST_F(SnapshotBuild, FrozenBounceCountOverridesProfileOnlyForRadAndReplays) {
+    req.stageArguments[Stage::RAD] = "-verbose -BOUNCE 3 -bounce 2";
+    ASSERT_TRUE(writeFile(req.project.rad, "// GAMS_RAD_BOUNCES 0\r\nGRID 100\r\n"));
+    const auto first = run();
+    ASSERT_EQ(first.status, "succeeded") << contents(first.directory + "/build.log").toStdString();
+    const auto record = manifest(first);
+    const auto stages = record["stages"].toArray();
+    ASSERT_EQ(stages.size(), 4);
+    for (int i = 0; i < 3; ++i)
+        EXPECT_FALSE(stages[i].toObject()["argv"].toArray().contains("-bounce"));
+    const auto args = stages.last().toObject()["argv"].toVariant().toStringList();
+    EXPECT_EQ(args.filter("-bounce", Qt::CaseInsensitive).size(), 1);
+    EXPECT_TRUE(args.contains("-verbose"));
+    EXPECT_EQ(args.value(args.indexOf("-bounce") + 1), "0");
+    ASSERT_TRUE(writeFile(req.project.rad, "// GAMS_RAD_BOUNCES 4\nGRID 100\n"));
+    req.snapshotBuild = first.directory;
+    req.expectedSnapshotId = record["snapshot_id"].toString();
+    req.expectedStages = stages;
+    const auto replay = run();
+    ASSERT_EQ(replay.status, "succeeded") << contents(replay.directory + "/build.log").toStdString();
+    EXPECT_EQ(manifest(replay)["stages"].toArray().last().toObject()["argv"], stages.last().toObject()["argv"]);
+}
 TEST_F(SnapshotBuild, ExactReplayRejectsInputOrCommandDriftBeforeRunningStages) {
     req.stageArguments[Stage::RAD] = "-fast";
     const auto original = run();

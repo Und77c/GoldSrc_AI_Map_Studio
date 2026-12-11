@@ -10,6 +10,7 @@ class QOpenGLContext;
 
 namespace gams {
 struct WalkLightmap;
+struct VulkanRayDevice;
 struct MapModel;
 struct EditorCamera;
 enum class RenderStyle;
@@ -26,6 +27,7 @@ class WalkGpu {
     WalkGpu(BrushApi api, QOpenGLContext* windowContext);
 #endif
     ~WalkGpu();
+    std::shared_ptr<VulkanRayDevice> rayDevice();
     bool begin(QSize size, float focalRatio, bool filter, bool masked, int gridStep = 0, bool uvGrid = false);
     enum class BrushPass { Stream, Upload, Reuse };
     BrushPass prepareStaticBrushes(const BrushScene&, const EditorCamera&, const QHash<QString, QImage>&,

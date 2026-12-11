@@ -9,6 +9,8 @@
 #include <QUrlQuery>
 #include <QStackedWidget>
 #include "compile_options.h"
+#include "texture_light_dialog.h"
+#include "texture_light_file.h"
 #include "asset_manager.h"
 #include "brush_reshape.h"
 #include "core/map_core/map_copy.h"
@@ -459,6 +461,50 @@ Project Window::editorAssetProject() const {
     context.wads = editorWads;
     return context;
 }
+QString Window::editorRadPath() const {
+    if (!studio.draft()) return {};
+    const auto& draft = *studio.draft();
+    const bool untitledMap = studio.openedPath() == untitledMapPath;
+    if (!project.root.isEmpty() && (QFileInfo(draft.sourcePath()) == QFileInfo(project.map) ||
+                                     (untitledMap && project.map.isEmpty())))
+        return project.textureLightPath();
+    Project loose;
+    loose.map = untitledMap ? draft.lastCopy() : studio.openedPath();
+    return loose.textureLightPath();
+}
+void Window::editTextureLight(const QString& selected) {
+    if (!studio.draft()) return;
+    auto path = editorRadPath();
+    if (path.isEmpty()) {
+        if (!saveEditorCopy()) return;
+        path = editorRadPath();
+        if (path.isEmpty()) return;
+    }
+    QSet<QString> textures;
+    const auto& doc = studio.draft()->document();
+    for (const auto& entity : doc.entities())
+        for (const auto& brush : entity.brushes)
+            for (const auto& face : brush.faces)
+                textures.insert(QString::fromLatin1(doc.view(face.texture)).toUpper());
+    auto names = textures.values();
+    names.removeIf([](const QString& name) { return !validTextureLightName(name); });
+    auto* parent = QApplication::activeModalWidget();
+    auto* previousPage = tabs.currentWidget();
+    tabs.setCurrentWidget(editor);
+    auto* viewport = editor->beginTextureLightPreview();
+    const auto opacity = parent ? parent->windowOpacity() : 1.;
+    if (parent && viewport) parent->setWindowOpacity(0.);
+    const bool saved = editTextureLightDialog(parent ? parent : this, path, names,
+        validTextureLightName(selected) ? selected : QString{}, viewport,
+        [this](const QHash<QString, QVector3D>& values, int bounces) { editor->previewTextureLights(values, bounces); });
+    if (parent && viewport) parent->setWindowOpacity(opacity);
+    if (saved) {
+        editor->setPreviewRadPath(path);
+        statusBar()->showMessage(uiText("已保存 ") + QDir::toNativeSeparators(path));
+    }
+    editor->endTextureLightPreview();
+    if (previousPage) tabs.setCurrentWidget(previousPage);
+}
 void Window::refreshEditorRoots() {
     const auto context = editorAssetProject();
     auto roots = AssetManager::configuredRoots(context);
@@ -516,7 +562,8 @@ void Window::syncEditorWads(bool reload) {
         const auto key = file.fileName().toCaseFolded();
         if (file.isFile() && !profileFiles.contains(key)) profileFiles.insert(key, file.canonicalFilePath());
     }
-    editor->setPreviewRadPath(QFileInfo(draft->sourcePath()) == QFileInfo(project.map) ? project.rad : QString());
+    const auto lightPath = editorRadPath();
+    editor->setPreviewRadPath(QFileInfo(lightPath).isFile() ? lightPath : QString{});
     if (reload) packedWads.clear();
     const bool allowPak = settings.value("editor/textures/pak", false).toBool();
     QStringList roots{QFileInfo(studio.openedPath()).absolutePath()};
@@ -713,6 +760,7 @@ Window* Window::showMapFile(const QString& path, const QString& filter, bool ent
 
 void Window::setupEditor(QMenu* file) {
     editor = new MapEditor(studio, &tabs);
+    editor->editTextureLight = [this](const QString& texture) { editTextureLight(texture); };
     editor->supportsSolidHint = [this] {
         const auto overrides = selectedStageBackends();
         const auto primary = Family(family.currentIndex());
@@ -1281,7 +1329,8 @@ bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, con
     const bool offerTerrainLayers = terrainLayers && draft && terrainLayersSupported() &&
         isGeneratedTerrainBrush(draft->document().originalBytes());
     CompileOptions dialog(settings, visMode, radMode, this, historicalProfile, action, seedDir.text(), prepare,
-                          [this] { showConfiguration(true); }, parameterFamilies, offerTerrainLayers);
+                          [this] { showConfiguration(true); }, parameterFamilies, offerTerrainLayers,
+                          [this] { editTextureLight({}); }, [this] { return editorRadPath(); });
     if (dialog.exec() != QDialog::Accepted)
         return false;
     if (terrainLayers) *terrainLayers = dialog.useTerrainLayers() && terrainLayersSupported();
@@ -1317,6 +1366,8 @@ void Window::buildEditor() {
     else
         request.project.root = QFileInfo(blank ? d->lastCopy() : studio.openedPath()).absolutePath();
     request.project.map = d->sourcePath();
+    const auto lightPath = editorRadPath();
+    if (QFileInfo(lightPath).isFile()) request.project.rad = lightPath;
     request.project.assetRoots = editorAssetRoots;
     request.project.wads = editorWads;
     request.draft = BuildMapRevision::capture(*d);

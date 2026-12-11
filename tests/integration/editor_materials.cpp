@@ -1,4 +1,6 @@
 #include "apps/desktop/editor_materials.h"
+#include "apps/desktop/texture_light_file.h"
+#include "apps/desktop/texture_light_dialog.h"
 #include "apps/desktop/zhlt_texture_help.h"
 #include "apps/desktop/wad_browser.h"
 #include "apps/desktop/game_textures.h"
@@ -6,6 +8,8 @@
 #include "apps/desktop/installed_game_models.h"
 #include "apps/desktop/game_fgd_profiles.h"
 #include <QSlider>
+#include <QSpinBox>
+#include <QColorDialog>
 #include <QTabBar>
 #include <QInputDialog>
 #include <QPainter>
@@ -31,6 +35,235 @@
 #include <gtest/gtest.h>
 
 namespace gams {
+TEST(TextureLights, LiveViewportFollowsSliderAndOpenPickerThenRestoresOnCancel) {
+    QTemporaryDir dir;
+    Project project;
+    project.root = dir.path();
+    project.map = dir.filePath("live.map");
+    project.rad = dir.filePath("live.rad");
+    project.wads = {QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/grid.wad")};
+    const QByteArray saved = "GRID 255 0 0 140\n";
+    ASSERT_TRUE(writeFile(project.rad, saved));
+    ASSERT_TRUE(writeFile(project.map, "{\n\"classname\" \"worldspawn\"\n}\n"));
+    Window window;
+    window.resize(1200, 800);
+    window.show();
+    ASSERT_TRUE(window.createProject(project));
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    ASSERT_TRUE(studio->activeDraft()->addBox({-48,-48,0},{48,48,96},"GRID"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* modes = camera->findChild<QComboBox*>("viewportModePicker");
+    QString renderer;
+    const auto clearReporter = qScopeGuard([&] { editor->reportWalkRenderer = {}; });
+    editor->reportWalkRenderer = [&](const QString& message) { renderer = message; };
+    editor->setViewRenderer(ViewRenderer::Vulkan);
+    modes->activated(modes->findData(6));
+    ASSERT_EQ(camera->property("viewMode").toInt(), 6);
+    QApplication::processEvents();
+    QTest::mouseClick(camera, Qt::LeftButton, {}, camera->rect().center());
+    ASSERT_EQ(editor->selectedEntity(), 0);
+    auto pixels = [&] {
+        const auto image = camera->grab().toImage();
+        const int x = image.width()/2, y = image.height()/2;
+        QVector3D total;
+        for (int j = -10; j <= 10; ++j)
+            for (int i = -10; i <= 10; ++i) {
+                const auto c = image.pixelColor(x+i, y+j);
+                total += QVector3D(c.red(), c.green(), c.blue());
+            }
+        return total / 441;
+    };
+    ASSERT_TRUE(QTest::qWaitFor([&] { const auto c = pixels(); return c.x() > c.z()+30; }));
+    const auto initial = pixels();
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        auto cancel = qScopeGuard([&] { dialog->reject(); });
+        ASSERT_EQ(camera->property("viewMode").toInt(), 9);
+        ASSERT_TRUE(QTest::qWaitFor([&] { const auto c = pixels(); return c.x() > c.z()+10; }));
+        auto* slider = dialog->findChild<QSlider*>("radBrightnessSlider");
+        ASSERT_TRUE(slider);
+        const auto lit = pixels();
+        slider->setValue(0);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return pixels().x() < lit.x()-10; }));
+        dialog->findChild<QDoubleSpinBox*>("radBrightness")->setValue(200);
+        QTimer::singleShot(0, dialog, [&] {
+            auto* picker = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(picker);
+            auto close = qScopeGuard([&] { picker->reject(); });
+            picker->setCurrentColor(Qt::blue);
+            EXPECT_TRUE(QTest::qWaitFor([&] { const auto c = pixels(); return c.z() > c.x()+10; }));
+            QFile file(project.rad);
+            ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+            EXPECT_EQ(file.readAll(), saved);
+        });
+        dialog->findChild<QPushButton*>("radColor")->click();
+        EXPECT_TRUE(QTest::qWaitFor([&] { const auto c = pixels(); return c.x() > c.z()+10; }));
+    });
+    editor->selectMaterial("GRID");
+    editor->findChild<QPushButton*>("dockTextureLight")->click();
+    EXPECT_EQ(camera->property("viewMode").toInt(), 6);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return (pixels()-initial).length() < 1.; }));
+    RecordProperty("renderer", renderer.toStdString());
+    QFile file(project.rad);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    EXPECT_EQ(file.readAll(), saved);
+}
+TEST(TextureLights, BounceSelectorPersistsOnlyOnSaveAndReopensAtSavedDepth) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("lamp.rad");
+    const QByteArray original = "PANEL 255 0 0 3600\n";
+    ASSERT_TRUE(writeFile(path, original));
+    for (int visit = 0; visit < 3; ++visit) {
+        const bool save = visit == 1;
+        const int initial = visit == 2 ? 8 : 1;
+        QList<int> received;
+        QTimer::singleShot(0, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto close = qScopeGuard([&] { dialog->reject(); });
+            auto* count = dialog->findChild<QSpinBox*>("radPreviewBounces");
+            ASSERT_TRUE(count);
+            EXPECT_EQ(count->value(), initial);
+            EXPECT_EQ(received, QList<int>{initial});
+            for (int depth : {0, 2, 8}) {
+                count->setValue(depth);
+                ASSERT_TRUE(QTest::qWaitFor([&] { return received.last() == depth; }));
+            }
+            if (save) {
+                close.dismiss();
+                dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+            }
+        });
+        auto preview = [&](const QHash<QString,QVector3D>& values, int bounces) {
+            EXPECT_EQ(values.value("PANEL"), QVector3D(20,0,0));
+            received.append(bounces);
+        };
+        EXPECT_EQ(editTextureLightDialog(nullptr,path,{"PANEL"},"PANEL",nullptr,preview), save);
+        QFile file(path);
+        ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+        EXPECT_EQ(file.readAll(), visit ? "// GAMS_RAD_BOUNCES 8\n" + original : original);
+    }
+}
+
+TEST(TextureLights, PreserveOtherEntriesCommentsAndConcurrentChanges) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("sample.rad");
+    const QByteArray prefix = QByteArray::fromHex("efbbbf") + "// custom\r\nOTHER  200\r\n";
+    const auto source = prefix + "lamp  60 70 90 300\t// first\r\nLAMP  80 90 100 ; duplicate\r\n";
+    ASSERT_TRUE(writeFile(path, source));
+    const auto first = TextureLightFile::open(path), second = TextureLightFile::open(path);
+    ASSERT_TRUE(first && second);
+    EXPECT_EQ(first.value().entries().value("OTHER").brightness, 200);
+    EXPECT_EQ(first.value().entries().value("LAMP").color.name(), "#505a64");
+    ASSERT_TRUE(first.value().save({{"LAMP", {QColor(240,98,20), 600}}, {"+0~GLOW", {Qt::white, 0}}}));
+    EXPECT_FALSE(second.value().save({{"OTHER", {Qt::white, 10}}}));
+    QFile written(path);
+    ASSERT_TRUE(written.open(QIODevice::ReadOnly));
+    EXPECT_EQ(written.readAll(), prefix + "lamp  240 98 20 600\t// first\r\nLAMP  240 98 20 600 ; duplicate\r\n+0~GLOW 255 255 255 0\r\n");
+}
+TEST(TextureLights, ChangingOnlyBounceCountPreservesBomCommentsAndDetectsConcurrentEdits) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("levels.rad");
+    const auto bom = QByteArray::fromHex("efbbbf");
+    const QByteArray definitions = "// my notes\r\nLAMP 200\r\n";
+    ASSERT_TRUE(writeFile(path, bom + definitions));
+    const auto before = TextureLightFile::open(path);
+    ASSERT_TRUE(before);
+    ASSERT_TRUE(before.value().save({}, 4));
+    EXPECT_FALSE(before.value().save({}, 0));
+    const auto four = TextureLightFile::open(path);
+    ASSERT_TRUE(four);
+    EXPECT_EQ(four.value().bounces(), 4);
+    ASSERT_TRUE(four.value().save({}, 0));
+    QFile file(path);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    EXPECT_EQ(file.readAll(), bom + "// GAMS_RAD_BOUNCES 0\r\n" + definitions);
+}
+
+TEST(TextureLights, SwitchingTexturesRemembersEditsAndCancelLeavesSidecarUntouched) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("room.rad");
+    for (bool save : {false, true}) {
+        QTimer::singleShot(0, [save] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto close = qScopeGuard([&] { dialog->reject(); });
+            auto* names = dialog->findChild<QComboBox*>("radTexture");
+            auto* power = dialog->findChild<QDoubleSpinBox*>("radBrightness");
+            ASSERT_TRUE(names && power);
+            ASSERT_EQ(names->currentText(), "WALL");
+            power->setValue(450);
+            names->setCurrentText("PANEL");
+            power->setValue(1900);
+            names->setCurrentText("WALL");
+            EXPECT_EQ(power->value(), 450);
+            if (!save) return;
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+            ASSERT_EQ(dialog->result(), QDialog::Accepted);
+            close.dismiss();
+        });
+        EXPECT_EQ(editTextureLightDialog(nullptr, path, {"PANEL","WALL"}, "wall"), save);
+        ASSERT_EQ(QFileInfo::exists(path), save);
+    }
+    auto finished = TextureLightFile::open(path);
+    ASSERT_TRUE(finished);
+    EXPECT_EQ(finished.value().entries().value("PANEL").brightness, 1900);
+    EXPECT_EQ(finished.value().entries().value("WALL").brightness, 450);
+}
+TEST(TextureLights, FaceMenuUsesHitTextureAndPaletteUsesCurrentTextureInConfiguredFile) {
+    QTemporaryDir dir;
+    Project project;
+    project.root = dir.path();
+    project.map = dir.filePath("test.map");
+    project.rad = dir.filePath("custom.rad");
+    ASSERT_TRUE(writeFile(project.map, "{\n\"classname\" \"worldspawn\"\n}\n"));
+    Window window;
+    window.show();
+    ASSERT_TRUE(window.createProject(project));
+    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
+    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    ASSERT_TRUE(studio->activeDraft()->addBox({-48,-48,0}, {48,48,96}, "LAMP"));
+    studio->refreshDraft();
+    editor->frame();
+    QApplication::processEvents();
+    editor->findChild<QLineEdit*>("activeMaterial")->setText("OTHER");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    QTest::mouseClick(camera, Qt::RightButton, {}, camera->rect().center());
+    auto* menu = editor->findChild<QMenu*>("selectionContextMenu");
+    ASSERT_TRUE(menu);
+    auto* face = menu->findChild<QAction*>("faceTextureLight");
+    ASSERT_TRUE(face);
+    menu->hide();
+    const auto revision = studio->activeDraft()->revision();
+    for (const bool fromFace : {true, false}) {
+        QTimer::singleShot(0, &window, [fromFace] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto close = qScopeGuard([&] { dialog->reject(); });
+            auto* names = dialog->findChild<QComboBox*>("radTexture");
+            ASSERT_TRUE(names);
+            EXPECT_EQ(names->currentText(), fromFace ? "LAMP" : "OTHER");
+            dialog->findChild<QDoubleSpinBox*>("radBrightness")->setValue(fromFace ? 600 : 700);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+            ASSERT_EQ(dialog->result(), QDialog::Accepted);
+            close.dismiss();
+        });
+        if (fromFace) face->trigger();
+        else editor->findChild<QPushButton*>("dockTextureLight")->click();
+    }
+    EXPECT_EQ(studio->activeDraft()->revision(), revision);
+    const auto file = TextureLightFile::open(project.rad);
+    ASSERT_TRUE(file);
+    EXPECT_EQ(file.value().entries().value("LAMP").brightness, 600);
+    EXPECT_EQ(file.value().entries().value("OTHER").brightness, 700);
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("test.rad")));
+}
 TEST(InstalledGameModels, SharedModelIsResolvedAgainAfterFileAppears) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());

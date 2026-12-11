@@ -168,7 +168,15 @@ struct WalkGpu::State {
 #endif
     unsigned white{};
     ModelGpuFrame models;
-    std::map<std::tuple<const mdl::Model*, int, int, int>, std::pair<int, int>> modelBatches;
+    using ModelKey = std::tuple<const mdl::Model*, int, int, int, bool>;
+    using BatchRange = std::pair<int, int>;
+    std::map<ModelKey, BatchRange> modelBatches;
+    struct ResidentPose {
+        std::weak_ptr<const mdl::Model> mesh;
+        BatchRange batches;
+    };
+    std::map<ModelKey, ResidentPose> residentPoses;
+    size_t residentVertices{}, residentBatches{};
     float modelFarClip{};
     QString device;
     bool attempted{}, ready{}, filter{}, nativeSky{};
@@ -259,6 +267,7 @@ struct WalkGpu::State {
         return backend->lightTexture(lighting);
     }
     void clearCache() {
+        clearModelGeometry();
         staticKey.reset();
         staticBatches.clear();
         staticBytes = 0;
@@ -269,6 +278,12 @@ struct WalkGpu::State {
         textures.clear();
         lights.clear();
         cacheBytes = 0;
+    }
+    void clearModelGeometry() {
+        residentPoses.clear();
+        residentVertices = residentBatches = models.uploadedVertices = 0;
+        models.vertices.clear();
+        models.batches.clear();
     }
 #ifdef GAMS_VIEWPORT_LAB
     bool init() {
@@ -338,6 +353,9 @@ WalkGpu::WalkGpu(BrushApi api, QOpenGLContext* windowContext) : WalkGpu(api) {
 }
 #endif
 WalkGpu::~WalkGpu() = default;
+std::shared_ptr<VulkanRayDevice> WalkGpu::rayDevice() {
+    return state->backend ? state->backend->rayDevice() : nullptr;
+}
 bool WalkGpu::hasWindowTarget() const {
 #ifdef GAMS_VIEWPORT_LAB
     return state->windowContext && !state->backend;
@@ -354,8 +372,11 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
         return false;
     const bool first = !s.attempted;
     s.nativeSky = false;
-    s.models.batches.clear();
-    s.models.vertices.clear();
+    if (std::any_of(s.residentPoses.begin(), s.residentPoses.end(),
+                    [](const auto& entry) { return entry.second.mesh.expired(); }))
+        s.clearModelGeometry();
+    s.models.batches.resize(s.residentBatches);
+    s.models.vertices.resize(s.residentVertices);
     s.models.draws.clear();
     s.modelBatches.clear();
     s.vertices.clear();
@@ -591,10 +612,17 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
                     RenderStyle style, int entity, bool selected) {
     auto& s = *state;
     auto& frame = s.models;
-    const auto key = std::make_tuple(model.mesh.get(), model.sequence, model.body, model.skin);
+    const auto key = std::make_tuple(model.mesh.get(), model.sequence, model.body, model.skin, style == RenderStyle::Flat);
+    const auto& sequences = model.mesh->sequences;
+    const bool fixedPose = camera.modelSeconds == 0 || model.sequence < 0 || model.sequence >= sequences.size() ||
+                           sequences[model.sequence].frames <= 1;
     auto [entry, inserted] = s.modelBatches.try_emplace(key);
-    if (inserted) {
+    const auto resident = fixedPose ? s.residentPoses.find(key) : s.residentPoses.end();
+    if (inserted && resident != s.residentPoses.end()) {
+        entry->second = resident->second.batches;
+    } else if (inserted) {
         const int firstBatch = int(frame.batches.size());
+        const size_t firstVertex = frame.vertices.size();
         MapModel local;
         local.mesh = model.mesh;
         local.sequence = model.sequence;
@@ -617,6 +645,14 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
             frame.batches.back().count += 3;
         });
         entry->second = {firstBatch, int(frame.batches.size())};
+        // Keep only a contiguous prefix. Animated poses and markers use the transient tail.
+        if (fixedPose && firstVertex == s.residentVertices && size_t(firstBatch) == s.residentBatches &&
+            frame.vertices.size() > firstVertex &&
+            frame.vertices.size() * sizeof(Vertex) + frame.batches.size() * sizeof(Batch) <= staticBufferLimit) {
+            s.residentPoses.emplace(key, State::ResidentPose{model.mesh, entry->second});
+            s.residentVertices = frame.vertices.size();
+            s.residentBatches = frame.batches.size();
+        }
     }
     const auto [first, end] = entry->second;
     const quint32 id = quint32(entity) + 1;
@@ -629,6 +665,7 @@ bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds, bool
     if (s.backend) {
         const auto& batches = s.pass == BrushPass::Reuse ? s.staticBatches : s.batches;
         s.ready = s.ready && s.backend->render(s.vertices, batches, s.pass, s.models, s.modelFarClip, image, depth, pointIds);
+        if (s.ready) s.models.uploadedVertices = s.residentVertices;
         s.finishUpload(s.ready ? qsizetype(s.vertices.size() * sizeof(Vertex)) : 0);
         return s.ready;
     }

@@ -64,6 +64,10 @@ class MapEditor final : public QWidget {
     Result<MapDocument> visibleCompileMap() const;
     Result<QByteArray> pendingCurveBrushes() const;
     std::function<void()> requestWads;
+    std::function<void(const QString&)> editTextureLight;
+    QWidget* beginTextureLightPreview();
+    void previewTextureLights(const QHash<QString, QVector3D>& emission, int bounces);
+    void endTextureLightPreview();
     std::function<bool()> supportsSolidHint;
     std::function<QString(QWidget*)> addTextureImage;
     std::function<Result<bool>(const QString&)> useMaterialSource;
@@ -109,6 +113,8 @@ class MapEditor final : public QWidget {
     QElapsedTimer editNavigationClock;
     bool lastNavigationInCamera{};
     QString previewRadPath;
+    std::optional<QHash<QString, QVector3D>> liveTextureLights;
+    int texturePreviewBounces{1};
     ViewRenderer viewRenderer{ViewRenderer::Automatic};
     bool staticBrushCacheEnabled{};
     MapModels models;

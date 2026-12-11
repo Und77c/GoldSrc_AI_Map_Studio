@@ -26,6 +26,8 @@ class BrushClipboard {
     QVector3D center() const { return anchor; }
     void appendPreview(BrushScene&) const;
     const BrushKeys& previewKeys() const { return ghosts; }
+    bool canVaryTerrain() const;
+    Result<BrushClipboard> terrainVariation(quint32 seed, std::stop_token stop = {}) const;
     Result<BrushKeys> paste(MapDraft&, QVector3D delta) const;
 
   private:

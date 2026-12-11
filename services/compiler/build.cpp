@@ -5,6 +5,7 @@
 #include "map_diagnostics.h"
 #include "map_leak.h"
 #include "core/assets/index.h"
+#include "rad_arguments.h"
 #include "core/map_core/source.h"
 #include "core/wad_core/archive.h"
 #include <QtCore/private/qzipwriter_p.h>
@@ -191,7 +192,13 @@ Result<bool> seed(const BuildRequest& req, const QDir& dest, const BuildSnapshot
     const bool entityUpdate = req.options.onlyEntities;
     if (entityUpdate && !record.references)
         return bad;
-    const auto previousInputs = obj["inputs"].toArray(), currentInputs = snapshot.legacyInputs();
+    auto previousInputs = obj["inputs"].toArray(), currentInputs = snapshot.legacyInputs();
+    // Verified BSP prerequisites do not depend on RAD's own texture lights.
+    if (relightOnly && record.references) {
+        for (auto* inputs : {&previousInputs, &currentInputs})
+            for (qsizetype i = inputs->size(); i-- > 0;)
+                if (inputs->at(i).toObject()["staged"] == "input.rad") inputs->removeAt(i);
+    }
     if (!entityUpdate && previousInputs != currentInputs)
         return bad;
     if (record.references) {
@@ -756,6 +763,11 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             const auto arguments = parseStageArguments(req.stageArguments.value(s), s);
             if (!arguments) return arguments.error();
             auto effective = arguments.value();
+            if (s == Stage::RAD && hasRad) {
+                const auto saved = readRadBounces(dir.filePath("snapshot/input.rad"));
+                if (!saved) return Error{"build.snapshot", saved.error().message, saved.error().location};
+                if (saved.value()) effective = withSavedRadBounces(effective, *saved.value());
+            }
             if (s == Stage::CSG && hullIndex >= 0) effective[hullIndex + 1] = "input.hull";
             const auto family = backend.family();
             const bool nativeEmbed = req.embedTextures && s == Stage::CSG && !req.options.onlyEntities &&

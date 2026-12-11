@@ -270,7 +270,7 @@ struct BrushTriangle {
     SelectionTint tint;
     int alpha;
     bool sky;
-    const WalkLightmap* lighting;
+    int lightmapIndex;
 };
 template<bool depthOnly = false>
 void triangle(QImage& image, QList<float>& depth, Pixel a, Pixel b, Pixel c, const QImage* tex, QRgb flat,
@@ -617,7 +617,31 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
     };
     QList<Translucent> transparent;
     QVector<BrushTriangle> brushTriangles;
+    QVector<WalkLightmap> queuedLightmaps;
     bool queueTriangles = false;
+    struct LitFace {
+        QList<Vertex> polygon;
+        FaceKey key;
+        const QImage* texture;
+        QRgb color;
+        float shade;
+        bool selected, sky;
+    };
+    std::vector<LitFace> litFaces;
+    std::vector<WalkLighting::SurfaceRequest> lightmaps;
+    const bool batchRayLighting = style == RenderStyle::RayLighting && camera.lighting && camera.lighting->hardwareShadows();
+    auto flushLitFaces = [&] {
+        if (litFaces.empty()) return;
+        camera.lighting->sampleSurfaces(lightmaps);
+        for (size_t i = 0; i < litFaces.size(); ++i) {
+            const auto& face = litFaces[i];
+            const auto& map = lightmaps[i].result;
+            gpu->face(face.polygon, face.key, face.texture, face.color, face.shade,
+                      map.colors.isEmpty() ? nullptr : &map, face.selected, face.sky);
+        }
+        lightmaps.clear();
+        litFaces.clear();
+    };
     const bool toolTransparency = camera.transparentToolTextures && !hit && style != RenderStyle::Wireframe;
     auto drawBrush = [&](const SceneBrush& solid, int alpha, int onlyFace = -1) {
         if (!alpha || (solid.displayGroups & hiddenGroups))
@@ -780,31 +804,44 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                 }
                 if (frames) tex = textures.constFind("+" + QString::number(camera.animationFrame % frames) + suffix);
             }
-            const auto* lighting = camera.lighting && (style == RenderStyle::Shaded || previewLighting) && name != "SKY"
-                ? camera.lighting->surface(solid, faceIndex, normalAxis) : nullptr;
             const auto tint = maskedSelection ? SelectionTint::Face :
                               marked && !selectedFaces ? SelectionTint::Object : SelectionTint::None;
             const auto* texture = style == RenderStyle::Flat || grid || smoothing || tex == textures.cend() ? nullptr : &tex.value();
+            if (gpu && batchRayLighting) {
+                // Submit the exact visible polygons in draw order, including unlit sky between lit faces.
+                litFaces.push_back({poly, keyFace, texture, flatColor, light, tint == SelectionTint::Object, dynamicSky && nativeSky});
+                lightmaps.push_back({name == "SKY" ? nullptr : &solid, faceIndex, normalAxis, {}});
+                if (litFaces.size() == 128) flushLitFaces();
+                continue;
+            }
+            const auto* lighting = camera.lighting && (style == RenderStyle::Shaded || previewLighting) && name != "SKY"
+                ? camera.lighting->surface(solid, faceIndex, normalAxis) : nullptr;
             if (gpu) {
                 gpu->face(poly, keyFace, texture,
                           flatColor, light, lighting, tint == SelectionTint::Object, dynamicSky && nativeSky);
                 continue;
             }
             const float previousDepth = hit ? depth.front() : 0.f;
+            int lightmapIndex = -1;
+            if (queueTriangles && lighting) {
+                // A later surface lookup can evict this tile. Share its samples until the batch finishes.
+                lightmapIndex = int(queuedLightmaps.size());
+                queuedLightmaps.append(*lighting);
+            }
             const auto first = project(poly[0]);
             auto previous = project(poly[1]);
             for (int i = 2; i < poly.size(); ++i) {
                 const auto next = project(poly[i]);
                 if (queueTriangles)
                     brushTriangles.append({first, previous, next, texture, flatColor, light, tint, alpha,
-                                           name == "SKY", lighting});
+                                           name == "SKY", lightmapIndex});
                 else
                     triangle(image, depth, first, previous, next, texture, flatColor, light, tint, camera,
                              true, alpha, name == "SKY", lighting);
                 previous = next;
             }
             if (hit && depth.front() > previousDepth)
-                *hit = {face.vertices.front() + delta, -face.inward, solid.entity, solid.index};
+                *hit = {face.vertices.front() + delta, -face.inward, solid.entity, solid.index, face.texture};
             markers();
         }
     };
@@ -812,8 +849,9 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
     auto flushTriangles = [&] {
         if (brushTriangles.isEmpty()) return;
         const auto draw = [&](const BrushTriangle& t, const RasterBand* band) {
+            const auto* lightmap = t.lightmapIndex >= 0 ? &queuedLightmaps.at(t.lightmapIndex) : nullptr;
             triangle(image, depth, t.a, t.b, t.c, t.texture, t.flat, t.light, t.tint, camera,
-                     true, t.alpha, t.sky, t.lighting, -1, band);
+                     true, t.alpha, t.sky, lightmap, -1, band);
         };
         const auto& triangles = std::as_const(brushTriangles);
         if (triangles.size() < 8) {
@@ -830,6 +868,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             });
         }
         brushTriangles.clear();
+        queuedLightmaps.clear();
     };
     auto drawPoint = [&](const ScenePoint& point, int alpha) {
         if (!alpha)
@@ -839,7 +878,6 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         const bool teleport = point.isTeleportDestination();
         const bool direction = teleport && !point.forward.isNull();
         const float depthExtent = direction ? teleportArrowLength + teleportArrowHeadHalfWidth : cubeDepthExtent;
-        if (p.z() + depthExtent < 1 || (camera.farClip > 0 && p.z() - depthExtent > camera.farClip)) return;
         const auto* sprite = camera.models ? camera.models->sprite(point.entity) : nullptr;
         if (sprite) {
             if (centerClipped || (hit && sprite->editorIcon)) return;
@@ -895,7 +933,8 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         const auto* model = camera.models ? camera.models->get(point.entity) : nullptr;
         if (model &&
             (!camera.modelDistance || (point.position - camera.eye).length() <= camera.modelDistance)) {
-            if (centerClipped) return;
+            // Studio geometry may surround the eye even when its origin is behind it.
+            // Clip the posed triangles below, just as the GPU clips opaque models.
             flushTriangles();
             if (wire.isActive()) {
                 wire.setPen(point.entity == entity ? QColor("#ff4545") : QColor("#a4c5d4"));
@@ -944,6 +983,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             return;
         }
         if (hit) return; // The editor's point marker has no map surface.
+        if (p.z() + depthExtent < 1 || (camera.farClip > 0 && p.z() - depthExtent > camera.farClip)) return;
         // Draw only the axis-aligned faces that face the eye. The same triangles
         // supply visible pixels, depth and picking IDs in both render backends.
         const QVector3D eye = camera.eye - point.position;
@@ -1004,6 +1044,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             submitBrush(solid);
         }
     }
+    flushLitFaces();
     QSet<int> gpuModels;
     if (gpu && camera.models) {
         QMatrix4x4 viewMatrix;
@@ -1020,12 +1061,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                 continue;
             }
             if (!model || opacity(point) != 255 || camera.models->sprite(point.entity)) continue;
-            const float z = view(point.position).z();
             if (camera.modelDistance && (point.position-camera.eye).length() > camera.modelDistance) continue;
-            if (z < 1 || (camera.farClip > 0 && z > camera.farClip)) {
-                gpuModels.insert(point.entity);
-                continue;
-            }
             gpu->model(*model, camera, viewMatrix, style, point.entity, highlightSelection && point.entity == entity);
             gpuModels.insert(point.entity);
         }
@@ -1056,11 +1092,12 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
     std::stable_sort(transparent.begin(), transparent.end(), [](auto a, auto b) { return a.depth > b.depth; });
     // Keep blending and depth order within each row, including across sprites.
     // Schedule a run of faces once instead of waking workers for each triangle.
-    queueTriangles = transparent.size() >= 16 && !camera.lighting && !hit && !selectedFaces && !wire.isActive() &&
+    queueTriangles = transparent.size() >= 16 && !hit && !selectedFaces && !wire.isActive() &&
                      image.sizeInBytes() >= 256 * 1024;
     for (const auto& item : transparent) {
         if (item.brush) {
             drawBrush(*item.brush, item.alpha, item.faceIndex);
+            if (queuedLightmaps.size() >= 128) flushTriangles();
         } else {
             drawPoint(*item.point, item.alpha);
         }

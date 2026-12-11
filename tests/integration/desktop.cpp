@@ -1,4 +1,5 @@
 #include "apps/desktop/window.h"
+#include "apps/desktop/compile_options.h"
 #include "apps/desktop/game_fgd_profiles.h"
 #include "apps/desktop/map_editor.h"
 #include "core/map_core/source.h"
@@ -17,6 +18,8 @@
 #include <QMenu>
 #include <QProcess>
 #include <QRadioButton>
+#include <QDoubleSpinBox>
+#include <QColorDialog>
 #include <QScopeGuard>
 #include <QScrollBar>
 #include <QStatusBar>
@@ -1895,6 +1898,24 @@ TEST(Desktop, HistoryRestoresActualStageInvocationsForF9AndWorkbench) {
     EXPECT_EQ(w.findChild<QSpinBox*>("buildThreads")->value(), 9);
     EXPECT_TRUE(w.statusBar()->currentMessage().contains("VIS 工具缺失或已更改"));
 }
+TEST(CompileOptions, RadTitleFollowsManualBounceAndSkippedStage) {
+    QTemporaryDir dir;
+    QSettings prefs(dir.filePath("bounce.ini"), QSettings::IniFormat);
+    CompileOptions dialog(prefs, "normal", "normal", nullptr);
+    auto* group = dialog.findChild<QGroupBox*>("compileRadGroup");
+    auto* args = dialog.findChild<QLineEdit*>("stageArgumentsRAD");
+    ASSERT_TRUE(group && args);
+    EXPECT_TRUE(group->title().contains("反射次数由编译器决定"));
+    args->setText("-verbose -BOUNCE \"0\"");
+    EXPECT_TRUE(group->title().endsWith("反射 0 次"));
+    dialog.findChild<QRadioButton*>("editorRadMode_off")->click();
+    EXPECT_TRUE(group->title().endsWith("本次跳过"));
+    dialog.findChild<QRadioButton*>("editorRadMode_extra")->click();
+    EXPECT_TRUE(group->title().endsWith("反射 0 次"));
+    args->setText("-bounce");
+    EXPECT_TRUE(group->title().contains("请检查 -bounce 参数"));
+}
+
 TEST_P(RelightDesktop, F9AndWorkbenchRelightTheSameRoomBsp) {
     const bool seedHasFastVis = GetParam();
     QTemporaryDir root;
@@ -1918,8 +1939,10 @@ TEST_P(RelightDesktop, F9AndWorkbenchRelightTheSameRoomBsp) {
     w.show();
     ASSERT_TRUE(w.createProject(project));
     const auto vhlt = qEnvironmentVariable("GAMS_RUN_MAP_VHLT");
-    w.findChild<QComboBox*>("family")->setCurrentIndex(int(vhlt.isEmpty() ? Family::Mock : Family::VHLT));
-    w.findChild<QLineEdit*>("toolDir")->setText(vhlt.isEmpty() ? QString(MOCK_DIR) : vhlt);
+    const auto sdhlt = qEnvironmentVariable("GAMS_RUN_MAP_SDHLT");
+    const bool native = !sdhlt.isEmpty() || !vhlt.isEmpty();
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(!sdhlt.isEmpty() ? Family::SDHLT : native ? Family::VHLT : Family::Mock));
+    w.findChild<QLineEdit*>("toolDir")->setText(!sdhlt.isEmpty() ? sdhlt : native ? vhlt : QString(MOCK_DIR));
     auto* history = w.findChild<QListWidget*>("history");
     auto runF9 = [&](bool relight, const QString& seed = {}, bool checkOldPortal = false) {
         QTimer::singleShot(0, &w, [&] {
@@ -1929,13 +1952,14 @@ TEST_P(RelightDesktop, F9AndWorkbenchRelightTheSameRoomBsp) {
             dialog->findChild<QRadioButton*>(relight ? "editorBspMode_off" : "editorBspMode_normal")->click();
             dialog->findChild<QRadioButton*>(!relight && seedHasFastVis ? "editorVisMode_fast" : "editorVisMode_off")->click();
             dialog->findChild<QRadioButton*>(relight ? "editorRadMode_normal" : "editorRadMode_off")->click();
+            EXPECT_TRUE(dialog->findChild<QGroupBox*>("compileRadGroup")->title().endsWith(relight ? "反射 4 次" : "本次跳过"));
             dialog->findChild<QLineEdit*>("compileSeedDirectory")->setText(seed);
             if (relight) {
                 dialog->findChild<QPushButton*>("compileModeSwitch")->click();
                 dialog->findChild<QListWidget*>("compileCommands")->setCurrentRow(3);
                 dialog->findChild<QLineEdit*>("expectedOutputRAD")->setText(checkOldPortal ? "$file.prt" : "$file.bsp");
                 dialog->findChild<QComboBox*>("outputCheckModeRAD")->setCurrentText(
-                    checkOldPortal || !vhlt.isEmpty() ? "本阶段新建或更新" : "文件存在");
+                    checkOldPortal || native ? "本阶段新建或更新" : "文件存在");
             }
             dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
         });
@@ -1949,6 +1973,64 @@ TEST_P(RelightDesktop, F9AndWorkbenchRelightTheSameRoomBsp) {
     const auto seedHash = hashFile(seed + "/level.bsp");
     ASSERT_TRUE(seedHash);
     RecordProperty("seed_bsp_sha256", seedHash.value().toStdString());
+    // Configure a texture directly in the F9 window after producing the BSP.
+    QTimer::singleShot(0, &w, [&] {
+        auto* options = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(options);
+        options->findChild<QRadioButton*>("editorRadMode_normal")->click();
+        options->findChild<QLineEdit*>("stageArgumentsRAD")->setText("-bounce 2");
+        auto* radGroup = options->findChild<QGroupBox*>("compileRadGroup");
+        ASSERT_TRUE(radGroup && radGroup->isVisible());
+        EXPECT_TRUE(radGroup->title().endsWith("反射 2 次"));
+        QTimer::singleShot(0, options, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto close = qScopeGuard([&] { dialog->reject(); });
+            auto* textures = dialog->findChild<QComboBox*>("radTexture");
+            auto* value = dialog->findChild<QDoubleSpinBox*>("radBrightness");
+            ASSERT_TRUE(textures && value);
+            ASSERT_GE(textures->findText("GRID"), 0);
+            textures->setCurrentText("GRID");
+            const auto nativeDisabled = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+            QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+            auto restoreDialogs = qScopeGuard([&] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, nativeDisabled); });
+            QTimer::singleShot(0, dialog, [] {
+                auto* picker = qobject_cast<QColorDialog*>(QApplication::activeModalWidget());
+                ASSERT_TRUE(picker);
+                picker->setCurrentColor(QColor(255,96,24));
+                picker->accept();
+            });
+            dialog->findChild<QPushButton*>("radColor")->click();
+            value->setValue(850);
+            auto* bounces = dialog->findChild<QSpinBox*>("radPreviewBounces");
+            ASSERT_TRUE(bounces);
+            bounces->setValue(4);
+            dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+            ASSERT_EQ(dialog->result(), QDialog::Accepted);
+            close.dismiss();
+        });
+        options->findChild<QPushButton*>("compileTextureLights")->click();
+        EXPECT_TRUE(radGroup->title().endsWith("反射 4 次"));
+        const auto displayed = options->findChild<QListWidget*>("compileCommands")->item(3)->text();
+        EXPECT_TRUE(displayed.contains("-bounce 4"));
+        EXPECT_FALSE(displayed.contains("-bounce 2"));
+        QTimer::singleShot(0, options, [] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            dialog->findChild<QSpinBox*>("radPreviewBounces")->setValue(8);
+            dialog->reject();
+        });
+        options->findChild<QPushButton*>("compileTextureLights")->click();
+        EXPECT_TRUE(radGroup->title().endsWith("反射 4 次"));
+        RecordProperty("f9RadTitle", radGroup->title().toStdString());
+        options->reject();
+    });
+    w.findChild<QAction*>("compileEditorDraft")->trigger();
+    QFile radFile(root.filePath("room.rad"));
+    ASSERT_TRUE(radFile.open(QIODevice::ReadOnly));
+    const auto lightBytes = radFile.readAll();
+    EXPECT_EQ(lightBytes, "// GAMS_RAD_BOUNCES 4\nGRID 255 96 24 850\n");
+    radFile.close();
     ASSERT_TRUE(runF9(true, seed));
     ASSERT_EQ(history->count(), 2);
     w.findChild<QComboBox*>("buildInput")->setCurrentIndex(0); // Same MAP bytes on disk.
@@ -1962,6 +2044,9 @@ TEST_P(RelightDesktop, F9AndWorkbenchRelightTheSameRoomBsp) {
     for (int i = 0; i < history->count(); ++i) {
         const auto dir = history->item(i)->data(Qt::UserRole).toString();
         if (dir == seed) continue;
+        QFile frozen(dir + "/snapshot/input.rad");
+        ASSERT_TRUE(frozen.open(QIODevice::ReadOnly));
+        EXPECT_EQ(frozen.readAll(), lightBytes);
         QFile file(dir + "/manifest.json");
         ASSERT_TRUE(file.open(QIODevice::ReadOnly));
         const auto record = QJsonDocument::fromJson(file.readAll()).object();
@@ -1973,12 +2058,22 @@ TEST_P(RelightDesktop, F9AndWorkbenchRelightTheSameRoomBsp) {
         const auto stages = record["stages"].toArray();
         ASSERT_EQ(stages.size(), 1);
         EXPECT_TRUE(stages.first().toObject()["completed"].toBool());
-        EXPECT_EQ(stages.first().toObject()["output_check_result"], vhlt.isEmpty() ? "exists" : "updated");
+        EXPECT_EQ(stages.first().toObject()["output_check_result"], native ? "updated" : "exists");
+        const auto argv = stages.first().toObject()["argv"].toVariant().toStringList();
+        ASSERT_EQ(argv.count("-bounce"), 1);
+        EXPECT_EQ(argv.value(argv.indexOf("-bounce") + 1), "4");
+        if (!sdhlt.isEmpty()) {
+            QFile output(dir + "/RAD.stdout.log");
+            ASSERT_TRUE(output.open(QIODevice::ReadOnly));
+            const auto seen = QRegularExpression(R"(bounces\s*\[\s*4\s*\])").match(QString::fromLatin1(output.readAll()));
+            EXPECT_TRUE(seen.hasMatch());
+            RecordProperty("sdhlt_bounces", seen.captured().toStdString());
+        }
         EXPECT_FALSE(record["options"].toObject()["full_vis"].toBool());
         sources.insert(record["input_kind"].toString());
         const auto bsp = readBsp(dir + "/level.bsp");
         ASSERT_TRUE(bsp);
-        if (!vhlt.isEmpty()) EXPECT_GT(bsp.value().litFaces, 0);
+        if (native) EXPECT_GT(bsp.value().litFaces, 0);
         if (relitHash.isEmpty()) relitHash = bsp.value().sha256;
         else EXPECT_EQ(bsp.value().sha256, relitHash);
     }

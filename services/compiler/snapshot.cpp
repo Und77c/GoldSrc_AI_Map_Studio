@@ -288,8 +288,9 @@ Result<BuildSnapshot> freezeInputs(const Project& p, const std::optional<BuildMa
         auto result = collect(QFileInfo(mapPath).dir().absoluteFilePath(hullFile), "input.hull", "hull");
         if (!result) return result.error();
     }
-    if (!p.rad.isEmpty()) {
-        auto result = collect(p.rad, "input.rad", "rad");
+    const auto radPath = p.textureLightPath();
+    if (!p.rad.isEmpty() || QFileInfo(radPath).isFile()) {
+        auto result = collect(radPath, "input.rad", "rad");
         if (!result)
             return result.error();
     }

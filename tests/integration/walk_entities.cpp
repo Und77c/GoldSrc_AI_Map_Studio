@@ -1,5 +1,6 @@
 #include "apps/desktop/walk_entities.h"
 #include "apps/desktop/editor_render.h"
+#include "apps/desktop/walk_gpu.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
 #include <QProcess>
@@ -462,6 +463,187 @@ TEST(WalkEntities, SkylightRequiresSkyAndRadPanelLightsNearbySurfaces) {
     for (int x : {-64, 64}) EXPECT_EQ(skyMap->sample(x, 0), map->sample(x, 0));
     WalkLighting noRad(draft, scene, {});
     EXPECT_GT(map->sample(64, 0).z(), noRad.surface(floor, index, 2)->sample(64, 0).z() + .3f);
+    EXPECT_TRUE(traced.matchesEmissionFile(rad));
+    ASSERT_TRUE(writeFile(rad, "panel 255 0 0 400\n"));
+    EXPECT_FALSE(traced.matchesEmissionFile(rad));
+}
+TEST(WalkEntities, LiveEmitterRecolorsBothItsFaceAndNearbyFloorWithCachedLightmaps) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-64,-64,-16}, {64,64,0}, "FLOOR"));
+    ASSERT_TRUE(draft.addBox({-32,-32,48}, {32,32,56}, "PANEL"));
+    const auto scene = BrushScene::build(draft);
+    const auto& floor = scene.brushes.first();
+    const auto& lamp = scene.brushes.last();
+    auto face = [](const SceneBrush& b, float sign) {
+        for (int i = 0; i < b.faces.size(); ++i)
+            if (b.faces[i].inward.z()*sign > .99f) return i;
+        return -1;
+    };
+    const int top = face(floor, -1), bottom = face(lamp, 1);
+    ASSERT_GE(top, 0);
+    ASSERT_GE(bottom, 0);
+    QHash<QString,QVector3D> values{{"PANEL", {1,0,0}}};
+    WalkLighting light(draft, scene, {}, WalkLighting::Shadows::DirectLight, {}, &values);
+    const auto* receiver = light.surface(floor, top, 2);
+    const auto* source = light.surface(lamp, bottom, 2);
+    ASSERT_TRUE(receiver && source);
+    const auto red = receiver->sample(0,0);
+    EXPECT_GT(red.x(), red.z()+.1f);
+    for (float power : {0.f, 1.f, 2.f}) {
+        values["PANEL"] = {0, 0, power};
+        ASSERT_TRUE(light.updatePreviewEmission(values));
+        EXPECT_EQ(receiver, light.surface(floor, top, 2));
+        EXPECT_EQ(source, light.surface(lamp, bottom, 2));
+        const auto blue = receiver->sample(0,0);
+        EXPECT_NEAR(blue.z()-blue.x(), (red.x()-red.z())*power, .001f);
+        EXPECT_NEAR(source->sample(0,0).z(), .18f+power, .001f);
+    }
+}
+
+TEST(WalkEntities, TextureBounceReachesShelfUndersideThroughColoredFloor) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-128,-128,-16}, {128,128,0}, "FLOOR"));
+    ASSERT_TRUE(draft.addBox({-32,-32,128}, {32,32,144}, "PANEL"));
+    ASSERT_TRUE(draft.addBox({16,-16,64}, {48,16,72}, "SHELF"));
+    auto scene = BrushScene::build(draft);
+    const auto shelf = scene.brushes[2];
+    int bottom = 0;
+    while (bottom < shelf.faces.size() && shelf.faces[bottom].inward.z() < .99f) ++bottom;
+    ASSERT_LT(bottom, shelf.faces.size());
+    QHash<QString,QVector3D> lights{{"PANEL", {2,0,0}}};
+    QImage floor(8,8,QImage::Format_RGB32);
+    floor.fill(Qt::white);
+    QImage black(8,8,QImage::Format_RGB32);
+    black.fill(Qt::black);
+    QHash<QString,QImage> materials{{"FLOOR",floor},{"SHELF",black},{"BLOCK",black}};
+    auto center = [&](WalkLighting& lighting) {
+        return lighting.surface(shelf,bottom,2)->sample(32,0);
+    };
+    WalkLighting direct(draft,scene,{},WalkLighting::Shadows::Software,{},&lights);
+    const auto dark = center(direct);
+    WalkLighting preview(draft,scene,{},WalkLighting::Shadows::DirectLight,{},&lights,&materials);
+    const auto red = center(preview) - dark;
+    EXPECT_GT(red.x(), .02f);
+    EXPECT_NEAR(red.z(), 0.f, .0001f);
+    RecordProperty("redIndirectAboveDirect", red.x());
+    lights["PANEL"] = {0,0,1};
+    ASSERT_TRUE(preview.updatePreviewEmission(lights));
+    const auto blue = center(preview) - dark;
+    EXPECT_NEAR(blue.z(), red.x() / 2, .0001f);
+    EXPECT_NEAR(blue.x(), 0.f, .0001f);
+    materials["FLOOR"].fill(Qt::red);
+    WalkLighting tinted(draft,scene,{},WalkLighting::Shadows::Software,{},&lights,&materials);
+    EXPECT_EQ(center(tinted), dark);
+    materials["FLOOR"] = floor;
+    for (int height : {32, 96}) {
+        MapDraft blocked(draft.document());
+        ASSERT_TRUE(blocked.addBox({-512,-512,float(height)}, {512,512,float(height+8)}, "BLOCK"));
+        const auto divided = BrushScene::build(blocked);
+        WalkLighting occluded(blocked,divided,{},WalkLighting::Shadows::DirectLight,{},&lights,&materials);
+        EXPECT_EQ(center(occluded), dark) << height;
+    }
+    lights["PANEL"] = {};
+    ASSERT_TRUE(preview.updatePreviewEmission(lights));
+    EXPECT_EQ(center(preview), dark);
+
+    // Same enclosed geometry, grey shelf and dark walls as the native SDHLT comparison.
+    ASSERT_TRUE(draft.addBox({-144,-144,144}, {144,144,160}, "WALL"));
+    ASSERT_TRUE(draft.addBox({-144,-144,-16}, {-128,144,144}, "WALL"));
+    ASSERT_TRUE(draft.addBox({128,-144,-16}, {144,144,144}, "WALL"));
+    ASSERT_TRUE(draft.addBox({-128,-144,-16}, {128,-128,144}, "WALL"));
+    ASSERT_TRUE(draft.addBox({-128,128,-16}, {128,144,144}, "WALL"));
+    const auto sealed = BrushScene::build(draft);
+    materials["SHELF"].fill(QColor(180,180,180));
+    materials.insert("PANEL", floor);
+    materials.insert("WALL", black);
+    materials["WALL"].fill(QColor(8,8,8));
+    WalkGpu gpu(BrushApi::Vulkan);
+    WalkLighting enclosed(draft,sealed,{},WalkLighting::Shadows::DirectLight,{},&lights,&materials);
+    EditorCamera camera;
+    camera.eye = {32,0,32};
+    camera.pitch = 90;
+    camera.yaw = 0;
+    camera.lighting = &enclosed;
+    auto draw = [&] {
+        return renderMapGpu(gpu,sealed,camera,{96,96},materials,-1,-1,{},{},RenderStyle::LegacyLighting,false);
+    };
+    const auto unlit = draw();
+    ASSERT_FALSE(unlit.isNull());
+    const auto base = unlit.pixelColor(48,48);
+    for (const bool redLamp : {true,false}) {
+        lights["PANEL"] = redLamp ? QVector3D(2,0,0) : QVector3D(0,0,2);
+        ASSERT_TRUE(enclosed.updatePreviewEmission(lights));
+        const auto frame = draw();
+        ASSERT_FALSE(frame.isNull());
+        const auto lit = frame.pixelColor(48,48);
+        EXPECT_GT(redLamp ? lit.red()-base.red() : lit.blue()-base.blue(), 5);
+        EXPECT_EQ(lit.green(), base.green());
+        RecordProperty(redLamp ? "shelfPixelRed" : "shelfPixelBlue", lit.name().toStdString());
+    }
+}
+
+TEST(WalkEntities, PreviewBounceCountLightsShelfOnlyAfterSecondReflection) {
+    auto doc = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/bounce-shelf.map"));
+    ASSERT_TRUE(doc);
+    MapDraft draft(doc.value());
+    const auto scene = BrushScene::build(draft);
+    QHash<QString,QImage> materials;
+    for (const auto& name : QStringList{"FLOOR","SHELF","PANEL","WALL"}) {
+        QImage image(32,32,QImage::Format_RGB32);
+        const int gray = name == "SHELF" ? 180 : name == "WALL" ? 0 : 255;
+        image.fill(QColor(gray,gray,gray));
+        materials.insert(name,image);
+    }
+    QHash<QString,QVector3D> lights{{"PANEL",{20,0,0}}};
+    WalkGpu gpu(BrushApi::Vulkan);
+    WalkLighting preview(draft,scene,{},WalkLighting::Shadows::DirectLight,{},&lights,&materials);
+    EditorCamera camera;
+    camera.eye = {32,0,32};
+    camera.pitch = 90;
+    camera.yaw = 0;
+    camera.lighting = &preview;
+    auto draw = [&] {
+        return renderMapGpu(gpu,scene,camera,{96,96},materials,-1,-1,{},{},RenderStyle::LegacyLighting,false);
+    };
+    QColor direct, previous;
+    for (int count : {0,1,2,4,8}) {
+        preview.setPreviewBounces(count);
+        const auto frame = draw();
+        ASSERT_FALSE(frame.isNull());
+        const QColor pixel = frame.pixelColor(48,48);
+        RecordProperty("shelfPixel" + std::to_string(count), pixel.name().toStdString());
+        if (count == 0) direct = pixel;
+        if (count == 1) EXPECT_EQ(pixel, direct);
+        if (count == 2) EXPECT_GT(pixel.red(), direct.red()+2);
+        if (count > 2) EXPECT_GE(pixel.red(), previous.red());
+        EXPECT_EQ(pixel.blue(), direct.blue());
+        previous = pixel;
+    }
+    lights["PANEL"] = {0,0,20};
+    ASSERT_TRUE(preview.updatePreviewEmission(lights));
+    const auto blue = draw().pixelColor(48,48);
+    EXPECT_EQ(blue.red(), direct.red());
+    EXPECT_EQ(blue.blue(), previous.red());
+    preview.setPreviewBounces(1);
+    EXPECT_EQ(draw().pixelColor(48,48), direct);
+
+    // In a light-coloured enclosure, later bounces should still contribute, even
+    // when their difference is too small to resolve in an 8-bit viewport pixel.
+    materials["WALL"].fill(Qt::white);
+    WalkLighting brightRoom(draft,scene,{},WalkLighting::Shadows::DirectLight,{},&lights,&materials);
+    const auto& shelf = scene.brushes[2];
+    const auto underside = std::find_if(shelf.faces.cbegin(), shelf.faces.cend(),
+        [](const auto& face) { return face.inward.z() > .99f; });
+    ASSERT_NE(underside, shelf.faces.cend());
+    float previousLight = 0;
+    for (int count = 1; count <= WalkLighting::maxPreviewBounces; ++count) {
+        brightRoom.setPreviewBounces(count);
+        const auto* tile = brightRoom.surface(shelf, int(underside - shelf.faces.cbegin()), 2);
+        ASSERT_TRUE(tile);
+        const auto value = tile->sample(32,0).z();
+        EXPECT_GT(value, previousLight) << count;
+        previousLight = value;
+    }
 }
 
 TEST(WalkEntities, EditorLightingSeparatesDirectLightFromVulkanRayShadows) {
@@ -488,6 +670,81 @@ TEST(WalkEntities, EditorLightingSeparatesDirectLightFromVulkanRayShadows) {
     EXPECT_GT(traced->sample(96,0).x(), traced->sample(-64,0).x());
     RecordProperty("hardwareRayQuery", rays.hardwareShadows() ? "true" : "false");
 }
+TEST(WalkEntities, BatchedShadowsPreserveSkyAndSwitchableLightAcrossFullTiles) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-600,-600,-16}, {600,600,0}, "FLOOR"));
+    ASSERT_TRUE(draft.addBox({-620,-620,320}, {0,620,336}, "SKY"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname", "light_environment"},
+        {"origin", "0 0 256"}, {"pitch", "-90"}, {"_light", "255 0 0 255"}}));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname", "light_spot"}, {"origin", "0 0 128"},
+        {"pitch", "-90"}, {"targetname", "green"}, {"_light", "0 255 0 255"}}));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname", "light"}, {"origin", "200 0 96"},
+        {"_light", "0 0 255 255"}}));
+    const auto scene = BrushScene::build(draft);
+    const auto& floor = scene.brushes.first();
+    const auto top = std::find_if(floor.faces.begin(), floor.faces.end(), [](const auto& f) { return f.inward.z() < -.99f; });
+    ASSERT_NE(top, floor.faces.end());
+    const int face = int(top - floor.faces.begin());
+    WalkLighting cpu(draft, scene, {});
+    WalkLighting gpu(draft, scene, {}, WalkLighting::Shadows::Hardware);
+    for (bool enabled : {true, false}) {
+        if (!enabled) {
+            ASSERT_TRUE(cpu.toggle("green"));
+            ASSERT_TRUE(gpu.toggle("green"));
+        }
+        const auto* expected = cpu.surface(floor, face, 2);
+        const auto* actual = gpu.surface(floor, face, 2);
+        ASSERT_TRUE(expected && actual);
+        ASSERT_EQ(actual->colors.size(), 48 * 48);
+        EXPECT_EQ(actual->colors, expected->colors);
+        EXPECT_GT(actual->sample(-100, 0).x(), actual->sample(100, 0).x() + .5f);
+        EXPECT_EQ(actual->sample(0, 0).y() > .5f, enabled);
+    }
+    RecordProperty("hardwareRayQuery", gpu.hardwareShadows() ? "true" : "false");
+}
+
+TEST(WalkEntities, CrossFaceShadowBatchMatchesIndividualSurfacesAndKeepsSnapshots) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    for (int x : {-144, 0, 144})
+        ASSERT_TRUE(draft.addBox({float(x-60),-48,-16}, {float(x+60),48,0}, "FLOOR"));
+    ASSERT_TRUE(draft.addBox({-210,-80,32}, {-70,80,48}, "BLOCK"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname","light"}, {"origin","-120 0 120"},
+                                                     {"_light","255 0 0 300"}}));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname","light"}, {"origin","130 0 88"},
+                                                     {"targetname","green"}, {"_light","0 255 0 255"}}));
+    const auto scene = BrushScene::build(draft);
+    WalkLighting cpu(draft, scene, {});
+    WalkLighting gpu(draft, scene, {}, WalkLighting::Shadows::Hardware);
+    std::array<WalkLighting::SurfaceRequest,4> requests{};
+    for (int i = 0; i < 3; ++i) {
+        const auto& floor = scene.brushes[i];
+        const auto top = std::find_if(floor.faces.begin(), floor.faces.end(),
+                                      [](const auto& f) { return f.inward.z() < -.99f; });
+        ASSERT_NE(top, floor.faces.end());
+        requests[i == 0 ? 0 : i + 1] = {&floor, int(top - floor.faces.begin()), 2, {}};
+    }
+    // The last tile is already cached. A sky polygon occupies the empty slot.
+    ASSERT_TRUE(gpu.surface(*requests.back().brush, requests.back().faceIndex, 2));
+    WalkLightmap firstFrame;
+    for (bool on : {true,false}) {
+        if (!on) {
+            ASSERT_TRUE(cpu.toggle("green"));
+            ASSERT_TRUE(gpu.toggle("green"));
+        }
+        gpu.sampleSurfaces(requests);
+        EXPECT_TRUE(requests[1].result.colors.isEmpty());
+        for (const auto& request : requests) {
+            if (!request.brush) continue;
+            const auto* expected = cpu.surface(*request.brush, request.faceIndex, 2);
+            ASSERT_TRUE(expected);
+            EXPECT_EQ(request.result.colors, expected->colors);
+        }
+        if (on) firstFrame = requests.back().result;
+    }
+    EXPECT_GT(firstFrame.sample(144,0).y(), requests.back().result.sample(144,0).y() + .5f);
+    RecordProperty("hardwareRayQuery", gpu.hardwareShadows() ? "true" : "false");
+}
+
 TEST(WalkEntities, TargetedSpotHasAFalloffOutsideItsCone) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({-160, -120, -16}, {160, 120, 0}, "FLOOR"));

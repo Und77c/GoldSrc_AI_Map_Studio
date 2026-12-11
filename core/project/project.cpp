@@ -70,6 +70,12 @@ Result<Project> Project::open(const QString& path) {
     }
     return p;
 }
+QString Project::textureLightPath() const {
+    if (!rad.isEmpty()) return rad;
+    if (map.isEmpty()) return root.isEmpty() ? QString{} : QDir(root).filePath("project.rad");
+    const QFileInfo file(map);
+    return file.dir().filePath(file.completeBaseName() + ".rad");
+}
 Result<bool> Project::create() const {
     QDir d(root);
     if (root.trimmed().isEmpty() || !d.exists() || gameTree(d.canonicalPath()))

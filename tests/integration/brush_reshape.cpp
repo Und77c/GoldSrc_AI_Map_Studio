@@ -1381,6 +1381,24 @@ TEST(BrushReshape, ViewBadgeEdgeHandleAndClipTwoBrushesFromTop) {
     auto* tool = editor->findChild<QComboBox*>("editorTool");
     auto* picker = camera->findChild<QComboBox*>("viewportModePicker");
     ASSERT_TRUE(picker && picker->isVisible());
+    const QStringList labels{"2D 顶视 · XY", "2D 前视 · YZ", "2D 侧视 · XZ", "3D 视图", "3D 线框", "3D 实色", "3D 纹理",
+                             "3D 带阴影纹理", "3D 光照贴图网格", "3D 平滑组（估算）", "3D 光照预览（传统）", "3D 光照预览（光追）"};
+    ASSERT_EQ(picker->count(), labels.size());
+    for (int row = 0; row < labels.size(); ++row)
+        EXPECT_EQ(picker->itemText(row), labels[row]);
+    EXPECT_FALSE(picker->itemData(3).isValid());
+    EXPECT_FALSE(picker->model()->flags(picker->model()->index(3, 0)) & (Qt::ItemIsSelectable | Qt::ItemIsEnabled));
+    for (auto name : {"layoutMode4", "newLayoutView4"}) {
+        auto* wireframe = w.findChild<QAction*>(name);
+        ASSERT_TRUE(wireframe);
+        auto* menu = qobject_cast<QMenu*>(wireframe->parent());
+        ASSERT_TRUE(menu);
+        const auto actions = menu->actions();
+        ASSERT_EQ(actions.size(), labels.size());
+        for (int row = 0; row < actions.size(); ++row)
+            EXPECT_EQ(actions[row]->text(), labels[row]);
+        EXPECT_FALSE(actions[3]->isEnabled());
+    }
     const auto quad = top->property("viewMode");
     w.activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
@@ -1397,6 +1415,7 @@ TEST(BrushReshape, ViewBadgeEdgeHandleAndClipTwoBrushesFromTop) {
         QTest::mouseMove(list->viewport(),pos);
         QTest::mouseClick(list->viewport(),Qt::LeftButton,{},pos,40);
         ASSERT_TRUE(QTest::qWaitFor([&] {return !list->isVisible() && camera->property("viewMode").toInt()==mode;},1000));
+        EXPECT_EQ(picker->currentText(), labels[item.row()]);
         EXPECT_EQ(top->property("viewMode"),quad);
     }
     const auto scale = std::clamp(0.82f*std::min(top->width()/256.f,top->height()/128.f),0.01f,2.f);

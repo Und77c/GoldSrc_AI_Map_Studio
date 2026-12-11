@@ -1,4 +1,5 @@
 #pragma once
+#include "core/project/result.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -25,7 +26,8 @@ class CompileOptions final : public QDialog {
                    const QString& historicalProfile = {}, CompileAction action = CompileAction::SaveOptions,
                    const QString& seedDirectory = {}, std::function<bool(bool)> prepareBuild = {},
                    std::function<void()> configureTools = {},
-                   std::function<QMap<Stage, Family>()> stageFamilies = {}, bool offerTerrainLayers = false);
+                   std::function<QMap<Stage, Family>()> stageFamilies = {}, bool offerTerrainLayers = false,
+                   std::function<void()> editLights = {}, std::function<QString()> lightFilePath = {});
     static QString selectedProfileName(const QSettings& settings, const QString& visMode, const QString& radMode);
     QString seedDirectory() const;
     QString visMode() const { return vis.currentData().toString(); }
@@ -35,6 +37,7 @@ class CompileOptions final : public QDialog {
   private:
     QVariantMap copyPlans;
     bool validProfilePlan{};
+    Result<std::optional<int>> savedBounces{std::optional<int>{}};
     QComboBox csg, bsp, vis, rad;
     QLineEdit* seed{};
     QCheckBox* layeredTerrain{};

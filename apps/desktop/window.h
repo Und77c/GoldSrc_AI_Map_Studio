@@ -81,6 +81,8 @@ class Window final : public QMainWindow {
     QHash<QString,QString> knownWads;
     QStringList editorAssetRoots;
     Project editorAssetProject() const;
+    QString editorRadPath() const;
+    void editTextureLight(const QString& selected);
     void rememberWads(const QStringList& paths);
     Result<bool> addMapWad(const QString& path);
     Result<bool> addMapWads(const QStringList& paths, const QList<SurfaceEdit>& edits, bool fromPalette = false);

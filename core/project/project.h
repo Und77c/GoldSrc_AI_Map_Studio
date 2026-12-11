@@ -9,6 +9,7 @@ struct Project {
     QStringList assetRoots;
     static Result<Project> open(const QString& file);
     Result<bool> create() const;
+    QString textureLightPath() const;
 };
 Result<QString> newWorkspace(const Project& project, bool release);
 } // namespace gams

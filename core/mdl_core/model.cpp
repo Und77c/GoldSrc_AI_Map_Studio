@@ -18,6 +18,7 @@ void require(bool ok, const QString& why) {
         invalid(why);
 }
 constexpr int maxFile = 64 * 1024 * 1024;
+constexpr qint64 maxTexturePixels = 16 * 1024 * 1024;
 struct Budget {
     int remaining = 4000000;
     void use(int n) {
@@ -100,7 +101,7 @@ void readTextures(const Reader& r, Model& m) {
         require(w > 0 && w <= 8192 && h > 0 && h <= 8192, "Invalid texture dimensions");
         int pixels = w * h;
         total += pixels;
-        require(total <= 16000000, "Decoded texture budget exceeded");
+        require(total <= maxTexturePixels, "Decoded texture budget exceeded");
         r.span(idx, pixels + 768, 1);
         QList<QRgb> colors;
         int pal = idx + pixels;

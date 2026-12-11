@@ -22,5 +22,6 @@ struct ModelGpuFrame {
     std::vector<BrushGpuVertex> vertices;
     std::vector<BrushGpuBatch> batches;
     std::vector<ModelGpuDraw> draws;
+    size_t uploadedVertices{}; // Unchanged prefix from the last successful submission.
 };
 }
