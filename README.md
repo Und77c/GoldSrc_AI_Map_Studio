@@ -1,7 +1,5 @@
 # GoldSrc AI Map Studio
 
-**给纹理加发光**　在 3D 选择模式下右键点灯罩或灯带，选「纹理发光（RAD）…」。拖动颜色或亮度时，3D 视图会显示直射光和反射光。「反射次数（预览和 F9）」首次默认为 1，调到 2～8 可观察光线经过几次反射后照到的墙角或架子底面。保存后打开 F9，在「运行 LIGHT（RAD）」标题旁就能确认次数，例如「反射 4 次」。[纹理发光操作](docs/manual/materials.md#设置纹理发光)
-
 主程序的 3D 地图视口和 F5 漫游统一使用 Vulkan。[主程序的转头与点选实测](docs/qa/main-viewport-vulkan.md)
 
 [与 J.A.C.K. 的流畅度对照](docs/qa/jack-viewport-fluidity.md) 使用同一份 `arte_drift.map` 副本，分别测量持续转头、前后移动和二维滚轮响应。
@@ -21,6 +19,22 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 用于《半条命》等 GoldSrc 游戏的 Windows 地图编辑器。可在四视图中制作关卡，按 **F9** 调用 SDHLT 或 HLTools 编译地图。
 
 [![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
+
+## 最新功能操作动图
+
+以下两项功能已进入 `main` 分支，使用时需要从该分支构建编辑器。它们在 beta.13 便携包发布后加入。
+
+### 给纹理加灯光，在 F9 确认反射次数
+
+按 **F9**，在普通模式点「纹理发光（RAD）…」。选灯带的纹理，点色块选色，拖亮度滑块看墙面怎样被照亮。把反射次数改为 **4** 并保存，回到 F9，将 LIGHT 设为「正常」，标题会显示「反射 4 次」。也可以按 **Shift+S** 切到选择工具，在 3D 视图右键点灯面，从同名菜单开始。[纹理发光手册](docs/manual/materials.md#设置纹理发光)
+
+![从 F9 为 PANEL 灯带调出蓝光，把反射次数设为 4，保存后核对 LIGHT 标题](docs/media/overview/texture-light-bounces.gif)
+
+### 用同一块泥地做出不同的起伏
+
+先选齐组成泥地的固体，在「新建对象 → 对象库」点「保存当前选区…」，存入「地形」。选中自己的条目，点「换个造型」挑起伏，再点「放置形态」，到顶视图单击放下。再次选中该条目时会看到保存的原形。此功能适用于由三角柱拼成、底面齐平的个人地形。[对象库手册](docs/manual/objects.md#固体形态对象库)
+
+![在对象库给河岸泥地换两次造型，在顶视图放下选好的版本，再打开保存的原形](docs/media/overview/terrain-variations.gif)
 
 ## 新功能
 
