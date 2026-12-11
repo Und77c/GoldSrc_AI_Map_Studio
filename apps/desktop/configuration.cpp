@@ -18,6 +18,7 @@
 #include <QMenu>
 #include <QScrollArea>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStyle>
 #include <QStyleHints>
 #include <QStyleOptionButton>
@@ -159,26 +160,34 @@ QCheckBox* check(QBoxLayout* layout, const QString& title, bool enabled = false,
     layout->addWidget(box);
     return box;
 }
-QSlider* slider(QVBoxLayout* page, const QString& title, int low, int high, int value,
-                bool enabled = false, const QString& unit = {}) {
+QSpinBox* sliderField(QVBoxLayout* page, const QString& title, const QString& key, int low, int high,
+                      int value, const QString& unit = {}) {
     auto* line = row(page);
     auto* caption = new QLabel(title);
     caption->setWordWrap(true);
     caption->setMinimumWidth(140);
     line->addWidget(caption);
     auto* bar = new QSlider(Qt::Horizontal);
+    bar->setObjectName(key);
+    bar->setAccessibleName(title);
     bar->setRange(low, high);
     bar->setValue(value);
-    if (!enabled) unavailable(bar);
     line->addWidget(bar, 1);
-    auto* display = new QLabel(QString::number(value) + unit);
-    display->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    display->setMinimumWidth(qMax(40, display->fontMetrics().horizontalAdvance(QString::number(high) + unit)));
-    line->addWidget(display);
-    QObject::connect(bar, &QSlider::valueChanged, display, [display, unit](int v) {
-        display->setText(QString::number(v) + unit);
+    auto* field = new QSpinBox;
+    field->setObjectName(key + "Input");
+    field->setRange(low, high);
+    field->setValue(bar->value());
+    field->setSuffix(unit);
+    field->setAlignment(Qt::AlignRight);
+    field->setMinimumWidth(60);
+    field->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    caption->setBuddy(field);
+    line->addWidget(field);
+    QObject::connect(bar, &QSlider::valueChanged, field, [field](int value) {
+        if (field->value() != value) field->setValue(value);
     });
-    return bar;
+    QObject::connect(field, &QSpinBox::valueChanged, bar, &QSlider::setValue);
+    return field;
 }
 void copyChoices(QComboBox& copy, const QComboBox& original) {
     copy.clear();
@@ -347,11 +356,12 @@ struct PreferenceEdits {
         writes.append([this, key, widget] { settings.setValue(key, widget->value()); });
         return widget;
     }
-    QSlider* range(QVBoxLayout* page, const QString& title, const QString& key, int initial, int low, int high) {
-        auto* widget = slider(page, title, low, high, settings.value(key, initial).toInt(), true);
-        widget->setObjectName(key);
-        writes.append([this, key, widget] { settings.setValue(key, widget->value()); });
-        return widget;
+    void range(QVBoxLayout* page, const QString& title, const QString& key, int initial, int low, int high) {
+        auto* widget = sliderField(page, title, key, low, high, settings.value(key, initial).toInt());
+        writes.append([this, key, widget] {
+            widget->interpretText();
+            settings.setValue(key, widget->value());
+        });
     }
 };
 std::function<bool()> miscPage(QVBoxLayout* page, PreferenceEdits& edits) {
@@ -548,7 +558,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* opts = group(two, uiText("选项"), 1);
     opts->setSpacing(1);
     edits.toggle(opts, uiText("十字线光标"), "editor/grid/crosshair");
-    edits.toggle(opts, uiText("模型旋转环使用固定角度"), "editor/grid/fixedRotation");
+    edits.toggle(opts, uiText("3D 旋转环使用固定角度"), "editor/grid/fixedRotation");
     edits.toggle(opts, uiText("显示滚动条"), "editor/grid/scrollbars");
     edits.toggle(opts, uiText("绘制顶点"), "editor/grid/vertices");
     edits.toggle(opts, uiText("绘制相机"), "editor/grid/camera", true);
@@ -562,7 +572,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     edits.toggle(opts, uiText("在 2D 视图中自动确认选择"), "editor/grid/autoConfirm", true);
     edits.toggle(opts, uiText("仅选中中心点在框内的对象"), "editor/grid/marqueeCenterOnly");
     opts->addStretch();
-    auto* rotation = row(opts, uiText("模型旋转步长"));
+    auto* rotation = row(opts, uiText("3D 旋转步长"));
     rotation->itemAt(0)->widget()->setMinimumWidth(210);
     edits.integer(rotation, "editor/grid/rotationStep", 15, 1, 180, uiText(" 度"));
     auto* grid = group(two, uiText("网格"));
@@ -653,9 +663,10 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     edits.toggle(perf, uiText("拖动时绘制选区"), "editor/render/dragSelection", true);
     auto* camera = group(three, uiText("相机"));
     camera->parentWidget()->setMinimumHeight(54);
-    auto* fov = slider(camera, uiText("相机 FOV"), 30, 120, settings.value("editor/camera/fov", 73).toInt(), true, "°");
+    auto* fov = sliderField(camera, uiText("相机 FOV"), "editor/camera/fov", 30, 120,
+                            settings.value("editor/camera/fov", 73).toInt(), "°");
     auto* navigation = group(three, uiText("导航"), 4);
-    auto* sensitivity = slider(navigation, uiText("鼠标灵敏度"), 1, 40, settings.value("editor/navigation/sensitivity", 10).toInt(), true);
+    edits.range(navigation, uiText("鼠标灵敏度"), "editor/navigation/sensitivity", 10, 1, 40);
     edits.toggle(navigation, uiText("使用鼠标导航"), "editor/navigation/mouse", true);
     auto* invert = check(navigation, uiText("反转鼠标的 Y 轴"), true, settings.value("editor/navigation/invertY").toBool());
     edits.toggle(navigation, uiText("为平板电脑启用“笔”模式支持"), "editor/navigation/tablet");
@@ -1165,8 +1176,8 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         settings.setValue("editor/grid/highlight", highlight->isChecked());
         settings.setValue("editor/grid/interval", interval->value());
         settings.setValue("editor/grid/dimensions", dimensions->isChecked());
+        fov->interpretText();
         if (fov->value() != settings.value("editor/camera/fov", 73).toInt()) settings.setValue("editor/camera/fov", fov->value());
-        settings.setValue("editor/navigation/sensitivity", sensitivity->value());
         settings.setValue("editor/navigation/invertY", invert->isChecked());
         settings.setValue("editor/navigation/walkKeys", walkKeys);
         settings.setValue(WalkControls::speedSetting, walkSpeed->currentData());

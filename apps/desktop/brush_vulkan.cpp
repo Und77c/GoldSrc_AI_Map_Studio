@@ -1,0 +1,347 @@
+#include "brush_backend.h"
+#include "walk_lighting.h"
+#include <QFile>
+#include <QGuiApplication>
+#include <QWindow>
+#include <QVulkanInstance>
+#include <cstring>
+#include <limits>
+#include <map>
+#include <rhi/qrhi.h>
+#include <rhi/qrhi_platform.h>
+
+namespace gams {
+namespace {
+template <class T> using Resource = std::unique_ptr<T>;
+struct CameraBlock {
+    float matrix[16]{};
+    float lensX{}, lensY{}, farClip{}, worldSpace{};
+    float focalPixels{}, grid{}, uvGrid{}, masked{};
+    QVector4D picking, tint, sky;
+};
+static_assert(sizeof(CameraBlock) == 144);
+struct Texture {
+    Resource<QRhiTexture> gpu;
+    QByteArray upload;
+};
+QShader loadShader(const char* path) {
+    QFile file(QString::fromLatin1(path));
+    return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader{};
+}
+
+class BrushVulkan final : public BrushBackend {
+    QVulkanInstance instance;
+    Resource<QRhi> rhi;
+    Resource<QRhiBuffer> walls, actors, constants;
+    Resource<QRhiSampler> nearest, linear, clamped;
+    std::map<unsigned, Texture> textures;
+    std::map<std::pair<unsigned, unsigned>, Resource<QRhiShaderResourceBindings>> materials;
+    Resource<QRhiShaderResourceBindings> layoutBinding;
+    Resource<QRhiTexture> color, depth, ids, reciprocalDepth;
+    Resource<QRhiRenderPassDescriptor> pass;
+    Resource<QRhiTextureRenderTarget> target;
+    Resource<QRhiGraphicsPipeline> twoSided, frontOnly;
+    QShader vertexShader, fragmentShader;
+    CameraBlock camera;
+    QVector4D skyParams;
+    bool filtered{};
+    unsigned nextTexture{1}, white{};
+    int stride{};
+
+    unsigned texture(QSize size, QRhiTexture::Format format, QByteArray data) {
+        Texture result{Resource<QRhiTexture>(rhi->newTexture(format, size)), std::move(data)};
+        if (!result.gpu->create())
+            return 0;
+        const auto id = nextTexture++;
+        textures.emplace(id, std::move(result));
+        return id;
+    }
+    bool init() {
+        instance.setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+        instance.setApiVersion(QVersionNumber(1, 1));
+        if (!instance.create())
+            return false;
+        QRhiVulkanInitParams params;
+        params.inst = &instance;
+        rhi.reset(QRhi::create(QRhi::Vulkan, &params));
+        if (!rhi)
+            return false;
+        vertexShader = loadShader(":/shaders/brush_vulkan.vert.qsb");
+        fragmentShader = loadShader(":/shaders/brush_vulkan.frag.qsb");
+        if (!vertexShader.isValid() || !fragmentShader.isValid())
+            return false;
+        auto sampler = [&](QRhiSampler::Filter filter, QRhiSampler::AddressMode addressing) {
+            return Resource<QRhiSampler>(
+                rhi->newSampler(filter, filter, QRhiSampler::None, addressing, addressing));
+        };
+        nearest = sampler(QRhiSampler::Nearest, QRhiSampler::Repeat);
+        linear = sampler(QRhiSampler::Linear, QRhiSampler::Repeat);
+        clamped = sampler(QRhiSampler::Linear, QRhiSampler::ClampToEdge);
+        stride = rhi->ubufAligned(sizeof(CameraBlock));
+        constants.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, stride));
+        white = texture({1, 1}, QRhiTexture::RGBA8, QByteArray(4, '\xff'));
+        return white && constants->create() && nearest->create() && linear->create() && clamped->create();
+    }
+    QRhiShaderResourceBindings* material(unsigned diffuseId, unsigned lightId) {
+        const auto key = std::make_pair(diffuseId ? diffuseId : white, lightId ? lightId : white);
+        auto& binding = materials[key];
+        if (binding)
+            return binding.get();
+        auto diffuse = textures.find(key.first), light = textures.find(key.second);
+        if (diffuse == textures.end() || light == textures.end())
+            return nullptr;
+        using Binding = QRhiShaderResourceBinding;
+        binding.reset(rhi->newShaderResourceBindings());
+        binding->setBindings(
+            {Binding::uniformBufferWithDynamicOffset(0, Binding::VertexStage | Binding::FragmentStage,
+                                                     constants.get(), sizeof(CameraBlock)),
+             Binding::sampledTexture(1, Binding::FragmentStage, diffuse->second.gpu.get(),
+                                     filtered ? linear.get() : nearest.get()),
+             Binding::sampledTexture(2, Binding::FragmentStage, light->second.gpu.get(), clamped.get())});
+        if (!binding->create())
+            binding.reset();
+        return binding.get();
+    }
+    bool pipeline(Resource<QRhiGraphicsPipeline>& result, bool cull) {
+        if (!layoutBinding) {
+            if (!material(white, white))
+                return false;
+            layoutBinding = std::move(materials.at({white, white}));
+        }
+        result.reset(rhi->newGraphicsPipeline());
+        QRhiVertexInputLayout layout;
+        using A = QRhiVertexInputAttribute;
+        layout.setBindings({{sizeof(BrushGpuVertex)}});
+        layout.setAttributes({{0, 0, A::Float3, 0},
+                              {0, 1, A::Float2, offsetof(BrushGpuVertex, u)},
+                              {0, 2, A::Float2, offsetof(BrushGpuVertex, s)},
+                              {0, 3, A::Float4, offsetof(BrushGpuVertex, r)},
+                              {0, 4, A::Float4, offsetof(BrushGpuVertex, planeX)}});
+        result->setVertexInputLayout(layout);
+        result->setShaderStages(
+            {{QRhiShaderStage::Vertex, vertexShader}, {QRhiShaderStage::Fragment, fragmentShader}});
+        result->setDepthTest(true);
+        result->setDepthWrite(true);
+        result->setDepthOp(QRhiGraphicsPipeline::Greater);
+        result->setCullMode(cull ? QRhiGraphicsPipeline::Back : QRhiGraphicsPipeline::None);
+        result->setFrontFace(QRhiGraphicsPipeline::CW);
+        result->setTargetBlends({{}, {}, {}});
+        result->setShaderResourceBindings(layoutBinding.get());
+        result->setRenderPassDescriptor(pass.get());
+        return result->create();
+    }
+    bool resize(QSize size) {
+        if (target && twoSided && frontOnly && target->pixelSize() == size)
+            return true;
+        twoSided.reset();
+        frontOnly.reset();
+        target.reset();
+        pass.reset();
+        auto attachment = [&](Resource<QRhiTexture>& tex, QRhiTexture::Format format) {
+            tex.reset(rhi->newTexture(format, size, 1,
+                                      QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+            return tex->create();
+        };
+        if (!attachment(color, QRhiTexture::BGRA8) || !attachment(ids, QRhiTexture::BGRA8) ||
+            !attachment(reciprocalDepth, QRhiTexture::R32F) || !attachment(depth, QRhiTexture::D32F))
+            return false;
+        QRhiTextureRenderTargetDescription desc;
+        desc.setColorAttachments({color.get(), ids.get(), reciprocalDepth.get()});
+        desc.setDepthTexture(depth.get());
+        target.reset(rhi->newTextureRenderTarget(desc));
+        pass.reset(target->newCompatibleRenderPassDescriptor());
+        target->setRenderPassDescriptor(pass.get());
+        return target->create() && pipeline(twoSided, false) && pipeline(frontOnly, true);
+    }
+    bool vertexBuffer(Resource<QRhiBuffer>& buf, size_t bytes) {
+        if (!bytes || (buf && bytes <= buf->size()))
+            return true;
+        if (bytes > std::numeric_limits<int>::max())
+            return false;
+        buf.reset(rhi->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::VertexBuffer, quint32(bytes)));
+        return buf->create();
+    }
+
+  public:
+    QString deviceName() const override {
+        return QStringLiteral("Vulkan · ") + QString::fromUtf8(rhi->driverInfo().deviceName);
+    }
+    bool begin(QSize size, float focal, bool filter, bool masked, int grid, bool uvGrid) override {
+        if (size.isEmpty() || (!rhi && !init()))
+            return false;
+        if (filtered != filter)
+            materials.clear();
+        filtered = filter;
+        camera = {};
+        skyParams = {};
+        camera.lensX = 2 * focal;
+        camera.lensY = -2 * focal * size.width() / size.height();
+        camera.focalPixels = focal * size.width();
+        camera.grid = float(grid);
+        camera.uvGrid = uvGrid;
+        camera.masked = masked;
+        return resize(size);
+    }
+    bool setProceduralSky(QSize pixels, float forwardZ, float phase) override {
+        skyParams = {float(pixels.width()), float(pixels.height()), forwardZ, phase};
+        return true;
+    }
+    void setWorld(const QMatrix4x4& view, float farClip) override {
+        memcpy(camera.matrix, view.constData(), sizeof(camera.matrix));
+        camera.worldSpace = 1;
+        camera.farClip = farClip;
+    }
+    unsigned colorTexture(const QImage& rgba) override {
+        return texture(rgba.size(), QRhiTexture::RGBA8,
+                       QByteArray(reinterpret_cast<const char*>(rgba.constBits()), rgba.sizeInBytes()));
+    }
+    unsigned lightTexture(const WalkLightmap& light) override {
+        QByteArray data(light.colors.size() * sizeof(QVector4D), Qt::Uninitialized);
+        auto* dst = data.data();
+        for (const auto& sample : light.colors) {
+            const QVector4D texel(sample, 1);
+            memcpy(dst, &texel, sizeof(texel));
+            dst += sizeof(texel);
+        }
+        return texture({light.width, light.height}, QRhiTexture::RGBA32F, std::move(data));
+    }
+    void releaseTexture(unsigned id) override {
+        std::erase_if(materials,
+                      [id](const auto& entry) { return entry.first.first == id || entry.first.second == id; });
+        textures.erase(id);
+    }
+    bool render(std::span<const BrushGpuVertex> geometry, std::span<const BrushGpuBatch> batches,
+                WalkGpu::BrushPass mode, const ModelGpuFrame& models, float farClip, QImage& image,
+                QList<float>& invDepth, QImage* pointIds) override {
+        const QSize size = target->pixelSize();
+        const qsizetype pixels = qsizetype(size.width()) * size.height();
+        auto fits = [&](const QImage& output) {
+            return output.size() == size && output.depth() == 32 && output.bytesPerLine() == size.width() * 4;
+        };
+        if (!fits(image) || invDepth.size() != pixels || (pointIds && !fits(*pointIds)))
+            return false;
+        const size_t modelBytes = models.vertices.size() * sizeof(BrushGpuVertex);
+        if (!vertexBuffer(walls, geometry.size_bytes()) || !vertexBuffer(actors, modelBytes))
+            return false;
+        const size_t blockBytes = (models.draws.size() + 2) * size_t(stride);
+        if (blockBytes > std::numeric_limits<int>::max())
+            return false;
+        if (blockBytes > constants->size()) {
+            constants->setSize(quint32(blockBytes));
+            if (!constants->create())
+                return false;
+            materials.clear();
+        }
+        QRhiCommandBuffer* cb;
+        if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
+            return false;
+        auto* upload = rhi->nextResourceUpdateBatch();
+        for (auto& [id, tex] : textures) {
+            if (tex.upload.isEmpty())
+                continue;
+            QRhiTextureSubresourceUploadDescription subresource(tex.upload);
+            upload->uploadTexture(tex.gpu.get(), QRhiTextureUploadDescription({0, 0, subresource}));
+            tex.upload.clear();
+        }
+        if (mode != WalkGpu::BrushPass::Reuse && !geometry.empty())
+            upload->updateDynamicBuffer(walls.get(), 0, quint32(geometry.size_bytes()), geometry.data());
+        if (modelBytes)
+            upload->updateDynamicBuffer(actors.get(), 0, quint32(modelBytes), models.vertices.data());
+        upload->updateDynamicBuffer(constants.get(), 0, sizeof(camera), &camera);
+        auto block = camera;
+        block.worldSpace = 1;
+        block.farClip = farClip;
+        block.grid = block.uvGrid = 0;
+        for (size_t i = 0; i < models.draws.size(); ++i) {
+            const auto& draw = models.draws[i];
+            memcpy(block.matrix, draw.view.constData(), sizeof(block.matrix));
+            block.picking = draw.pickingColor;
+            block.tint.setX(draw.selectionTint);
+            upload->updateDynamicBuffer(constants.get(), quint32((i + 1) * stride), sizeof(block), &block);
+        }
+        const quint32 skyOffset = quint32((models.draws.size() + 1) * stride);
+        if (skyParams.x() > 0) {
+            auto skyCamera = camera;
+            skyCamera.sky = skyParams;
+            upload->updateDynamicBuffer(constants.get(), skyOffset, sizeof(skyCamera), &skyCamera);
+        }
+        cb->beginPass(target.get(), Qt::transparent, {0, 0}, upload);
+        auto bind = [&](QRhiBuffer* buffer, QRhiGraphicsPipeline* pipe) {
+            cb->setGraphicsPipeline(pipe);
+            cb->setViewport({0, 0, float(size.width()), float(size.height())});
+            const QRhiCommandBuffer::VertexInput input(buffer, 0);
+            cb->setVertexInput(0, 1, &input);
+        };
+        bool ok = true;
+        auto drawBatch = [&](const BrushGpuBatch& batch, quint32 offset) {
+            auto* resources = material(batch.diffuse, batch.light);
+            if (!resources) {
+                ok = false;
+                return;
+            }
+            const QRhiCommandBuffer::DynamicOffset dynamicOffset(0, offset);
+            cb->setShaderResources(resources, 1, &dynamicOffset);
+            cb->draw(batch.count, 1, batch.first);
+        };
+        if (!batches.empty()) {
+            bind(walls.get(), camera.worldSpace ? frontOnly.get() : twoSided.get());
+            for (const auto& batch : batches)
+                drawBatch(batch, batch.sky ? skyOffset : 0);
+        }
+        if (!models.draws.empty()) {
+            bind(actors.get(), twoSided.get());
+            for (size_t i = 0; i < models.draws.size(); ++i) {
+                const auto& draw = models.draws[i];
+                for (int b = draw.firstBatch; b < draw.endBatch; ++b)
+                    drawBatch(models.batches[b], quint32((i + 1) * stride));
+            }
+        }
+        auto* read = rhi->nextResourceUpdateBatch();
+        QRhiReadbackResult rgb, z, id;
+        read->readBackTexture(color.get(), &rgb);
+        // The editor composites glass and sky against the same reciprocal depth as the GPU.
+        read->readBackTexture(reciprocalDepth.get(), &z);
+        if (pointIds)
+            read->readBackTexture(ids.get(), &id);
+        cb->endPass(read);
+        const qsizetype bytes = qsizetype(size.width()) * size.height() * 4;
+        if (rhi->endOffscreenFrame() != QRhi::FrameOpSuccess || !ok || rgb.data.size() != bytes ||
+            z.data.size() != bytes || (pointIds && id.data.size() != bytes))
+            return false;
+        memcpy(invDepth.data(), z.data.constData(), bytes);
+        if (pointIds)
+            memcpy(pointIds->bits(), id.data.constData(), bytes);
+        // The target clears to transparent black. Every shaded fragment (even a
+        // black texel) writes alpha 1. Restore the editor background as we copy.
+        const auto* readColors = reinterpret_cast<const QRgb*>(rgb.data.constData());
+        auto* colors = reinterpret_cast<QRgb*>(image.bits());
+        for (qsizetype i = 0; i < pixels; ++i)
+            colors[i] = readColors[i] ? readColors[i] : qRgb(28, 34, 41);
+        return true;
+    }
+};
+} // namespace
+#if defined(Q_OS_WIN) && !defined(GAMS_VIEWPORT_LAB)
+void configureVulkanWidgetComposition() {
+    if (QGuiApplication::platformName() != "windows" || qEnvironmentVariableIsSet("QT_WIDGETS_RHI") ||
+        qEnvironmentVariableIsSet("QT_WIDGETS_RHI_BACKEND")) return;
+    QVulkanInstance instance;
+    instance.setExtensions(QRhiVulkanInitParams::preferredInstanceExtensions());
+    instance.setApiVersion(QVersionNumber(1, 1));
+    if (!instance.create()) return;
+    QWindow probe;
+    probe.setSurfaceType(QSurface::VulkanSurface);
+    probe.setVulkanInstance(&instance);
+    probe.resize(64, 64);
+    probe.create();
+    QRhiVulkanInitParams params;
+    params.inst = &instance;
+    params.window = &probe;
+    if (QVulkanInstance::surfaceForWindow(&probe) && QRhi::probe(QRhi::Vulkan, &params)) {
+        qputenv("QT_WIDGETS_RHI_BACKEND", "vulkan");
+        qputenv("QT_WIDGETS_RHI", "1");
+    }
+}
+#endif
+std::unique_ptr<BrushBackend> makeVulkanBrushBackend() { return std::make_unique<BrushVulkan>(); }
+} // namespace gams

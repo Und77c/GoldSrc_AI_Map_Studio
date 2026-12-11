@@ -1,0 +1,20 @@
+#pragma once
+#include "brush_scene.h"
+#include <memory>
+#include <span>
+
+namespace gams {
+struct ShadowRay {
+    QVector3D origin;
+    float distance;
+    QVector3D direction;
+    int hit{-1}; // Triangle index returned by the device, or -1 for open space.
+};
+class VulkanShadows {
+  public:
+    static std::unique_ptr<VulkanShadows> create(const QList<SceneBrush>& occluders);
+    virtual ~VulkanShadows() = default;
+    virtual bool trace(std::span<ShadowRay> rays) = 0;
+    virtual bool sky(int triangle) const = 0;
+};
+}

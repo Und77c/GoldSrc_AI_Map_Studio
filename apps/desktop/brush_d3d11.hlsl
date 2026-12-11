@@ -50,8 +50,9 @@ Output psMain(Pixel p) {
         float footprint = max(.01, 1 / (p.position.z * focalPixels));
         if (gridStep > 0 && (onLine(p.grid.x, gridStep, footprint) || onLine(p.grid.y, gridStep, footprint)))
             rgb = float3(82, 210, 220) / 255;
-        if (uvGrid && onLine(p.grid.z, 16, footprint)) rgb = float3(245, 58, 44) / 255;
-        if (uvGrid && onLine(p.grid.w, 16, footprint)) rgb = float3(77, 238, 68) / 255;
+        float2 texelWidth = max(.01, max(abs(ddx(p.grid.zw)), abs(ddy(p.grid.zw))));
+        if (uvGrid && onLine(p.grid.z, 16, texelWidth.x)) rgb = float3(245, 58, 44) / 255;
+        if (uvGrid && onLine(p.grid.w, 16, texelWidth.y)) rgb = float3(77, 238, 68) / 255;
     }
     Output output;
     output.color = float4(rgb, 1);

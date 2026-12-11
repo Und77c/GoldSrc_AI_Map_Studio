@@ -23,6 +23,7 @@
 #include <QDockWidget>
 #include <QListView>
 #include <QMenuBar>
+#include <QContextMenuEvent>
 #include <QMenu>
 #include <QRadioButton>
 #include <QProgressDialog>
@@ -1125,7 +1126,7 @@ TEST(MapEditor, StrokeExtensionTurnsCameraWithDensePreviewBeforeCommit) {
     auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
     auto* studio=static_cast<EntityStudio*>(tabs->widget(1));
     auto& draft=*studio->activeDraft();
-    editor->setViewRenderer(ViewRenderer::OpenGL);
+    editor->setViewRenderer(ViewRenderer::Vulkan);
     ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-48,-16,0},{0,16,48},2,16,"STONE",false,false,1.,37));
     BrushKeys keys;
     for (const auto& b : BrushScene::build(draft).brushes) keys.insert({b.entity,b.index});
@@ -2874,6 +2875,9 @@ TEST(MapEditor, CyclerRotationRingsPreviewAndCommitAboutEachWorldAxis) {
             const auto initial = models.get(id)->transform;
             const auto pivot = initial.map(QVector3D{});
             editor->locateEntity(id,true);
+            camera->setFocus();
+            const auto unarmed = camera->grab().toImage();
+            QTest::keyClick(camera,Qt::Key_R);
             const auto shown = camera->grab().toImage();
             QVector3D normal;
             normal[axis] = 1;
@@ -2893,10 +2897,15 @@ TEST(MapEditor, CyclerRotationRingsPreviewAndCommitAboutEachWorldAxis) {
             const int sign = row == 2 ? -1 : 1;
             const auto from = onRing(startAngle), mid = onRing(startAngle+sign*16);
             const auto to = onRing(startAngle+sign*(row == 3 ? 38 : 32));
+            EXPECT_NE(unarmed.pixel(from), colors[axis]);
             const auto rev = draft.revision();
             QTest::mouseClick(camera,Qt::LeftButton,{},from);
+            QTest::mousePress(camera,Qt::LeftButton,{},from);
+            QTest::mouseMove(camera,from+QPoint(1,0));
+            QTest::mouseRelease(camera,Qt::LeftButton,{},from+QPoint(1,0));
             ASSERT_EQ(draft.revision(),rev);
             for (bool cancel : {true,false}) {
+                if (!cancel) QTest::keyClick(camera,Qt::Key_R);
                 QTest::mousePress(camera,Qt::LeftButton,{},from);
                 QTest::mouseMove(camera,mid);
                 const auto first = previewPixels(camera);
@@ -2931,6 +2940,120 @@ TEST(MapEditor, CyclerRotationRingsPreviewAndCommitAboutEachWorldAxis) {
         }
     }
 }
+TEST(MapEditor, PerspectiveKeyboardRotationUsesGroupCenterAndUndo) {
+    Window window;
+    window.resize(1440,900);
+    window.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-48,-16,-8},{-16,16,8},"LEFT"));
+    ASSERT_TRUE(draft.addBox({16,-16,-8},{48,16,8},"RIGHT"));
+    ASSERT_TRUE(BrushSelection::setGroup(draft,BrushScene::build(draft),{{0,0},{0,1}},QUuid::createUuid()));
+    studio->refreshDraft();
+    editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(0);
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    QTest::mouseClick(top,Qt::LeftButton,{},emptyFramePixel(top,-32,0));
+    camera->setFocus();
+    const auto original = draft.document().originalBytes();
+    const auto rev = draft.revision();
+    for (const auto end : {Qt::Key_Escape,Qt::Key_Return}) {
+        QTest::keyClicks(camera,"rz-90");
+        EXPECT_EQ(draft.revision(),rev);
+        QTest::keyClick(camera,end);
+        if (end == Qt::Key_Escape) EXPECT_EQ(draft.document().originalBytes(),original);
+    }
+    ASSERT_EQ(draft.revision(),rev+1);
+    const auto solids = BrushScene::build(draft).brushes;
+    EXPECT_EQ(solids[0].low,QVector3D(-16,16,-8));
+    EXPECT_EQ(solids[1].high,QVector3D(16,-16,8));
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+
+TEST(MapEditor, AimSpotlightAtSurfacePreservesPositionAndUndoesOnce) {
+    Window window;
+    window.resize(1240,800);
+    window.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-512,-512,-16},{512,512,0},"FLOOR"));
+    auto light = draft.createPoint(draft.revision(),{{"classname","light_spot"},{"origin","0 0 40"},{"pitch","34"}});
+    ASSERT_TRUE(light);
+    studio->refreshDraft();
+    editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(0);
+    editor->frame();
+    editor->locateEntity(light.value(),true);
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    camera->setFocus();
+    const auto before = draft.document().originalBytes();
+    const auto rev = draft.revision();
+    QTest::keyClicks(camera,"rt");
+    QTest::keyClick(camera,Qt::Key_Escape);
+    EXPECT_EQ(draft.revision(),rev);
+    QContextMenuEvent context(QContextMenuEvent::Keyboard,camera->rect().center(),
+                              camera->mapToGlobal(camera->rect().center()));
+    QApplication::sendEvent(camera,&context);
+    auto* menu = editor->findChild<QMenu*>("selectionContextMenu");
+    ASSERT_TRUE(menu);
+    const auto actions = menu->actions();
+    const auto aim = std::find_if(actions.begin(),actions.end(),[](QAction* action) {
+        return action->text() == "朝向此点…";
+    });
+    ASSERT_NE(aim,actions.end());
+    bool triggered = false;
+    QObject::connect(*aim,&QAction::triggered,camera,[&] { triggered = true; });
+    QApplication::processEvents();
+    ASSERT_TRUE(menu->isVisible());
+    menu->setActiveAction(*aim);
+    QTest::keyClick(menu,Qt::Key_Return);
+    ASSERT_TRUE(triggered);
+    QApplication::processEvents();
+    ASSERT_EQ(camera->cursor().shape(),Qt::CrossCursor);
+    QTest::mouseClick(camera,Qt::LeftButton,{},camera->rect().center());
+    ASSERT_EQ(draft.revision(),rev+1);
+    EXPECT_NEAR(draft.firstValue(light.value(),"pitch").toDouble(),-25,2);
+    const auto angles = parseMapVector(draft.firstValue(light.value(),"angles").toLatin1());
+    ASSERT_TRUE(angles);
+    EXPECT_NEAR(angles.value()[1],45,2);
+    EXPECT_EQ(draft.firstValue(light.value(),"origin"),"0 0 40");
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+}
+
+TEST(MapEditor, RotateLegacyYawByTypedFractionAndPreserveLinkedSpotlight) {
+    Window window;
+    window.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    const auto point = draft.createPoint(draft.revision(),{{"classname","info_player_start"},{"angle","30"},{"origin","8 0 16"}});
+    const auto light = draft.createPoint(draft.revision(),{{"classname","light_spot"},{"origin","0 0 48"},{"target","marker"}});
+    ASSERT_TRUE(point && light);
+    studio->refreshDraft();
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(0);
+    editor->locateEntity(point.value(),true);
+    camera->setFocus();
+    const auto before = draft.document().originalBytes();
+    QTest::keyClicks(camera,"rz-22.5");
+    QTest::keyClick(camera,Qt::Key_Return);
+    EXPECT_DOUBLE_EQ(draft.firstValue(point.value(),"angle").toDouble(),7.5);
+    EXPECT_TRUE(draft.firstValue(point.value(),"angles").isEmpty());
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+    editor->locateEntity(light.value(),true);
+    QTest::keyClicks(camera,"rz45");
+    QTest::keyClick(camera,Qt::Key_Return);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+}
+
 TEST(MapEditor, UniformScaleHandlePreviewsBothAssetsAndWritesOneScaleOnRelease) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());

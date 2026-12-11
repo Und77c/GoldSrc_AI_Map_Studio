@@ -1,10 +1,12 @@
 #include "ui_language.h"
 #include "map_import.h"
+#include "game_resources.h"
 #include "user_preferences.h"
 #include "core/map_core/source.h"
 #include <QApplication>
 #include <QDir>
 #include <QFile>
+#include <QFileDialog>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProgressDialog>
@@ -13,6 +15,12 @@
 
 namespace gams {
 static constexpr auto lastMapDirectoryKey = "editor/files/lastMapOpenDirectory";
+
+QStringList pickMapFiles(QWidget* parent, const QString& projectRoot, QString& filter) {
+    const auto dir = gamePath(userPreferences::store().value("editor/game/resources").toMap(), "mapDir");
+    return QFileDialog::getOpenFileNames(parent, uiText("打开地图"),
+        mapOpenDirectory(QFileInfo(dir).isDir() ? dir : projectRoot), mapOpenFilters(), &filter);
+}
 
 QString mapOpenDirectory(const QString& fallback) {
     const auto saved = userPreferences::store().value(lastMapDirectoryKey).toString();

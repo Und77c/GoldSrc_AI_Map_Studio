@@ -69,8 +69,8 @@ QVector3D direction(const MapDraft& d, int id) {
 }
 } // namespace
 
-WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QString& radPath)
-    : emission(readEmission(radPath)) {
+WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QString& radPath, Shadows mode)
+    : shadowMode(mode), emission(readEmission(radPath)) {
     const int steady = channel({}, "m", true);
     QHash<QString, QVector3D> origins;
     for (const auto& p : scene.points) {
@@ -127,6 +127,8 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
             sources.append(s);
         }
     }
+    if (mode == Shadows::Hardware && !sources.isEmpty())
+        hardware = VulkanShadows::create(occluders);
     updateGains();
 }
 
@@ -206,7 +208,7 @@ const BrushSurface* WalkLighting::firstHit(QVector3D from, QVector3D dir, float 
     }
     return hit;
 }
-QVector3D WalkLighting::contribution(const Source& s, QVector3D p, QVector3D normal) const {
+QVector3D WalkLighting::contribution(const Source& s, QVector3D p, QVector3D normal, ShadowRay& shadow) const {
     if (s.rgb.isNull())
         return {};
     const auto delta = s.origin - p;
@@ -231,9 +233,7 @@ QVector3D WalkLighting::contribution(const Source& s, QVector3D p, QVector3D nor
     }
     if (weight < .0001f)
         return {};
-    const auto* hit = firstHit(p, ray, distance);
-    if (s.kind == Kind::Sun ? (!hit || hit->texture.compare("SKY", Qt::CaseInsensitive) != 0) : hit != nullptr)
-        return {};
+    shadow = {p, distance, ray};
     return s.rgb * weight;
 }
 
@@ -266,24 +266,49 @@ const WalkLightmap* WalkLighting::surface(const SceneBrush& brush, int index, in
         const auto emitted = emission.value(face.texture.toUpper());
         built->layers.append({0, QVector<QVector3D>(m.colors.size(), QVector3D(.18f, .18f, .18f) + emitted)});
         layerFor.insert(0, 0);
+        QList<QVector3D> positions;
+        positions.reserve(m.colors.size());
         for (int y = 0; y < m.height; ++y)
             for (int x = 0; x < m.width; ++x) {
                 QVector3D p;
                 p[u] = m.u0 + x / m.us;
                 p[v] = m.v0 + y / m.vs;
                 p[axis] = (face.distance - face.inward[u] * p[u] - face.inward[v] * p[v]) / face.inward[axis];
-                p -= face.inward * .5f;
-                for (const auto& s : sources) {
-                    auto rgb = contribution(s, p, -face.inward);
-                    if (rgb.isNull())
-                        continue;
-                    if (!layerFor.contains(s.channel)) {
-                        layerFor.insert(s.channel, int(built->layers.size()));
-                        built->layers.append({s.channel, QVector<QVector3D>(m.colors.size())});
-                    }
-                    built->layers[layerFor.value(s.channel)].samples[y * m.width + x] += rgb;
-                }
+                positions.append(p - face.inward * .5f);
             }
+        struct Sample { qsizetype pixel; QVector3D gain; };
+        std::vector<ShadowRay> rays;
+        std::vector<Sample> samples;
+        for (const auto& source : sources) {
+            rays.clear();
+            samples.clear();
+            for (qsizetype pixel = 0; pixel < positions.size(); ++pixel) {
+                ShadowRay ray;
+                const auto gain = contribution(source, positions[pixel], -face.inward, ray);
+                if (gain.isNull()) continue;
+                rays.push_back(ray);
+                samples.push_back({pixel, gain});
+            }
+            if (hardware && !hardware->trace(rays)) hardware.reset();
+            for (size_t i = 0; i < rays.size(); ++i) {
+                const auto& ray = rays[i];
+                if (shadowMode != Shadows::DirectLight) {
+                    bool blocked;
+                    if (hardware) {
+                        blocked = source.kind == Kind::Sun ? !hardware->sky(ray.hit) : ray.hit >= 0;
+                    } else {
+                        const auto* hit = firstHit(ray.origin, ray.direction, ray.distance);
+                        blocked = source.kind == Kind::Sun ? !hit || hit->texture.compare("SKY", Qt::CaseInsensitive) != 0 : hit != nullptr;
+                    }
+                    if (blocked) continue;
+                }
+                if (!layerFor.contains(source.channel)) {
+                    layerFor.insert(source.channel, int(built->layers.size()));
+                    built->layers.append({source.channel, QVector<QVector3D>(m.colors.size())});
+                }
+                built->layers[layerFor.value(source.channel)].samples[samples[i].pixel] += samples[i].gain;
+            }
+        }
         const auto cost = 1 + (1 + built->layers.size()) * m.colors.size() * sizeof(QVector3D) / 1024;
         tile = built.get();
         if (!cache.insert(key, built.release(), cost))

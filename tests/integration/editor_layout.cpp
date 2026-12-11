@@ -43,6 +43,9 @@
 #include <QMdiSubWindow>
 #include <QMenu>
 #include <QMessageBox>
+#ifdef GAMS_VIEWPORT_LAB
+#include <QOpenGLWidget>
+#endif
 #include <QSplitter>
 #include <QSpinBox>
 #include <QDoubleSpinBox>
@@ -1522,6 +1525,7 @@ TEST_F(EditorLayoutTest, DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor) {
     ASSERT_TRUE(files && files->isVisible() && views && views->isVisible());
     EXPECT_EQ(views->mapTo(&window, QPoint()), files->mapTo(&window, QPoint(0, files->height())));
 }
+#ifdef GAMS_VIEWPORT_LAB
 TEST_F(EditorLayoutTest, RendererMenuMigratesDisabledGpuAndRestoresManualChoice) {
     const auto oldGpu = prefs.value("extensions/gpuPreview");
     const auto oldChoice = prefs.value("extensions/viewRenderer");
@@ -1553,6 +1557,13 @@ TEST_F(EditorLayoutTest, RendererMenuMigratesDisabledGpuAndRestoresManualChoice)
         trigger(window, "renderer_d3d11");
         EXPECT_EQ(prefs.value("extensions/viewRenderer").toString(), "d3d11");
 #endif
+        EXPECT_EQ(rendererCandidates(ViewRenderer::Automatic).first(), BrushApi::Vulkan);
+        trigger(window, "renderer_vulkan");
+        EXPECT_EQ(prefs.value("extensions/viewRenderer").toString(), "vulkan");
+        Window restored;
+        auto* vk = restored.findChild<QAction*>("renderer_vulkan");
+        ASSERT_TRUE(vk);
+        EXPECT_TRUE(vk->isChecked());
         trigger(window, "renderer_opengl");
     }
     Window reopened;
@@ -1560,6 +1571,82 @@ TEST_F(EditorLayoutTest, RendererMenuMigratesDisabledGpuAndRestoresManualChoice)
     ASSERT_TRUE(gl);
     EXPECT_TRUE(gl->isChecked());
 }
+#else
+TEST_F(EditorLayoutTest, MainViewportIgnoresLegacyRendererSettings) {
+    EXPECT_EQ(rendererCandidates(ViewRenderer::Automatic), QList<BrushApi>{BrushApi::Vulkan});
+    for (auto choice : {"auto", "d3d11", "opengl", "software", "vulkan"}) {
+        SCOPED_TRACE(choice);
+        prefs.setValue("extensions/viewRenderer", choice);
+        Window window;
+        openRoom(window);
+        for (auto id : {"renderer_d3d11", "renderer_opengl", "renderer_auto"})
+            EXPECT_EQ(window.findChild<QAction*>(id), nullptr);
+        EXPECT_EQ(window.findChild<QWidget*>("gpuCameraCanvas"), nullptr);
+        auto* log = window.findChild<QPlainTextEdit*>("console");
+        ASSERT_TRUE(log);
+        auto checkRenderer = [&](const QString& prefix, const QString& phase) {
+            const auto lines = log->toPlainText().split('\n').filter(prefix);
+            ASSERT_FALSE(lines.isEmpty());
+            for (const auto& line : lines)
+                EXPECT_TRUE(line.contains("Vulkan") || line.endsWith(uiText("显卡加速不可用，使用软件绘制")));
+            RecordProperty((phase + "_" + choice).toStdString(), lines.last().toStdString());
+        };
+        checkRenderer(uiText("3D 绘制方式 · "), "viewport");
+        auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+        ASSERT_TRUE(editor);
+        editor->preview();
+        ASSERT_TRUE(editor->walkingPosition());
+        QApplication::processEvents();
+        checkRenderer(uiText("F5 绘制方式 · "), "walk");
+        editor->stopPreview();
+    }
+}
+#endif
+TEST_F(EditorLayoutTest, TargetLinkToggleDrawsGreenInAllFourViews) {
+    Window window;
+    window.resize(1240, 800);
+    window.show();
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* links = window.findChild<QAction*>("barLinks");
+    ASSERT_TRUE(studio && editor && links);
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(draft);
+    ASSERT_TRUE(draft->addBox({-96,-96,-32}, {96,96,-24}, "FLOOR"));
+    // From the framed 3D camera this pillar hides the middle of the link.
+    ASSERT_TRUE(draft->addBox({-44,-44,-24}, {-18,-18,48}, "WALL"));
+    ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname","trigger_relay"},
+        {"origin","-96 64 -16"}, {"target","destination"}}));
+    ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname","info_target"},
+        {"origin","96 -64 48"}, {"targetname","destination"}}));
+    studio->refreshDraft();
+    editor->frame();
+    const auto revision = draft->revision();
+    for (bool visible : {false, true, false}) {
+        links->setChecked(visible);
+        for (const auto* name : {"cameraView", "topView", "frontView", "sideView"}) {
+            auto* view = editor->findChild<QWidget*>(name);
+            ASSERT_TRUE(view);
+            const auto image = view->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            // Sample the interior of the connection, away from entity markers and view controls.
+            const QRect middle(image.width()/3, image.height()/3, image.width()/3, image.height()/3);
+            int green = 0, greenAtCenter = 0;
+            for (int y = middle.top(); y <= middle.bottom(); ++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                green += int(std::count(row + middle.left(), row + middle.right() + 1, qRgb(0,255,0)));
+                const auto* center = row + image.width()/2;
+                greenAtCenter += int(std::count(center - 2, center + 3, qRgb(0,255,0)));
+            }
+            if (visible) EXPECT_GT(green, 20) << name;
+            else EXPECT_EQ(green, 0) << name;
+            EXPECT_EQ(greenAtCenter > 0, visible && view->objectName() != "cameraView") << name;
+        }
+        if (visible) capture(window, "green-target-links.png");
+        EXPECT_EQ(draft->revision(), revision);
+    }
+}
+
 TEST_F(EditorLayoutTest, OrthographicEntityColorsAndNames) {
     Window w;
     w.resize(1440, 900);
@@ -1747,6 +1834,121 @@ TEST_F(EditorLayoutTest, TranslatedBuildProfileNamesKeepTheirSavedIdentity) {
     custom.accept();
     EXPECT_EQ(config.value(setting).toString(), "Standard Build");
 }
+TEST_F(EditorLayoutTest, ThreeDViewNumericInputsSyncWithSlidersAndSaveOnApplyOrOk) {
+    const struct {
+        const char* key;
+        int original;
+        int typed;
+    } values[] = {{"editor/render/farClip", 2326, 50000},
+                  {"editor/render/modelDistance", 503, 0},
+                  {"editor/camera/fov", 73, 110},
+                  {"editor/navigation/sensitivity", 10, 26},
+                  {"editor/navigation/speed", 1000, 2468},
+                  {"editor/navigation/acceleration", 500, 1300}};
+    for (const auto& value : values) prefs.setValue(value.key, value.original);
+    Window window;
+    window.show();
+    auto typeNumber = [](QLineEdit* input, int value) {
+        input->setFocus();
+        QTest::keyClick(input, Qt::Key_A, Qt::ControlModifier);
+        QTest::keyClicks(input, QString::number(value));
+    };
+    inspectDialog(window, "configureStudio", [&](QDialog& dialog) {
+        auto* pages = dialog.findChild<QTabWidget*>("configurationTabs");
+        auto* buttons = dialog.findChild<QDialogButtonBox*>();
+        ASSERT_TRUE(pages && buttons);
+        pages->setCurrentIndex(2);
+        QLineEdit* lastInput = nullptr;
+        for (const auto& value : values) {
+            SCOPED_TRACE(value.key);
+            auto* slider = pages->currentWidget()->findChild<QSlider*>(value.key);
+            auto* field = pages->currentWidget()->findChild<QSpinBox*>(QString(value.key) + "Input");
+            ASSERT_TRUE(slider && field);
+            EXPECT_EQ(field->minimum(), slider->minimum());
+            EXPECT_EQ(field->maximum(), slider->maximum());
+            EXPECT_EQ(field->value(), value.original);
+            slider->setValue(value.original + 1);
+            EXPECT_EQ(field->value(), slider->value());
+            lastInput = field->findChild<QLineEdit*>();
+            ASSERT_TRUE(lastInput);
+            typeNumber(lastInput, value.typed);
+            EXPECT_EQ(prefs.value(value.key).toInt(), value.original);
+            EXPECT_EQ(slider->value(), value.typed);
+        }
+        buttons->button(QDialogButtonBox::Apply)->click();
+        EXPECT_TRUE(dialog.isVisible());
+        for (const auto& value : values) {
+            SCOPED_TRACE(value.key);
+            EXPECT_EQ(prefs.value(value.key).toInt(), value.typed);
+            EXPECT_EQ(dialog.findChild<QSlider*>(value.key)->value(), value.typed);
+        }
+        typeNumber(lastInput, 1800);
+        buttons->button(QDialogButtonBox::Cancel)->click();
+    });
+    EXPECT_EQ(prefs.value("editor/navigation/acceleration").toInt(), 1300);
+    inspectDialog(window, "configureStudio", [&](QDialog& dialog) {
+        dialog.findChild<QTabWidget*>("configurationTabs")->setCurrentIndex(2);
+        for (const auto& value : values) {
+            SCOPED_TRACE(value.key);
+            auto* field = dialog.findChild<QSpinBox*>(QString(value.key) + "Input");
+            ASSERT_TRUE(field);
+            EXPECT_EQ(field->value(), value.typed);
+        }
+        auto* fov = dialog.findChild<QSpinBox*>("editor/camera/fovInput");
+        ASSERT_TRUE(fov);
+        EXPECT_EQ(fov->suffix(), "°");
+        auto* input = fov->findChild<QLineEdit*>();
+        ASSERT_TRUE(input);
+        typeNumber(input, 90);
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        EXPECT_EQ(dialog.result(), QDialog::Accepted);
+    });
+    EXPECT_EQ(prefs.value("editor/camera/fov").toInt(), 90);
+}
+
+TEST_F(EditorLayoutTest, FixedCameraViewportBenchmark) {
+    const auto path = qEnvironmentVariable("GAMS_SYNTHETIC_VIEW_BENCHMARK");
+    if (path.isEmpty()) GTEST_SKIP() << "Opt-in native viewport benchmark";
+    prefs.setValue("extensions/viewRenderer", "vulkan");
+    prefs.setValue("editor/render/animateTextures", false);
+    prefs.setValue("editor/render/limitFps", false);
+    if (qEnvironmentVariableIsSet("GAMS_BENCH_STATIC"))
+        prefs.setValue("extensions/staticBrushCache", qEnvironmentVariableIntValue("GAMS_BENCH_STATIC") != 0);
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio->openMap(path));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    editor->frame();
+    auto* view = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(view && view->isVisible());
+    QTest::qWait(500);
+    ASSERT_TRUE(window.findChild<QPlainTextEdit*>("console")->toPlainText().contains("Vulkan"));
+    struct PaintCounter : QObject {
+        int paints{};
+        bool eventFilter(QObject*, QEvent* event) override {
+            if (event->type() == QEvent::Paint) ++paints;
+            return false;
+        }
+    } counter;
+    view->installEventFilter(&counter);
+    auto draw = [&] {
+        view->repaint();
+        QApplication::processEvents();
+    };
+    for (int i = 0; i < 30; ++i) draw();
+    for (int round = 0; round < 3; ++round) {
+        QElapsedTimer timer;
+        counter.paints = 0;
+        timer.start();
+        for (int i = 0; i < 240; ++i) draw();
+        std::cout << view->width() << "x" << view->height() << " 240 repaints, ms " << timer.nsecsElapsed()/1.e6 << " viewport paints " << counter.paints << std::endl;
+        EXPECT_GE(counter.paints, 240);
+    }
+    const auto capture = qEnvironmentVariable("GAMS_VIEW_BENCHMARK_IMAGE");
+    if (!capture.isEmpty()) ASSERT_TRUE(view->grab().save(capture));
+}
+
 TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
     QVariantMap original;
     for (const auto& key : prefs.allKeys()) original.insert(key, prefs.value(key));
@@ -2327,12 +2529,59 @@ TEST_F(EditorLayoutTest, FourViewsSplitMaximizeRenderAndReturnFromWalking) {
     camera->setFocus();
     editor->frame();
     const auto shaded = camera->grab().toImage();
-    for (int mode : {4, 5, 6, 1, 2, 3, 0}) {
+    for (int mode : {4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 0}) {
         trigger(window, qPrintable(QString("layoutMode%1").arg(mode)));
         EXPECT_EQ(camera->property("viewMode").toInt(), mode);
         if (mode >= 4) EXPECT_NE(camera->grab().toImage(), shaded);
+        if (!qEnvironmentVariableIsEmpty("GAMS_LAYOUT_SCREENSHOTS") && (mode == 0 || mode >= 4)) {
+            const auto folder = QDir(qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"));
+            EXPECT_TRUE(camera->grab().save(folder.filePath(QString("perspective-%1.png").arg(mode))));
+        }
+    }
+    camera->setFocus();
+    for (int next : {7, 8, 9, 10, 4, 5, 6, 0}) {
+        QTest::keyClick(camera, Qt::Key_Tab);
+        EXPECT_EQ(camera->property("viewMode").toInt(), next);
+        EXPECT_EQ(top->property("viewMode").toInt(), 1);
     }
     capture(window, "four-views.png");
+}
+TEST_F(EditorLayoutTest, DenseGridKeepsItsOutlineAndDropsCachedGeometryOnMapChange) {
+    QTemporaryDir dir;
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-64, -48, -16}, {64, 48, 16}, "GRID"));
+    const auto source = draft.document().originalBytes();
+    const auto begin = source.indexOf('{', source.indexOf("worldspawn"));
+    const auto end = source.indexOf('}', begin);
+    ASSERT_GT(begin, 0);
+    ASSERT_GT(end, begin);
+    const auto brush = source.mid(begin, end - begin + 1) + '\n';
+    const auto dense = dir.filePath("stack.map"), sparse = dir.filePath("single.map");
+    ASSERT_TRUE(writeFile(dense, source.first(begin) + brush.repeated(270) + source.sliced(end + 1)));
+    ASSERT_TRUE(writeFile(sparse, source));
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* top = window.findChild<QWidget*>("topView");
+    ASSERT_TRUE(studio && top);
+    const auto wires = [&](const QImage& image) {
+        QRegion result;
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                if (image.pixelColor(x,y).rgb() == qRgb(149,186,202)) result += QRect(x,y,1,1);
+        return result;
+    };
+    ASSERT_TRUE(studio->openMap(sparse));
+    const auto original = wires(top->grab().toImage());
+    ASSERT_FALSE(original.isEmpty());
+    ASSERT_TRUE(studio->openMap(dense));
+    const auto cached = wires(top->grab().toImage());
+    EXPECT_NEAR(cached.boundingRect().width(), original.boundingRect().width(), 2);
+    EXPECT_NEAR(cached.boundingRect().height(), original.boundingRect().height(), 2);
+    EXPECT_FALSE((original & cached).isEmpty());
+    ASSERT_TRUE(studio->activeDraft()->addBox({-24, -16, -8}, {24, 16, 8}, "GRID"));
+    studio->refreshDraft();
+    EXPECT_FALSE((wires(top->grab().toImage()) - cached).isEmpty());
 }
 TEST_F(EditorLayoutTest, ZoomAtExactGridCenterRepaintsOnlyThatProjection) {
     Window window;
@@ -3717,6 +3966,11 @@ TEST_F(EditorLayoutTest, SelectedFgdDoorShowsDirectionUntilItsFgdIsRemoved) {
     auto* camera = editor->findChild<QWidget*>("cameraView");
     ASSERT_TRUE(side && camera);
     const auto viewImage = [](QWidget& view) {
+#ifdef GAMS_VIEWPORT_LAB
+        auto* canvas = view.findChild<QOpenGLWidget*>("gpuCameraCanvas");
+        if (canvas && canvas->isVisible() && canvas->isValid())
+            return canvas->grabFramebuffer().convertToFormat(QImage::Format_RGB32);
+#endif
         return view.grab().toImage().convertToFormat(QImage::Format_RGB32);
     };
     const auto arrowBounds = [&](QWidget& view) {
@@ -3806,6 +4060,8 @@ TEST_F(EditorLayoutTest, EnvSpriteRendersTimedFramesWithTransparentPixelsAndOccl
     EXPECT_FALSE(surfaceAt(solidPixel)); // Beyond far clip.
     camera.farClip = 0;
     ASSERT_TRUE(surfaceAt(solidPixel));
+    EXPECT_EQ(pickMapPoint(scene, camera, first.size(), solidPixel, {}, 0, RenderStyle::Shaded), draft.entityIdAt(1));
+    EXPECT_EQ(pickMapPoint(scene, camera, first.size(), hole, {}, 0, RenderStyle::Shaded), -1);
     EXPECT_EQ(surfaceAt(solidPixel)->normal, QVector3D(-1,0,0));
     EXPECT_NEAR(surfaceAt(solidPixel)->position.x(), 100.f, .001f);
     EXPECT_FALSE(surfaceAt(hole));
@@ -4924,6 +5180,60 @@ TEST(EditorWalkControls, AddingCrouchPreservesExistingCtrlAndCBindings) {
             assigned.insert(key);
         }
 }
+TEST_F(EditorLayoutTest, ClosingLastMapFromMenuBarLeavesWorkspaceEmptyUntilNewOrOpen) {
+    MapWorkspace host;
+    host.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&host));
+    auto* area = host.findChild<QMdiArea*>("mapWindowArea");
+    ASSERT_TRUE(area);
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        ASSERT_EQ(area->subWindowList().size(), 1);
+        auto* buttons = host.menuBar()->cornerWidget(Qt::TopRightCorner);
+        ASSERT_TRUE(buttons && buttons->isVisible());
+        QStyleOptionComplex option;
+        option.initFrom(buttons);
+        option.subControls = QStyle::SC_MdiMinButton | QStyle::SC_MdiNormalButton | QStyle::SC_MdiCloseButton;
+        const QRect close = buttons->style()->subControlRect(QStyle::CC_MdiControls, &option,
+                                                              QStyle::SC_MdiCloseButton, buttons);
+        ASSERT_TRUE(close.isValid());
+        QPointer<Window> old = host.activeDocument();
+        QTest::mouseClick(buttons, Qt::LeftButton, {}, close.center());
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QApplication::processEvents();
+        ASSERT_TRUE(old.isNull());
+        ASSERT_TRUE(host.documents().isEmpty());
+        ASSERT_TRUE(area->subWindowList().isEmpty());
+        auto* remainingButtons = host.menuBar()->cornerWidget(Qt::TopRightCorner);
+        EXPECT_FALSE(remainingButtons && remainingButtons->isVisible());
+        EXPECT_TRUE(host.isVisible());
+        EXPECT_EQ(host.activeDocument(), nullptr);
+        EXPECT_FALSE(host.windowTitle().contains(".map"));
+        if (cycle == 0) {
+            QTest::keyClick(&host, Qt::Key_N, Qt::ControlModifier);
+        } else if (cycle == 1) {
+            const bool previous = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+            QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+            const auto restore = qScopeGuard([previous] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs, previous); });
+            for (bool accept : {false, true}) {
+                QTimer::singleShot(0, &host, [accept] {
+                    auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                    ASSERT_TRUE(dialog);
+                    if (accept) {
+                        dialog->selectFile(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
+                        static_cast<QDialog*>(dialog)->accept();
+                    }
+                    if (dialog->isVisible()) dialog->reject();
+                });
+                QTest::keyClick(&host, Qt::Key_O, Qt::ControlModifier);
+                ASSERT_EQ(host.documents().size(), accept ? 1 : 0);
+            }
+            EXPECT_TRUE(host.windowTitle().contains("room.map"));
+        }
+        QApplication::processEvents();
+    }
+    EXPECT_TRUE(host.close());
+}
+
 TEST_F(EditorLayoutTest, ClosingTheWorkspaceChecksEveryDirtyMapBeforeExiting) {
     MapWorkspace host;
     host.show();
@@ -5537,7 +5847,7 @@ TEST_F(EditorLayoutTest, ClassicAndIndependentViewsKeepTheirOwnActivePane) {
     auto* mdi = window.findChild<QMdiArea*>("independentViews");
     front->setFocus();
     trigger(window, "independentLayout");
-    trigger(window, "newLayoutView6");
+    trigger(window, "newLayoutView10");
     auto* active = mdi->currentSubWindow();
     ASSERT_TRUE(active);
     const QRect position(110, 65, 300, 180);
@@ -5551,7 +5861,7 @@ TEST_F(EditorLayoutTest, ClassicAndIndependentViewsKeepTheirOwnActivePane) {
     trigger(window, "independentLayout");
     ASSERT_EQ(mdi->subWindowList().size(), 5);
     ASSERT_TRUE(mdi->currentSubWindow());
-    EXPECT_EQ(mdi->currentSubWindow()->widget()->property("viewMode").toInt(), 6);
+    EXPECT_EQ(mdi->currentSubWindow()->widget()->property("viewMode").toInt(), 10);
     EXPECT_EQ(mdi->currentSubWindow()->geometry(), position);
     window.hide();
     Window reopened;
@@ -5561,7 +5871,7 @@ TEST_F(EditorLayoutTest, ClassicAndIndependentViewsKeepTheirOwnActivePane) {
     trigger(reopened, "independentLayout");
     ASSERT_EQ(restoredMdi->subWindowList().size(), 5);
     ASSERT_TRUE(restoredMdi->currentSubWindow());
-    EXPECT_EQ(restoredMdi->currentSubWindow()->widget()->property("viewMode").toInt(), 6);
+    EXPECT_EQ(restoredMdi->currentSubWindow()->widget()->property("viewMode").toInt(), 10);
     EXPECT_EQ(restoredMdi->currentSubWindow()->geometry(), position);
 }
 TEST_F(EditorLayoutTest, KeyboardCyclesVisibleViewsAfterClosingAnIndependentWindow) {

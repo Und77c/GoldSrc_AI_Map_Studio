@@ -3,13 +3,198 @@
 #include "apps/desktop/map_models.h"
 #include "apps/desktop/walk_lighting.h"
 #include <gtest/gtest.h>
+#ifdef GAMS_VIEWPORT_LAB
+#include <QOffscreenSurface>
+#include <QOpenGLFramebufferObject>
+#include <QOpenGLContext>
+#endif
 namespace gams {
 namespace {
 class BrushRendererTest : public ::testing::TestWithParam<BrushApi> {};
+const char* brushRendererName(const ::testing::TestParamInfo<BrushApi>& p) {
+#ifdef GAMS_VIEWPORT_LAB
+    if (p.param != BrushApi::Vulkan) return p.param == BrushApi::OpenGL ? "OpenGL" : "Direct3D11";
+#else
+    Q_UNUSED(p);
+#endif
+    return "Vulkan";
+}
 INSTANTIATE_TEST_SUITE_P(Hardware, BrushRendererTest, ::testing::ValuesIn(rendererCandidates(ViewRenderer::Automatic)),
-                         [](const ::testing::TestParamInfo<BrushApi>& p) {
-    return p.param == BrushApi::OpenGL ? "OpenGL" : "Direct3D11";
-});
+                         brushRendererName);
+
+#ifdef GAMS_VIEWPORT_LAB
+TEST(PointPicking, DirectGpuFrameKeepsDepthAndReturnsTheClickedEntity) {
+    QSurfaceFormat format;
+    format.setVersion(3, 3);
+    format.setProfile(QSurfaceFormat::CoreProfile);
+    QOpenGLContext context;
+    context.setFormat(format);
+    if (!context.create() || context.format().version() < qMakePair(3, 3)) GTEST_SKIP();
+    QOffscreenSurface surface;
+    surface.setFormat(context.format());
+    surface.create();
+    if (!context.makeCurrent(&surface)) GTEST_SKIP();
+    const QSize pixels(200, 100);
+    QOpenGLFramebufferObject window(pixels);
+    ASSERT_TRUE(window.bind());
+    WalkGpu gpu(BrushApi::OpenGL, &context);
+    BrushScene scene;
+    scene.points = {{12, {80,0,10}, "light"}, {42, {120,0,15}, "light"}};
+    MapModels models;
+    EditorCamera camera;
+    camera.models = &models;
+    camera.yaw = camera.pitch = 0;
+    bool direct = false;
+    auto draw = [&] {
+        ASSERT_TRUE(renderMapGpu(gpu, scene, camera, pixels, {}, -1, -1, {}, {}, RenderStyle::Flat,
+                                 false, 0, nullptr, false, &direct).isNull());
+        ASSERT_TRUE(direct);
+        gpu.present(window.handle(), pixels);
+    };
+    draw();
+    const QPoint hit(100,33);
+    EXPECT_EQ(gpu.pointAt(hit), 12);
+    EXPECT_EQ(gpu.pointAt({100,67}), -1);
+    const auto expected = renderMap(scene, camera, pixels, {}, -1, -1, 0, {}, {}, RenderStyle::Flat);
+    EXPECT_EQ(window.toImage().pixel(hit), expected.pixel(hit));
+    scene.points = {{43, {80,0,0}, "info_teleport_destination"}};
+    scene.points.first().forward = {0,-1,0};
+    draw();
+    const auto teleport = window.toImage();
+    EXPECT_EQ(teleport.pixel(100, 50), teleportMarkerColors[0]);
+    EXPECT_EQ(teleport.pixel(125, 50), entityDirectionColor);
+    EXPECT_EQ(gpu.pointAt({125, 50}), 43);
+    scene.points.clear();
+    draw();
+    EXPECT_EQ(gpu.pointAt(hit), -1);
+
+    auto room = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
+    ASSERT_TRUE(room);
+    scene = BrushScene::build(MapDraft(room.value()));
+    scene.points.clear();
+    for (auto& solid : scene.brushes)
+        for (auto& face : solid.faces) face.texture = "SKY";
+    camera.eye = {0,0,64};
+    camera.dynamicSky = true;
+    camera.skySeconds = 2;
+    for (bool cache : {false,true,true}) {
+        camera.cacheStaticBrushes = cache;
+        draw();
+        const auto sky = renderMap(scene, camera, pixels, {}, -1, -1, 0, {}, {}, RenderStyle::Flat, false);
+        const auto actual = window.toImage();
+        for (auto at : {QPoint(37,24), QPoint(100,50), QPoint(161,78)})
+            EXPECT_EQ(actual.pixel(at), sky.pixel(at));
+    }
+}
+
+#endif
+TEST(PointPicking, SinglePixelMatchesFullIdImageIncludingOccludedAndBackgroundPixels) {
+    BrushScene scene;
+    scene.points = {{12, {80,0,0}, "light"}, {42, {120,0,0}, "light"}};
+    EditorCamera camera;
+    camera.yaw = camera.pitch = 0;
+    const QSize size(200, 100);
+    QImage ids;
+    camera.pointIds = &ids;
+    renderMap(scene, camera, size, {}, -1, -1);
+    ASSERT_EQ(ids.pixel(100,50), 13u);
+    for (auto at : {QPoint(100,50), QPoint(101,51), QPoint(0,0), QPoint(198,99)})
+        EXPECT_EQ(pickMapPoint(scene, camera, size, at, {}, 0, RenderStyle::Shaded), int(ids.pixel(at)) - 1);
+}
+
+TEST_P(BrushRendererTest, DiagnosticStylesUseLightmapSpacingAndSharedEdgeGroups) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n\"zhlt_texturestep\" \"8\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({64,-48,-32}, {80,0,32}, "WALL"));
+    ASSERT_TRUE(draft.addBox({64,0,-32}, {80,48,32}, "WALL"));
+    auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(), 2);
+    ASSERT_EQ(scene.brushes[0].lightmapStep, 8);
+    FaceSmoothingGroups groups;
+    groups.update(scene.brushes);
+    auto normalFace = [&](int brush, QVector3D normal) {
+        const auto& faces = scene.brushes[brush].faces;
+        return int(std::find_if(faces.begin(), faces.end(), [&](const auto& f) {return f.inward == normal;}) - faces.begin());
+    };
+    const auto a = normalFace(0, {1,0,0}), b = normalFace(1, {1,0,0}), c = normalFace(0, {0,0,1});
+    ASSERT_LT(a, 6); ASSERT_LT(b, 6); ASSERT_LT(c, 6);
+    EXPECT_EQ(groups.group({0,0,a}), groups.group({0,1,b}));
+    EXPECT_NE(groups.group({0,0,a}), groups.group({0,0,c}));
+    WalkGpu gpu(GetParam());
+    EditorCamera camera;
+    camera.yaw = camera.pitch = 0;
+    camera.focalRatio = .5f;
+    camera.cacheStaticBrushes = true;
+    camera.smoothingGroups = &groups;
+    const QSize size(128,96);
+    auto draw = [&](RenderStyle style) {
+        return renderMapGpu(gpu, scene, camera, size, {}, -1, -1, {}, {}, style, false);
+    };
+    const auto grid = draw(RenderStyle::LightmapGrid);
+    ASSERT_FALSE(grid.isNull());
+    const auto smooth = draw(RenderStyle::SmoothingGroups);
+    ASSERT_FALSE(smooth.isNull());
+    EXPECT_EQ(smooth.pixel(50,44), smooth.pixel(80,44));
+    EXPECT_NE(grid, smooth);
+    EXPECT_EQ(draw(RenderStyle::LightmapGrid), grid);
+    int marked = 0;
+    for (int x = 30; x < 94; ++x) {
+        const auto rgb = grid.pixel(x,44);
+        if (rgb == qRgb(245,58,44) || rgb == qRgb(77,238,68)) ++marked;
+    }
+    EXPECT_GE(marked, 8);
+    for (auto& solid : scene.brushes) solid.lightmapStep = 16;
+    const auto wider = draw(RenderStyle::LightmapGrid);
+    EXPECT_NE(wider, grid);
+    for (auto& solid : scene.brushes)
+        for (auto& face : solid.faces) {
+            face.u *= 2;
+            face.v *= 2;
+        }
+    EXPECT_EQ(draw(RenderStyle::LightmapGrid), grid);
+}
+
+TEST_P(BrushRendererTest, TargetLinksOnlyColorPixelsInFrontOfGeometry) {
+    auto document = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(document);
+    MapDraft draft(document.value());
+    ASSERT_TRUE(draft.addBox({60,-28,-15}, {64,28,15}, "WALL"));
+    const auto scene = BrushScene::build(draft);
+    WalkGpu gpu(GetParam());
+    EditorCamera camera;
+    camera.yaw = camera.pitch = 0;
+    camera.focalRatio = .5f;
+    camera.cacheStaticBrushes = true;
+    const QSize size(240,160);
+    const auto green = qRgb(0,255,0);
+    for (auto style : {RenderStyle::Textured, RenderStyle::RayLighting, RenderStyle::Wireframe}) {
+        SCOPED_TRACE(int(style));
+        auto frame = [&] {
+            if (style == RenderStyle::Wireframe) return renderMap(scene,camera,size,{},-1,-1,0,{}, {},style);
+            return renderMapGpu(gpu,scene,camera,size,{},-1,-1,{}, {},style,false);
+        };
+        camera.targetLinks.clear();
+        const auto without = frame();
+        ASSERT_FALSE(without.isNull());
+        camera.targetLinks = {{{120,80,0}, {120,-80,0}}};
+        const auto behind = frame();
+        ASSERT_FALSE(behind.isNull());
+        EXPECT_EQ(behind.pixel(50,80),green);
+        EXPECT_EQ(behind.pixel(190,80),green);
+        EXPECT_EQ(behind.pixel(120,80),without.pixel(120,80));
+        // Both endpoints are behind the wall and project inside its silhouette.
+        camera.targetLinks = {{{120,12,0}, {120,-12,0}}};
+        EXPECT_EQ(frame(),without);
+        // A slanted link crosses through the wall within its projected outline.
+        camera.targetLinks = {{{30,20,0}, {120,-80,0}}};
+        const auto crossing = frame();
+        EXPECT_EQ(crossing.pixel(130,80),green);
+        EXPECT_EQ(crossing.pixel(160,80),without.pixel(160,80));
+        camera.farClip = 90;
+        camera.targetLinks = {{{120,80,0}, {120,-80,0}}};
+        EXPECT_EQ(frame(),without);
+        camera.farClip = 0;
+    }
+}
 
 TEST_P(BrushRendererTest, DepthOrientationMaskAndLightmapMatchAcrossFrames) {
     WalkGpu gpu(GetParam());
@@ -242,6 +427,56 @@ TEST_P(BrushRendererTest, ToolFacesBlendBackToFrontAndRemainPickable) {
     auto filtered = renderMap(scene, camera, size, textures, -1,-1, ClipGroup | TriggerGroup, {},{}, style,false);
     EXPECT_EQ(filtered.pixel(pixel), qRgb(0,255,0));
 }
+TEST(SoftwareOverlay, WrappedMaskedToolTextureMatchesGenericSampler) {
+    auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value());
+    ASSERT_TRUE(draft.addBox({30,-56,-48}, {32,56,48}, "HINT"));
+    ASSERT_TRUE(draft.addBox({64,-96,-80}, {72,96,80}, "WALL"));
+    const auto scene = BrushScene::build(draft);
+    QImage tile(8, 8, QImage::Format_ARGB32);
+    for (int y = 0; y < tile.height(); ++y)
+        for (int x = 0; x < tile.width(); ++x)
+            tile.setPixel(x, y, qRgba(24 * x, 24 * y, 125, ((x + y) % 3) ? 255 : 0));
+    EditorCamera camera{{2.3f, -4.7f, 1.1f}, 13.f, 7.f};
+    camera.transparentToolTextures = true;
+    auto render = [&](const QImage& overlay) {
+        return renderMap(scene, camera, {579, 321}, {{"HINT", overlay}}, -1, -1, 0,
+                         {}, {}, RenderStyle::Textured, false);
+    };
+    const auto reference = render(tile.convertToFormat(QImage::Format_RGBA8888));
+    ASSERT_FALSE(reference.isNull());
+    EXPECT_EQ(render(tile), reference);
+}
+TEST(SoftwareOverlay, LayeredToolFacesAndEntityIdsMatchAcrossScanlineBands) {
+    auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value());
+    for (int n = 0; n < 24; ++n) {
+        const float x = 22.f + n * 3;
+        ASSERT_TRUE(draft.addBox({x, -20.f - n, -28}, {x + 1, 20.f + n, 29},
+                                 n % 2 ? "HINT" : "CLIP"));
+    }
+    auto scene = BrushScene::build(draft);
+    scene.points = {{31, {51, 1, 0}, "info_target"}, {72, {17, 14, 0}, "info_target"}};
+    QImage tile(8, 8, QImage::Format_ARGB32);
+    tile.fill(Qt::red);
+    QHash<QString, QImage> textures{{"HINT", tile}};
+    tile.fill(Qt::blue);
+    textures.insert("CLIP", tile);
+    EditorCamera camera{{0, 0, 0}, 8.f, 3.f};
+    camera.transparentToolTextures = true;
+    QImage ids;
+    camera.pointIds = &ids;
+    const QList<FaceKey> noFaces;
+    const QSize size(579, 321);
+    const auto reference = renderMap(scene, camera, size, textures, -1, -1, 0, {}, {},
+                                     RenderStyle::Textured, false, &noFaces);
+    const auto expectedIds = ids;
+    ASSERT_FALSE(reference.isNull());
+    EXPECT_EQ(renderMap(scene, camera, size, textures, -1, -1, 0, {}, {}, RenderStyle::Textured, false), reference);
+    EXPECT_EQ(ids, expectedIds);
+}
 TEST_P(BrushRendererTest, StaticBrushBufferTracksViewSceneMaterialsAndEditing) {
     const auto map = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
     ASSERT_TRUE(map);
@@ -321,6 +556,34 @@ TEST_P(BrushRendererTest, StaticBrushBufferTracksViewSceneMaterialsAndEditing) {
               WalkGpu::BrushPass::Stream);
     ASSERT_TRUE(cached.resolve(readback, depth));
 }
+TEST_P(BrushRendererTest, DisplayedPointIdsFollowGlassOcclusionAndResize) {
+    auto map = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(map);
+    MapDraft draft(map.value());
+    ASSERT_TRUE(draft.addBox({32,-12,-12}, {36,12,12}, "GLASS"));
+    auto scene = BrushScene::build(draft);
+    scene.brushes.first().renderMode = 2;
+    scene.brushes.first().renderAmount = 96;
+    scene.points.append({17, {64,0,0}, "info_target"});
+    WalkGpu gpu(GetParam());
+    EditorCamera camera{{0,0,0}, 0, 0};
+    QImage ids;
+    camera.pointIds = &ids;
+    camera.entityOpacity = true;
+    camera.cacheStaticBrushes = true;
+    for (bool behind : {true, false, true}) {
+        scene.points.first().position.setX(behind ? 64.f : 18.f);
+        const QSize size = behind ? QSize(128,80) : QSize(96,64);
+        const auto image = renderMapGpu(gpu, scene, camera, size, {}, -1,-1, {},{}, RenderStyle::Textured, true);
+        if (image.isNull()) GTEST_SKIP() << "Requested hardware backend unavailable";
+        ASSERT_EQ(ids.size(), size);
+        const QPoint center(size.width()/2, size.height()/2);
+        EXPECT_EQ(ids.pixel(center), behind ? 0u : 18u);
+        for (auto pixel : {center, QPoint(0,0)})
+            EXPECT_EQ(int(ids.pixel(pixel))-1, pickMapPoint(scene, camera, size, pixel, {}, 0, RenderStyle::Textured));
+    }
+}
+
 TEST_P(BrushRendererTest, SoftwareEntitiesUseDepthFromTheOpaqueRoom) {
     const auto map = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
     ASSERT_TRUE(map);

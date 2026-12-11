@@ -1,5 +1,5 @@
 #pragma once
-#include "brush_scene.h"
+#include "vulkan_shadows.h"
 #include <QCache>
 
 namespace gams {
@@ -13,7 +13,9 @@ struct WalkLightmap {
 
 class WalkLighting {
   public:
-    WalkLighting(const MapDraft&, const BrushScene&, const QString& radPath);
+    enum class Shadows { Software, DirectLight, Hardware };
+    WalkLighting(const MapDraft&, const BrushScene&, const QString& radPath, Shadows mode = Shadows::Software);
+    bool hardwareShadows() const { return bool(hardware); }
     bool hasTarget(const QString& name) const;
     bool toggle(const QString& name);
     bool advance(double seconds);
@@ -44,6 +46,8 @@ class WalkLighting {
         QVector3D anchor, normal;
         quint64 generation{};
     };
+    Shadows shadowMode;
+    std::unique_ptr<VulkanShadows> hardware;
     QList<Source> sources;
     QList<SceneBrush> occluders;
     QList<Channel> channels;
@@ -54,7 +58,7 @@ class WalkLighting {
     quint64 generation{1};
     int channel(const QString&, const QByteArray&, bool);
     bool updateGains();
-    QVector3D contribution(const Source&, QVector3D position, QVector3D normal) const;
+    QVector3D contribution(const Source&, QVector3D position, QVector3D normal, ShadowRay& ray) const;
     const BrushSurface* firstHit(QVector3D from, QVector3D direction, float distance) const;
 };
 } // namespace gams

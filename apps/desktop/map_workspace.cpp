@@ -1,14 +1,18 @@
 #include "map_workspace.h"
 #include "map_editor.h"
+#include "map_import.h"
+#include "user_preferences.h"
 #include "viewport_layout.h"
 #include <QApplication>
 #include <QCloseEvent>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
 #include <QScopedValueRollback>
 #include <QStackedWidget>
+#include <QStatusBar>
 #include <QTimer>
 #include <memory>
 #ifdef Q_OS_WIN
@@ -21,6 +25,28 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
     area->setObjectName("mapWindowArea");
     area->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     area->setOption(QMdiArea::DontMaximizeSubWindowOnActivation);
+    emptyFileMenu = new QMenu(uiText("文件(&F)"), this);
+    emptyFileMenu->addAction(uiText("新建地图"), QKeySequence::New, this, [this] {
+        const auto result = open([](Window& target) -> Result<bool> {
+            if (!target.studio.draft()) return Error{"map.new", target.statusBar()->currentMessage(), {}};
+            return true;
+        });
+        if (!result) QMessageBox::warning(this, uiText("新建地图"), result.error().message);
+    });
+    emptyFileMenu->addAction(uiText("打开地图…"), QKeySequence::Open, this, [this] {
+        QString filter;
+        const auto paths = pickMapFiles(this, {}, filter);
+        for (const auto& path : paths) {
+            if (auto* current = activeDocument()) {
+                current->showMapFile(path, filter, false);
+                continue;
+            }
+            const auto result = open([&](Window& target) { return target.loadMapFile(path, filter); });
+            if (result) rememberOpenedMapDirectory(path);
+            else if (!result.error().message.isEmpty())
+                QMessageBox::warning(this, uiText("无法打开地图"), QFileInfo(path).fileName() + "\n" + result.error().message);
+        }
+    });
     connect(area, &QMdiArea::subWindowActivated, this, [this](QMdiSubWindow* sub) {
         if (!sub || switching) return;
         if (auto* page = documentFor(sub); page && page != activeDocument()) {
@@ -38,7 +64,7 @@ void MapWorkspace::showEvent(QShowEvent* event) {
     QMainWindow::showEvent(event);
     if (firstShow) {
         firstShow = false;
-        activeDocument()->editor->viewportLayout()->mapWindow()->showMaximized();
+        if (auto* current = activeDocument()) current->editor->viewportLayout()->mapWindow()->showMaximized();
     }
 }
 
@@ -98,6 +124,8 @@ Result<Window*> MapWorkspace::open(const std::function<Result<bool>(Window&)>& l
         auto rect = previousRect.translated(24, 24);
         if (!area->viewport()->rect().contains(rect)) rect.moveTopLeft(QPoint(0, 0));
         sub->setGeometry(rect);
+    } else if (isVisible()) {
+        sub->showMaximized();
     }
     return document;
 }
@@ -147,7 +175,15 @@ void MapWorkspace::requestClose(Window* document) {
             break;
         }
     }
-    if (pages->count() == 1) open([](Window&) -> Result<bool> { return true; });
+    if (pages->count() == 1) {
+        document->editor->saveSessionLayout();
+        // The shared MDI area must outlive the last page that displayed it.
+        area->setParent(this);
+        menuBar()->clear();
+        menuBar()->addMenu(emptyFileMenu);
+        setWindowModified(false);
+        setWindowTitle((QStringLiteral("GoldSrc AI Map Studio ") + QCoreApplication::applicationVersion()).trimmed());
+    }
     pages->removeWidget(document);
     document->tabs.blockSignals(true);
     document->editor->viewportLayout()->detachMapArea();
@@ -230,9 +266,8 @@ void MapWorkspace::closeEvent(QCloseEvent* event) {
         return;
     }
     exitApproved = false;
-    auto* current = activeDocument();
-    current->settings.setValue("editor/layout/windowGeometry", saveGeometry());
-    current->editor->saveSessionLayout();
+    userPreferences::store().setValue("editor/layout/windowGeometry", saveGeometry());
+    if (auto* current = activeDocument()) current->editor->saveSessionLayout();
     event->accept();
 }
 }

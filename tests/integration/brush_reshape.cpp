@@ -1384,12 +1384,14 @@ TEST(BrushReshape, ViewBadgeEdgeHandleAndClipTwoBrushesFromTop) {
     const auto quad = top->property("viewMode");
     w.activateWindow();
     ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
-    for (int mode : {1,3,2,4,5,6,0}) {
+    for (int mode : {1,3,2,4,5,6,0,7,8,9,10,0}) {
+        SCOPED_TRACE(mode);
         QTest::mouseClick(picker,Qt::LeftButton,{},QPoint(picker->width()-8,picker->height()/2));
         auto* list = picker->view();
         ASSERT_TRUE(QTest::qWaitFor([&] {return list->isVisible();}));
         const auto item = picker->model()->index(picker->findData(mode),0);
         ASSERT_TRUE(item.isValid());
+        list->scrollTo(item);
         const auto pos = list->visualRect(item).center();
         QTest::qWait(QApplication::doubleClickInterval()+20);
         QTest::mouseMove(list->viewport(),pos);

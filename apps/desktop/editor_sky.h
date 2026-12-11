@@ -8,6 +8,7 @@ class EditorSky {
   public:
     void load(const QStringList& roots, const QString& name);
     bool available() const { return !faces[0].isNull(); }
+    const std::array<QImage, 6>& images() const { return faces; }
     QRgb sample(QVector3D direction) const;
 
   private:

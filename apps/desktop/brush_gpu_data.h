@@ -9,6 +9,7 @@ struct BrushGpuVertex {
 struct BrushGpuBatch {
     unsigned diffuse, light;
     int first, count;
+    bool sky{};
 };
 struct ModelGpuDraw {
     QMatrix4x4 view;

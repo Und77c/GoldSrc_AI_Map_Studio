@@ -31,6 +31,7 @@ class ViewportLayout final : public QMainWindow {
     void saveSession();
     void previewCamera(bool start);
     void setEditorActive(bool active);
+    static const QList<int>& perspectiveModes();
     static QString modeTitle(int mode);
 
   private:

@@ -37,6 +37,15 @@ python services/updates/share_dotnet.py build_release/update-beta7/GAMS-0.1.0-be
 
 ### 现有发布流程
 
+Windows **0.1.0-beta.13** 使用软件发布序号 **13**。x64 用户可通过「帮助 → 检查更新」升级。32 位 Windows 用户可从 GitHub 下载 x86 便携包。[发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.13)
+
+| 便携包 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 77,282,792 | `990ba3c0b4d7e4b270385b14a1426e2638ec8e93804e31742f409032989e1f7f` |
+| Windows x86 | 97,228,549 | `e2f8cdef813d614622e147f5e25660c58abd4895f92e631f0374be81acf64c38` |
+
+在 64 位 Windows 上，两个便携包均已通过启动、合成 RMF 导入及 MCP 初始化检查。用 beta.12 自带的更新程序升级一份 x64 副本后，启动自检通过，424 个包内文件逐项匹配，原有合成地图的内容也通过了逐字节校验。
+
 Windows **0.1.0-beta.12** 使用软件发布序号 **12**。x64 客户端可从「帮助 → 检查更新」原地升级。x64 便携包含 SDHLT 1.2.0 和 HLTools 1.26.0，x86 便携包含 SDHLT 1.2.0。两者均随包提供 `sdhlt.wad`。[GitHub 发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.12)
 
 | 便携包 | 字节数 | SHA-256 |

@@ -50,6 +50,16 @@ struct SceneBrush {
     bool hasAnimatedOpacity() const { return renderMode && renderEffect >= 1 && renderEffect <= 13; }
     QList<BrushPlane> bevels;
     bool axisAlignedBox{};
+    int lightmapStep{16};
+};
+// MAP faces have no authored smoothing IDs. Group edge-connected faces for the diagnostic view.
+class FaceSmoothingGroups {
+  public:
+    void update(const QList<SceneBrush>& brushes);
+    int group(FaceKey face) const { return groups.at(face); }
+  private:
+    QList<SceneBrush> source;
+    std::map<FaceKey, int> groups;
 };
 bool isOpaqueJointBrush(const SceneBrush&);
 bool isVisibleSolidTexture(const QString&);

@@ -17,7 +17,8 @@
 namespace gams {
 namespace {
 const QList<const char*> titles{"透视 · 带阴影纹理", "顶视 · XY", "侧视 · XZ", "前视 · YZ",
-                         "透视 · 线框", "透视 · 实色", "透视 · 纹理"};
+                         "透视 · 线框", "透视 · 实色", "透视 · 纹理", "透视 · 光照贴图网格",
+                         "透视 · 平滑组（估算）", "透视 · 光照预览（传统）", "透视 · 光照预览（光追）"};
 const QString layoutKey = "editor/layout/defaultV1";
 const QString sessionKey = "editor/layout/lastSessionV1";
 QMdiSubWindow* addViewSubWindow(QMdiArea* area, QWidget* view) {
@@ -31,6 +32,11 @@ QMdiSubWindow* addViewSubWindow(QMdiArea* area, QWidget* view) {
     }
     return sub;
 }
+}
+const QList<int>& ViewportLayout::perspectiveModes() {
+    // These IDs are stored in saved layouts. Display order is independent of the IDs.
+    static const QList<int> modes{4, 5, 6, 0, 7, 8, 9, 10};
+    return modes;
 }
 QString ViewportLayout::modeTitle(int mode) { return uiText(titles.value(mode, "")); }
 
@@ -264,7 +270,7 @@ void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* 
     maximize->setShortcut(QKeySequence("Shift+Z"));
     auto* modes = menu->addMenu(uiText("当前视图类型"));
     auto* newWindow = menu->addMenu(uiText("新建独立视图"));
-    for (int i = 0; i < titles.size(); ++i) {
+    for (int i : QList<int>{1, 3, 2} + perspectiveModes()) {
         auto* a = modes->addAction(modeTitle(i));
         a->setCheckable(true);
         a->setObjectName(QString("layoutMode%1").arg(i));
@@ -486,7 +492,7 @@ void ViewportLayout::applyLayout(const QVariantMap& state) {
     mainFrame->window()->setWindowState(mainFrame->window()->windowState().setFlag(Qt::WindowFullScreen, state.value("fullscreen").toBool()));
     mainFrame->statusBar()->setVisible(state.value("status", true).toBool());
     maximizeGrid(-1);
-    for (int i = 0; i < 4; ++i) changeMode(fixed[i], qBound(0, types[i].toInt(), 6));
+    for (int i = 0; i < 4; ++i) changeMode(fixed[i], qBound(0, types[i].toInt(), int(titles.size()) - 1));
     QList<QByteArray> split;
     for (const auto& part : state.value("split").toList()) split << part.toByteArray();
     restoreSplits(split);
@@ -506,7 +512,7 @@ void ViewportLayout::applyLayout(const QVariantMap& state) {
     QMdiSubWindow* active = nullptr;
     for (const auto& record : state.value("windows").toList()) {
         const auto row = record.toMap();
-        auto* sub = addWindow(qBound(0, row.value("type").toInt(), 6));
+        auto* sub = addWindow(qBound(0, row.value("type").toInt(), int(titles.size()) - 1));
         auto rect = row.value("rect").toRect();
         if (rect.isValid()) {
             const auto available = mdi->viewport()->size();

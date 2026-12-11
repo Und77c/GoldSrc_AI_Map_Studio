@@ -16,6 +16,47 @@ void BrushSurface::setTextureMapping(const MapFace& face) {
     }
     shift = {face.shift[0], face.shift[1]};
 }
+void FaceSmoothingGroups::update(const QList<SceneBrush>& brushes) {
+    if (source.isSharedWith(brushes)) return;
+    source = brushes;
+    groups.clear();
+    using Corner = std::array<qint64, 3>;
+    auto corner = [](QVector3D p) -> Corner {
+        return {qRound64(double(p.x()) * 64), qRound64(double(p.y()) * 64), qRound64(double(p.z()) * 64)};
+    };
+    struct Neighbor { int face; QVector3D normal; };
+    std::map<std::tuple<int, Corner, Corner>, std::vector<Neighbor>> edges;
+    std::vector<int> parents;
+    auto root = [&](int face) {
+        while (parents[face] != face) {
+            parents[face] = parents[parents[face]];
+            face = parents[face];
+        }
+        return face;
+    };
+    constexpr float cos45 = .70710678f;
+    for (const auto& brush : brushes) {
+        for (int i = 0; i < brush.faces.size(); ++i) {
+            const auto& face = brush.faces[i];
+            const int id = int(parents.size());
+            parents.push_back(id);
+            groups[{brush.entity, brush.index, i}] = id;
+            for (qsizetype j = 0; j < face.vertices.size(); ++j) {
+                auto a = corner(face.vertices[j]), b = corner(face.vertices[(j + 1) % face.vertices.size()]);
+                if (a == b) continue;
+                if (b < a) std::swap(a, b);
+                auto& touching = edges[{brush.entity, a, b}];
+                for (const auto& neighbor : touching) {
+                    if (QVector3D::dotProduct(neighbor.normal, face.inward) < cos45) continue;
+                    const int x = root(id), y = root(neighbor.face);
+                    parents[std::max(x,y)] = std::min(x,y);
+                }
+                touching.push_back({id, face.inward});
+            }
+        }
+    }
+    for (auto& [key, group] : groups) group = root(group);
+}
 int textureDisplayGroup(const QString& name) {
     if(name=="NODRAW" || name=="NULL" || name=="SOLIDHINT") return NoDrawGroup;
     if(name=="HINT" || name=="SKIP") return HintGroup;
@@ -119,6 +160,14 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
 }
 BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
     BrushScene scene;
+    int worldStep = 16;
+    for (int row = 0; row < draft.document().entities().size(); ++row) {
+        const int id = draft.entityIdAt(row);
+        if (draft.firstValue(id, "classname").compare("worldspawn", Qt::CaseInsensitive) != 0) continue;
+        const int step = draft.firstValue(id, "zhlt_texturestep").toInt();
+        if (step >= 2 && step <= 64) worldStep = step;
+        break;
+    }
     for (int row = 0; row < draft.document().entities().size(); ++row) {
         const int id = draft.entityIdAt(row);
         const auto& entity = draft.document().entities()[row];
@@ -133,8 +182,10 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
         const int opacity = hasAmount ? qBound(0, amount, 255) : 255;
         const int mode = draft.firstValue(id, "rendermode").toInt();
         const int effect = draft.firstValue(id, "renderfx").toInt();
+        const int step = draft.firstValue(id, "zhlt_texturestep").toInt();
         for (int index = 0; index < entity.brushes.size(); ++index) {
             SceneBrush brush{id, index};
+            brush.lightmapStep = step >= 2 && step <= 64 ? step : worldStep;
             brush.renderMode = mode;
             brush.renderAmount = opacity;
             brush.renderEffect = effect;

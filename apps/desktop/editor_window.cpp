@@ -669,11 +669,18 @@ Result<Window*> Window::openInMapWindow(const std::function<Result<bool>(Window&
 }
 
 void Window::chooseMapFiles(bool entityPage) {
-    const auto dir = gamePath(settings.value("editor/game/resources").toMap(), "mapDir");
     QString filter;
-    const auto paths = QFileDialog::getOpenFileNames(this, uiText("打开地图"),
-        mapOpenDirectory(QFileInfo(dir).isDir() ? dir : project.root), mapOpenFilters(), &filter);
+    const auto paths = pickMapFiles(this, project.root, filter);
     for (const auto& path : paths) showMapFile(path, filter, entityPage);
+}
+
+Result<bool> Window::loadMapFile(const QString& path, const QString& filter) {
+    if (!studio.openMap(path, filter)) return Error{"map.open", studio.openError(), path};
+    editor->frame();
+    if (studio.isImported())
+        statusBar()->showMessage(uiText("已导入 ") + QFileInfo(path).fileName() +
+                                 uiText("，可另存为 GoldSrc MAP。"), 12000);
+    return true;
 }
 
 Window* Window::showMapFile(const QString& path, const QString& filter, bool entityPage) {
@@ -690,15 +697,7 @@ Window* Window::showMapFile(const QString& path, const QString& filter, bool ent
         targetWindow = *existing;
         targetWindow->activateMapWindow();
     } else {
-        const auto result = openInMapWindow([&](Window& target) -> Result<bool> {
-            if (!target.studio.openMap(path, filter))
-                return Error{"map.open", target.studio.openError(), path};
-            target.editor->frame();
-            if (target.studio.isImported())
-                target.statusBar()->showMessage(uiText("已导入 ") + QFileInfo(path).fileName() +
-                                               uiText("，可另存为 GoldSrc MAP。"), 12000);
-            return true;
-        });
+        const auto result = openInMapWindow([&](Window& target) { return target.loadMapFile(path, filter); });
         if (!result) {
             if (!result.error().message.isEmpty())
                 QMessageBox::warning(this, uiText("无法打开地图"), source.fileName() + "\n" + result.error().message);
@@ -973,14 +972,10 @@ void Window::setupEditor(QMenu* file) {
         mcpDialog->raise();
         mcpDialog->activateWindow();
     });
+#ifdef GAMS_VIEWPORT_LAB
     auto* rendererMenu = extensions->addMenu(uiText("3D 渲染器"));
     auto* renderers = new QActionGroup(rendererMenu);
     const auto preferred = settings.value("extensions/viewRenderer", "auto").toString();
-    auto* cache = extensions->addAction(uiText("缓存静态墙面（试验）"));
-    cache->setObjectName("staticBrushCache");
-    cache->setCheckable(true);
-    cache->setChecked(settings.value("extensions/staticBrushCache", false).toBool());
-    editor->setStaticBrushCacheEnabled(cache->isChecked());
     auto addRenderer = [&](const QString& label, const QString& id, ViewRenderer mode) {
         auto* action = rendererMenu->addAction(label);
         action->setObjectName("renderer_" + id);
@@ -997,12 +992,19 @@ void Window::setupEditor(QMenu* file) {
         return action;
     };
     auto* automatic = addRenderer(uiText("自动选择"), "auto", ViewRenderer::Automatic);
+    addRenderer("Vulkan", "vulkan", ViewRenderer::Vulkan);
 #ifdef Q_OS_WIN
     addRenderer("Direct3D 11", "d3d11", ViewRenderer::Direct3D11);
 #endif
     addRenderer("OpenGL 3.3", "opengl", ViewRenderer::OpenGL);
     if (!renderers->checkedAction())
         automatic->trigger();
+#endif
+    auto* cache = extensions->addAction(uiText("缓存静态墙面（试验）"));
+    cache->setObjectName("staticBrushCache");
+    cache->setCheckable(true);
+    cache->setChecked(settings.value("extensions/staticBrushCache", true).toBool());
+    editor->setStaticBrushCacheEnabled(cache->isChecked());
     connect(cache, &QAction::toggled, this, [this](bool enabled) {
         editor->setStaticBrushCacheEnabled(enabled);
         settings.setValue("extensions/staticBrushCache", enabled);

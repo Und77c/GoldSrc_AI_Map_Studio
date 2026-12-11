@@ -456,10 +456,38 @@ TEST(WalkEntities, SkylightRequiresSkyAndRadPanelLightsNearbySurfaces) {
     ASSERT_TRUE(map);
     // Dominant Z projects world X and Y, in that order.
     EXPECT_GT(map->sample(-64, 0).x(), map->sample(64, 0).x() + .5f);
+    WalkLighting traced(draft, scene, rad, WalkLighting::Shadows::Hardware);
+    const auto* skyMap = traced.surface(floor, index, 2);
+    ASSERT_TRUE(skyMap);
+    for (int x : {-64, 64}) EXPECT_EQ(skyMap->sample(x, 0), map->sample(x, 0));
     WalkLighting noRad(draft, scene, {});
     EXPECT_GT(map->sample(64, 0).z(), noRad.surface(floor, index, 2)->sample(64, 0).z() + .3f);
 }
 
+TEST(WalkEntities, EditorLightingSeparatesDirectLightFromVulkanRayShadows) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-128,-64,-16}, {128,64,0}, "FLOOR"));
+    ASSERT_TRUE(draft.addBox({-96,-64,48}, {-32,64,64}, "BLOCK"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname", "light"}, {"origin", "-64 0 100"},
+                                                     {"_light", "255 0 0 255"}}));
+    const auto scene = BrushScene::build(draft);
+    const auto& floor = scene.brushes.first();
+    const auto top = std::find_if(floor.faces.begin(), floor.faces.end(), [](const auto& f) {return f.inward.z() < -.99f;});
+    ASSERT_NE(top, floor.faces.end());
+    const int face = int(top - floor.faces.begin());
+    WalkLighting direct(draft, scene, {}, WalkLighting::Shadows::DirectLight);
+    WalkLighting reference(draft, scene, {});
+    WalkLighting rays(draft, scene, {}, WalkLighting::Shadows::Hardware);
+    const auto* bright = direct.surface(floor, face, 2);
+    const auto* expected = reference.surface(floor, face, 2);
+    const auto* traced = rays.surface(floor, face, 2);
+    ASSERT_TRUE(bright && expected && traced);
+    EXPECT_GT(bright->sample(-64,0).x(), expected->sample(-64,0).x() + .5f);
+    EXPECT_EQ(traced->sample(-64,0), expected->sample(-64,0));
+    EXPECT_EQ(traced->sample(96,0), expected->sample(96,0));
+    EXPECT_GT(traced->sample(96,0).x(), traced->sample(-64,0).x());
+    RecordProperty("hardwareRayQuery", rays.hardwareShadows() ? "true" : "false");
+}
 TEST(WalkEntities, TargetedSpotHasAFalloffOutsideItsCone) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({-160, -120, -16}, {160, 120, 0}, "FLOOR"));

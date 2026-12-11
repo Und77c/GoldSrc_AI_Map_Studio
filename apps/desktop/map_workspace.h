@@ -25,6 +25,7 @@ class MapWorkspace final : public QMainWindow {
   private:
     QStackedWidget* pages;
     QMdiArea* area;
+    QMenu* emptyFileMenu;
     bool switching{}, closing{}, firstShow{true};
     bool confirmingExit{}, exitApproved{};
     QDialog* activeDialog() const;

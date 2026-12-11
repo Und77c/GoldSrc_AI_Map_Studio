@@ -1,23 +1,20 @@
 #pragma once
-#include "brush_gpu_data.h"
-#include "walk_gpu.h"
-#include <QMatrix4x4>
-#include <span>
+#include "brush_backend.h"
 
 namespace gams {
-class BrushD3d11 {
+class BrushD3d11 final : public BrushBackend {
   public:
     BrushD3d11();
-    ~BrushD3d11();
-    bool begin(QSize size, float focal, bool filter, bool masked, int gridStep, bool uvGrid);
-    void setWorld(const QMatrix4x4& view, float farClip);
-    unsigned colorTexture(const QImage& rgba);
-    unsigned lightTexture(const WalkLightmap& light);
-    void releaseTexture(unsigned id);
+    ~BrushD3d11() override;
+    bool begin(QSize size, float focal, bool filter, bool masked, int gridStep, bool uvGrid) override;
+    void setWorld(const QMatrix4x4& view, float farClip) override;
+    unsigned colorTexture(const QImage& rgba) override;
+    unsigned lightTexture(const WalkLightmap& light) override;
+    void releaseTexture(unsigned id) override;
     bool render(std::span<const BrushGpuVertex> vertices, std::span<const BrushGpuBatch> batches,
                 WalkGpu::BrushPass pass, const ModelGpuFrame&, float modelFarClip,
-                QImage& image, QList<float>& depth, QImage* pointIds);
-    QString deviceName() const;
+                QImage& image, QList<float>& depth, QImage* pointIds) override;
+    QString deviceName() const override;
 
   private:
     struct State;

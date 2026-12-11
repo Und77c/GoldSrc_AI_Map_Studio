@@ -1,5 +1,15 @@
 # GoldSrc AI Map Studio
 
+主程序的 3D 地图视口和 F5 漫游统一使用 Vulkan。[主程序的转头与点选实测](docs/qa/main-viewport-vulkan.md)
+
+[与 J.A.C.K. 的流畅度对照](docs/qa/jack-viewport-fluidity.md) 使用同一份 `arte_drift.map` 副本，分别测量持续转头、前后移动和二维滚轮响应。
+
+独立的 [Vulkan GPU 3D 浏览测试版](docs/qa/vulkan-preview.md) 可只读打开 GoldSrc MAP 和 BSP v30，内置合成场景，并可进行 5 秒环绕帧率测试。
+
+[三个渲染后端的同画质实测](docs/qa/viewport-api-compare.md) 记录了合成地图上转头的桌面帧间隔和点击到选中面高亮的延迟。
+
+[带贴图、玻璃和动态模型的对照实验](docs/qa/viewport-api-rich.md) 提供同一张地图的增强测试副本，以及 Vulkan、OpenGL 和 D3D11 的复测结果。
+
 Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机位查看 MAP 与 BSP、轮选遮挡对象、查看面属性、定位缺失实体引用，以及叠加 PRT 门户和泄漏线。
 
 在「3D 对照测试」打开 `.prt` 后，选择「PRT 起点区域」可查看直接相连的绿色门户和邻区编号。再选「终点区域」，视口会高亮一条经过门户最少的路径，并列出经过的区域与门户数。选回「全部区域」恢复总览。[三区域合成地图](tests/fixtures/room/vis-region-chain.map)
@@ -11,6 +21,8 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 [![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
 
 ## 新功能
+
+- **目标连线**　在地图工具栏点链环按钮即可显示绿色目标连线。3D 视图中墙体会挡住后面的线段，露出的部分仍然可见。顶视、正视和侧视窗口显示完整连线，方便检查实体关系。再点一次隐藏。
 
 - **特殊纹理透明**　在地图工具栏点两片重叠的玻璃图标，三维编辑视图会以半透明显示 CLIP、AAATRIGGER 等辅助纹理，方便看清后面的物体。再点一次恢复原样。
 
@@ -33,7 +45,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 - **四视图编辑**　在「编辑」菜单中，可让同一对象加入多个自定义可见组，选中一个 `path_corner` 后复制、反向、拆分或合并整条路径，也可给顶、正、侧视图分别铺上 PNG 或 BMP 底图。使用「地图另存为」保存 MAP 草稿，重开后能恢复组、底图和位置。[操作说明](docs/manual/objects.md#四视图里的可见组路径和底图)
 
-- **模型密集场景的三维视图**　OpenGL 3.3 和 Direct3D 11 可直接绘制不透明 MDL 模型。同一帧内，使用相同模型、动作、外观和姿势的实体共用几何数据。半透明实体继续按前后关系与场景合成。
+- **模型密集场景的三维视图**　Vulkan 可直接绘制不透明 MDL 模型。同一帧内，使用相同模型、动作、外观和姿势的实体共用几何数据。半透明实体继续按前后关系与场景合成。
 
 - 打开 BSP 和预览用的 WAD 时，读取缓冲区随文件大小分配。对象库在后台生成首次预览，载入时仍可切换条目或关闭窗口。同一次浏览中可复用已缓存的预览。向 UTF-8 地图粘贴时，编辑器会提示选区中的无效编码。编译 QA 也能识别在进度回车后输出的错误。
 
@@ -55,10 +67,11 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 - 在 F9 专家模式选中一条命令，即可插入地图名、目录或编译参数，也能调整 VIS 与 LIGHT 的顺序。
 - 在同一个窗口打开多张地图。双击编译日志中带位置的报错，四视图会跳到对应位置。
+- 菜单栏右上角的小叉关闭当前地图。关闭最后一张后，编辑器停在空白工作区。按 Ctrl+N 新建地图，或按 Ctrl+O 打开地图。
 
 ## 下载
 
-**0.1.0-beta.12** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.12/GAMS-0.1.0-beta.12-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.12/GAMS-0.1.0-beta.12-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.13** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的示例](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开一张地图并完成编译。
 
@@ -102,7 +115,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 | 系统 | 已在 Windows 10 22H2 x64（19045）验证原生 x64 版和通过 WoW64 运行的 x86 版。 |
 | 处理器 | x64，或支持 SSE2 的 x86。小地图估算需要双核处理器。 |
 | 内存 | 小地图估算需要 4 GB 系统内存。实测 x64 版空窗口启动时进程峰值约 279 MiB。 |
-| 显卡 | 硬件加速需要 Direct3D 11（功能级别 11_0）或 OpenGL 3.3，也可选择软件渲染。 |
+| 显卡 | 主程序的 GPU 绘制需要 Vulkan 1.1。 |
 | 磁盘 | x86 压缩包约 90.7 MiB，解压后约 210.1 MiB。x64 分别约为 68.6 和 162.8 MiB。地图及编译文件需要额外空间。 |
 
 低配真机和原生 32 位 Windows 尚未验证。
@@ -182,7 +195,7 @@ VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-Windows x64 最新版为 **0.1.0-beta.11**。已有 beta.2 或更新版本的用户可在「帮助 → 检查更新…」下载。从 beta.8 或更早版本升级时，将 ZIP 完整解压到新目录后双击 `gams.exe`。[下载 beta.11 便携包](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.11-win-x64.zip) · [更新日志](CHANGELOG.md)
+Windows x64 最新版为 **0.1.0-beta.13**。已有 beta.2 或更新版本的用户可在「帮助 → 检查更新…」下载。从 beta.8 或更早版本升级时，将 ZIP 完整解压到新目录后双击 `gams.exe`。[下载 beta.13 便携包](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.13-win-x64.zip) · [更新日志](CHANGELOG.md)
 
 在「帮助 → 检查更新…」点 SDHLT 或 HLTools 的「安装并使用」，GAMS 会下载官方 Windows 包、校验文件、测试四个阶段并在当前游戏配置启用。首次切换整套工具会清除旧的单阶段指定。默认开启「自动更新当前配置中由 GAMS 安装的工具组」，以后启动或每运行 6 小时发现新版会自动安装。后续自动升级保留单独设置的阶段。取消勾选即可改回手动安装。[更新服务维护说明](services/updates/README.md)
 
@@ -236,9 +249,13 @@ CSG 选 SDHLT 或 HLTools 时，GAMS 会把找到的 `sdhlt.wad` 自动加入本
 
 打开 MAP 或 RMF 后，可以在三维窗口按住右键转动。转动时，如果二维网格的位置没变，三个二维窗口会复用已画好的地图，只更新相机标记等叠加内容。拖动二维网格时会临时收起相互遮挡的实体名，滚轮缩放会复用模型线框。停下约 150 毫秒后会补画完整名称和细节。如果三维视图绘制较慢，转动期间会临时降低分辨率，停下后自动恢复。
 
-**扩展 → 3D 渲染器** 控制普通透视窗口和 F5。在 Windows 上可选 **自动选择**、**Direct3D 11** 或 **OpenGL 3.3**。自动模式先尝试 Direct3D 11，再尝试 OpenGL 3.3，显卡加速不可用时会用软件绘制。旧版选择过「软件绘制」或关闭过显卡加速的用户，升级后默认使用「自动选择」。切换立即生效，下次启动会记住选择。「消息」显示正在绘制画面的后端和显卡名称。
+点地图视口左上角的名称，可在八种 3D 显示模式间切换。线框看边，实色看形状，纹理和带阴影纹理看材质。光照贴图网格显示墙面采样间距。平滑组用同色标出共边且夹角在 45° 以内的连续面。传统光照预览显示直射光，光追预览还能看到静态墙体的阴影。「消息」会显示光追查询使用 Vulkan 硬件还是 CPU。各窗口独立选择，按 Tab 可循环切换。[操作说明](docs/manual/views.md)
 
-使用 Direct3D 或 OpenGL 时，可勾选 **扩展 → 缓存静态墙面（试验）**。在普通透视窗口浏览 MAP 或 RMF 时，显卡会保留静态墙面，转头时复用。此选项默认关闭，每个透视窗口的静态几何缓冲上限为 16 MiB。超出预算、显示选中固体或面、预览贴图修改，或场景含动画墙面纹理时，使用逐帧提交。[合成地图对照结果](docs/architecture/development.md#2026-11-30--静态墙面缓存试验)
+普通透视窗口和 F5 使用 Vulkan。「消息」显示实际绘制方式和显卡名称。升级后会忽略旧版的渲染器选择。Vulkan 无法绘制时，编辑器使用软件绘制。独立视口对照版保留 OpenGL 和 Direct3D 11 的比较入口。
+
+使用 Vulkan 时，可勾选 **扩展 → 缓存静态墙面（试验）**。在普通透视窗口浏览 MAP 或 RMF 时，显卡会保留静态墙面，转头时复用。首次使用时默认开启，已保存的开关选择继续生效。每个透视窗口的静态几何缓冲上限为 16 MiB。超出预算、显示选中固体或面、预览贴图修改，或场景含动画墙面纹理时，使用逐帧提交。[合成地图对照结果](docs/architecture/development.md#2026-11-30--静态墙面缓存试验)
+
+Vulkan 将画面和深度交给编辑器合成。Vulkan 在静止的透视视口保留当前画面每个像素对应的点实体编号，点击即可查询。转头期间沿用按需拾取。[主程序实测](docs/qa/main-viewport-vulkan.md) · [点选优化前后对照](docs/qa/vulkan-pick-latency.md)
 
 ## F5 行走预览
 
@@ -267,6 +284,8 @@ Press **F2 → General → Appearance → Language** on the map page. Open pages
 打开顶部的「工具」菜单，即可配置 GAMS、检测编译器，以及进入工程浏览器和实体工作台。
 
 在「工具 → 配置 GAMS… → 常规 → 外观」可选择「跟随系统」「浅色」或「深色」。点击「应用」或「确定」后立即换色，实时编译日志、消息窗口和历史阶段日志也会同步。GAMS 会在下次启动时恢复上次保存的选择。
+
+在「配置 GAMS… → 3D视图」，拖动滑块或点击右侧数字直接输入，都能调整剪裁距离、模型渲染距离、相机 FOV、鼠标灵敏度、前进速度和加速时间。点「应用」或「确定」保存。两项距离都可输入 `0` 表示无限。
 
 | 入口 | 可用页面 |
 | --- | --- |
@@ -435,7 +454,8 @@ F9 里可点「编译器设置…」为四个阶段各选一个本机程序。�
 | 拖动点实体 | 用选择工具在顶视图、正视图或侧视图拖动实体，四个视图会同步用黄色虚线框显示落点。模型按外框预览，精灵按图像范围预览。松开鼠标移动，拖动中按 Esc 取消。 |
 | 在 3D 视图拖模型或精灵 | 用选择工具按住 `cycler` 的模型表面或 `env_sprite` 的可见图像，直接拖到目标位置。移动方向跟随当前画面，四个视图同步显示黄色虚线框。松手确认，Esc 取消，Ctrl+Z 撤销。 |
 | 在 3D 视图沿单轴移动 | 选中 `cycler` 或 `env_sprite` 后，拖红色 X、绿色 Y 或蓝色 Z 箭头。黄色虚线框显示落点，网格吸附只作用于所拖的世界坐标轴。松手后可继续拖另一根箭头。 |
-| 在 3D 视图旋转模型 | 选中 `cycler`，沿红色 X、绿色 Y 或蓝色 Z 圆环拖动，模型会绕穿过自身原点的对应世界轴旋转。四个视图用黄色虚线框预览方向。松手应用，Esc 取消，Ctrl+Z 撤销。开启「模型旋转环使用固定角度」时，旋转环按设置的模型旋转步长转动。 |
+| 在 3D 视图旋转 | 选中固体或有朝向的点实体，按 R 显示世界轴旋转环。点环选轴，拖动预览，松手应用。也可按 R → Z → 90 → Enter 精确旋转。Esc 取消，Ctrl+Z 撤销。固体绕选区中心转，点实体绕自身原点转。 |
+| 给聚光灯瞄准 | 选中未设置目标的 `light_spot`，按 R → T，再点想照亮的墙面。也可从 3D 右键菜单选择「朝向此点…」。 |
 | 在 3D 视图等比例缩放 | 选中 `cycler` 模型或 `env_sprite` 精灵，拖动青色小方块。远离实体中心放大，靠近中心缩小。四个视图用黄色虚线框预览大小，松手写入 `scale`。Esc 取消，Ctrl+Z 撤销。 |
 | 配置工作台 | 「工具 → 配置 GAMS…」打开常规、2D视图、3D视图、游戏配置和杂项五页。「应用」立即采用当前选择并留在窗口，「取消」放弃上次应用后的修改，「确定」应用并关闭。小窗口可滚动当前页，底部三个按钮始终可见。视图、导航、撤销级别和纹理缓存的设置会作用于当前工作台 |
 | 保留恢复副本 | 在「杂项」启用自动保存，选择目录、分钟数和保留份数。恢复时从该目录下的 `.gams-autosaves` 打开相应的 MAP。保留份数设为 0 可保存全部副本 |
@@ -565,6 +585,8 @@ P2.1 新增 C++ 只读 MAP 核心解析器，可按字节定位实体、重复�
 ## P1 基础功能与构建环境
 
 GAMS-P1 · C++20 / Qt 6 Widgets / MSVC 2022 x64。当前架构和构建记录见 docs/architecture。
+构建 Vulkan 主视口需要 Qt 6.8 的 Gui 私有头文件、同版本 Qt Shader Tools 的 `qsb`，以及 Vulkan-Headers。CMake 可从 `VULKAN_SDK/Include` 和 Qt 的 bin 目录查找，也支持通过 `GAMS_VULKAN_HEADERS` 与 `GAMS_QSB` 指定路径。着色器在构建时嵌入主程序。
+
 使用 CMake 3.24+。将 GAMS_QT_ROOT 设为 Qt MSVC x64 SDK 根目录，将 GAMS_GTEST_SOURCE 设为 GoogleTest 源目录（或提供已安装的 GTest CMake 包）。
 ```powershell
 cmake --preset msvc2022
@@ -593,7 +615,7 @@ $env:GAMS_QT_ROOT = (Resolve-Path .deps).Path
 $env:GAMS_GTEST_SOURCE = (Resolve-Path .deps/googletest-1.15.2).Path
 ```
 
-补跑桌面测试时，在 Windows 桌面会话中设置 `QT_QPA_PLATFORM=windows` 可验证硬件 OpenGL。F9 合成地图测试从 `GAMS_RUN_MAP_VHLT` 读取本机编译器目录，人质救援用例还从 `GAMS_CS_FGD` 读取 Counter-Strike 的 FGD 文件。设置 `GAMS_LIVE_COMPILER_UPDATE_UI=1` 可检查在线更新窗口。Godot 独立窗口测试需要将 `GAMS_GODOT_EXECUTABLE` 指向本机的 Godot 可执行文件。
+补跑桌面测试时，在 Windows 桌面会话中设置 `QT_QPA_PLATFORM=windows` 可验证主程序的 Vulkan 硬件绘制。F9 合成地图测试从 `GAMS_RUN_MAP_VHLT` 读取本机编译器目录，人质救援用例还从 `GAMS_CS_FGD` 读取 Counter-Strike 的 FGD 文件。设置 `GAMS_LIVE_COMPILER_UPDATE_UI=1` 可检查在线更新窗口。Godot 独立窗口测试需要将 `GAMS_GODOT_EXECUTABLE` 指向本机的 Godot 可执行文件。
 
 Qt 要求 6.8 或更高的兼容版本。可从外部 SDK 路径构建。源码包只包含 GAMS、合成资源与验收证据。受限 Windows 会话可为当前进程设置 TrackFileAccess=false 并将 TEMP、TMP 指向可写目录，解决 MSBuild FileTracker 的权限错误。
 

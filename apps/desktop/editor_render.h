@@ -13,7 +13,7 @@ inline constexpr QRgb pointMarkerDark = qRgb(132, 68, 185);
 inline constexpr std::array<QRgb, 3> pointMarkerColors{pointMarkerDark, qRgb(168, 96, 218), pointMarkerLight};
 inline constexpr std::array<QRgb, 3> teleportMarkerColors{qRgb(22, 134, 48), qRgb(38, 184, 66), qRgb(75, 233, 103)};
 inline constexpr QRgb entityDirectionColor = qRgb(183, 255, 149);
-enum class RenderStyle { Shaded, Textured, Flat, Wireframe };
+enum class RenderStyle { Shaded, Textured, Flat, Wireframe, LightmapGrid, SmoothingGroups, LegacyLighting, RayLighting };
 class MapModels;
 class EditorSky;
 class WalkLighting;
@@ -30,10 +30,12 @@ struct EditorCamera {
     const MapModels* models{};
     const EditorSky* sky{};
     WalkLighting* lighting{};
+    FaceSmoothingGroups* smoothingGroups{};
     int modelDistance{500};
     double modelSeconds{}, skySeconds{}, spriteSeconds{};
     QImage* pointIds{}; // Per-pixel 3D picking, zero for background/brushes, entity ID + 1 otherwise.
     const SurfacePreview* surfacePreview{};
+    QList<QPair<QVector3D,QVector3D>> targetLinks;
     QVector3D forward() const;
     QVector3D right() const;
 };
@@ -48,9 +50,11 @@ struct MapSurfaceHit {
 std::optional<MapSurfaceHit> pickMapSurface(const BrushScene& scene, EditorCamera camera, QSize viewport,
                                         QPoint pixel, const QHash<QString, QImage>& textures,
                                         int hiddenGroups, RenderStyle style);
+int pickMapPoint(const BrushScene&, EditorCamera, QSize viewport, QPoint pixel, const QHash<QString, QImage>&,
+                 int hiddenGroups, RenderStyle, const BrushKeys& moved = {}, QVector3D offset = {});
 QImage renderMapGpu(WalkGpu& gpu, const BrushScene& scene, const EditorCamera& camera, QSize size,
                         const QHash<QString, QImage>& textures, int entity, int brush, const BrushKeys& selection,
-                        QVector3D delta, RenderStyle style, bool highlight, int hiddenGroups = 0, const QList<FaceKey>* faces = nullptr, bool faceMask = false);
+                        QVector3D delta, RenderStyle style, bool highlight, int hiddenGroups = 0, const QList<FaceKey>* faces = nullptr, bool faceMask = false, bool* gpuFrame = nullptr);
 QImage renderShapeThumbnail(const BrushScene& scene, const EditorCamera& camera, QSize size, std::stop_token stop);
 QImage renderMap(const BrushScene& scene, const EditorCamera& camera, QSize size,
                  const QHash<QString, QImage>& textures, int entity, int brush, int hiddenGroups = 0,

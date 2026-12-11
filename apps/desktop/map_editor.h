@@ -317,7 +317,7 @@ class MapEditor final : public QWidget {
     void previewSelectionCurve();
     void pruneCurves(const MapDraft&);
     QMenu* selectionMenu{};
-    void openSelectionMenu(const QPoint& globalPosition);
+    void openSelectionMenu(const QPoint& globalPosition, MapViewport* pane);
     void openSelectionProperties();
     void goToBrush();
     void ensureProblemPanel();

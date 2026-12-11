@@ -1,9 +1,11 @@
 #include "window.h"
 #include "map_workspace.h"
 #include "ui_language.h"
+#include "view_renderer.h"
 #include <QAction>
 #include <QApplication>
 #include <QIcon>
+#include <QPointer>
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QStandardPaths>
@@ -14,6 +16,9 @@
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+#if defined(Q_OS_WIN) && !defined(GAMS_VIEWPORT_LAB)
+    gams::configureVulkanWidgetComposition();
+#endif
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/gams.png")));
     app.setApplicationVersion(QStringLiteral(GAMS_RELEASE_VERSION));
     QTemporaryDir smokeSettings;
@@ -33,6 +38,7 @@ int main(int argc, char** argv) {
     app.setProperty("gamsAutomaticUpdateChecks",false);
 #endif
     auto* window = new gams::MapWorkspace;
+    QPointer<gams::MapWorkspace> liveWindow(window);
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->show();
 #ifdef GAMS_VIEWPORT_LAB
@@ -55,5 +61,7 @@ int main(int argc, char** argv) {
             const bool iconLoaded = !window->windowIcon().pixmap(16, 16).isNull();
             app.exit(window->isVisible() && iconLoaded ? 0 : 1);
         });
-    return app.exec();
+    const int result = app.exec();
+    delete liveWindow.data();
+    return result;
 }

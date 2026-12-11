@@ -109,6 +109,7 @@ class Window final : public QMainWindow {
     void setupEditor(QMenu* file);
     void saveLastWindow();
     void chooseMapFiles(bool entityPage);
+    Result<bool> loadMapFile(const QString& path, const QString& filter);
     Window* showMapFile(const QString& path, const QString& filter, bool entityPage);
     Result<Window*> openInMapWindow(const std::function<Result<bool>(Window&)>& load);
     void activateMapWindow();
