@@ -78,7 +78,7 @@ TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
     };
     const QMap<QString, QStringList> groups{
         {"编译与检查", {"编译工作台", "编译历史", "编译日志", "BSP 检查器", "检查报告"}},
-        {"资源与预览", {"资源管理器", "模型浏览器", "WAD 浏览器", "精灵浏览器"}}};
+        {"资源与预览", {"资源管理器", "模型浏览器", "WAD 浏览器", "精灵浏览器", "声音浏览器"}}};
     for (auto* action : menu->actions()) {
         if (action->menu()) {
             QStringList entries;
@@ -91,7 +91,7 @@ TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
             check(action);
         }
     }
-    ASSERT_EQ(opened.size(), 12);
+    ASSERT_EQ(opened.size(), 13);
     for (auto* dialog : opened) EXPECT_TRUE(dialog->isVisible());
     auto* info = window.findChild<QPlainTextEdit*>("toolInfo");
     auto* issues = window.findChild<QListWidget*>("issues");

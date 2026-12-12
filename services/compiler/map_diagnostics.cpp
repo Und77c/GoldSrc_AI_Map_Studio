@@ -1,5 +1,6 @@
 #include "map_diagnostics.h"
 #include "map_leak.h"
+#include "player_clearance.h"
 #include "core/map_core/brush_mesh.h"
 #include "core/map_core/source.h"
 #include <QSet>
@@ -361,6 +362,32 @@ QList<Finding> checkMapInput(const MapDocument& map, bool checkOpening, const Fg
     }
     checkEntityFields(map, fgd, findings);
     findings.append(brushWarnings);
+    const auto clearance = checkPlayerClearance(map);
+    for (const auto& site : clearance.sites) {
+        if (site.state == ClearanceState::Clear) continue;
+        const auto where = QString("entity %1").arg(site.entity);
+        const auto name = site.target.isEmpty() ? site.classname : site.classname + " · " + site.target;
+        if (site.state == ClearanceState::Blocked) {
+            const auto p = site.origin;
+            findings.append({site.teleport ? "map.teleport_blocked" : "map.spawn_blocked", "WARNING",
+                QString("%1 %2 (%3 %4 %5) 的站立空间与 %6 重叠（entity %7, brush %8）。")
+                    .arg(site.teleport ? "传送落点" : "出生点", name).arg(p.x(),0,'g',9).arg(p.y(),0,'g',9)
+                    .arg(p.z(),0,'g',9).arg(site.obstacle).arg(site.blocker).arg(site.brush),
+                where, "请在地图菜单中检查出生点和传送落点，为站立玩家留出 32 × 32 × 72 单位的空间。"});
+        } else if (site.state == ClearanceState::InvalidOrigin) {
+            findings.append({"map.invalid_player_origin","WARNING",name + " 缺少有效的落点坐标。",where,
+                             "请核对 origin 的三个坐标。"});
+        } else if (site.state == ClearanceState::DuplicateTarget || site.state == ClearanceState::MissingTarget) {
+            const auto* targetField = fgd.field("trigger_teleport","target");
+            if (site.state == ClearanceState::MissingTarget && !site.target.isEmpty() && !site.target.startsWith('!') &&
+                targetField && !targetField->ambiguous && targetField->type == "target_destination" &&
+                map.region() != MapRegion::Damaged) continue; // Already reported by checkEntityFields.
+            findings.append({"map.teleport_target","WARNING",
+                name + (site.state == ClearanceState::DuplicateTarget ? " 有多个同名目标，无法确定传送落点。" :
+                                                                       " 找不到传送目标。"),
+                where, "请核对 trigger_teleport 的 target 和落点的 targetname。"});
+        }
+    }
     return findings;
 }
 } // namespace gams

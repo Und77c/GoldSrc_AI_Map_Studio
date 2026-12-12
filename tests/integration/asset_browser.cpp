@@ -1,11 +1,15 @@
 #include "tests/fixtures/synthetic.h"
 #include "apps/desktop/asset_manager.h"
+#include "apps/desktop/resource_file_dialog.h"
 #include "apps/desktop/sprite_browser.h"
 #include "apps/desktop/window.h"
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QDragEnterEvent>
 #include <QFile>
+#include <QFileDialog>
+#include <QScopeGuard>
+#include <QCryptographicHash>
 #include <QInputDialog>
 #include <QMimeData>
 #include <QSlider>
@@ -44,6 +48,78 @@ void dialogChoice(bool accept, int action = 0) {
             ->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)
             ->click();
     });
+}
+TEST(AssetBrowser, SpriteViewerDistinguishesModelTailAndDamage) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    QFile src(fixture("beacon.spr"));
+    ASSERT_TRUE(src.open(QIODevice::ReadOnly));
+    const auto clean = src.readAll();
+    const auto padded = clean + QByteArray(54, '\x1a');
+    const auto hash = [](const QByteArray& bytes) {
+        return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    };
+    const auto tail = tmp.filePath("tail.spr"), model = tmp.filePath("fan.spr"), bad = tmp.filePath("bad.spr");
+    ASSERT_TRUE(writeFile(tail, padded));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"), model));
+    ASSERT_TRUE(writeFile(bad, clean.chopped(1)));
+    SpriteBrowser browser;
+    browser.show();
+    EXPECT_FALSE(browser.openSprite(tail, hash(clean)));
+    ASSERT_TRUE(browser.openSprite(tail, hash(padded)));
+    auto* status = browser.findChild<QLabel*>("sprStatus");
+    ASSERT_TRUE(status);
+    EXPECT_TRUE(status->text().contains("54"));
+    auto* play = browser.findChild<QPushButton*>("sprPlay");
+    ASSERT_TRUE(play && play->isEnabled());
+    play->click();
+    EXPECT_FALSE(browser.openSprite(model, hash(padded)));
+    ASSERT_TRUE(browser.openSprite(model));
+    EXPECT_FALSE(play->isEnabled());
+    EXPECT_TRUE(status->text().contains("MDL"));
+    auto* view = browser.findChild<QWidget*>("mdlViewport");
+    ASSERT_TRUE(view && view->isVisible());
+    EXPECT_FALSE(browser.openSprite(bad));
+    EXPECT_TRUE(status->text().contains("截断"));
+    EXPECT_TRUE(view->isVisible());
+    ASSERT_TRUE(browser.openSprite(fixture("beacon.spr")));
+    EXPECT_TRUE(status->text().isEmpty());
+    EXPECT_FALSE(browser.findChild<QWidget*>("mdlViewport"));
+    EXPECT_TRUE(browser.findChild<QWidget*>("sprCanvas")->isVisible());
+    EXPECT_TRUE(play->isEnabled());
+}
+TEST(AssetBrowser, SpritePickerShowsActualFormatAndWarnings) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),
+                            tmp.filePath("model.spr")));
+    QFile src(fixture("beacon.spr"));
+    ASSERT_TRUE(src.open(QIODevice::ReadOnly));
+    ASSERT_TRUE(writeFile(tmp.filePath("tail.spr"), src.readAll() + "\n\n"));
+    ASSERT_TRUE(writeFile(tmp.filePath("broken.spr"), QByteArray::fromHex("494453540a000000")));
+    QWidget parent;
+    QTimer::singleShot(0, &parent, [&] {
+        auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { dialog->reject(); });
+        auto warning = [&](const QString& text) {
+            auto* label = dialog->findChild<QLabel*>("resourcePreviewWarning");
+            return label && label->isVisible() && label->text().contains(text);
+        };
+        ASSERT_TRUE(QTest::qWaitFor([&] { return warning("MDL"); }, 2000));
+        EXPECT_TRUE(dialog->findChild<QWidget*>("mdlViewport"));
+        dialog->currentChanged(tmp.filePath("tail.spr"));
+        ASSERT_TRUE(QTest::qWaitFor([&] { return warning("2"); }, 2000));
+        EXPECT_TRUE(dialog->findChild<QWidget*>("sprCanvas"));
+        EXPECT_FALSE(dialog->findChild<QWidget*>("mdlViewport"));
+        dialog->currentChanged(tmp.filePath("broken.spr"));
+        auto* error = dialog->findChild<QLabel*>("resourcePreviewMessage");
+        ASSERT_TRUE(error);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return error->isVisible() && error->text().contains("MDL"); }, 2000));
+        EXPECT_FALSE(warning("2"));
+        EXPECT_FALSE(dialog->findChild<QWidget*>("sprCanvas"));
+    });
+    EXPECT_TRUE(chooseVisualResource(&parent, tmp.filePath("model.spr"), "SPR (*.spr)").isEmpty());
 }
 TEST(AssetBrowser, PlacesWavAndAttachesWadFromAnAddedDirectory) {
     QTemporaryDir tmp;
@@ -90,6 +166,13 @@ TEST(AssetBrowser, PlacesWavAndAttachesWadFromAnAddedDirectory) {
     EXPECT_TRUE(draft->firstValue(0, "wad").endsWith("grid.wad"));
     action->trigger();
     ASSERT_TRUE(QTest::qWaitFor([&] { return select(table, "sound/ambience/fan.wav"); }, 10000));
+    auto* listen = assets->findChild<QPushButton*>("assetOpen");
+    ASSERT_TRUE(listen && listen->isEnabled());
+    listen->click();
+    auto* browser = win.findChild<QWidget*>("soundBrowser");
+    ASSERT_TRUE(browser && browser->isVisible());
+    EXPECT_EQ(browser->findChild<QLabel*>("soundTitle")->text(), "fan.wav");
+    browser->window()->close();
     QTimer::singleShot(0, [] {
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         ASSERT_TRUE(dialog);

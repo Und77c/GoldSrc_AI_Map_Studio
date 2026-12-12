@@ -1,5 +1,132 @@
 # 开发日志 · GAMS
 
+## 2026-12-12 · Windows x64 beta.16
+
+从 `241a3e1` 的 beta.15 升至序号 16。发布声音及天空盒浏览、SPR 预览、边角测距、出生点与传送检测、F5 存点和多语言更新。使用 MSVC 2022、Qt 6、Release 配置在 `build_release` 构建主程序和 MCP，主视口使用 Vulkan。按 beta.15 已发布摘要核验依赖，沿用原有运行库、许可和编译器工具组。[包大小与校验值](../../services/updates/README.md#现有发布流程)
+
+**实测**　在 `build_qa/sound-cue` 运行 38 项核心回归，解压副本通过 116 项桌面测试和 13 项更新测试。桌面测试中另有 1 项原已禁用，未计入通过数。启动、合成地图导入、MCP 及从 beta.15 副本升级均通过。升级后核对 431 个文件和额外的合成 MAP。记录保存在 `build_release/publish-beta16-dec12`。未测试真实地图或启动游戏、HLDS，未构建 x86 新版。
+
+## 2026-12-12 · 出生点与传送检测
+
+在 `241a3e1` 和原有工作区改动上增加只读 MAP 检测。桌面使用当前草稿，F9 使用待编译版本，原有 BSP 原点检查保留。站立盒为 32 × 32 × 72 单位，出生中心在原点上方 1 单位，普通传送中心在目标上方 37 单位。检测静态墙体、地面、顶面、CLIP 和凸固体斜面。传送按目标名称解析，合并共享落点，跳过禁止玩家的入口。桌面可筛选问题并定位实体或第一个阻挡固体。
+
+**实测**　MSVC 2022 x64 Release，`cmake --build build_qa/sound-cue --config Release --target gams_tests gams_ui_tests gams` 和 `cmake --build build_release --config Release --target gams` 成功。两组测试都在 `build_qa/sound-cue/Release` 下运行。
+
+- `gams_tests --gtest_filter=PlayerClearance.*:MapDiagnostics.*:Qa.*Spawn*:CompilerBuild.*Clearance*:CompilerBuild.ReportsMapAndResourceIssuesTogetherBeforeCompiling:CompilerBuild.ActiveFgdIdentifiesBrushlessEntitiesAndKeepsOriginalMapLines` 通过 17 项。贴墙和刚好容纳站立盒的房间通过，侧向嵌入或上下少 1 单位均报警。模拟编译报告两种卡墙风险，移开后重试均消失。
+- `gams_ui_tests --gtest_filter=EditorLayoutTest.PlayerClearance*:EditorLayoutTest.ReportFiltersLocatesHidesAndEditsWorldAtomically:EditorLayoutTest.Language*:EditorLayoutTest.HelpMenuAndF1OpenBundledManual:MapEditor.PerspectivePlacesSpawnFeetAndFgdBoundsOnRaisedFloor:MapEditor.MeasureDistance*:Hardware/BrushRendererTest.*Sky*/Vulkan` 通过 11 项，含 Windows 界面与 Vulkan 回归。未保存草稿中 2 个出生点与 2 个传送落点检出 2 个风险，筛选和两种定位未修改草稿内容及修订号。
+
+日志与截图在 `build_qa/sound-cue` 的 `landing-*.log` 和 `player-clearance.png`。构建报告既有 C4458 和 Qt 部署缺少 `.deps/translations/catalogs.json`，应用内翻译与手册测试通过。
+
+**未验证**　仅使用合成数据与模拟编译器。未在真实地图、游戏或 HLDS 中验证。相对传送、移动门、其他玩家、蹲姿和插件行为不在静态预测范围内。
+
+## 2026-12-12 · 测距改用边角与实体外框
+
+本次更新替换上一版测距规则。直接点边或角会锁定实际端点，允许同一固体上取两点。选择内部或已有的两个对象时自动求最短间距。移除中心距离，XYZ 与青线一律取自同一对端点。点实体依次使用 FGD size、模型变换后的外框、编辑器 10 单位标记框。二维虚线显示测量边界。透视拾取排除背面并按深度校正边上的位置。
+
+**实测**　MSVC 2022 x64 Release，沿用下节回归命令。Windows 下 24 项通过（含 Vulkan），另在隔离剪贴板下通过 1 项。两固体最短间距 128，选择两端外角时二维和透视均为 202.386。同一个方块的两边或两角相距 32。两个标记框的最短间距 66.03，指定外角为 94.021，固体至标记框为 33.015。另测非对称 FGD 外框、斜面和透视边线投影。地图内容和修订号未变。
+
+`build_release` 主程序构建成功。日志与截图位于 `build_qa/sound-cue` 的 `edge-regression.log`、`edge-clipboard.log`、`distance-corners.png`、`distance.png`。仅使用合成数据，未验证真实模型和游戏碰撞边界。实体测量框只代表编辑器采用的范围。
+
+## 2026-12-12 · 两个对象之间的地图单位测距
+
+在现有工作区上加入「地图 → 测量距离」和视图右键入口，快捷键 Ctrl+Shift+D。可从已有选区开始，或在二维、三维视图依次点两个对象。测距使用独立的拾取状态，青线连接最近点。右侧列出最短间距、中心间距、三个轴的中心绝对差，最多显示三位小数。选空白处清除，Esc 退出。
+
+**测量规则**　按单个凸固体和点实体的 origin 计算。轴对齐盒取各坐标轴的最近区间，斜面用 GJK 求最近点对，接触、重叠或点在固体内部时读数为 0。固体中心采用包围盒中点。点实体的模型外形和多固体实体的整体外轮廓不在测量范围。
+
+**实测**　MSVC 2022 x64 Release，`build_qa/sound-cue`。合成固体间距 128，点到点 80，固体到点 40。另测三轴间距 3、4、12 得到 13，以及贴合、斜面、内部点、包围盒相交但固体分离。二维和三维点选、先选后量、快捷键、清除与退出均通过。测量前后草稿修订号和 MAP 字节一致。Windows 桌面 23 项通过，含 Vulkan 渲染回归。仅隔离剪贴板用例另在 offscreen 通过。日志为 `measure-regression.log` 和 `measure-clipboard.log`，截图为 `distance.png`。
+
+```powershell
+$env:QT_QPA_PLATFORM = 'windows'
+build_qa/sound-cue/Release/gams_ui_tests.exe '--gtest_filter=ObjectDistance.*:MapEditor.MeasureDistance*:MapEditor.PointLink*:MapEditor.ClipVisibilityControlsDrawingAndPickingWithoutEditingMap:MapEditor.PerspectivePlacesPointOnlyOnVisibleSurface:BrushSelection.*Marquee*:ComponentTransform.ContextMenu*:SelectionMenu.*:EntityLink.FourViewPickOrderContextMenuKeyboardAndUndo:EditorLayoutTest.Language*:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.HelpMenuAndF1OpenBundledManual:Hardware/BrushRendererTest.*Sky*/Vulkan'
+$env:QT_QPA_PLATFORM = 'offscreen'
+build_qa/sound-cue/Release/gams_ui_tests.exe '--gtest_filter=SelectionMenu.CutAndPastePointFromMenuThenOpenItsProperties'
+$env:QT_QPA_PLATFORM = 'windows'
+```
+
+`build_release` 主程序构建成功。Qt 部署仍提示缺少 translations/catalogs.json，内置词典和 F1 手册回归通过。未使用真实地图，未启动游戏或服务器。
+
+## 2026-12-12 · 天空盒预览改为十字展开图
+
+按参考图把原三列两行预览改成 L、B、R、F 横排，U、D 分别在 R 的上下。预览中顶面逆时针、底面顺时针各转 90°。悬停显示文件名，缺面和损坏提示保留文件名。重置恢复初始选择并清空搜索。没有修改贴图文件、预检或视口。
+
+**实测**　在旧布局运行扩展的 `EditorLayoutTest.SkyBrowserChecksFacesBeforeStagingWorldName`，正方形尺寸和坐标断言失败。改后在默认尺寸、710×620、950×460 三种窗口下通过。合成渐变贴图验证顶面和底面旋转方向，同时验证重置、缺面、损坏、刷新、确认及撤销。沿用下节测试命令，核心 8 项和桌面 23 项均通过。日志在 `build_qa/sound-cue/cross-before.log`、`cross-core.log` 和 `cross-regression.log`。未用真实地图或游戏确认接缝。
+
+**构建**　MSVC 2022 x64 Release 在 `build_qa/sound-cue` 构建。原 `build_release` 实例运行中，保留该实例。备份原 QA 编辑器至 `build_qa/sound-cue/gams-before-sky-cross.exe`，仅更新 `build_qa/editor/Release/gams.exe` 并校验 SHA-256。启动脚本按时间选中新版。
+
+## 2026-12-12 · 地图属性中的天空盒浏览与六面检查
+
+在 `241a3e1` 和原工作区改动上，为 `worldspawn.skyname` 增加「天空盒浏览…」。未指定该字段时显示空行，未选用时不写默认值。按名称筛选后异步解码当前天空，显示六个方向、文件名、目录和可用面数。确认前复查文件，选用后仍需确认地图属性。
+
+**检查规则**　原编译预检已要求同一资源根中的六张 TGA 可解码。现在浏览器和预检共用 `assets::inspectSky`，保持资源优先级和原错误码。浏览器也可查看不完整的一组并区分缺失与读取失败。手填名称仍可编辑，编译时照常预检。
+
+**实测**　MSVC 2022 x64 Release，`build_qa/sound-cue` 核心 8 项、桌面 23 项通过。合成数据逐面删除、逐面截断各 6 次均被拦截，分散在两处的文件不能拼成一套。完整天空通过模拟编译、打包与归档恢复。界面回归覆盖筛选、预览后损坏、修复刷新、取消、提交、撤销和 Vulkan 天空绘制。截图在该构建目录的 `sky-properties.png`、`sky-browser.png` 和 `sky-missing.png`。
+
+```powershell
+build_qa/sound-cue/Release/gams_tests.exe '--gtest_filter=*Sky*:AssetIndex.*:CompilerBuild.PreflightAndPackageReferencedGameFiles'
+build_qa/sound-cue/Release/gams_ui_tests.exe '--gtest_filter=*Sky*:EditorLayoutTest.ReportFiltersLocatesHidesAndEditsWorldAtomically:EditorLayoutTest.*Properties*:EditorLayoutTest.BrowseButtonsFillIndividualResourceProperties:EditorLayoutTest.SoundBrowserStagesOnlyTheChosenSoundProperty:EditorLayoutTest.Language*:EditorLayoutTest.HelpMenuAndF1OpenBundledManual'
+```
+
+`build_release` 主程序构建成功。Qt 部署工具提示缺少翻译目录清单，应用内置词典与手册检查通过。未使用真实地图，未启动游戏或服务器。未验证游戏内显示、六面接缝和方向是否正确。
+
+## 2026-12-12 · SPR 预览按文件头识别，保留尾部诊断
+
+**复现**　旧版选择框按扩展名选择读取器。IDST 模型使用 .spr 后缀时误报 IDSP 或 64 MiB 错误。IDSP v2 已读完所有帧时，文件末尾多两个换行也会导致整份预览失败。新增的两个 AssetBrowser 回归用例在改动前均失败。
+
+**改动**　文件选择框和精灵浏览器共用文件头识别。IDST 仍由 MDL 读取器完整校验，显示模型时停止精灵动画。SPR 预览只在校验全部帧后允许尾部数据，显示字节数，保留完整文件及 SHA-256。严格读取、放置与编译预检保持原有判定。截断、标识不符、版本、调色板、帧边界和大小限制分别给出中文提示。
+
+**实测**　MSVC 2022 x64 Release，`build_qa/sound-cue` 下的 GoogleTest 核心 10 项、桌面 12 项通过，`build_release` 主程序构建成功。测试筛选如下。
+
+```powershell
+build_qa/sound-cue/Release/gams_tests.exe '--gtest_filter=Sprite.*:AssetIndex.*:CompilerBuild.PreflightAndPackageReferencedGameFiles'
+build_qa/sound-cue/Release/gams_ui_tests.exe '--gtest_filter=AssetBrowser.*:EditorLayoutTest.SingleClickPreviewsModelAndAnimatedSpriteBeforeChoosing:EditorLayoutTest.BrowseButtonsFillIndividualResourceProperties:EditorLayoutTest.SoundBrowserStagesOnlyTheChosenSoundProperty:EditorLayoutTest.EditingAndBrowserPreferencesRestoreWithoutEditingTheNewMap:MdlBrowser.*:Desktop.ToolsMenuOpensIndependentReusableWindows:SoundBrowser.*'
+```
+
+**只读复测**　用户指定目录及子目录共 970 个文件。独立精灵浏览器接受数从 895 提升到 970，其中 968 个 SPR 共 8797 帧通过解码，73 个显示尾部提示，2 个 IDST 显示模型。使用 Release 库抽查选择框的普通精灵、2 字节及 194 字节尾部、两个改后缀模型。证据保存在本地 `build_qa/spr-check-1212`，真实资源未加入工程。未启动游戏或服务器，未验证游戏内兼容性。
+
+## 2026-12-12 · 对象属性中的声音浏览器
+
+沿用工作区已有的 WAV 浏览器。对象属性保留「…」直接选文件，声音行下拉菜单及属性栏按钮可打开独立的声音选择器。识别 FGD 的 `sound` 字段和 `ambient_generic.message`，普通文本和数字选项不变。一个实体有多个声音字段时按当前行选用。只在用户确认后回填相对路径，保留原有 `*` 前缀，实体标志不变。取消外层对话框不修改草稿，另存的音频副本独立保留。
+
+**实测**　合成样例发现另存后文件列表刷新可能将选用路径切回原音频。将载入动作改为用户点击或激活文件，目录更新后重新定位已载入的副本。MSVC 2022 Release 在 `build_qa/sound-cue` 构建。原生 Windows 桌面回归 17 项全部通过，新用例额外连续通过 5 次，覆盖原有 WAV 选择框、两个新入口、已有路径预载、损坏文件、循环副本、多个声音字段和两层取消。未启动游戏或 HLDS，未改写真实地图。
+
+```powershell
+build_qa/sound-cue/Release/gams_ui_tests.exe '--gtest_filter=EditorLayoutTest.*Propert*:EditorLayoutTest.SingleClickPreviewsModelAndAnimatedSpriteBeforeChoosing:EditorLayoutTest.SparseLightShowsEveryFgdFieldInBothModes:SoundBrowser.*:AssetBrowser.*:Desktop.ToolsMenuOpensIndependentReusableWindows'
+build_qa/sound-cue/Release/gams_ui_tests.exe --gtest_filter=EditorLayoutTest.SoundBrowserStagesOnlyTheChosenSoundProperty --gtest_repeat=5
+```
+
+## 2026-12-12 · 声音浏览器和 WAV 循环副本
+
+在 `241a3e1` 和工作区已有修改上新增「工具 → 资源与预览 → 声音浏览器」。资源管理器支持按索引哈希打开 WAV。播放、音量、波形和 Cue 帧号使用同一份 PCM 快照。XAudio2 在声音末尾回到设定帧，界面计时器只显示进度。导出副本保留原声音、未知 RIFF 块及其余 Cue。未改动地图或实体。
+
+**依据**　用户指定的 TWHL 实体页直接访问返回 HTTP 403。核对本机 [TWHL Tutorial: ambient_generic](https://twhl.info/wiki/page/Tutorial:_ambient_generic) 正文 SHA-256 `27e61d3f7a7cf6d398d14d7f82c60b8e0991a9ccc093db66de3466b7c54cca97` 中关于声音路径及循环的段落，并参考 [The303 的 GoldSrc 音频指南](https://the303.org/tutorials/gold_audio.htm)。推荐在第 0 帧设置 Cue。项目 CS 中英文 FGD 的标志 32 对应「不可开关」和 Not Toggled，循环时取消勾选。
+
+**实测**　MSVC 2022 x64 Release 在 `build_qa/sound-cue` 构建，`build_release` 主程序构建成功，未启用视口对照构建。仅使用合成数据和模拟编译器。以下 GoogleTest 分别通过 16 项和 5 项。覆盖添加、更新与回读 Cue，多标记保留、无效输入、禁止覆盖、索引变更、菜单和资源入口、静音播放跨越末尾、暂停及隐藏窗口停止。模拟打包后从 ZIP 读出的循环 WAV 与另存副本逐字节相同。
+
+```powershell
+build_qa/sound-cue/Release/gams_tests.exe '--gtest_filter=Wave.*:AssetIndex.*:Sprite.*:*Wav*:*Sound*:CompilerBuild.PreflightAndPackageReferencedGameFiles:CompilerBuild.RejectsChangedPackageResourceWithoutPublishingPartialBundle'
+build_qa/sound-cue/Release/gams_ui_tests.exe '--gtest_filter=SoundBrowser.*:AssetBrowser.*:Desktop.ToolsMenuOpensIndependentReusableWindows'
+```
+
+**未验证**　没有启动游戏或 HLDS，没有测量真实音频的接缝听感或各模组对非零 Cue 的解释。Qt 部署工具提示本地 SDK 缺少 `translations/catalogs.json`，GAMS 自身的界面词条独立嵌入资源。
+
+## 2026-12-12 · 英俄界面与离线手册
+
+基于 `241a3e1` 和工作区已有的 F5 改动。修正俄语保存状态、自动保存单位、修复审阅与历史、笔刷和点实体术语，明确英语取样、NULL 作用范围与存点操作。英俄手册同步说明编号组键位优先级、存点有效期、纹理发光、批量替换、编译设置及游戏测试副本去向。编号组只翻译显示文字，保留地图中的名称。
+
+**实测**　新增 GoogleTest 在原词典上检出每种语言缺 205 条、重复 1 个键。四套词典各补 205 条，其中 161 条来自编译参数面板。每套有效键由 1,901 增至 2,106，源码扫描范围内缺项和重复键均为 0。第一次把语言切换加到框选用例中后，第二个区域少选一块。改用独立合成地图验证语言切换和回读，保留原框选用例及断言。MSVC 2022 Release 下[定向回归](../../build_qa/editor/i18n-regression.xml) 41 项和[桌面启动](../../build_qa/editor/i18n-start.xml) 1 项通过，含 Vulkan 合成场景绘制。Qt 部署工具提示缺少自身的 translations/catalogs.json。已核对主程序内嵌资源，英俄词典和两种语言各八章手册均与工作区文件逐字节一致。
+
+**未验证**　未做全界面多倍率排版检查、母语审校或真实地图与游戏测试。源码扫描不覆盖所有可能的运行时拼接文本。
+
+## 2026-12-12 · F5 自定义出生、存点与自由观看
+
+基于 `241a3e1`。新增 `WalkNavigation` 管理当前文档的出生点、五个存点位和飞行速度。Tab 面板复用地图的 `info_player_*` 坐标，也可输入站立中心和视角。位置使用玩家中心，进入飞行时按当前眼睛高度换算。切回行走前检查实时碰撞体，位置被占用则留在原地。重新开始 F5 时若旧出生点不可用，回退到默认位置并提示。
+
+飞行沿用 100 Hz 步长、按键配置和 Vulkan 视口。暂停行走模拟时不调用机关更新或使用操作。读点清除移动输入、速度、跳跃统计和惯性，保留本轮场景的门、灯及触发进度。关闭或更换文档后清空临时记录。新增五种界面语言的面板文字及内置手册说明。
+
+在原实现上，存点切换与出生面板两项新增测试均失败。使用合成房间复测存读点、飞行穿墙与安全返回、坐标和朝向、暂停、按键冲突、文档切换及原始地图内容。未启动游戏或操作实际地图。
+
+MSVC 2022 Release、Qt 6.8.1、Vulkan 本地验证通过 104 项 GoogleTest 和 `desktop_start`。本机记录在 `build_qa/f5-nav/final.xml`，对应面板截图为 `walk-menu.png`。此项功能尚未发布。
+
 ## 2026-12-12 · Windows x64 beta.15
 
 以 `a580d57` 的性能优化为基础，将版本序号升为 15。单独使用 MSVC 2022、Qt 6.8.1、Ninja 和 Release 配置全量编译，关闭独立视口对照构建。沿用已核对摘要的 beta.14 便携包依赖，更新桌面程序、MCP、说明文件，附两份性能报告。随包编译器文件逐一核对无变化。

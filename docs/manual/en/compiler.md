@@ -8,7 +8,7 @@ Open **Tools → Map2Prop**. Select your local `map2prop.exe` and the Sven Co-op
 
 For a ring, select one solid and choose the 360° ring command. Ctrl-select a second solid to connect their end faces with a bend. Adjust the direction and segment count, or the inner radius for a ring. The dashed cyan lines show the pending geometry. Press Enter in a viewport or choose Create all previews to add the solids to the draft. Ctrl+Z undoes the operation.
 
-For mountains, cliffs or rocks, choose a shape in the block tool and drag its bounds in a 2D view. Adjust thickness and segment count (default 8), or generate another shape in place. Inspect the shaded preview and press Enter to create it. To extend terrain, select brushes from one entity, choose the stroke extension command and draw outwards from a vertical end face in the top view. Drag control points to ease tight turns. Enter or right-click creates the extension using the end face’s width and height. Esc cancels it.
+For mountains, cliffs or rocks, choose a shape in the block tool and drag its bounds in a 2D view. Adjust thickness and segment count (default 8), or generate another shape in place. Inspect the shaded preview and press Enter to create it. To extend terrain, select brushes from one entity, choose **Extend Along Stroke** and draw outwards from a vertical end face in the top view. Drag control points to ease tight turns. Enter or right-click creates the extension using the end face’s width and height. Esc cancels it.
 
 ## The four stages
 
@@ -88,3 +88,25 @@ Alt+F3 shows or hides messages. Break cancels a job and Ctrl+Shift+P exports its
 | Expected output missing after a stage | Open the stage log in Build History. A normal CSG run can check `$file.p0`; check `$file.bsp` after BSP generation. |
 
 Enable automatic texture embedding and asset packaging in F9. Once the build produces a BSP, distribute `package.zip` from the build directory. Extract it with its directory structure intact. For example, the ZIP contains the map at `maps/level.bsp` and a referenced sound at `sound/ambience/fan.wav`. The manifest lists every entry under `package_files`.
+
+## Use bundled tools
+
+In Compiler Settings, select SDHLT or HLTools, click **Use bundled toolset** and apply the change. GAMS looks in `compiler-toolsets/sdhlt` or `compiler-toolsets/hltools` beside the application. An explicit executable path for a stage still takes priority. If CSG finds a required `sdhlt.wad` missing from the map’s WAD list, it can add the located file to the build copy without changing the source MAP.
+
+For SDHLT ambient occlusion, add `-ao` before tuning the effect. Use `-aoscale` for range, `-aolevel` for sampling, `-aoopacity` for strength and `-aocolor` for the RGB tint. Use `-aostats` to log statistics. In HLTools 1.26.0, VIS recognizes `-maxdistance` but does not enforce the distance limit.
+
+## Compile generated terrain in layers
+
+If BSP reports `Ambiguous leafnode content`, check whether the upper terrain is needed to seal the map or block visibility. If so, leave layering off. Otherwise, use VHLT in Normal mode for both CSG and BSP, then enable **Compile generated terrain in layers (VHLT)** in F9. On supported flat-bottom terrain the bottom 4 units remain world geometry. The rest becomes solid `func_detail` geometry in the build copy. The draft and source MAP stay unchanged. BSP still checks for leaks.
+
+## Test a build in the game
+
+The optional **Launch game to test the map after a successful build** setting in F9 is remembered. Check the game executable and mod directory before starting a build. After a successful BSP build, GAMS copies the test map to the mod’s `maps` directory and required assets to their game-relative paths, then launches the game. This option is unavailable for a normal CSG-only run.
+
+The test files remain in the mod directory. The map name starts with `gams_` followed by the first 20 characters of the BSP hash. Identical files can be reused. If a file with the same name has different contents, GAMS reports a conflict and leaves the existing file untouched.
+
+## Check errors before compiling
+
+A brush entity without any brushes, such as an empty `func_door`, must be fixed before CSG can start. Use the reported MAP line to locate the entity. GAMS also checks target references and property names against the active FGD. For example, compare `west_gtae` with the intended `west_gate`, or `speeed` with `speed`. Unresolved static targets and unknown properties produce warnings. Check custom mod fields before changing them.
+
+See [Textures and assets](materials.md) for texture lighting, saved bounce counts and bulk texture replacement.

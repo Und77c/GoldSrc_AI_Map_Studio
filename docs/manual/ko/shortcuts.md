@@ -18,6 +18,7 @@
 | Shift+R / P | 2D 격자 / 3D 월드 격자 전환 |
 | H / Ctrl+Shift+H / U | 선택 숨기기 / 선택만 표시 / 임시 숨김 해제 |
 | F5 | 걷기. WASD 이동, 스페이스 점프, Ctrl 앉기, E 사용, Esc 복귀 |
+| F5 · Tab | Tab 패널, V 자유 비행, R 시작점 복귀, 1–5 슬롯 선택, K 저장, L 불러오기 |
 | Shift+S / Shift+G / Shift+C | 선택·이동 / 돋보기 / 카메라 |
 | Shift+B / Shift+E / Shift+P | 브러시 / 점 엔티티 / 경로 |
 | Shift+X / Shift+V | 클립 / 정점 편집 |

@@ -1,5 +1,19 @@
 # Asset Manager
 
+## 天空盒完整性
+
+`skyNames` 从各资源根的 `gfx/env` 收集并合并同名候选，包括只有部分文件的天空。浏览器和 `mapSkyFiles` 共用 `inspectSky`。优先使用第一套六个文件齐全的天空，其中有损坏文件时报告该套错误。若没有齐全的目录，显示缺面最少的那一套，缺面数相同时保留搜索顺序。不同目录的贴图不会拼在一起。
+
+六个文件都要通过 `readSkyFace` 解码。支持 24/32 位真彩色 TGA、未压缩或 RLE，每边 1–2048 像素，每文件最多 20 MiB。检查覆盖缺失、截断和不支持的格式，不判断画面方向、接缝或视觉质量。回归用例为 `SkyBox.*` 和 `CompilerBuild.PackagesCompleteSkyAndReplaysItFromTheArchive`。
+
+## WAV 文件与循环点
+
+`validateWave` 沿用编译预检的流式 RIFF 检查，跳过未知块和补齐字节。`Wave::open` 供浏览器读取最多 64 MiB、1000–200000 Hz、单或双声道、8/16 位 PCM 的 WAV。按资源索引打开时还要匹配 SHA-256。浏览器拒绝截断、重复数据块、无效 Cue 数量及越界的采样帧。
+
+`Wave::saveLoopCopy` 只接受新的 .wav 路径。在同目录临时文件中写好后再改名。没有 `cue ` 块时在 `data` 前插入一个点并修正 RIFF 长度，有点时更新首点的位置和采样偏移。单位是采样帧，双声道也按一帧计数。保留其余标记、原始 PCM 和其他块。声音浏览器的试听能力不代表游戏支持所有这些格式。
+
+测试见 [WAV 读写](../../tests/unit/wave.cpp) 和 [模拟编译打包](../../tests/integration/build.cpp)。
+
 地图在 `worldspawn.skyname` 指定天空时，按搜索顺序选第一个含齐六面 TGA 的资源根。六面须在该根的 `gfx/env/` 下，文件名为天空名加 `rt、lf、bk、ft、up、dn`。预检会列出缺少的文件。声音放置和编译预检会读取 WAV 的 RIFF/WAVE 结构、格式块与采样块，并检查 PCM 帧长度。
 
 WAV 预检与资源索引共用声音字段识别规则，包括环境音的 `message`、`noise` 系列字段及 FGD 声明的 `sound` 字段。先按资源根顺序搜索游戏的 `sound/` 路径，再按相对声音名查找直接配置的声音目录。分体模型的依赖按主模型实际声明的贴图和序列组读取。打包以本次 MAP 的静态引用为准，重复引用保留一份。[编译与打包](../../services/compiler/README.md)

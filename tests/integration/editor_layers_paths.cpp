@@ -1,5 +1,6 @@
 #include "apps/desktop/editor_layers.h"
 #include "apps/desktop/editor_paths.h"
+#include "apps/desktop/ui_language.h"
 #include "apps/desktop/entity_studio.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
@@ -275,6 +276,53 @@ TEST(EditorLayers, EditMenuAssignsTwoGroupsTogglesVisibilityAndEditsSelectedPath
     reverse->trigger();
     EXPECT_EQ(studio.activeDraft()->firstValue(3,"target"),"n2");
     EXPECT_TRUE(edit.findChild<QAction*>("gridUnderlay3"));
+}
+TEST(EditorLayers, NumberedGroupLabelsPreserveStoredNamesAcrossLanguages) {
+    QTemporaryDir tmp;
+    const auto file = tmp.filePath("localized.map");
+    ASSERT_TRUE(writeSource(file, corners(3)));
+    EntityStudio studio;
+    MapEditor editor(studio);
+    QMenu edit;
+    editor.addBrushActions(&edit);
+    studio.documentChanged = [&] { editor.refresh(); };
+    ASSERT_TRUE(studio.openMap(file));
+    editor.locateEntity(2, false);
+    QMenu* groups = nullptr;
+    for (auto* menu : edit.findChildren<QMenu*>())
+        if (menu->title() == uiText("自定义可见组")) groups = menu;
+    ASSERT_TRUE(groups);
+    const auto previous = uiLanguage();
+    auto restore = qScopeGuard([&] { switchUiLanguage(previous, editor); });
+    for (const auto& code : QStringList{"en", "ru"}) {
+        switchUiLanguage(code, editor);
+        groups->aboutToShow();
+        const auto label = code == "en" ? QStringLiteral("Group 1") : QStringLiteral("Группа 1");
+        auto* slot = groups->actions().first()->menu();
+        ASSERT_TRUE(slot && slot->actions().size() >= 2);
+        EXPECT_EQ(slot->title(), label);
+        if (code == "en") slot->actions().first()->trigger();
+        auto* manage = groups->findChild<QAction*>("manageVisibilityGroups");
+        ASSERT_TRUE(manage);
+        QTimer::singleShot(0, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto cancel = qScopeGuard([&] { dialog->reject(); });
+            auto* table = dialog->findChild<QTableWidget*>("visibilityGroupTable");
+            ASSERT_TRUE(table && table->rowCount() == 1);
+            EXPECT_EQ(table->item(0,0)->text(), label);
+            cancel.dismiss();
+            dialog->accept();
+        });
+        manage->trigger();
+        EXPECT_EQ(EditorLayers::read(*studio.activeDraft()).memberships.value({2,-1}), QStringList{"组 1"});
+        slot->actions().at(1)->trigger();
+        auto visible = editor.visibleCompileMap();
+        ASSERT_TRUE(visible);
+        EXPECT_EQ(visible.value().entities().size(), 2);
+        groups->aboutToShow();
+        groups->actions().at(4)->trigger();
+    }
 }
 TEST(EditorLayers, NumberedGroupsRecallMixedRegionsAppendAndRestoreVisibility) {
     QTemporaryDir tmp;

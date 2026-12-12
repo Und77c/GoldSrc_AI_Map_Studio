@@ -2,6 +2,7 @@
 #include "core/assets/index.h"
 #include "core/spr_core/sprite.h"
 #include "tests/fixtures/preview.h"
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QJsonDocument>
@@ -45,6 +46,62 @@ TEST(Sprite, ReadsSdkAndMixedFrameGroups) {
     EXPECT_EQ(s.value().extent, QRect(-32, -32, 64, 64));
     EXPECT_TRUE(s.value().image(4).isNull());
     EXPECT_EQ(s.value().sha256.size(), 64);
+}
+TEST(Sprite, PreviewKeepsWholeFileAndDecodesOnlyDeclaredFrames) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const auto path = tmp.filePath("tail.spr");
+    const auto original = bytes(fixture("spr/beacon.spr"));
+    const auto clean = spr::parse(original);
+    ASSERT_TRUE(clean);
+    for (const auto& tail : {QByteArray("\n\n"), QByteArray(54, 0), QByteArray(74, 'x'), QByteArray(194, '\x9f')}) {
+        const auto full = original + tail;
+        ASSERT_TRUE(write(path, full));
+        auto preview = spr::openForPreview(path);
+        ASSERT_TRUE(preview);
+        const auto& s = preview.value();
+        EXPECT_EQ(s.trailingBytes, tail.size());
+        EXPECT_EQ(s.bytes, full);
+        EXPECT_EQ(s.sha256, QString::fromLatin1(QCryptographicHash::hash(full, QCryptographicHash::Sha256).toHex()));
+        ASSERT_EQ(s.frames.size(), clean.value().frames.size());
+        for (int i = 0; i < s.frames.size(); ++i)
+            EXPECT_EQ(s.image(i), clean.value().image(i));
+        EXPECT_FALSE(spr::open(path));
+        EXPECT_FALSE(assets::validatePlacement(path));
+        EXPECT_EQ(bytes(path), full);
+    }
+}
+TEST(Sprite, PreviewRejectsTruncationBadBoundsPaletteAndSignature) {
+    QTemporaryDir tmp;
+    const auto path = tmp.filePath("invalid.spr");
+    auto original = bytes(fixture("spr/beacon.spr"));
+    ASSERT_GT(original.size(), 5100);
+    auto fail = [&](QByteArray data, const QString& reason) {
+        ASSERT_TRUE(write(path, data));
+        auto result = spr::openForPreview(path);
+        ASSERT_FALSE(result);
+        EXPECT_TRUE(result.error().message.contains(reason)) << result.error().message.toStdString();
+    };
+    fail("IDSP", "截断");
+    fail("bad file", "文件头");
+    fail(original.chopped(1), "截断");
+    fail(bytes(fixture("mdl/workshop_fan.mdl")), "MDL");
+    auto bad = original + "\n\n";
+    integer(bad, 822, 9999);
+    fail(bad, "越界");
+    bad = original + "\n\n";
+    integer(bad, 40, 0);
+    fail(bad, "调色板");
+    bad = original;
+    integer(bad, 4, 1);
+    fail(bad, "版本 1");
+    QFile huge(path);
+    ASSERT_TRUE(huge.open(QIODevice::WriteOnly));
+    ASSERT_TRUE(huge.resize(64 * 1024 * 1024 + 1));
+    huge.close();
+    const auto size = spr::openForPreview(path);
+    ASSERT_FALSE(size);
+    EXPECT_EQ(size.error().code, "sprite.size");
 }
 TEST(Sprite, PaletteModesAndTransparency) {
     auto b = bytes(fixture("spr/beacon.spr"));

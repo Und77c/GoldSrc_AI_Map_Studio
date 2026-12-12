@@ -18,6 +18,7 @@
 | Shift+R / P | 2D グリッド / 3D ワールドグリッド |
 | H / Ctrl+Shift+H / U | 選択対象を隠す / 分離表示 / 一時非表示を解除 |
 | F5 | 歩行。WASD で移動、スペースでジャンプ、Ctrl でしゃがむ、E で使用、Esc で戻る |
+| F5 · Tab | Tab パネル、V 自由飛行、R 開始位置へ、1–5 スロット選択、K 保存、L 読込 |
 | Shift+S / Shift+G / Shift+C | 選択・移動 / ズーム / カメラ |
 | Shift+B / Shift+E / Shift+P | ブラシ / ポイントエンティティ / パス |
 | Shift+X / Shift+V | クリップ / 頂点編集 |

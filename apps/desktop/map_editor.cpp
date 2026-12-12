@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "map_editor.h"
+#include "object_distance.h"
 #include "user_preferences.h"
 #include "core/map_core/primitive_profile.h"
 #include "core/map_core/source.h"
@@ -17,6 +18,7 @@
 #include "editor_render.h"
 #include "walk_gpu.h"
 #include "walk_entities.h"
+#include "walk_navigation.h"
 #include "entity_studio.h"
 #include <QActionGroup>
 #include <QApplication>
@@ -275,6 +277,11 @@ class MapViewport final : public QWidget {
         walkSpeedReadout.setStyleSheet("color: white; background-color: rgba(22, 26, 31, 220); padding: 2px 7px;");
         walkSpeedReadout.move(7, 32);
         walkSpeedReadout.hide();
+        walkNavigation.setObjectName("walkNavigation");
+        walkNavigation.setAttribute(Qt::WA_TransparentForMouseEvents);
+        walkNavigation.setStyleSheet("color: white; background-color: #163d52; padding: 2px 7px;");
+        walkNavigation.move(7, 6);
+        walkNavigation.hide();
         walkFpsReadout.setObjectName("walkFpsReadout");
         walkFpsReadout.setAttribute(Qt::WA_TransparentForMouseEvents);
         walkFpsReadout.setStyleSheet("color: white; background-color: #161a1f; padding: 2px 7px;");
@@ -397,15 +404,22 @@ class MapViewport final : public QWidget {
         configureRendering();
     }
     bool walking{};
-    void showWalkHint() const {
+    WalkNavigation navigation;
+    void showWalkHint() {
+        if (walkMessage.isEmpty()) showNavigation();
         auto key = [&](WalkControls::Action action) { return WalkControls::names(e.walkControls.keys[action]); };
+        if (navigation.flying) {
+            e.hint->setText(uiText("自由观看 · %1 上升，%2 下降，%3 减速。Tab 打开漫游面板。")
+                .arg(key(WalkControls::Jump), key(WalkControls::Crouch), key(WalkControls::Slow)));
+            return;
+        }
         e.hint->setText(uiText("%1/%2 前后，%3/%4 左右，%5 跳跃，%6 慢走，%7 使用，%8 蹲伏，%9，Esc 返回。")
             .arg(key(WalkControls::Forward), key(WalkControls::Back), key(WalkControls::Left), key(WalkControls::Right),
                  key(WalkControls::Jump), key(WalkControls::Slow), key(WalkControls::Use), key(WalkControls::Crouch),
                  !e.mouseNavigation ? uiText("鼠标导航已关闭") : e.walkMouseLook ? uiText("移动鼠标转向") : uiText("按住右键转向")));
     }
     void syncWalkMouse() {
-        const bool capture = walking && e.walkMouseLook && e.mouseNavigation && hasFocus() && isVisible()
+        const bool capture = walking && !walkPaused && e.walkMouseLook && e.mouseNavigation && hasFocus() && isVisible()
                              && isActiveWindow();
         if (capture && !cursorBeforeWalk) {
             cursorBeforeWalk = QCursor::pos();
@@ -481,6 +495,8 @@ class MapViewport final : public QWidget {
         detailTimer.stop();
         flyTimer.stop();
         walking = active;
+        navigation.flying = false;
+        walkNavigation.setVisible(active);
         // The editor and walker share the same renderer and uploaded textures.
         if (!walkGpu) candidates = rendererCandidates(e.viewRenderer);
         reportedRenderer.clear();
@@ -503,6 +519,15 @@ class MapViewport final : public QWidget {
                     camera.pitch = 0;
                     break;
                 }
+            navigation.automatic = {camera.eye, camera.yaw, camera.pitch};
+            if (navigation.spawn && navigation.available(simulation->scene(), *navigation.spawn)) {
+                camera.eye = navigation.spawn->origin;
+                camera.yaw = navigation.spawn->yaw;
+                camera.pitch = navigation.spawn->pitch;
+            } else if (navigation.spawn) {
+                navigation.spawn.reset();
+                showNavigation(uiText("出生点被挡住，已恢复默认。"));
+            }
             setFocus();
             walkOrigin = camera.eye;
             camera.eye.setZ(walkOrigin.z() + simulation->walker().viewOffset);
@@ -512,6 +537,7 @@ class MapViewport final : public QWidget {
             elapsed.start();
             timer.start();
         } else {
+            walkMessage.clear();
             timer.stop();
             simulation.reset();
         }
@@ -543,6 +569,10 @@ class MapViewport final : public QWidget {
     View kind;
     QComboBox modePicker{this};
     QLabel walkSpeedReadout{this};
+    QLabel walkNavigation{this};
+    QString walkMessage;
+    QElapsedTimer messageClock;
+    bool walkPaused{};
     QLabel walkFpsReadout{this};
     int walkFrameCount{};
     qint64 walkSampleStartMs{};
@@ -1017,7 +1047,7 @@ class MapViewport final : public QWidget {
     }
     void tapWalkInput(int input) {
         if (e.walkControls.keys[WalkControls::Use].contains(input)) {
-            if (!activeWalkInput(WalkControls::Use, keys)) useWalkTarget();
+            if (!navigation.flying && !activeWalkInput(WalkControls::Use, keys)) useWalkTarget();
         } else taps.insert(input);
     }
     void pressWalkInput(int input) {
@@ -1148,6 +1178,7 @@ class MapViewport final : public QWidget {
     void resizeEvent(QResizeEvent* event) override {
         QWidget::resizeEvent(event);
         walkFpsReadout.move(width() - walkFpsReadout.width() - 7, 6);
+        if (walking) showNavigation(walkMessage);
 #ifdef GAMS_VIEWPORT_LAB
         if (canvas) canvas->setGeometry(rect());
 #endif
@@ -1240,6 +1271,7 @@ class MapViewport final : public QWidget {
     }
     void updateHoverCursor(QPointF pixel, Qt::KeyboardModifiers mods) {
         if (walking || spaceHeld || dragging != Qt::NoButton) return;
+        if (e.ruler && e.ruler->isChecked()) { setCursor(Qt::CrossCursor); return; }
         const auto next = boundsCursorAt(pixel, mods);
         if (next.shape() == Qt::ArrowCursor) {
             if (testAttribute(Qt::WA_SetCursor)) unsetCursor();
@@ -1546,7 +1578,127 @@ class MapViewport final : public QWidget {
               QString("%1 %2").arg(QChar("XYZ"[vertical()])).arg(span[vertical()]));
         label(r.left(), r.top() - 24, QString("(%1, %2)").arg(b.low[horizontal()]).arg(b.low[vertical()]));
     }
+    using WalkAction = WalkNavigation::Action;
+    bool walkKeyAvailable(int key) const {
+        const auto& bindings = e.walkControls.keys;
+        return std::none_of(bindings.begin(), bindings.end(), [key](const auto& b) { return b.contains(key); });
+    }
+    void showNavigation(const QString& message = {}) {
+        walkMessage = message;
+        if (!message.isEmpty()) messageClock.start();
+        QStringList parts{navigation.flying ? uiText("自由观看") : uiText("行走"),
+                          uiText("存点 %1").arg(navigation.slot + 1), uiText("Tab 面板")};
+        if (!message.isEmpty()) parts << message;
+        else if (width() > 550) {
+            if (walkKeyAvailable(Qt::Key_K)) parts << "K " + uiText("存点");
+            if (walkKeyAvailable(Qt::Key_L)) parts << "L " + uiText("读点");
+            if (walkKeyAvailable(Qt::Key_V)) parts << "V " + (navigation.flying ? uiText("行走") : uiText("自由观看"));
+            if (walkKeyAvailable(Qt::Key_R)) parts << "R " + uiText("回出生点");
+        }
+        const int space = std::max(1, width() - walkFpsReadout.width() - 40);
+        walkNavigation.setText(walkNavigation.fontMetrics().elidedText(parts.join("   ·   "), Qt::ElideRight, space));
+        walkNavigation.adjustSize();
+    }
+    WalkPoint currentWalkPoint() const {
+        return {walkOrigin, camera.yaw, camera.pitch, navigation.flying,
+                !navigation.flying && simulation->walker().hull.crouched};
+    }
+    void navigateWalk(WalkAction action) {
+        auto& saved = navigation.points[navigation.slot];
+        WalkPoint target;
+        QString message;
+        switch (action) {
+        case WalkAction::Resume:
+            showNavigation();
+            return;
+        case WalkAction::Save:
+            saved = currentWalkPoint();
+            showNavigation(uiText("已存点"));
+            return;
+        case WalkAction::Load:
+            if (!saved) {
+                showNavigation(uiText("空存点"));
+                return;
+            }
+            target = *saved;
+            message = uiText("已读点");
+            break;
+        case WalkAction::ToggleFlight:
+            target = {camera.eye - QVector3D(0, 0, WalkerState{}.viewOffset), camera.yaw, camera.pitch, !navigation.flying};
+            break;
+        case WalkAction::Respawn:
+            target = navigation.spawn.value_or(navigation.automatic);
+            message = navigation.spawn ? uiText("自定义出生点") : uiText("回出生点");
+            break;
+        }
+        if (!navigation.available(simulation->scene(), target)) {
+            showNavigation(uiText("位置被挡住，请换一个位置。"));
+            return;
+        }
+        clearNavigationInput();
+        velocity = {};
+        simulation->resetWalker(target.crouched);
+        navigation.flying = target.flying;
+        walkOrigin = target.origin;
+        camera.eye = walkOrigin + QVector3D(0, 0, simulation->walker().viewOffset);
+        camera.yaw = target.yaw;
+        camera.pitch = target.pitch;
+        if (!navigation.flying) walkFallLimit = std::min(walkFallLimit, walkOrigin.z() - 4096);
+        simulatedMs = elapsed.elapsed();
+        updateWalkSpeed();
+        showNavigation(message);
+        showWalkHint();
+        cameraMoved();
+    }
+    void walkMenu() {
+        walkPaused = true;
+        timer.stop();
+        releaseWalkMouse();
+        clearNavigationInput();
+        auto next = navigation;
+        const auto doc = e.document;
+        const auto scene = simulation->scene();
+        const auto action = next.menu(this, scene, currentWalkPoint());
+        walkPaused = false;
+        if (!walking || doc != e.document) return;
+        navigation = next;
+        simulatedMs = walkSampleStartMs = elapsed.elapsed();
+        walkFrameCount = 0;
+        navigateWalk(action);
+        setFocus();
+        syncWalkMouse();
+        timer.start();
+    }
+    bool navigationKey(QKeyEvent* key, bool keyPressed) {
+        if (key->modifiers() != Qt::NoModifier || !walkKeyAvailable(key->key())) return false;
+        const bool once = keyPressed && !key->isAutoRepeat();
+        switch (key->key()) {
+        case Qt::Key_Tab: if (once) walkMenu(); break;
+        case Qt::Key_K: if (once) navigateWalk(WalkAction::Save); break;
+        case Qt::Key_L: if (once) navigateWalk(WalkAction::Load); break;
+        case Qt::Key_V: if (once) navigateWalk(WalkAction::ToggleFlight); break;
+        case Qt::Key_R: if (once) navigateWalk(WalkAction::Respawn); break;
+        default:
+            if (key->key() < Qt::Key_1 || key->key() > Qt::Key_5) return false;
+            if (once) {
+                navigation.slot = key->key() - Qt::Key_1;
+                showNavigation(navigation.points[navigation.slot] ? uiText("可读点") : uiText("空存点"));
+            }
+        }
+        key->accept();
+        return true;
+    }
     void updateWalkSpeed() {
+        if (navigation.flying) {
+            const QString text = QString("X  %1    Y  %2    Z  %3\n%4 u/s")
+                .arg(walkOrigin.x(), 0, 'f', 1).arg(walkOrigin.y(), 0, 'f', 1).arg(walkOrigin.z(), 0, 'f', 1)
+                .arg(qRound(velocity.length()));
+            if (walkSpeedReadout.text() != text) {
+                walkSpeedReadout.setText(text);
+                walkSpeedReadout.adjustSize();
+            }
+            return;
+        }
         const int speed = qRound(std::hypot(velocity.x(), velocity.y()));
         const auto& jump = simulation->lastJump();
         const QString text = uiText("水平速度  %1 u/s\n起跳速度  %2\n跳跃距离  %3")
@@ -1558,6 +1710,8 @@ class MapViewport final : public QWidget {
         walkSpeedReadout.adjustSize();
     }
     void tick() {
+        if (walkPaused || !walking) return;
+        if (!walkMessage.isEmpty() && messageClock.elapsed() >= 2200) showNavigation();
         const auto now = elapsed.elapsed();
         if (cursorBeforeWalk) {
             const auto cursor = QCursor::pos();
@@ -1568,8 +1722,10 @@ class MapViewport final : public QWidget {
             if (!offset.isNull()) turnCamera(offset);
         }
         auto forward = camera.forward();
-        forward.setZ(0);
-        forward.normalize();
+        if (!navigation.flying) {
+            forward.setZ(0);
+            forward.normalize();
+        }
         const auto held = [&](WalkControls::Action action) {
             return activeWalkInput(action, keys) || activeWalkInput(action, taps);
         };
@@ -1591,8 +1747,18 @@ class MapViewport final : public QWidget {
         // Fixed 100 Hz movement keeps air acceleration independent of redraw frequency.
         simulatedMs = std::max(simulatedMs, now - 1000);
         while (now - simulatedMs >= walkStepMs) {
-            const auto dir = forward * (held(WalkControls::Forward) - held(WalkControls::Back)) +
-                             camera.right() * (held(WalkControls::Right) - held(WalkControls::Left));
+            auto dir = forward * (held(WalkControls::Forward) - held(WalkControls::Back)) +
+                       camera.right() * (held(WalkControls::Right) - held(WalkControls::Left));
+            if (navigation.flying) {
+                dir.setZ(dir.z() + held(WalkControls::Jump) - held(WalkControls::Crouch));
+                velocity = dir.normalized() * navigation.flightSpeed * (held(WalkControls::Slow) ? 0.25f : 1.f);
+                walkOrigin += velocity * (walkStepMs / 1000.f);
+                camera.eye = walkOrigin + QVector3D(0, 0, WalkerState{}.viewOffset);
+                moved |= !velocity.isNull();
+                taps.clear();
+                simulatedMs += walkStepMs;
+                continue;
+            }
             // A short duck, like a jump tap, needs a release between consecutive wheel inputs.
             const int nextJump = wheelAfterRelease(WalkControls::Jump, simulation->walker().jumpHeld);
             const int nextDuck = wheelAfterRelease(WalkControls::Crouch, simulation->walker().duckHeld);
@@ -1605,7 +1771,7 @@ class MapViewport final : public QWidget {
             camera.eye = walkOrigin + QVector3D(0, 0, simulation->walker().viewOffset);
             simulatedMs += walkStepMs;
         }
-        if (camera.eye.z() < walkFallLimit) {
+        if (!navigation.flying && camera.eye.z() < walkFallLimit) {
             e.preview();
             e.frame();
             return;
@@ -1950,6 +2116,13 @@ class MapViewport final : public QWidget {
             auto xy = screen(entity.position);
             const QRectF marker(xy - QPointF(4, 4), QSizeF(8, 8));
             QRectF bounds = marker;
+            if (e.ruler && e.ruler->isChecked()) {
+                const auto box = e.ruler->pointBoxes().value(entity.entity);
+                const auto frame = QRectF(screen(box.low),screen(box.high)).normalized();
+                p.setPen(QPen(QColor("#58e5ff"), 1, Qt::DashLine));
+                p.drawRect(frame);
+                bounds |= frame;
+            }
             const bool teleport = entity.isTeleportDestination();
             p.setPen(entity.entity == e.entity || selectedKeys.contains({entity.entity, -1}) ? selectionColor :
                      teleport ? QColor(teleportMarkerColors[2]) : entityColor);
@@ -2327,8 +2500,11 @@ class MapViewport final : public QWidget {
                 p.drawLine(*xy - QPointF(0,12), *xy + QPointF(0,12));
             }
         }
-        if (!walking)
+        if (!walking) {
+            if (e.ruler && e.ruler->isChecked())
+                e.ruler->draw(p, [this](QVector3D v) { return handleScreen(v); });
             return;
+        }
         QString title = ViewportLayout::modeTitle(property("viewMode").toInt());
         if (walking)
             title += uiText(" · 行走    ") + position(camera.eye);
@@ -2419,6 +2595,16 @@ class MapViewport final : public QWidget {
         for (const auto& point : e.scene.points) {
             if (!e.scene.entityLabels.contains(point.entity)) continue;
             GridHit hit{{point.entity,-1}, interior, -std::numeric_limits<double>::infinity(), true, {}};
+            if (e.ruler->isChecked()) {
+                const auto box = e.ruler->pointBoxes().value(point.entity);
+                const auto frame = QRectF(screen(box.low),screen(box.high)).normalized();
+                if (frame.adjusted(-5,-5,5,5).contains(pixel)) {
+                    const auto dx = std::min(std::abs(pixel.x()-frame.left()), std::abs(pixel.x()-frame.right()));
+                    const auto dy = std::min(std::abs(pixel.y()-frame.top()), std::abs(pixel.y()-frame.bottom()));
+                    hit.stroke = std::min(dx,dy) <= 5 ? qRound(4*std::min(dx,dy)) : interior;
+                    hit.depth = towardViewer > 0 ? box.high[axis] : -box.low[axis];
+                }
+            }
             if (QLineF(screen(point.position), pixel).length() <= 8) {
                 hit.stroke = 0;
                 hit.depth = towardViewer * point.position[axis];
@@ -2495,7 +2681,30 @@ class MapViewport final : public QWidget {
             return;
         }
     }
-    enum class PickAction { Select, SelectForDrag, ContextMenu, ApplyTexture };
+    void measureHit(DistanceKey key, QPointF pixel) {
+        const auto project = [this](QVector3D point) { return handleScreen(point); };
+        const auto depth = [this](QVector3D point) {
+            if (kind == Perspective) return QVector3D::dotProduct(point-camera.eye,camera.forward());
+            return point[3-horizontal()-vertical()] * (kind == Front ? 1.f : -1.f);
+        };
+        const auto* eye = kind == Perspective ? &camera.eye : nullptr;
+        const auto snapped = e.ruler->snap(e.scene,key,pixel,project,depth,eye);
+        // A projected silhouette can fall between pixels. A near miss may still touch its edge.
+        if (eye && key.first < 0) {
+            for (const auto offset : {QPointF(3,0), QPointF(-3,0), QPointF(0,3), QPointF(0,-3),
+                                      QPointF(3,3), QPointF(-3,3), QPointF(3,-3), QPointF(-3,-3)}) {
+                const auto nearHit = surfaceHit(pixel + offset);
+                if (!nearHit) continue;
+                const DistanceKey candidate{nearHit->entity,nearHit->brush};
+                if (const auto edge = e.ruler->snap(e.scene,candidate,pixel,project,depth,eye)) {
+                    e.ruler->pick(e.scene,candidate,edge);
+                    return;
+                }
+            }
+        }
+        e.ruler->pick(e.scene,key,snapped);
+    }
+    enum class PickAction { Select, SelectForDrag, ContextMenu, ApplyTexture, Measure };
     std::optional<MapSurfaceHit> surfaceHit(QPointF cursor) const {
         if (!QRectF(rect()).contains(cursor)) return {};
         const QSize pixels = frameSize() * (e.supersample ? 2 : 1);
@@ -2706,6 +2915,10 @@ class MapViewport final : public QWidget {
                 brush = -1;
                 nearest = z;
             }
+        }
+        if (action == PickAction::Measure) {
+            measureHit({entity, brush},pixel);
+            return;
         }
         if (action == PickAction::ContextMenu) {
             if (entity >= 0) e.selectHit(entity, brush, false, true);
@@ -3062,6 +3275,7 @@ class MapViewport final : public QWidget {
         applyStrokeEdit(std::move(candidate),-1);
     }
     void mouseDoubleClickEvent(QMouseEvent* ev) override {
+        if (e.ruler->isChecked() && ev->button() == Qt::LeftButton) return;
         if (rotation || e.pointLinkButton->isChecked()) {
             mousePressEvent(ev);
             return;
@@ -3182,6 +3396,17 @@ class MapViewport final : public QWidget {
             return;
         }
         unsetCursor();
+        if (e.ruler->isChecked() && dragging == Qt::LeftButton) {
+            dragging = Qt::NoButton;
+            setCursor(Qt::CrossCursor);
+            if (kind == Perspective) pickPerspective(press, {}, PickAction::Measure);
+            else {
+                const auto hits = gridHits(press, GridPick::Next);
+                measureHit(hits.isEmpty() ? DistanceKey{-1, -1} : hits.first().object,press);
+            }
+            e.updateViews();
+            return;
+        }
         if (e.pointLinkButton->isChecked() && dragging == Qt::LeftButton) {
             dragging = Qt::NoButton;
             setCursor(Qt::CrossCursor);
@@ -3845,6 +4070,9 @@ class MapViewport final : public QWidget {
         ev->accept();
     }
     bool event(QEvent* event) override {
+        if (walking && !walkPaused && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) &&
+            navigationKey(static_cast<QKeyEvent*>(event), event->type() == QEvent::KeyPress))
+            return true;
         if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) &&
             !walking && !rotation && !pendingMarquee && dragging == Qt::NoButton && e.layerMenu && e.layerMenu->isEnabled()) {
             const auto* key = static_cast<QKeyEvent*>(event);
@@ -3930,6 +4158,11 @@ class MapViewport final : public QWidget {
         return QWidget::event(event);
     }
     void keyPressEvent(QKeyEvent* ev) override {
+        if (e.ruler->isChecked() && ev->key() == Qt::Key_Escape) {
+            e.ruler->setChecked(false);
+            updateHoverCursor(last, ev->modifiers());
+            return;
+        }
         if (rotationKey(ev)) { ev->accept(); return; }
         if (e.pointLinkButton->isChecked() && ev->key() == Qt::Key_Escape) {
             e.pointLinkButton->setChecked(false);
@@ -4374,6 +4607,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
         }
         rail->addAction(act);
         connect(act, &QAction::triggered, this, [this, i] {
+            if (ruler) ruler->setChecked(false);
             if (i == ClipBrush && tool->currentIndex() == ClipBrush)
                 clipSide->setCurrentIndex((clipSide->currentIndex()+1)%clipSide->count());
             else tool->setCurrentIndex(i);
@@ -4610,6 +4844,8 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     objectColumn->addWidget(selected);
     objectColumn->addStretch();
     auto* props = new QVBoxLayout(selected);
+    ruler = new DistanceTool(this);
+    props->addWidget(ruler->readout);
     selection = new QLabel;
     selection->setTextFormat(Qt::PlainText);
     selection->setWordWrap(true);
@@ -4835,12 +5071,36 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
         updateViews();
     });
     connect(tool, &QComboBox::currentIndexChanged, this, instructions);
+    auto* distanceHelp = new QLabel(uiText("测距 · 点边角锁定端点，点内部量最短间距。虚线框表示实体边界。空白处清除，Esc 退出。"));
+    distanceHelp->setWordWrap(true);
+    layout->addWidget(distanceHelp);
+    distanceHelp->hide();
+    connect(ruler, &QAction::toggled, this, [this, distanceHelp](bool active) {
+        if (active) {
+            interruptHeldGestures();
+            pointLinkButton->setChecked(false);
+            tool->setCurrentIndex(Select);
+            if (tool->currentIndex() != Select) { ruler->setChecked(false); return; }
+            ruler->begin(scene, regionMembers(), studio.catalog(), models);
+        }
+        ruler->readout->setVisible(active);
+        distanceHelp->setVisible(active);
+        hint->setVisible(!active);
+        updateViews();
+    });
+    connect(tool, &QComboBox::currentIndexChanged, ruler, [this](int index) {
+        if (index != Select) ruler->setChecked(false);
+    });
+    connect(pointLinkButton, &QPushButton::toggled, ruler, [this](bool active) {
+        if (active) ruler->setChecked(false);
+    });
     instructions();
     connect(grid, &QComboBox::currentIndexChanged, this, [this] { updateViews(); });
     connect(fit, &QPushButton::clicked, this, &MapEditor::frame);
     connect(walkButton, &QPushButton::clicked, this, &MapEditor::preview);
     choose(-1, -1);
 }
+QAction* MapEditor::distanceAction() const { return ruler; }
 void MapEditor::addBrushActions(QMenu* menu) {
     menu->addSeparator();
     addLayerMenus(menu);
@@ -4931,6 +5191,7 @@ void MapEditor::openSelectionMenu(const QPoint& globalPosition, MapViewport* pan
     updateBrushActions();
     auto* menu = new QMenu(this);
     menu->setObjectName("selectionContextMenu");
+    menu->addAction(ruler);
     menu->setAttribute(Qt::WA_DeleteOnClose);
     selectionMenu = menu;
     connect(menu, &QMenu::aboutToHide, this, [this] { selectionMenu = nullptr; });
@@ -5042,6 +5303,7 @@ void MapEditor::updateBrushActions() {
     sizeButton->setEnabled(editing && selectedSolid());
     deleteButton->setEnabled(editing && (entity >= 0 || !solids.isEmpty()));
     const bool idle = editing && !placing() && !cutLine && handles.isEmpty() && !stroke && !boundsPreview && pathNodes.isEmpty();
+    ruler->setEnabled(idle || ruler->isChecked());
     const bool ready = isVisible() && idle;
     segmentInput->setEnabled(ready && (tool->currentIndex() == Select || tool->currentIndex() == Box));
     vertexDockButton->setVisible(editing && !solids.isEmpty() &&
@@ -7171,6 +7433,7 @@ void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnec
     refreshLanguageLabels();
 }
 void MapEditor::refreshLanguageLabels() {
+    if (ruler && ruler->isChecked()) ruler->updateText();
     const auto id = entity;
     const auto index = brush;
     const auto* d = studio.activeDraft();
@@ -7206,7 +7469,7 @@ void MapEditor::refreshLanguageLabels() {
         info = uiText("编号组选区 · %1 个点实体").arg(regionPoints.size());
     else if (!regionPoints.isEmpty() && !solids.isEmpty())
         info += uiText("\n编号组选区含 %1 个点实体").arg(regionPoints.size());
-    if (!isolatedGroup.isEmpty()) info.prepend(uiText("仅显示%1 · Ctrl+0 返回\n").arg(isolatedGroup));
+    if (!isolatedGroup.isEmpty()) info.prepend(uiText("仅显示%1 · Ctrl+0 返回\n").arg(groupDisplayName(isolatedGroup)));
     selection->setText(info);
     if (selectionStatus)
         selectionStatus->setText(info.section('\n', 0, 0));
@@ -7267,6 +7530,7 @@ void MapEditor::refresh() {
     workspace->setDocumentTitle(QFileInfo(studio.openedPath()).fileName(), d->dirty());
     bool fresh = document != d->documentId();
     if (fresh) {
+        views.first()->navigation = {};
         curves.clear();
         curveControlsFor.clear();
         curveStatus->clear();
@@ -7278,6 +7542,7 @@ void MapEditor::refresh() {
                       (d->dirty() ? " *" : ""));
     if (!fresh && revision == d->revision())
         return;
+    ruler->setChecked(false);
     pointLinkButton->setChecked(false);
     textureFaces.clear();
     pendingCut.reset();
@@ -7568,6 +7833,7 @@ void MapEditor::stopPreview() {
         preview();
 }
 void MapEditor::preview() {
+    ruler->setChecked(false);
     auto* v = views.first();
     bool start = !v->walking;
     if (start && cutLine) {

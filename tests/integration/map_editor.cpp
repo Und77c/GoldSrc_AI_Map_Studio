@@ -1,4 +1,6 @@
 #include "apps/desktop/map_editor.h"
+#include "apps/desktop/object_distance.h"
+#include <QLabel>
 #include <QWheelEvent>
 #include "core/map_core/brush_group.h"
 #include "apps/desktop/compile_options.h"
@@ -620,6 +622,180 @@ void dragPreview(QWidget* view, QPoint from, QPoint to) {
     QTest::mousePress(view, Qt::LeftButton, {}, from);
     QTest::mouseMove(view, to);
     QTest::mouseRelease(view, Qt::LeftButton, {}, to);
+}
+TEST(ObjectDistance, BoxesMeasureBoundaryClearanceInThreeDimensions) {
+    MapDraft draft(MapDocument::parse(emptyMap()).value());
+    ASSERT_TRUE(draft.addBox({-64,-16,-16},{0,16,16},"GRID"));
+    ASSERT_TRUE(draft.addBox({0,-16,-16},{64,16,16},"GRID"));
+    ASSERT_TRUE(draft.addBox({3,20,28},{19,36,44},"GRID"));
+    const auto scene = BrushScene::build(draft);
+    const int owner = draft.entityIdAt(0);
+    const auto touching = measureObjects(scene,{owner,0},{owner,1});
+    ASSERT_TRUE(touching);
+    EXPECT_EQ(touching->from, touching->to);
+    EXPECT_EQ(touching->from.x(), 0);
+    const auto diagonal = measureObjects(scene,{owner,0},{owner,2});
+    ASSERT_TRUE(diagonal);
+    EXPECT_FLOAT_EQ(diagonal->from.distanceToPoint(diagonal->to),13);
+    EXPECT_FALSE(measureObjects(scene,{owner,1},{owner,1}));
+    EXPECT_FALSE(measureObjects(scene,{owner,0},{owner,5}));
+}
+
+TEST(ObjectDistance, SlopingFacesUseRealGeometryEvenWhenBoundsIntersect) {
+    BrushScene scene;
+    // Right triangular prism with its diagonal at x+y=10.
+    SceneBrush prism{};
+    prism.entity = 1;
+    prism.low = {0,0,-5};
+    prism.high = {10,10,5};
+    BrushSurface bottom{}, top{};
+    bottom.vertices = {{0,0,-5},{10,0,-5},{0,10,-5}};
+    top.vertices = {{0,0,5},{10,0,5},{0,10,5}};
+    prism.faces = {bottom,top};
+    scene.brushes << prism;
+    // The near corner of the 10-unit marker lies at (8,8), outside the prism.
+    scene.points << ScenePoint{2,{13,13,0},"light"} << ScenePoint{3,{1,2,0},"light"};
+    const auto gap = measureObjects(scene,{1,0},{2,-1});
+    ASSERT_TRUE(gap);
+    EXPECT_NEAR(gap->from.x(),5,1e-5);
+    EXPECT_NEAR(gap->from.y(),5,1e-5);
+    EXPECT_NEAR(gap->from.distanceToPoint(gap->to),std::sqrt(18.),1e-5);
+    const auto inside = measureObjects(scene,{3,-1},{1,0});
+    ASSERT_TRUE(inside);
+    EXPECT_EQ(inside->from,inside->to);
+    auto& second = scene.brushes.emplaceBack(prism);
+    second.entity = 4;
+    for (auto& face : second.faces)
+        for (auto& vertex : face.vertices)
+            vertex = {10-vertex.x()+2,10-vertex.y()+2,vertex.z()};
+    second.low += QVector3D(2,2,0);
+    second.high += QVector3D(2,2,0);
+    const auto between = measureObjects(scene,{4,0},{1,0});
+    ASSERT_TRUE(between);
+    EXPECT_NEAR(between->from.distanceToPoint(between->to),std::sqrt(8.),1e-5);
+}
+
+TEST(ObjectDistance, AsymmetricEntityBoundsAndPerspectiveEdgeSnapping) {
+    const auto fgd = FgdCatalog::parse(R"(@PointClass size(-8 -6 -4, 16 6 8) = probe [ ])");
+    ASSERT_TRUE(fgd);
+    BrushScene scene;
+    scene.points << ScenePoint{1,{0,0,0},"probe"} << ScenePoint{2,{48,0,0},"probe"};
+    MapModels models;
+    QWidget owner;
+    DistanceTool ruler(&owner);
+    ruler.begin(scene,{},fgd.value(),models);
+    const auto result = measureObjects(scene,{1,-1},{2,-1},ruler.pointBoxes());
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->from.x(),16);
+    EXPECT_EQ(result->to.x(),40);
+    EXPECT_FLOAT_EQ(result->from.distanceToPoint(result->to),24);
+    // A sloping edge at depths 10 and 30 projects to x=0 and x=100.
+    SceneBrush solid{};
+    solid.entity = 3;
+    BrushSurface face{};
+    face.vertices = {{0,0,10},{30,0,30},{0,20,10}};
+    solid.faces << face;
+    scene.brushes << solid;
+    const auto snap = [&](QPointF p) {
+        const QVector3D eye{};
+        return ruler.snap(scene,{3,0},p,[](QVector3D v) { return QPointF(100*v.x()/v.z(),100*v.y()/v.z()); },
+                          [](QVector3D v) { return v.z(); },&eye);
+    };
+    const auto corner = snap({2,1}), edge = snap({50,1});
+    ASSERT_TRUE(corner && edge);
+    EXPECT_EQ(*corner,QVector3D(0,0,10));
+    EXPECT_EQ(*edge,QVector3D(7.5,0,15));
+    EXPECT_FALSE(snap({35,35}));
+}
+
+TEST(MapEditor, MeasureDistancePicksTwoObjectsWithoutMovingOrEditingThem) {
+    Window w;
+    w.resize(1440,900);
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-96,-32,-16},{-64,0,16},"GRID"));
+    ASSERT_TRUE(draft.addBox({64,0,-16},{96,32,16},"GRID"));
+    const auto first = draft.createPoint(draft.revision(),{{"classname","light"},{"origin","-32 24 0"}});
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","32 -24 0"}}));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* action = editor->findChild<QAction*>("measureDistance");
+    auto* readout = editor->findChild<QLabel*>("distanceReadout");
+    ASSERT_TRUE(top && action && readout && action->isEnabled());
+    const auto before = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    auto click = [&](int x, int y, Qt::KeyboardModifiers mods = {}) {
+        QTest::mouseClick(top,Qt::LeftButton,mods,emptyFramePixel(top,x,y));
+        QApplication::processEvents();
+    };
+    action->trigger();
+    ASSERT_TRUE(action->isChecked());
+    click(-80,-16);
+    click(80,16);
+    EXPECT_TRUE(readout->text().contains("最短间距 128 单位")) << readout->text().toStdString();
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(camera);
+    EditorCamera view;
+    view.pitch = -25;
+    view.yaw = 45;
+    view.eye = -view.forward() * (QVector3D(192,64,32).length()*1.35f);
+    for (const auto pos : {QVector3D(-80,-32,0),QVector3D(80,0,0)}) {
+        const auto projected = projectSegment(pos,pos,view,camera->size());
+        ASSERT_TRUE(projected);
+        QTest::mouseClick(camera,Qt::LeftButton,{},projected->p1().toPoint());
+        if (pos.x() < 0) EXPECT_TRUE(readout->text().contains("第二个对象"));
+    }
+    EXPECT_TRUE(readout->text().contains("最短间距 128 单位")) << readout->text().toStdString();
+    for (const auto pos : {QVector3D(-96,-32,16),QVector3D(96,32,16)}) {
+        const auto projected = projectSegment(pos,pos,view,camera->size());
+        ASSERT_TRUE(projected);
+        QTest::mouseClick(camera,Qt::LeftButton,{},projected->p1().toPoint());
+    }
+    EXPECT_TRUE(readout->text().contains("边角距离 202.386 单位")) << readout->text().toStdString();
+    click(-32,24);
+    click(32,-24);
+    EXPECT_TRUE(readout->text().contains("最短间距 66.03 单位")) << readout->text().toStdString();
+    EXPECT_TRUE(readout->text().contains("X 54  Y 38  Z 0"));
+    EXPECT_FALSE(readout->text().contains("中心"));
+    click(-37,29);
+    click(37,-29);
+    EXPECT_TRUE(readout->text().contains("边角距离 94.021 单位")) << readout->text().toStdString();
+    EXPECT_TRUE(readout->text().contains("X 74  Y 58  Z 0"));
+    click(-80,-16);
+    click(-32,24);
+    EXPECT_TRUE(readout->text().contains("最短间距 33.015 单位")) << readout->text().toStdString();
+    const auto screenshots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!screenshots.isEmpty()) EXPECT_TRUE(w.grab().save(QDir(screenshots).filePath("distance.png")));
+    click(-96,-16);
+    click(-64,-16);
+    EXPECT_TRUE(readout->text().contains("边角距离 32 单位")) << readout->text().toStdString();
+    click(-96,-32);
+    click(-64,-32);
+    EXPECT_TRUE(readout->text().contains("边角距离 32 单位")) << readout->text().toStdString();
+    click(-96,-32);
+    click(96,32);
+    EXPECT_TRUE(readout->text().contains("边角距离 202.386 单位")) << readout->text().toStdString();
+    EXPECT_TRUE(readout->text().contains("X 192  Y 64  Z 0"));
+    if (!screenshots.isEmpty()) EXPECT_TRUE(w.grab().save(QDir(screenshots).filePath("distance-corners.png")));
+    QTest::keyClick(top,Qt::Key_Escape);
+    EXPECT_FALSE(action->isChecked());
+    EXPECT_FALSE(readout->isVisible());
+    click(-80,-16);
+    click(80,16,Qt::ControlModifier);
+    top->setFocus();
+    QTest::keyClick(top,Qt::Key_D,Qt::ControlModifier | Qt::ShiftModifier);
+    EXPECT_TRUE(action->isChecked());
+    EXPECT_TRUE(readout->text().contains("最短间距 128 单位"));
+    click(-116,48);
+    EXPECT_FALSE(readout->text().contains("128 单位"));
+    studio->refreshDraft();
+    EXPECT_EQ(draft.revision(),revision);
+    EXPECT_EQ(draft.document().originalBytes(),before);
 }
 TEST(MapEditor, PreparedBrushesRequireTheSameDocumentAndRevision) {
     MapDraft draft(MapDocument::parse(emptyMap()).value());

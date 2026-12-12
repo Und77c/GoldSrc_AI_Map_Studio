@@ -1,7 +1,10 @@
 #include "ui_language.h"
 #include "sprite_browser.h"
+#include "model_browser.h"
+#include "visual_preview.h"
 #include "user_preferences.h"
 #include <QCheckBox>
+#include <QDir>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QLabel>
@@ -10,6 +13,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <cmath>
@@ -99,7 +103,9 @@ SpriteBrowser::SpriteBrowser(QWidget* parent) : QWidget(parent) {
     canvas = new SpriteCanvas;
     canvas->setObjectName("sprCanvas");
     canvas->setMinimumSize(240, 180);
-    layout->addWidget(canvas, 1);
+    previews = new QStackedWidget;
+    previews->addWidget(canvas);
+    layout->addWidget(previews, 1);
     auto* row = new QHBoxLayout;
     layout->addLayout(row);
     play = new QPushButton(uiText("播放"));
@@ -125,6 +131,7 @@ SpriteBrowser::SpriteBrowser(QWidget* parent) : QWidget(parent) {
     frameInfo->setWordWrap(true);
     layout->addWidget(frameInfo);
     status = new QLabel;
+    status->setObjectName("sprStatus");
     status->setTextFormat(Qt::PlainText);
     status->setWordWrap(true);
     layout->addWidget(status);
@@ -158,17 +165,39 @@ void SpriteBrowser::stop() {
     play->setText(uiText("播放"));
 }
 bool SpriteBrowser::openSprite(const QString& path, const QString& expectedHash) {
-    auto s = spr::open(path);
-    if (!s) {
-        status->setText(QFileInfo(path).fileName() + " · " + s.error().message);
+    auto result = loadVisualPreview(path);
+    if (auto* error = std::get_if<Error>(&result)) {
+        status->setText(QFileInfo(path).fileName() + " · " + error->message);
         return false;
     }
-    if (!expectedHash.isEmpty() && s.value().sha256 != expectedHash) {
+    auto* model = std::get_if<mdl::Model>(&result);
+    const auto hash = model ? model->sha256 : std::get<spr::Sprite>(result).sha256;
+    if (!expectedHash.isEmpty() && hash != expectedHash) {
         status->setText(uiText("SPR 文件已改动，请刷新资源索引。"));
         return false;
     }
     stop();
-    sprite = s.value();
+    if (previews->currentWidget() != canvas)
+        delete previews->currentWidget();
+    meta->setToolTip(path + "\nSHA256 " + hash);
+    status->setText(visualPreviewWarning(result, path));
+    raw->setEnabled(!model);
+    fps->setEnabled(!model);
+    if (model) {
+        sprite.reset();
+        canvas->image = {};
+        canvas->colors.clear();
+        play->setEnabled(false);
+        slider->setEnabled(false);
+        slider->setRange(0, 0);
+        frameInfo->clear();
+        meta->setText(QFileInfo(path).fileName() + " · MDL v10 · " +
+                      QFileInfo(QDir::fromNativeSeparators(model->name)).fileName());
+        previews->setCurrentIndex(previews->addWidget(createModelFilePreview(std::move(*model), previews)));
+        return true;
+    }
+    sprite = std::move(std::get<spr::Sprite>(result));
+    previews->setCurrentWidget(canvas);
     const QStringList formats{uiText("普通"), uiText("叠加"), uiText("索引透明"), uiText("透明度测试")};
     const QStringList axes{uiText("视平面平行且竖直"), uiText("朝向镜头且竖直"), uiText("视平面平行"), uiText("固定朝向"),
                                   uiText("视平面平行并可旋转")};
@@ -177,8 +206,6 @@ bool SpriteBrowser::openSprite(const QString& path, const QString& expectedHash)
                       .arg(sprite->maximum.width())
                       .arg(sprite->maximum.height())
                       .arg(sprite->palette.size()));
-    meta->setToolTip(path + "\nSHA256 " + sprite->sha256);
-    status->clear();
     slider->setRange(0, int(sprite->frames.size() - 1));
     slider->setValue(0);
     play->setEnabled(sprite->frames.size() > 1);

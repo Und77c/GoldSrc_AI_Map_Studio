@@ -37,6 +37,14 @@ python services/updates/share_dotnet.py build_release/update-beta7/GAMS-0.1.0-be
 
 ### 现有发布流程
 
+Windows x64 **0.1.0-beta.16** 使用软件发布序号 **16**。在「帮助 → 检查更新…」获取新版，或从 [GitHub Release](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.16) 下载便携包。Windows x86 仍使用 beta.13。
+
+| 便携包 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 79,086,407 | `6efea97fc2727a8129a77e64d5cb4dfa74aee48d8c5173cbab8e235b0c050f39` |
+
+实测用 beta.15 的原版安装脚本升级临时副本，重启自检通过。核对 431 个文件，额外的合成 MAP 内容保留。与 beta.15 相比只更新主程序、MCP、更新日志和使用说明。随包的 27 个编译器工具组文件逐字节相同。
+
 Windows x64 **0.1.0-beta.15** 使用软件发布序号 **15**。x64 用户可在「帮助 → 检查更新…」中升级，或从 [GitHub Release](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.15) 获取便携包。Windows x86 仍使用 beta.13。
 
 | 便携包 | 字节数 | SHA-256 |

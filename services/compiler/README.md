@@ -1,5 +1,13 @@
 # Compiler Studio
 
+## 出生点和传送落点
+
+`checkPlayerClearance` 由桌面和 `checkMapInput` 共用。按 [站立尺寸](https://github.com/rehlds/ReGameDLL_CS/blob/master/regamedll/dlls/util.h#L71-L72) 在 X、Y 各向外取 16 单位。按[出生逻辑](https://github.com/rehlds/ReGameDLL_CS/blob/master/regamedll/dlls/gamerules.cpp#L46-L58)取 Z−35 到 Z+37，按[传送逻辑](https://github.com/rehlds/ReGameDLL_CS/blob/master/regamedll/dlls/triggers.cpp#L1660-L1697)取目标 Z+1 到 Z+73。边界相贴允许，穿入容差为 0.001 单位。先按 X 筛选，轴对齐长方体直接检查三轴，其他凸固体按分离轴检测。
+
+检查两类出生点、允许玩家通过的 `trigger_teleport` 对应目标和未引用的 `info_teleport_destination`。多个入口共用一个目标时只测一次。重名、缺失、无效坐标分别提示，相对传送在桌面标为需实测。检查世界固体、CLIP、静态墙、初始启用的切换墙、实体传送带和可破坏物。忽略触发区和水等非阻挡区域。无法建网格的固体在桌面汇总中计数。
+
+F9 通过 `map.spawn_blocked`、`map.teleport_blocked`、`map.invalid_player_origin` 和 `map.teleport_target` 报警，不单独中止编译。回归使用 `PlayerClearance.*:CompilerBuild.PlayerClearance*`，只需合成数据与模拟编译器。
+
 F9 会在 CSG 启动前检查 `worldspawn` 中所有面都使用 `ORIGIN` 纹理的笔刷。每个误放的笔刷产生一条 `map.world_origin_brush` 警告，列出所属实体、从 0 开始的笔刷编号和起始花括号的 MAP 行号。纹理名匹配忽略大小写。[合成 MAP](../../tests/fixtures/room/world-origin-brush.map) · [配套 WAD](../../tests/fixtures/room/world-origin.wad)
 
 F9 对几何上未封闭的笔刷给出 `map.open_brush` 警告，列出实体类名、可选的目标名、实体内从 0 开始的笔刷编号，以及该笔刷起始花括号的 MAP 行号。该项独立于小笔刷体积阈值。警告会写进构建记录，编译器可继续运行。[合成测试](../../tests/fixtures/room/open-brush.map)

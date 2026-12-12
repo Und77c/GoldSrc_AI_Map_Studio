@@ -19,6 +19,12 @@ class WalkEntities {
     };
     const std::optional<JumpMeasurement>& lastJump() const { return jumpMeasurement; }
     const WalkerState& walker() const { return player; }
+    void resetWalker(bool crouched) {
+        player = {};
+        player.hull.crouched = crouched;
+        if (crouched) player.viewOffset = 12;
+        jumpMeasurement.reset();
+    }
     bool use(QVector3D eye, QString* feedback = nullptr);
     bool advance(QVector3D& eye, QVector3D& velocity, QVector3D direction, bool jump, float dt,
                  bool slow = false, int maxSpeed = BrushScene::defaultWalkSpeed,

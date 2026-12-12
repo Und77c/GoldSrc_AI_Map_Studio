@@ -18,6 +18,8 @@ Click a map view before using editing shortcuts, especially after typing in a pa
 
 | Keys | Action |
 | --- | --- |
+| Ctrl+Shift+1–4 | Add the selection to a numbered group. Existing members stay in the group. |
+| Ctrl+1–4 / Ctrl+0 | Select and show only that group / restore the previous view. In a map viewport, groups 3 and 4 take priority over the view commands below once assigned. The menu commands remain available. |
 | Ctrl+E / Ctrl+3 | Center selection in 2D / 3D |
 | Shift+Z / Ctrl+4 / F11 | Maximize or restore view / Equalize four views / Toggle full screen |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous view window. Ctrl+F6 and Ctrl+Shift+F6 also work. |
@@ -26,7 +28,8 @@ Click a map view before using editing shortcuts, especially after typing in a pa
 | [ / ] | Decrease / increase grid step |
 | Shift+R / P | Toggle 2D grid lines / world grid on 3D surfaces |
 | H / Ctrl+Shift+H / U | Hide selection / Isolate selection / Restore temporarily hidden objects |
-| F5 | Walk through the draft. WASD moves, Space jumps, Ctrl crouches, E uses and Esc returns. |
+| F5 | Walk through the draft. Move with WASD, jump with Space, crouch with Ctrl, use a button with E and return with Esc. |
+| During F5 | Tab pauses and opens controls. V toggles flight. R returns to spawn. 1–5 select a slot. K overwrites it and L loads it. |
 
 ## Tools
 

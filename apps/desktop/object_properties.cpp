@@ -2,6 +2,8 @@
 #include "game_fgd_profiles.h"
 #include "map_editor.h"
 #include "resource_file_dialog.h"
+#include "sky_browser.h"
+#include "sound_browser.h"
 #include "window.h"
 #include <QApplication>
 #include <QClipboard>
@@ -11,6 +13,7 @@
 #include <QHeaderView>
 #include <QGridLayout>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProxyStyle>
@@ -33,8 +36,11 @@ QString assetReference(const QFileInfo& file, const QStringList& roots, const QS
     QString conventional;
     auto dir = QFileInfo(path).dir();
     do {
-        if (roots.contains(dir.path(), Qt::CaseInsensitive) || dir.exists("liblist.gam"))
+        if (roots.contains(dir.path(), Qt::CaseInsensitive) || dir.exists("liblist.gam")) {
+            if (folder == "sound" && dir.dirName().compare(folder, Qt::CaseInsensitive) == 0)
+                return "sound/" + dir.relativeFilePath(path);
             return dir.relativeFilePath(path);
+        }
         if (dir.dirName().compare(folder, Qt::CaseInsensitive) == 0)
             conventional = dir.dirName() + "/" + dir.relativeFilePath(path);
     } while (dir.cdUp());
@@ -424,6 +430,9 @@ void Window::showMapProperties(int id) {
     QLabel caption(uiText("属性"));
     QPushButton clear(uiText("清除")), copy(uiText("复制")), paste(uiText("粘贴"));
     tools.addWidget(&caption, 1);
+    QPushButton browseSound(uiText("声音浏览器"));
+    browseSound.setObjectName("browseEntitySound");
+    tools.addWidget(&browseSound);
     for (auto* button : {&clear, &copy, &paste})
         tools.addWidget(button);
     QTableWidget table;
@@ -474,6 +483,9 @@ void Window::showMapProperties(int id) {
     auto resourceType = [&](const QString& key) -> QString {
         const auto* field = studio.catalog().field(classes.currentText(), key);
         if (field && field->type != "string") return field->type;
+        if (key.compare("message", Qt::CaseInsensitive) == 0 &&
+            classes.currentText().compare("ambient_generic", Qt::CaseInsensitive) == 0)
+            return "sound";
         if (key.compare("model", Qt::CaseInsensitive) == 0) {
             if (classes.currentText().compare("cycler", Qt::CaseInsensitive) == 0) return "studio";
             if (classes.currentText().compare("env_sprite", Qt::CaseInsensitive) == 0) return "sprite";
@@ -483,7 +495,7 @@ void Window::showMapProperties(int id) {
     QLabel message;
     message.setTextFormat(Qt::PlainText);
     QString pickedPath, pickedReference;
-    auto pickResource = [&](int row, const QString& type) {
+    auto pickResource = [&](int row, const QString& type, bool previewSound = false) {
         const bool studioModel = type == "studio";
         const bool sound = type == "sound";
         const QString folder = studioModel ? "models" : sound ? "sound" : "sprites";
@@ -497,22 +509,40 @@ void Window::showMapProperties(int id) {
             const QFileInfo info(directory);
             if (info.isDir()) roots << info.canonicalFilePath();
         }
-        const auto current = QDir::fromNativeSeparators(table.item(row, 1)->text());
+        auto current = QDir::fromNativeSeparators(table.item(row, 1)->text());
+        const bool streaming = sound && current.startsWith('*');
+        if (streaming) current.remove(0, 1);
+        if (sound && current.startsWith("sound/", Qt::CaseInsensitive)) current.remove(0, 6);
         const bool hasReference = !current.isEmpty() && QDir::isRelativePath(current) &&
                                   !current.contains(':') && !current.split('/').contains("..");
         QString start;
+        QStringList soundDirs;
         for (const auto& root : roots) {
             const QDir dir(root);
-            const auto existing = dir.filePath(sound ? "sound/" + current : current);
-            if (hasReference && QFileInfo(existing).isFile()) {
-                start = existing;
-                break;
+            if (sound) {
+                const auto sounds = dir.dirName().compare("sound", Qt::CaseInsensitive) == 0
+                                        ? root : dir.filePath("sound");
+                if (QFileInfo(sounds).isDir() && !soundDirs.contains(sounds, Qt::CaseInsensitive))
+                    soundDirs << sounds;
+                continue;
             }
+            const auto existing = dir.filePath(current);
+            if (hasReference && QFileInfo(existing).isFile()) { start = existing; break; }
             if (start.isEmpty() && QFileInfo(dir.filePath(folder)).isDir())
                 start = dir.filePath(folder);
         }
+        if (sound) {
+            start = soundDirs.value(0);
+            if (hasReference && current.endsWith(".wav", Qt::CaseInsensitive)) {
+                for (const auto& folderPath : soundDirs) {
+                    const auto candidate = QDir(folderPath).filePath(current);
+                    if (QFileInfo(candidate).isFile()) { start = candidate; break; }
+                }
+            }
+        }
         if (start.isEmpty()) start = roots.value(0);
-        const auto path = sound ? QFileDialog::getOpenFileName(&dialog, uiText("浏览…"), start, filter)
+        const auto path = previewSound ? SoundBrowser::chooseSound(&dialog, start, soundDirs)
+                        : sound ? QFileDialog::getOpenFileName(&dialog, uiText("浏览…"), start, filter)
                                 : chooseVisualResource(&dialog, start, filter);
         if (path.isEmpty()) return;
         const QFileInfo file(path);
@@ -530,6 +560,7 @@ void Window::showMapProperties(int id) {
             return;
         }
         if (sound) relative = relative.sliced(selectedFolder.size() + 1);
+        if (streaming) relative.prepend('*');
         table.item(row, 0)->setData(implicitDefaultRole, {});
         table.item(row, 1)->setText(relative);
         table.setCurrentCell(row, 1);
@@ -547,13 +578,24 @@ void Window::showMapProperties(int id) {
             table.item(target.row(), 1)->setText(QString("%1 %2 %3").arg(color.red()).arg(color.green()).arg(color.blue()));
         table.setCurrentCell(target.row(), 1);
     };
+    auto isSky = [&](const QString& key) { return world && key.compare("skyname", Qt::CaseInsensitive) == 0; };
+    auto pickSky = [&](const QPersistentModelIndex& target) {
+        auto roots = editorAssetRoots;
+        if (roots.isEmpty()) roots << editorAssetProject().root << QFileInfo(studio.openedPath()).absolutePath();
+        const auto name = chooseSkyBox(&dialog, roots, table.item(target.row(), 1)->text());
+        if (name.isEmpty() || !target.isValid()) return;
+        table.item(target.row(), 1)->setText(name);
+        table.setCurrentCell(target.row(), 1);
+        message.clear();
+    };
     auto refreshPickerButton = [&](int row) {
         const auto* key = table.item(row, 0);
         const auto* value = table.item(row, 1);
         if (!key || !value) return;
         const bool color = isRenderColor(key->text());
         const auto type = resourceType(key->text());
-        if (!color && type != "studio" && type != "sprite" && type != "sound") {
+        const bool sky = isSky(key->text());
+        if (!sky && !color && type != "studio" && type != "sprite" && type != "sound") {
             if (table.cellWidget(row, 2)) table.removeCellWidget(row, 2);
             if (table.columnSpan(row, 1) != 2) table.setSpan(row, 1, 1, 2);
             return;
@@ -562,22 +604,55 @@ void Window::showMapProperties(int id) {
         auto* button = qobject_cast<QToolButton*>(table.cellWidget(row, 2));
         if (!button) {
             button = new QToolButton;
-            button->setText(QStringLiteral("…"));
             const QPersistentModelIndex target(table.model()->index(row, 0));
             table.setCellWidget(row, 2, button);
             connect(button, &QToolButton::clicked, bindings.get(), [&, target] {
                 if (!target.isValid()) return;
                 const auto key = target.data().toString();
-                if (isRenderColor(key)) pickColor(target);
+                if (isSky(key)) pickSky(target);
+                else if (isRenderColor(key)) pickColor(target);
                 else pickResource(target.row(), resourceType(key));
             });
         }
+        button->setObjectName(sky ? "browseSkybox" : "");
+        button->setText(sky ? uiText("天空盒浏览…") : QStringLiteral("…"));
+        if (!sky && type == "sound" && !button->menu()) {
+            auto* menu = new QMenu(button);
+            auto* action = menu->addAction(uiText("声音浏览器"));
+            action->setObjectName("chooseEntitySound");
+            const QPersistentModelIndex target(table.model()->index(row, 0));
+            connect(action, &QAction::triggered, bindings.get(), [&, target] {
+                if (target.isValid() && resourceType(target.data().toString()) == "sound")
+                    pickResource(target.row(), "sound", true);
+            });
+            button->setPopupMode(QToolButton::MenuButtonPopup);
+            button->setMenu(menu);
+        } else if ((sky || type != "sound") && button->menu()) {
+            delete button->menu();
+            button->setPopupMode(QToolButton::DelayedPopup);
+        }
         const auto label = key->data(Qt::UserRole + 1).toString();
-        button->setToolTip((color ? uiText("选择调色板颜色") : uiText("浏览…")) + " " +
+        button->setToolTip(sky ? uiText("天空盒浏览…") : (color ? uiText("选择调色板颜色") : uiText("浏览…")) + " " +
                            (label.isEmpty() ? key->text() : label));
         button->setAccessibleName(button->toolTip());
         updateColorSwatch(*button, color ? renderColor(value->text()) : QColor{});
     };
+    auto soundRow = [&] {
+        int only = -1;
+        for (int row = 0; row < table.rowCount(); ++row) {
+            const auto* key = table.item(row, 0);
+            if (!key || resourceType(key->text()) != "sound") continue;
+            if (row == table.currentRow()) return row;
+            only = only == -1 ? row : -2;
+        }
+        return only;
+    };
+    auto refreshSound = [&] { browseSound.setVisible(soundRow() >= 0); };
+    connect(&table, &QTableWidget::currentCellChanged, bindings.get(), refreshSound);
+    connect(&browseSound, &QPushButton::clicked, bindings.get(), [&] {
+        const int row = soundRow();
+        if (row >= 0) pickResource(row, "sound", true);
+    });
     auto syncChoice = [](QComboBox& box, const QString& value) {
         const QSignalBlocker block(box);
         int index = box.findData(value);
@@ -670,6 +745,7 @@ void Window::showMapProperties(int id) {
         if (item->column() == 0) {
             refreshPickerButton(item->row());
             refreshChoiceEditor(item->row());
+            refreshSound();
         } else if (item->column() == 1) {
             syncYaw();
             if (isRenderColor(table.item(item->row(), 0)->text()))
@@ -707,8 +783,11 @@ void Window::showMapProperties(int id) {
                 if (rowFor(field.key) < 0)
                     addImplicit(field.key, propertyDefault(field));
         }
+        if (world && rowFor("skyname") < 0) addImplicit("skyname", {});
         if (rowFor("model") < 0 && (resourceType("model") == "studio" || resourceType("model") == "sprite"))
             addImplicit("model", {});
+        if (rowFor("message") < 0 && classes.currentText().compare("ambient_generic", Qt::CaseInsensitive) == 0)
+            addImplicit("message", {});
         if (!world && rowFor("angles") < 0 && rowFor("angle") < 0)
             addImplicit("angles", "0 0 0");
     };
@@ -748,6 +827,7 @@ void Window::showMapProperties(int id) {
             refreshPickerButton(row);
         }
         table.viewport()->update();
+        refreshSound();
         syncYaw();
     };
     connect(&browseAsset, &QPushButton::clicked, bindings.get(), [&] {

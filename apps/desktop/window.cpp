@@ -10,6 +10,7 @@
 #include "model_browser.h"
 #include "wad_browser.h"
 #include "sprite_browser.h"
+#include "sound_browser.h"
 #include "asset_manager.h"
 #include "core/map_core/source.h"
 #include "services/compiler/history.h"
@@ -193,10 +194,12 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     auto* wadBrowser = new WadBrowser(this);
     auto* modelBrowser = new ModelBrowser(this);
     auto* sprites = new SpriteBrowser(this);
+    auto* sounds = new SoundBrowser(this);
     assetsPanel = new AssetManager(this);
     wadBrowser->setObjectName("wadBrowser");
     modelBrowser->setObjectName("modelBrowser");
     sprites->setObjectName("spriteBrowser");
+    sounds->setObjectName("soundBrowser");
     assetsPanel->setObjectName("assetManager");
     assetsPanel->currentDraft = [this](const QString& path) -> std::optional<MapDocument> {
         if (studio.draft() && QFileInfo(studio.draft()->sourcePath()) == QFileInfo(path))
@@ -217,7 +220,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             QFileInfo(snapshot->mapPath) != QFileInfo(studio.draft()->sourcePath())) return {};
         return snapshot;
     };
-    assetsPanel->openFile = [this, wadBrowser, modelBrowser, sprites](const QString& path, const QString& type,
+    assetsPanel->openFile = [this, wadBrowser, modelBrowser, sprites, sounds](const QString& path, const QString& type,
                                                                       int member, const QString& sha) {
         QWidget* target = nullptr;
         if (type == "WAD" && wadBrowser->openWads({path}, sha, member))
@@ -226,6 +229,8 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             target = modelBrowser;
         if (type == "SPR" && sprites->openSprite(path, sha))
             target = sprites;
+        if (type == "WAV" && sounds->openSound(path, sha))
+            target = sounds;
         if (target)
             showToolWindow(target);
         return target != nullptr;
@@ -604,6 +609,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     addToolWindow(modelBrowser, uiText("模型浏览器"));
     addToolWindow(wadBrowser, uiText("WAD 浏览器"));
     addToolWindow(sprites, uiText("精灵浏览器"));
+    addToolWindow(sounds, uiText("声音浏览器"));
     addToolWindow(assetsPanel, uiText("资源管理器"));
     console.setReadOnly(true);
     console.setPlaceholderText(uiText("编译开始后，命令和输出会显示在这里。"));

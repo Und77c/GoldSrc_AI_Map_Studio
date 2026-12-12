@@ -17,6 +17,7 @@
 #include "core/map_core/autosave.h"
 #include "core/map_core/source.h"
 #include "map_editor.h"
+#include "player_clearance_dialog.h"
 #include "manual_search.h"
 #include "core/wad_core/archive.h"
 #include <QSaveFile>
@@ -825,6 +826,10 @@ void Window::setupEditor(QMenu* file) {
     connect(erase, &QAction::triggered, editor, &MapEditor::erase);
     editor->addBrushActions(edit);
     auto* mapMenu = menuBar()->addMenu(uiText("地图(&M)"));
+    mapMenu->addAction(editor->distanceAction());
+    auto* clearance = mapMenu->addAction(uiText("出生点与传送检测"));
+    clearance->setObjectName("checkPlayerClearance");
+    connect(clearance, &QAction::triggered, this, [this] { showPlayerClearance(*editor, studio); });
     auto* report = mapMenu->addAction(uiText("实体报告…"));
     report->setObjectName("entityReport");
     connect(report, &QAction::triggered, this, &Window::showEntityReport);
@@ -1002,7 +1007,7 @@ void Window::setupEditor(QMenu* file) {
     for (const auto* id : {"compilerStudio", "buildHistory", "console", "bspInspector", "qaReport"})
         addToolWindowAction(compileTools, id);
     auto* resourceTools = advanced->addMenu(uiText("资源与预览"));
-    for (const auto* id : {"assetManager", "modelBrowser", "wadBrowser", "spriteBrowser"})
+    for (const auto* id : {"assetManager", "modelBrowser", "wadBrowser", "spriteBrowser", "soundBrowser"})
         addToolWindowAction(resourceTools, id);
     editor->properties = [this] { showMapProperties(editor->selectedEntity()); };
     auto* extensions = menuBar()->addMenu(uiText("扩展(&X)"));
@@ -1159,9 +1164,9 @@ void Window::setupEditor(QMenu* file) {
     const auto paths = activeGameFgds(settings);
     if (!paths.isEmpty() || !toolResources.fgds.isEmpty()) studio.importFgds(paths, toolResources.fgds);
     editor->restoreConfiguration(settings);
-    editor->previewChanged = [this, undo, redo, erase] {
+    editor->previewChanged = [this, undo, redo, erase, clearance] {
         const bool editing = !editor->walkingPosition();
-        for (auto* action : {undo, redo, erase}) action->setEnabled(editing);
+        for (auto* action : {undo, redo, erase, clearance}) action->setEnabled(editing);
     };
     editor->previewChanged();
     QTimer::singleShot(0, editor, [this] { editor->frame(); });

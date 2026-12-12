@@ -1,4 +1,5 @@
 #include "tests/fixtures/synthetic.h"
+#include "core/assets/wave.h"
 #include "services/compiler/build.h"
 #include "services/compiler/history.h"
 #include "services/compiler/map_diagnostics.h"
@@ -191,6 +192,29 @@ TEST_F(CompilerBuild, SyntheticRoomSeparatesFullStyleSlotsFromRadOverflowEvidenc
         const auto key = QStringLiteral("styles_%1_%2").arg(styleCount).arg(verbose ? "verbose" : "normal");
         if (!project.autoRemove()) RecordProperty(key.toStdString(), result.directory.toStdString());
     }
+}
+
+TEST_F(CompilerBuild, PlayerClearanceWarningsAreNonfatalAndClearAfterMovingSites) {
+    auto map = read(QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map"));
+    map.replace("grid.wad", "brick.wad");
+    map.replace("\"origin\" \"0 0 48\"", "\"origin\" \"120 0 48\"");
+    map += "\n{\n\"classname\" \"info_teleport_destination\"\n\"targetname\" \"high_exit\"\n"
+           "\"origin\" \"0 0 56\"\n}\n";
+    ASSERT_TRUE(writeFile(req.project.map, map));
+    const auto result = build(req, adapter);
+    ASSERT_EQ(result.status, "succeeded") << read(result.directory + "/build.log").toStdString();
+    EXPECT_TRUE(has(result, "map.spawn_blocked"));
+    EXPECT_TRUE(has(result, "map.teleport_blocked"));
+    EXPECT_TRUE(read(result.directory + "/build.log").contains("high_exit"));
+    EXPECT_EQ(read(req.project.map), map);
+
+    map.replace("\"120 0 48\"", "\"0 0 48\"");
+    map.replace("\"0 0 56\"", "\"0 0 0\"");
+    ASSERT_TRUE(writeFile(req.project.map, map));
+    const auto moved = build(req, adapter);
+    ASSERT_EQ(moved.status, "succeeded") << read(moved.directory + "/build.log").toStdString();
+    EXPECT_FALSE(has(moved, "map.spawn_blocked"));
+    EXPECT_FALSE(has(moved, "map.teleport_blocked"));
 }
 
 TEST_F(CompilerBuild, ReportsMapAndResourceIssuesTogetherBeforeCompiling) {
@@ -925,6 +949,26 @@ TEST_F(CompilerBuild, ResourceErrorsUseDraftAndOrderedRootsBeforeAnyStage) {
     EXPECT_TRUE(recorded.value().toolHashes.isEmpty());
     req.project.assetRoots = {second, first};
     EXPECT_EQ(build(req, adapter).status, "succeeded");
+}
+TEST_F(CompilerBuild, PackagesAmbientWaveWithCueIntact) {
+    const auto path = root.filePath("sound/ambience/loop.wav");
+    ASSERT_TRUE(QDir(root.path()).mkpath("sound/ambience"));
+    ASSERT_TRUE(writeFile(root.filePath("source.wav"), fixture::pcmWave()));
+    const auto original = assets::Wave::open(root.filePath("source.wav"));
+    ASSERT_TRUE(original);
+    ASSERT_TRUE(original.value().saveLoopCopy(path, 0));
+    ASSERT_TRUE(writeFile(req.project.map, data + R"({
+"classname" "ambient_generic"
+"origin" "0 0 64"
+"message" "ambience/loop.wav"
+}
+)"));
+    req.project.assetRoots = {root.path()};
+    req.embedTextures = true;
+    const auto result = build(req, adapter);
+    ASSERT_EQ(result.status, "succeeded") << read(result.directory + "/build.log").toStdString();
+    QZipReader archive(result.directory + "/package.zip");
+    EXPECT_EQ(archive.fileData("sound/ambience/loop.wav"), read(path));
 }
 TEST_F(CompilerBuild, PreflightAndPackageReferencedGameFiles) {
     const QString fixtures = QStringLiteral(GAMS_FIXTURE_DIR "/");

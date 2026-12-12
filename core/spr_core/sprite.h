@@ -19,8 +19,11 @@ struct Sprite {
     QList<QRgb> palette;
     QList<Frame> frames;
     QByteArray bytes;
+    qsizetype trailingBytes{};
     QImage image(int frame, bool raw = false) const;
 };
 Result<Sprite> open(const QString& path);
+// Only the previewers may ignore data after the last fully validated frame.
+Result<Sprite> openForPreview(const QString& path);
 Result<Sprite> parse(QByteArray bytes, QString source = {});
 } // namespace gams::spr

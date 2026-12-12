@@ -1,5 +1,6 @@
 #include "index.h"
 #include "sky_face.h"
+#include "wave.h"
 #include "core/bsp_core/bsp.h"
 #include "core/map_core/source.h"
 #include "core/mdl_core/model.h"
@@ -13,7 +14,6 @@
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QSet>
-#include <QtEndian>
 namespace gams::assets {
 namespace {
 QString normalized(QString s) { return QDir::cleanPath(s.replace('\\', '/')).toCaseFolded(); }
@@ -51,51 +51,6 @@ QString soundReference(const FgdCatalog& fgd, const QString& cls, const QString&
     if (value.startsWith('*')) value.remove(0, 1); // Streaming sound marker.
     return value.startsWith("sound/", Qt::CaseInsensitive) ? value.mid(6) : value;
 }
-Result<bool> validateWave(const QString& path) {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) return Error{"asset.wav", file.errorString(), path};
-    const Error invalid{"asset.wav", "WAV 的 RIFF/WAVE 文件头、音频格式或采样数据无效。", path};
-    const auto header = file.read(12);
-    if (header.size() != 12 || !header.startsWith("RIFF") || header.mid(8) != "WAVE") return invalid;
-    const qint64 end = 8LL + qFromLittleEndian<quint32>(header.constData() + 4);
-    if (end > file.size() || end < 12) return invalid;
-    bool format = false, samples = false;
-    quint16 frameBytes = 0;
-    // Skip unknown RIFF chunks and their even-byte padding without loading audio into memory.
-    while (file.pos() < end) {
-        if (end - file.pos() < 8) return invalid;
-        const auto chunk = file.read(8);
-        if (chunk.size() != 8) return invalid;
-        const auto length = qFromLittleEndian<quint32>(chunk.constData() + 4);
-        const qint64 next = file.pos() + length + (length & 1u);
-        if (next > end) return invalid;
-        if (chunk.startsWith("fmt ")) {
-            if (format || length < 16) return invalid;
-            const auto fmt = file.read(qMin<quint32>(length, 18));
-            if (fmt.size() != qMin<quint32>(length, 18) || length == 17) return invalid;
-            const auto tag = qFromLittleEndian<quint16>(fmt.constData());
-            const auto channels = qFromLittleEndian<quint16>(fmt.constData() + 2);
-            const auto rate = qFromLittleEndian<quint32>(fmt.constData() + 4);
-            const auto align = qFromLittleEndian<quint16>(fmt.constData() + 12);
-            if (!tag || !channels || !rate || !align) return invalid;
-            if (length >= 18 && 18u + qFromLittleEndian<quint16>(fmt.constData() + 16) > length) return invalid;
-            if (tag == 1 || tag == 3) {
-                const auto bits = qFromLittleEndian<quint16>(fmt.constData() + 14);
-                const auto byteRate = qFromLittleEndian<quint32>(fmt.constData() + 8);
-                if (!bits || channels * ((bits + 7u) / 8u) != align ||
-                    quint64(rate) * align != byteRate) return invalid;
-                frameBytes = align;
-            }
-            format = true;
-        } else if (chunk.startsWith("data")) {
-            if (!format || !length || (frameBytes && length % frameBytes)) return invalid;
-            samples = true;
-        }
-        if (!file.seek(next)) return invalid;
-    }
-    if (!format || !samples) return invalid;
-    return true;
-}
 
 QString resourceFile(const QString& root, const QString& name) {
     const QDir directory(root);
@@ -105,29 +60,14 @@ QString resourceFile(const QString& root, const QString& name) {
 }
 
 Result<QStringList> resolveSky(const QString& name, const QStringList& roots) {
-    static const QRegularExpression valid("^[a-zA-Z0-9_-]{1,64}$");
-    if (!valid.match(name).hasMatch()) return Error{"asset.path", "无效的天空名称：" + name, "worldspawn.skyname"};
-    QStringList faces;
-    for (const auto suffix : {"rt", "lf", "bk", "ft", "up", "dn"})
-        faces << "gfx/env/" + name + suffix + ".tga";
-    auto missing = faces;
-    for (const auto& root : roots) {
-        QStringList paths, absent;
-        for (const auto& face : faces) {
-            const auto path = resourceFile(root, face);
-            if (path.isEmpty()) absent << face;
-            else paths << path;
-        }
-        if (absent.isEmpty()) {
-            for (const auto& path : paths) {
-                const auto decoded = validatePlacement(path);
-                if (!decoded) return decoded.error();
-            }
-            return paths;
-        }
-        if (absent.size() < missing.size()) missing = absent;
-    }
-    return Error{"asset.missing", "需要同一资源目录中的六面天空贴图，缺少：" + missing.join(", "), "worldspawn.skyname"};
+    const auto result = inspectSky(name, roots);
+    if (!result) return result.error();
+    const auto& box = result.value();
+    if (!box.missing.isEmpty())
+        return Error{"asset.missing", "需要同一资源目录中的六面天空贴图，缺少：" + box.missing.join(", "), "worldspawn.skyname"};
+    if (!box.invalid.isEmpty())
+        return Error{"asset.sky", "无效或不支持的天空 TGA 贴图：" + QFileInfo(box.invalid.first()).fileName(), box.invalid.first()};
+    return box.paths;
 }
 struct Builder {
     const FgdCatalog& fgd;
@@ -491,6 +431,58 @@ struct Builder {
     }
 };
 } // namespace
+QStringList skyNames(const QStringList& roots) {
+    static const QRegularExpression file(R"(^([a-zA-Z0-9_-]{1,64})(rt|lf|bk|ft|up|dn)\.tga\z)",
+                                         QRegularExpression::CaseInsensitiveOption);
+    QSet<QString> seen;
+    QStringList names;
+    for (const auto& root : roots) {
+        if (root.isEmpty()) continue;
+        const QDir directory(QDir(root).filePath("gfx/env"));
+        for (const auto& entry : directory.entryList({"*.tga"}, QDir::Files, QDir::NoSort)) {
+            const auto name = file.match(entry).captured(1);
+            if (name.isEmpty() || seen.contains(name.toLower())) continue;
+            seen.insert(name.toLower());
+            names << name;
+        }
+    }
+    names.sort(Qt::CaseInsensitive);
+    return names;
+}
+
+Result<SkyBox> inspectSky(const QString& name, const QStringList& roots, bool preview) {
+    static const QRegularExpression valid(R"(^[a-zA-Z0-9_-]{1,64}\z)");
+    if (!valid.match(name).hasMatch()) return Error{"asset.path", "无效的天空名称：" + name, "worldspawn.skyname"};
+    QStringList faces;
+    for (const auto suffix : skySides)
+        faces << "gfx/env/" + name + suffix + ".tga";
+    SkyBox box;
+    box.missing = faces;
+    box.paths.resize(faces.size());
+    // Follow search priority. Only use a partial set for diagnostics, never mix roots.
+    for (const auto& root : roots) {
+        if (root.isEmpty()) continue;
+        QStringList paths, absent;
+        for (const auto& face : faces) {
+            paths << resourceFile(root, face);
+            if (paths.last().isEmpty()) absent << face;
+        }
+        if (absent.size() < box.missing.size()) {
+            box.paths = paths;
+            box.missing = absent;
+            if (absent.isEmpty()) break;
+        }
+    }
+    if (!preview && !box.missing.isEmpty()) return box;
+    for (int i = 0; i < box.paths.size(); ++i) {
+        if (box.paths[i].isEmpty()) continue;
+        const auto image = readSkyFace(box.paths[i]);
+        if (image.isNull()) box.invalid << box.paths[i];
+        else if (preview) box.previews[i] = image.scaled(192, 192, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+    }
+    return box;
+}
+
 Result<bool> validatePlacement(const QString& path, QStringList* companions) {
     const auto type = kind(path);
     if (type == "WAV") return validateWave(path);

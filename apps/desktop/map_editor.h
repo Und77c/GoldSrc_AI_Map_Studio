@@ -43,12 +43,14 @@ class EditorMaterials;
 class MapViewport;
 class ViewportLayout;
 class SurfacePanel;
+class DistanceTool;
 class MapEditor final : public QWidget {
   public:
     explicit MapEditor(EntityStudio& studio, QWidget* parent = nullptr, QString shapeLibraryDirectory = {});
     int selectedEntity() const;
     void populateCommandBar(QToolBar*, QMenu* windows, QAction* build);
     void addBrushActions(QMenu*);
+    QAction* distanceAction() const;
     void installLayoutMenu(QMenu*, QSettings&, QMainWindow*);
     void saveSessionLayout();
     void revealDocument();
@@ -108,6 +110,7 @@ class MapEditor final : public QWidget {
     EntityStudio& studio;
     const QString shapeLibraryDirectory_;
     BrushScene scene;
+    DistanceTool* ruler{};
     BrushScene* preparedBrushScene{};
     template<class Edit> auto runBrushEdit(const QString& label, Edit edit) -> std::invoke_result_t<Edit, MapDraft&>;
     QElapsedTimer editNavigationClock;
@@ -136,6 +139,7 @@ class MapEditor final : public QWidget {
     void showNumberedGroup(int number);
     bool outsideNumberedGroup(int owner, int index) const;
     static QString numberedGroupName(int number);
+    static QString groupDisplayName(const QString& name);
     QMenu *layerMenu{}, *underlayMenu{}, *pathMenu{};
     void addLayerMenus(QMenu*);
     void manageLayers();

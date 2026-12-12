@@ -2,6 +2,8 @@
 #include "model_browser.h"
 #include "sprite_browser.h"
 #include "ui_language.h"
+#include "visual_preview.h"
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFutureWatcher>
@@ -10,23 +12,53 @@
 #include <QScreen>
 #include <QStackedWidget>
 #include <QtConcurrentRun>
-#include <variant>
+#include <QVBoxLayout>
+#include <QtEndian>
 
 namespace gams {
-namespace {
-using Preview = std::variant<mdl::Model, spr::Sprite, Error>;
-
-Preview loadPreview(const QString& path) {
-    if (path.endsWith(".mdl", Qt::CaseInsensitive)) {
+VisualPreview loadVisualPreview(const QString& path) {
+    // The selected reader checks the signature and all bounds again on its own snapshot.
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return Error{"preview.open", "无法打开文件：" + file.errorString(), path};
+    const auto header = file.read(8);
+    const auto size = file.size();
+    file.close();
+    if (header.startsWith("IDST")) {
+        if (size > 64 * 1024 * 1024)
+            return Error{"preview.size", "MDL 文件超过 64 MiB 上限。", path};
+        if (size < 244)
+            return Error{"preview.header", "检测到 MDL 模型，但文件头已截断，需要至少 244 字节。", path};
+        if (header.size() != 8 || qFromLittleEndian<qint32>(header.constData() + 4) != 10)
+            return Error{"preview.version", "检测到 IDST 文件头，仅支持 GoldSrc MDL v10 模型。", path};
         const auto model = mdl::open(path);
         if (model) return model.value();
-        return model.error();
+        auto error = model.error();
+        error.message = "MDL 模型校验失败：" + error.message;
+        return error;
     }
-    const auto sprite = spr::open(path);
+    if (!header.startsWith("IDSP") && path.endsWith(".mdl", Qt::CaseInsensitive))
+        return Error{"preview.header", "无法识别模型文件头，预期 IDST 或 IDSP。", path};
+    const auto sprite = spr::openForPreview(path);
     if (sprite) return sprite.value();
     return sprite.error();
 }
 
+QString visualPreviewWarning(const VisualPreview& preview, const QString& path) {
+    if (std::holds_alternative<mdl::Model>(preview) && path.endsWith(".spr", Qt::CaseInsensitive))
+        return uiText("扩展名为 .spr，实际是 MDL 模型。当前按模型预览，原文件未改动。");
+    QStringList notices;
+    if (auto* sprite = std::get_if<spr::Sprite>(&preview)) {
+        if (path.endsWith(".mdl", Qt::CaseInsensitive))
+            notices << uiText("扩展名为 .mdl，实际是 SPR 精灵。当前按精灵预览。");
+        if (sprite->trailingBytes)
+            notices << uiText("最后一帧之后还有 %1 字节。预览已忽略这些数据，严格检查仍会报错。")
+                           .arg(sprite->trailingBytes);
+    }
+    return notices.join('\n');
+}
+
+namespace {
 class PreviewPane final : public QStackedWidget {
   public:
     explicit PreviewPane(QWidget* parent) : QStackedWidget(parent), message(new QLabel) {
@@ -45,13 +77,26 @@ class PreviewPane final : public QStackedWidget {
                 return;
             }
             auto result = job.result();
+            if (auto* error = std::get_if<Error>(&result)) {
+                message->setText(uiText("无法预览 %1").arg(QFileInfo(completed).fileName()) + "\n" + error->message);
+                return;
+            }
+            const auto notice = visualPreviewWarning(result, completed);
+            auto* pane = new QWidget(this);
+            auto* layout = new QVBoxLayout(pane);
+            layout->setContentsMargins(0, 0, 0, 0);
             if (auto* model = std::get_if<mdl::Model>(&result))
-                setCurrentIndex(addWidget(createModelFilePreview(std::move(*model), this)));
-            else if (auto* sprite = std::get_if<spr::Sprite>(&result))
-                setCurrentIndex(addWidget(createSpriteFilePreview(std::move(*sprite), this)));
+                layout->addWidget(createModelFilePreview(std::move(*model), pane), 1);
             else
-                message->setText(uiText("无法预览 %1").arg(QFileInfo(completed).fileName()) + "\n" +
-                                 std::get<Error>(result).message);
+                layout->addWidget(createSpriteFilePreview(std::move(std::get<spr::Sprite>(result)), pane), 1);
+            if (!notice.isEmpty()) {
+                auto* warning = new QLabel(notice, pane);
+                warning->setObjectName("resourcePreviewWarning");
+                warning->setTextFormat(Qt::PlainText);
+                warning->setWordWrap(true);
+                layout->addWidget(warning);
+            }
+            setCurrentIndex(addWidget(pane));
         });
     }
 
@@ -73,14 +118,14 @@ class PreviewPane final : public QStackedWidget {
   private:
     QLabel* message;
     QString selected, loading;
-    QFutureWatcher<Preview> job;
+    QFutureWatcher<VisualPreview> job;
 
     void showPrompt() { message->setText(uiText("单击文件查看预览。")); }
     void startPending() {
         // Keep one read in flight. After it finishes, only the latest selection matters.
         if (!loading.isEmpty() || selected.isEmpty()) return;
         loading = selected;
-        job.setFuture(QtConcurrent::run(loadPreview, loading));
+        job.setFuture(QtConcurrent::run(loadVisualPreview, loading));
     }
 };
 } // namespace

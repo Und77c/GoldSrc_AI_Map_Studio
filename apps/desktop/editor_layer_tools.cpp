@@ -18,6 +18,12 @@ QString MapEditor::numberedGroupName(int number) {
     // Stored in the MAP like any other named visibility group, independent of UI language.
     return QStringLiteral("组 %1").arg(number);
 }
+QString MapEditor::groupDisplayName(const QString& name) {
+    if (uiLanguage() != "zh-CN")
+        for (int n = 1; n <= 4; ++n)
+            if (name == numberedGroupName(n)) return uiText("编号组 %1").arg(n);
+    return name;
+}
 BrushKeys MapEditor::regionMembers() const {
     auto members = solids;
     for (int id : regionPoints) members.insert({id, -1});
@@ -59,7 +65,7 @@ void MapEditor::storeNumberedGroup(int number) {
         if (!names.contains(name)) { names.append(name); ++added; }
     }
     if (added && !applyLayers(next, revision)) return;
-    hint->setText(uiText("已加入%1 · 新增 %2 个对象。Ctrl+%3 只看此组。").arg(name).arg(added).arg(number));
+    hint->setText(uiText("已加入%1 · 新增 %2 个对象。Ctrl+%3 只看此组。").arg(groupDisplayName(name)).arg(added).arg(number));
 }
 void MapEditor::showNumberedGroup(int number) {
     if (!studio.activeDraft() || walkingPosition()) return;
@@ -74,7 +80,7 @@ void MapEditor::showNumberedGroup(int number) {
     const auto name = numberedGroupName(number);
     if (std::none_of(layers.memberships.cbegin(), layers.memberships.cend(),
                      [&](const QStringList& names) { return names.contains(name); })) {
-        hint->setText(uiText("%1 还没有成员。先框选，再按 Ctrl+Shift+%2 加入。").arg(name).arg(number));
+        hint->setText(uiText("%1 还没有成员。先框选，再按 Ctrl+Shift+%2 加入。").arg(groupDisplayName(name)).arg(number));
         return;
     }
     if (problemSolo) clearProblem();
@@ -85,7 +91,7 @@ void MapEditor::showNumberedGroup(int number) {
         if (!(b.displayGroups & viewportHiddenGroups())) visible.insert({b.entity, b.index});
     for (const auto& p : scene.points) visible.insert({p.entity, -1});
     selectRegion(visible);
-    hint->setText(uiText("仅显示%1 · %2 个可见对象。Ctrl+0 返回。").arg(name).arg(visible.size()));
+    hint->setText(uiText("仅显示%1 · %2 个可见对象。Ctrl+0 返回。").arg(groupDisplayName(name)).arg(visible.size()));
 }
 void MapEditor::addLayerMenus(QMenu* edit) {
     layerMenu = edit->addMenu(uiText("自定义可见组"));
@@ -102,7 +108,7 @@ void MapEditor::addLayerMenus(QMenu* edit) {
         layerMenu->addAction(uiText("管理组和所选对象…"), this, &MapEditor::manageLayers)->setObjectName("manageVisibilityGroups");
         if (!layers.groups.isEmpty()) layerMenu->addSeparator();
         for (auto i = layers.groups.begin(); i != layers.groups.end(); ++i) {
-            auto* toggle = layerMenu->addAction(QString(i.key()).replace("&", "&&"));
+            auto* toggle = layerMenu->addAction(groupDisplayName(i.key()).replace("&", "&&"));
             toggle->setCheckable(true);
             toggle->setChecked(i.value());
             connect(toggle, &QAction::triggered, this, [this, name = i.key()](bool visible) {
@@ -156,7 +162,9 @@ void MapEditor::manageLayers() {
     auto append = [&](const QString& name, bool visible) {
         const int row = table.rowCount();
         table.insertRow(row);
-        table.setItem(row, 0, new QTableWidgetItem(name));
+        auto* label = new QTableWidgetItem(groupDisplayName(name));
+        label->setData(Qt::UserRole, name);
+        table.setItem(row, 0, label);
         int count = 0;
         for (const auto& key : members) count += layers.memberships.value(key).contains(name);
         for (int col = 1; col <= 2; ++col) {
@@ -184,7 +192,7 @@ void MapEditor::manageLayers() {
         const auto text = name.text().trimmed();
         if (text.isEmpty()) return;
         for (int i = 0; i < table.rowCount(); ++i)
-            if (table.item(i,0)->text() == text) { table.selectRow(i); return; }
+            if (table.item(i,0)->data(Qt::UserRole).toString() == text) { table.selectRow(i); return; }
         append(text, true);
         table.selectRow(table.rowCount()-1);
         if (!members.isEmpty()) table.item(table.rowCount()-1,2)->setCheckState(Qt::Checked);
@@ -200,7 +208,7 @@ void MapEditor::manageLayers() {
     auto next = layers;
     next.groups.clear();
     for (int row = 0; row < table.rowCount(); ++row) {
-        const auto group = table.item(row,0)->text();
+        const auto group = table.item(row,0)->data(Qt::UserRole).toString();
         next.groups.insert(group, table.item(row,1)->checkState() == Qt::Checked);
         const auto state = table.item(row,2)->checkState();
         for (const auto& key : members) {

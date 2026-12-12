@@ -1,5 +1,11 @@
 # GoldSrc AI Map Studio
 
+用「地图 → [出生点与传送检测](docs/manual/objects.md#检查出生点和传送落点)」检查当前草稿。勾选「仅看问题」，就能定位有卡墙风险的出生点、传送落点或挡住玩家的固体。F9 预检也会给出警告。
+
+用「地图 → 测量距离」或 `Ctrl+Shift+D`，[点两个边角测距离](docs/manual/objects.md#测量两个对象的距离)，也可以点两个对象内部测外沿之间的最短间距。按 Esc 退出。
+
+在「地图属性 → skyname → 天空盒浏览…」中搜索天空盒，用十字展开图预览[六面天空贴图](docs/manual/objects.md#在地图属性中选择天空盒)。选用前会检查同一目录下的六个 TGA 文件，指出缺失或无法读取的面。
+
 主程序的 3D 地图视口和 F5 漫游统一使用 Vulkan。[主程序的转头与点选实测](docs/qa/main-viewport-vulkan.md) · [减少整帧传输后的视口实测](docs/qa/vulkan-readback-2026-12-12.md)
 
 [与 J.A.C.K. 的流畅度对照](docs/qa/jack-viewport-fluidity.md) 使用同一份 `arte_drift.map` 副本，分别测量持续转头、前后移动和二维滚轮响应。
@@ -22,7 +28,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 最新功能操作动图
 
-以下功能均已包含在 [beta.15 Windows x64 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.15) 中。
+以下功能均已包含在 [beta.16 Windows x64 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.16) 中。
 
 ### 按 Ctrl+1 只显示组 1
 
@@ -49,6 +55,12 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 ![在对象库给河岸泥地换两次造型，在顶视图放下选好的版本，再打开保存的原形](docs/media/overview/terrain-variations.gif)
 
 ## 新功能
+
+- **精灵预览识别实际格式**　文件选择框和精灵浏览器能把后缀为 `.spr` 的 IDST 模型按 MDL 显示。SPR 最后一帧之后的额外字节会提示数量，不影响预览。文件不被改写，编译与放置仍严格校验。[预览说明](docs/manual/materials.md#精灵文件的预览提示)
+
+- **在对象属性里选声音**　打开 `ambient_generic` 的属性，点「声音浏览器」即可试听 WAV、另存循环副本并选用。其他实体也支持 FGD 标明的 `sound` 字段。点「使用此声音」填入相对路径，确认对象属性后才应用。[使用方法](docs/manual/objects.md#在实体属性中试听和选用声音)
+
+- **声音浏览器与 Cue 循环**　在「工具 → 资源与预览 → 声音浏览器」打开 WAV，或在资源管理器双击 WAV。点「从头循环」试听，点「另存循环副本…」将 Cue 写入新文件。原文件和地图保持不变。[操作与实体设置](docs/manual/materials.md#让环境音循环播放)
 
 - **目标连线**　在地图工具栏点链环按钮即可显示绿色目标连线。3D 视图中墙体会挡住后面的线段，露出的部分仍然可见。顶视、正视和侧视窗口显示完整连线，方便检查实体关系。再点一次隐藏。
 
@@ -103,7 +115,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.15** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.15/GAMS-0.1.0-beta.15-win-x64.zip) · [Windows x86 (beta.13 ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.16** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.16/GAMS-0.1.0-beta.16-win-x64.zip) · [Windows x86 (beta.13 ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的示例](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开一张地图并完成编译。
 
@@ -227,7 +239,7 @@ VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-Windows x64 用户可在「帮助 → 检查更新…」中获取新版，也可从 GitHub [下载 beta.15 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.15/GAMS-0.1.0-beta.15-win-x64.zip)。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
+Windows x64 用户可在「帮助 → 检查更新…」中获取新版，也可从 GitHub [下载 beta.16 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.16/GAMS-0.1.0-beta.16-win-x64.zip)。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
 
 在「帮助 → 检查更新…」点 SDHLT 或 HLTools 的「安装并使用」，GAMS 会下载官方 Windows 包、校验文件、测试四个阶段并在当前游戏配置启用。首次切换整套工具会清除旧的单阶段指定。默认开启「自动更新当前配置中由 GAMS 安装的工具组」，以后启动或每运行 6 小时发现新版会自动安装。后续自动升级保留单独设置的阶段。取消勾选即可改回手动安装。[更新服务维护说明](services/updates/README.md)
 
@@ -319,6 +331,10 @@ F5 默认在编辑器内预览当前草稿。在 **F2 → 3D视图 → 性能表
 
 Press **F2 → General → Appearance → Language** on the map page. Open pages and the **F1** manual switch immediately. Choose **Apply** or **OK** to save your choice.
 
+На странице карты откройте **F2 → Общие → Оформление → Язык / Language**. Открытые страницы и справочник **F1** сразу переключатся на выбранный язык. Нажмите **«Применить»** или **«ОК»**, чтобы сохранить выбор.
+
+英文和俄语手册可直接查阅 [F5 漫游](docs/manual/en/views.md)（[俄语](docs/manual/ru/views.md)）、[纹理发光与批量替换](docs/manual/en/materials.md)（[俄语](docs/manual/ru/materials.md)）和 [F9 编译参数](docs/manual/en/compiler.md)（[俄语](docs/manual/ru/compiler.md)）。
+
 ## 连接 MCP
 
 在编辑器打开 **扩展 → MCP 服务**。点击 **启动服务**，将复制的地址填入本机 AI 客户端的 **Streamable HTTP** 设置。对于使用 **stdio** 的客户端，点击 **复制 stdio 客户端配置**。连接后给 AI 一份已保存的 RMF 或 MAP 路径，即可检查资源、测量预览耗时和查询教程。GAMS 无需模型 API Key。[连接说明](services/mcp/README.md)
@@ -336,7 +352,7 @@ Press **F2 → General → Appearance → Language** on the map page. Open pages
 | 入口 | 可用窗口 |
 | --- | --- |
 | 编译与检查 | 编译工作台、编译历史、编译日志、BSP 检查器、检查报告 |
-| 资源与预览 | 资源管理器、模型浏览器、WAD 浏览器、精灵浏览器 |
+| 资源与预览 | 资源管理器、模型浏览器、WAD 浏览器、精灵浏览器、声音浏览器 |
 
 工具在独立窗口中打开，可以同时查看地图、日志和资源。再次选择同一项会唤回原窗口。在工具窗口按 F2 可关闭它并回到地图。编译工作台把 MAP 来源和编译参数分开，开始编译后可在下方查看状态和诊断。资源管理器上方可选目录，中间可筛选资源，底部可打开或放置所选资源。[开发记录](docs/tools-pages.md)
 

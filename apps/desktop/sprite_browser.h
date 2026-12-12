@@ -9,6 +9,7 @@ class QPushButton;
 class QSlider;
 class QSpinBox;
 class QCheckBox;
+class QStackedWidget;
 namespace gams {
 QWidget* createSpriteFilePreview(spr::Sprite sprite, QWidget* parent);
 class SpriteCanvas;
@@ -23,6 +24,7 @@ class SpriteBrowser final : public QWidget {
     void advance();
     std::optional<spr::Sprite> sprite;
     SpriteCanvas* canvas;
+    QStackedWidget* previews;
     QLabel *meta, *frameInfo, *status;
     QSlider* slider;
     QPushButton* play;

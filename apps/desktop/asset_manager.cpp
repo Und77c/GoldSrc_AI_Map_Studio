@@ -479,7 +479,7 @@ void AssetManager::selected() {
     detail->setPlainText(text.join('\n'));
     const auto current = candidates->currentData().toList();
     const auto type = current.isEmpty() ? QString() : idx.files[current.first().toInt()].type;
-    open->setEnabled(type == "MDL" || type == "SPR" || type == "WAD");
+    open->setEnabled(type == "MDL" || type == "SPR" || type == "WAD" || type == "WAV");
     placeButton->setText(type == "WAD" ? uiText("加入地图纹理包") : type == "WAV" ? uiText("放置环境声音…") : uiText("放入地图草稿…"));
     placeButton->setEnabled(!logicalForPlacement().isEmpty());
 }
