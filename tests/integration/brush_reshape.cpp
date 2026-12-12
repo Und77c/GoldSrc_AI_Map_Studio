@@ -252,9 +252,8 @@ TEST(BrushReshape, FlattenCliffBasePreservesCrestAndNeighborAndUndoesTheWholeGro
     w.resize(1440, 900);
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({-64,0,-16}, {0,48,40}, "CLIFF"));
     ASSERT_TRUE(draft.addBox({0,0,-16}, {64,48,40}, "CLIFF"));
@@ -407,9 +406,8 @@ TEST(VertexDock, OneClickFitsTheWholeNearRowOfA64BrushCliffAndUndoesTogether) {
     w.resize(1440, 900);
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Cliff, {-96, 8, 0}, {96, 72, 64}, 2, 8, "ROCK", true, false,
                                    1., 37));
@@ -499,9 +497,8 @@ TEST(VertexDock, OrderedPicksAndMarqueeDirectionCanMoveTheSecondMapGroup) {
     w.resize(1440, 900);
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     for (int x : {-64, 0}) {
         ASSERT_TRUE(draft.addBox({double(x), 16, 0}, {double(x + 64), 48, 32}, "FIXED"));
@@ -596,9 +593,8 @@ TEST(VertexDock, AmbiguousRimsRequireAChoiceAndOnlyApplyThePreviewedRun) {
         w.show();
         ASSERT_TRUE(w.createProject({temp.path(),src.fileName(),{},{},{wad}}));
         QApplication::processEvents();
-        auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto* editor = static_cast<MapEditor*>(w.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
         auto& draft = *studio->activeDraft();
         const int id = draft.entityIdAt(0);
         ASSERT_TRUE(draft.addBox({-128,-16,0},{128,16,32},"GRID"));
@@ -828,9 +824,8 @@ TEST(VertexDock, SolidHintF9OnTheRockAndRampComparisonMap) {
         Window w;
         w.show();
         ASSERT_TRUE(w.createProject({temp.path(),source,{},{},{grid,toolWad}}));
-        auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto* editor = static_cast<MapEditor*>(w.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
         auto& draft = *studio->activeDraft();
         const int id = draft.entityIdAt(0);
         auto* family = w.findChild<QComboBox*>("family");
@@ -1135,9 +1130,8 @@ TEST(BrushReshape, HollowDialogCanCancelAndRejectThicknessThenWalkInside) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-128, -128, 0}, {128, 128, 160}, "GRID"));
     studio->refreshDraft();
@@ -1368,9 +1362,8 @@ TEST(BrushReshape, ViewBadgeEdgeHandleAndClipTwoBrushesFromTop) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-96,-32,0},{-32,32,64},"WALL_A"));
     ASSERT_TRUE(d.addBox({32,-32,0},{96,32,64},"WALL_B"));
@@ -1470,9 +1463,8 @@ TEST(BrushReshape, PerspectiveHandlesCommitOneCornerDrag) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({-64, -64, -64}, {64, 64, 64}, "GRID"));
     studio->refreshDraft();
@@ -1503,9 +1495,8 @@ TEST(BrushReshape, FourViewsClipVertexDragCancelAndF5Walk) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto* d = studio->activeDraft();
     ASSERT_TRUE(d->addBox({-96, -48, 0}, {96, 48, 64}, "GRID"));
     studio->refreshDraft();

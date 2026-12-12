@@ -217,6 +217,24 @@ TEST(Fgd, CyclesDuplicateFieldsAndDiamond) {
     EXPECT_TRUE(catalog.field("conflict", "shared")->ambiguous);
     EXPECT_TRUE(catalog.field("conflict", "dup")->ambiguous);
 }
+TEST(Fgd, ConcatenationRequiresAnotherValueAndKeepsExplicitEmptyDefaults) {
+    for (const auto* invalid : {R"(@PointClass = probe : "class" + [])",
+                                R"(@PointClass = probe [x(string) : "label" + : "0"])",
+                                R"(@PointClass = probe [x(choices) = [0 : "zero" + ]])"})
+        EXPECT_FALSE(FgdCatalog::parse(invalid)) << invalid;
+    const auto valid = FgdCatalog::parse(R"(@PointClass = probe : "one" + "two" [
+        x(choices) : "lab" + "el" : "" = [0 : "ze" + "ro"]
+        y(string) : "unset"
+    ])");
+    ASSERT_TRUE(valid);
+    const auto* x = valid.value().field("probe", "x");
+    const auto* y = valid.value().field("probe", "y");
+    ASSERT_TRUE(x && y && x->options.size() == 1);
+    EXPECT_EQ(x->label, "label");
+    EXPECT_EQ(x->options.first().label, "zero");
+    EXPECT_TRUE(x->defaultValue && x->defaultValue->isEmpty());
+    EXPECT_FALSE(y->defaultValue);
+}
 TEST(Fgd, RelativeIncludeCycleAndMalformedInput) {
     QTemporaryDir dir;
     const auto root = dir.filePath("root.fgd"), base = dir.filePath("base.fgd");

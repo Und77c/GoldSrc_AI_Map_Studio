@@ -42,6 +42,7 @@ QString assetReference(const QFileInfo& file, const QStringList& roots, const QS
 }
 
 constexpr int implicitDefaultRole = Qt::UserRole + 2;
+constexpr int legacyEmptyChoiceRole = Qt::UserRole + 3;
 
 bool isRenderColor(const QString& key) {
     return key.compare("rendercolor", Qt::CaseInsensitive) == 0;
@@ -272,6 +273,21 @@ QString propertyDefault(const FgdField& field) {
 }
 
 // Keep editable MAP keys intact even when the view displays FGD field labels.
+QString displayOrigin(const QString& raw) {
+    auto parts = raw.simplified().split(' ');
+    if (parts.size() != 3) return raw;
+    for (auto& part : parts) {
+        bool ok;
+        const double value = part.toDouble(&ok);
+        if (!ok || !std::isfinite(value)) return raw;
+        part = QString::number(value, 'f', 2);
+        while (part.endsWith('0')) part.chop(1);
+        if (part.endsWith('.')) part.chop(1);
+        if (part == "-0") part = "0";
+    }
+    return parts.join(' ');
+}
+
 class PropertyDisplay final : public QStyledItemDelegate {
   public:
     PropertyDisplay(const FgdCatalog& schema, const QComboBox& classes) : schema(schema), classes(classes) {}
@@ -288,6 +304,10 @@ class PropertyDisplay final : public QStyledItemDelegate {
         if (implicit.isValid() && implicit.toString() == option->text)
             option->font.setItalic(true);
         if (!smart) return;
+        if (index.column() == 1 && key.data().toString().compare("origin", Qt::CaseInsensitive) == 0) {
+            option->text = displayOrigin(option->text);
+            return;
+        }
         const auto* field = schema.field(classes.currentText(), key.data().toString());
         if (field && field->type == "choices") {
             for (const auto& choice : field->options) {
@@ -561,6 +581,8 @@ void Window::showMapProperties(int id) {
     auto syncChoice = [](QComboBox& box, const QString& value) {
         const QSignalBlocker block(box);
         int index = box.findData(value);
+        if (index < 0 && value.isEmpty())
+            index = box.findData(true, legacyEmptyChoiceRole);
         if (index < 0) {
             index = box.count();
             box.addItem(value, value);
@@ -580,6 +602,19 @@ void Window::showMapProperties(int id) {
         box->setToolTip(value->toolTip());
         for (const auto& option : field->options)
             box->addItem(option.label.isEmpty() ? option.value : option.label, option.value);
+        // Older MAPs may use an empty string for choice zero even when the default is nonzero.
+        const int empty = box->findData(QStringLiteral(""));
+        if (empty >= 0) {
+            const int zero = box->findData(QStringLiteral("0"));
+            const int initial = box->findData(field->defaultValue.value_or(QString{}));
+            for (int candidate : {initial, zero}) {
+                if (candidate >= 0 && candidate != empty && box->itemText(candidate) == box->itemText(empty)) {
+                    box->setItemData(candidate, true, legacyEmptyChoiceRole);
+                    box->removeItem(empty);
+                    break;
+                }
+            }
+        }
         syncChoice(*box, value->text());
         const QPersistentModelIndex target(table.model()->index(row, 1));
         table.setCellWidget(row, 1, box);

@@ -168,12 +168,11 @@ TEST(BrushCarve, FourViewContextActionAndShortcutCarveSelectedTool) {
     w.show();
     w.activateWindow();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto& d = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto& d = *static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->activeDraft();
     ASSERT_TRUE(d.addBox({-96, -8, 0}, {96, 8, 112}, "WALL"));
     ASSERT_TRUE(d.addBox({-32, -24, 0}, {32, 24, 80}, "TOOL"));
-    static_cast<EntityStudio*>(tabs->widget(1))->refreshDraft();
+    static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->refreshDraft();
     editor->frame();
     auto* top = editor->findChild<QWidget*>("topView");
     auto* action = w.findChild<QAction*>("carveBrush");

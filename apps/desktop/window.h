@@ -145,7 +145,8 @@ class Window final : public QMainWindow {
     Project project;
     QString historyRoot;
     Report currentReport;
-    QTabWidget tabs;
+    void addToolWindow(QWidget* content, const QString& title);
+    static void showToolWindow(QWidget* content);
     QLineEdit previewExe;
     QLabel previewStatus;
     EntityStudio studio;

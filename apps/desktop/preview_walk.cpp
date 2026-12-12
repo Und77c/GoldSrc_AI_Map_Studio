@@ -57,8 +57,15 @@ Trace sweepBrush(const SceneBrush& brush, QVector3D a, QVector3D b, QVector3D si
 
 Trace sweep(const BrushScene& scene, QVector3D a, QVector3D b, WalkerHull hull) {
     Trace best;
+    const auto size = hull.extents();
+    const QVector3D low = QVector3D(std::min(a.x(), b.x()), std::min(a.y(), b.y()), std::min(a.z(), b.z())) - size;
+    const QVector3D high = QVector3D(std::max(a.x(), b.x()), std::max(a.y(), b.y()), std::max(a.z(), b.z())) + size;
     for (const auto& brush : scene.brushes) {
-        auto hit = sweepBrush(brush, a, b, hull.extents());
+        // Use the entire movement segment so a fast walker cannot skip a thin wall.
+        if (brush.low.x() > high.x() || brush.high.x() < low.x() ||
+            brush.low.y() > high.y() || brush.high.y() < low.y() ||
+            brush.low.z() > high.z() || brush.high.z() < low.z()) continue;
+        auto hit = sweepBrush(brush, a, b, size);
         if (hit.solid) return hit;
         if (hit.fraction < best.fraction) best = hit;
     }

@@ -197,9 +197,8 @@ TEST(SelectionMenu, FourViewsOfferBrushCommandsAndRightDragKeepsCameraControl) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-48,-32,0}, {48,32,32}, "GRID"));
     studio->refreshDraft();
@@ -261,9 +260,8 @@ TEST(BrushOwnership, ContextMenuBindsSelectionAndDetachesItWithOneUndo) {
     w.show();
     w.activateWindow();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({-64, -16, 0}, {-32, 16, 32}, "LEFT"));
     ASSERT_TRUE(draft.addBox({32, -16, 0}, {64, 16, 32}, "RIGHT"));
@@ -339,7 +337,7 @@ TEST(BrushOwnership, ContextMenuBindsSelectionAndDetachesItWithOneUndo) {
     menu->setActiveAction(properties);
     QTest::keyClick(menu, Qt::Key_Return);
     EXPECT_TRUE(opened);
-    EXPECT_EQ(tabs->currentWidget(), editor);
+    EXPECT_EQ(w.centralWidget(), editor);
 }
 TEST(SelectionMenu, CutAndPastePointFromMenuThenOpenItsProperties) {
     if (QGuiApplication::platformName() != "offscreen")
@@ -347,9 +345,8 @@ TEST(SelectionMenu, CutAndPastePointFromMenuThenOpenItsProperties) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     auto id = d.createPoint(d.revision(), {{"classname","light"},{"origin","0 0 24"},{"_light","255 200 100 250"}});
     ASSERT_TRUE(id);
@@ -400,7 +397,7 @@ TEST(SelectionMenu, CutAndPastePointFromMenuThenOpenItsProperties) {
     menu->setActiveAction(props);
     QTest::keyClick(menu, Qt::Key_Return);
     EXPECT_TRUE(opened);
-    EXPECT_EQ(tabs->currentWidget(), editor);
+    EXPECT_EQ(w.centralWidget(), editor);
     editor->undo(false);
     EXPECT_EQ(d.rowOfEntity(placed), -1);
     editor->undo(false);
@@ -412,9 +409,8 @@ TEST(BrushStamp, GridCommandsPasteCancelDuplicateRotateAndRespectTextFocus) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-48, -32, 0}, {48, 32, 32}, "GRID"));
     studio->refreshDraft();

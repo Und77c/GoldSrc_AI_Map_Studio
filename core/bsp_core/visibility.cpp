@@ -26,8 +26,6 @@ Result<BspWorld> BspWorld::loadVisibility(const QByteArray& input) {
     const auto model = world.record(14);
     world.root = qFromLittleEndian<int>(model + 36);
     world.pvs = checked.value().pvs;
-    if (world.pvs.visLeaves >= world.lumps[10].count)
-        return invalid("World visleaf count includes the solid leaf");
     return world;
 }
 
@@ -88,6 +86,9 @@ bool WorldPvs::isWorldLeaf(int leaf) const {
            qFromLittleEndian<int>(leaves.constData() + 28LL * leaf) != -2;
 }
 Visibility WorldPvs::visibility(int leaf) const {
+    return decodeVisibility(leaf, nullptr);
+}
+Visibility WorldPvs::decodeVisibility(int leaf, const Visibility* previous) const {
     Visibility out;
     out.leaf = leaf;
     if (visLeaves >= leaves.size() / 28 || !isWorldLeaf(leaf)) {
@@ -102,6 +103,7 @@ Visibility WorldPvs::visibility(int leaf) const {
     }
     const int bytes = (visLeaves + 7) / 8;
     QByteArray row;
+    row.reserve(bytes);
     while (row.size() < bytes) {
         if (pos >= length) {
             out.unavailable = "PVS 数据截断";
@@ -120,6 +122,12 @@ Visibility WorldPvs::visibility(int leaf) const {
         }
     }
     out.leaves = QBitArray::fromBits(row.constData(), visLeaves);
+    // Distinct VIS offsets can encode the same set. Validate each row before reusing its face mask.
+    if (previous && out.leaves == previous->leaves) {
+        out.faces = previous->faces;
+        out.visibleLeaves = previous->visibleLeaves;
+        return out;
+    }
     out.faces.resize(faceCount);
     out.visibleLeaves = int(out.leaves.count(true));
     for (int byte = 0; byte < bytes; ++byte) {
@@ -141,14 +149,16 @@ std::optional<QList<LeafVisibilityCount>> WorldPvs::topLeaves() const {
     if (compressed.isEmpty() || visLeaves <= 0 || visLeaves >= leaves.size() / 28) return {};
     QList<LeafVisibilityCount> top;
     QHash<int, LeafVisibilityCount> byOffset;
+    Visibility previous;
     for (int leaf = 1; leaf <= visLeaves; ++leaf) {
         if (!isWorldLeaf(leaf)) continue;
         const int offset = qFromLittleEndian<int>(leaves.constData() + 28LL * leaf + 4);
         auto counts = byOffset.constFind(offset);
         if (counts == byOffset.cend()) {
-            const auto result = visibility(leaf);
+            auto result = decodeVisibility(leaf, &previous);
             if (!result.unavailable.isEmpty()) return {};
             counts = byOffset.insert(offset, {leaf, result.visibleLeaves, int(result.faces.count(true))});
+            previous = std::move(result);
         }
         const LeafVisibilityCount entry{leaf, counts->visibleLeaves, counts->candidateFaces};
         // Visit leaf numbers in ascending order, preserving that order for ties.

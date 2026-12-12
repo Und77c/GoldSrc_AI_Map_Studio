@@ -67,6 +67,10 @@ TEST(Wad, PackedWadUsesBoundedRootEntry) {
     ASSERT_TRUE(loaded);
     EXPECT_EQ(loaded.value(),bytes);
     EXPECT_FALSE(gams::wad::readPackedWad(path,"../brick.wad"));
+    // Still within the file, but the last byte now belongs to the PAK directory.
+    put(pak,pak.size()-4,int(bytes.size())+1);
+    ASSERT_TRUE(write(path,pak));
+    EXPECT_FALSE(gams::wad::readPackedWad(path,"brick.wad"));
     put(pak,pak.size()-4,0x7fffffff);
     ASSERT_TRUE(write(path,pak));
     EXPECT_FALSE(gams::wad::readPackedWad(path,"brick.wad"));

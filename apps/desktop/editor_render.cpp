@@ -516,6 +516,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
     const float centerY = viewport.height() * .5f - pixel.y();
     QImage image;
     QList<float> depth;
+    const bool vulkan = gpu && gpu->isVulkan();
     const bool drawLinks = !hit && !samplePoint && !camera.targetLinks.isEmpty();
     QList<float> wireLinkDepth;
     if (drawLinks && style == RenderStyle::Wireframe)
@@ -523,7 +524,8 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
     auto allocateBuffers = [&] {
         image = QImage(size, QImage::Format_RGB32);
         if (image.isNull()) return false;
-        depth.resizeForOverwrite(qsizetype(size.width()) * size.height());
+        // Vulkan only needs a CPU depth buffer when a later pass will sample it.
+        if (!vulkan) depth.resizeForOverwrite(qsizetype(size.width()) * size.height());
         return true;
     };
     if (!gpuFrame && !allocateBuffers()) return {};
@@ -531,7 +533,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         if (camera.pointIds->size() != size || camera.pointIds->format() != QImage::Format_ARGB32)
             *camera.pointIds = QImage(size, QImage::Format_ARGB32);
         if (camera.pointIds->isNull()) return {};
-        camera.pointIds->fill(0);
+        if (!vulkan) camera.pointIds->fill(0);
     }
     if (!gpu) {
         image.fill(qRgb(28, 34, 41));
@@ -846,6 +848,17 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         }
     };
     const float cubeDepthExtent = pointCubeHalfSize * (std::abs(f.x()) + std::abs(f.y()) + std::abs(f.z()));
+    auto markerClipped = [&](const ScenePoint& point, float z) {
+        const bool direction = point.isTeleportDestination() && !point.forward.isNull();
+        const float extent = direction ? teleportArrowLength + teleportArrowHeadHalfWidth : cubeDepthExtent;
+        if (z + extent < 1 || (camera.farClip > 0 && z - extent > camera.farClip)) return true;
+        for (const auto& normal : sides) {
+            const float radius = direction ? extent * normal.length()
+                : pointCubeHalfSize * (std::abs(normal.x()) + std::abs(normal.y()) + std::abs(normal.z()));
+            if (QVector3D::dotProduct(point.position - camera.eye, normal) + radius < -.01f) return true;
+        }
+        return false;
+    };
     auto flushTriangles = [&] {
         if (brushTriangles.isEmpty()) return;
         const auto draw = [&](const BrushTriangle& t, const RasterBand* band) {
@@ -874,10 +887,10 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         if (!alpha)
             return;
         const auto p = view(point.position);
+        const bool selectedPoint = point.entity == entity || selection.contains({point.entity, -1});
         const bool centerClipped = p.z() < 1 || (camera.farClip > 0 && p.z() > camera.farClip);
         const bool teleport = point.isTeleportDestination();
         const bool direction = teleport && !point.forward.isNull();
-        const float depthExtent = direction ? teleportArrowLength + teleportArrowHeadHalfWidth : cubeDepthExtent;
         const auto* sprite = camera.models ? camera.models->sprite(point.entity) : nullptr;
         if (sprite) {
             if (centerClipped || (hit && sprite->editorIcon)) return;
@@ -889,7 +902,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             const double y0 = centerY - k * p.y() - frame.origin.y() * step;
             const QRectF bounds(x0, y0, frame.size.width() * step, frame.size.height() * step);
             if (wire.isActive()) {
-                wire.setPen(point.entity == entity ? QColor("#ff4545") : QColor("#a4c5d4"));
+                wire.setPen(selectedPoint ? QColor("#ff4545") : QColor("#a4c5d4"));
                 wire.drawRect(bounds);
                 if (wireLinkDepth.isEmpty()) return;
             }
@@ -915,7 +928,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                     const bool additive = asset.format == 1 || point.renderMode == 5;
                     if (!a || (additive && !(color & 0xffffff))) continue;
                     if (wire.isActive()) { z = inv; continue; }
-                    if (highlightSelection && point.entity == entity)
+                    if (highlightSelection && selectedPoint)
                         color = qRgb((qRed(color) + 510) / 3, qGreen(color) / 3, qBlue(color) / 3);
                     const auto back = row[x];
                     auto blend = [&](int src, int dst) {
@@ -937,7 +950,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             // Clip the posed triangles below, just as the GPU clips opaque models.
             flushTriangles();
             if (wire.isActive()) {
-                wire.setPen(point.entity == entity ? QColor("#ff4545") : QColor("#a4c5d4"));
+                wire.setPen(selectedPoint ? QColor("#ff4545") : QColor("#a4c5d4"));
             }
             model->faces(
                 camera.modelSeconds, [&](const auto& face, const mdl::Triangle& tri, const QImage* tex) {
@@ -970,7 +983,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                         for (size_t i = 1; i + 1 < poly.size(); ++i)
                             triangle(image, depth, project(poly[0]), project(poly[i]), project(poly[i + 1]),
                                      style == RenderStyle::Flat ? nullptr : tex, qRgb(160, 178, 182), 1,
-                                     highlightSelection && point.entity == entity ? SelectionTint::Object : SelectionTint::None,
+                                     highlightSelection && selectedPoint ? SelectionTint::Object : SelectionTint::None,
                                      camera, false, alpha,
                                      false, nullptr, point.entity);
                         if (hit && depth.front() > previousDepth) {
@@ -983,19 +996,14 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             return;
         }
         if (hit) return; // The editor's point marker has no map surface.
-        if (p.z() + depthExtent < 1 || (camera.farClip > 0 && p.z() - depthExtent > camera.farClip)) return;
+        if (markerClipped(point, p.z())) return;
         // Draw only the axis-aligned faces that face the eye. The same triangles
         // supply visible pixels, depth and picking IDs in both render backends.
         const QVector3D eye = camera.eye - point.position;
-        for (const auto& normal : sides) {
-            const float radius = direction ? (teleportArrowLength + teleportArrowHeadHalfWidth) * normal.length()
-                : pointCubeHalfSize * (std::abs(normal.x()) + std::abs(normal.y()) + std::abs(normal.z()));
-            if (QVector3D::dotProduct(-eye, normal) + radius < -.01f) return;
-        }
         flushTriangles();
         const auto& colors = teleport ? teleportMarkerColors : pointMarkerColors;
         constexpr std::array<QPoint, 4> corners{QPoint(-1,-1), QPoint(1,-1), QPoint(1,1), QPoint(-1,1)};
-        const auto tint = highlightSelection && point.entity == entity ? SelectionTint::CubeEdges : SelectionTint::None;
+        const auto tint = highlightSelection && selectedPoint ? SelectionTint::CubeEdges : SelectionTint::None;
         const auto drawMarkerFace = [&](QList<Vertex> face, QRgb color, SelectionTint faceTint) {
             face = clipDepth(face, 1, true);
             if (!face.isEmpty() && camera.farClip > 0)
@@ -1054,22 +1062,32 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         viewMatrix.setRow(2, viewRow(f));
         for (const auto& point : scene.points) {
             const auto* model = camera.models->get(point.entity);
+            const bool selectedPoint = highlightSelection && (point.entity == entity || selection.contains({point.entity, -1}));
             if (gpuFrame && !camera.models->sprite(point.entity) && opacity(point) == 255 &&
                 (!model || (camera.modelDistance && (point.position-camera.eye).length() > camera.modelDistance))) {
-                gpu->marker(point, camera, viewMatrix, highlightSelection && point.entity == entity);
+                gpu->marker(point, camera, viewMatrix, selectedPoint);
                 gpuModels.insert(point.entity);
                 continue;
             }
             if (!model || opacity(point) != 255 || camera.models->sprite(point.entity)) continue;
             if (camera.modelDistance && (point.position-camera.eye).length() > camera.modelDistance) continue;
-            gpu->model(*model, camera, viewMatrix, style, point.entity, highlightSelection && point.entity == entity);
+            gpu->model(*model, camera, viewMatrix, style, point.entity, selectedPoint);
             gpuModels.insert(point.entity);
         }
     }
-    const bool direct = gpuFrame && !drawLinks && deferredBrushes.isEmpty() && softwareBrushes.isEmpty() &&
-                        transparent.isEmpty() && scene.points.size() == gpuModels.size();
+    const bool noOverlays = !drawLinks && deferredBrushes.isEmpty() && softwareBrushes.isEmpty() && transparent.isEmpty();
+    const bool direct = gpuFrame && noOverlays && scene.points.size() == gpuModels.size();
+    const bool complete = vulkan && noOverlays && std::all_of(scene.points.cbegin(), scene.points.cend(),
+        [&](const ScenePoint& point) {
+            if (gpuModels.contains(point.entity) || !opacity(point)) return true;
+            // Model geometry and sprite bounds can extend well beyond a clipped origin.
+            if (camera.models && (camera.models->sprite(point.entity) || camera.models->get(point.entity))) return false;
+            return markerClipped(point, view(point.position).z());
+        });
+    if (vulkan && !complete) depth.resizeForOverwrite(qsizetype(size.width()) * size.height());
     if (gpuFrame && !direct && !allocateBuffers()) return {};
     if (gpu && !gpu->resolve(image, depth, camera.pointIds, direct)) return {};
+    if (complete) return image;
     if (direct) {
         *gpuFrame = true;
         return {};

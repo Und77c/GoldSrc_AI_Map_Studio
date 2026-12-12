@@ -154,6 +154,7 @@ bool fitsStaticPass(const StaticBrushKey& key) {
 } // namespace
 struct WalkGpu::State {
     std::unique_ptr<BrushBackend> backend;
+    bool vulkan{};
 #ifdef GAMS_VIEWPORT_LAB
     QOpenGLContext context;
     QOpenGLContext* windowContext{};
@@ -342,7 +343,8 @@ struct WalkGpu::State {
 #endif
 };
 WalkGpu::WalkGpu(BrushApi api) : state(std::make_unique<State>()) {
-    if (api == BrushApi::Vulkan) state->backend = makeVulkanBrushBackend();
+    state->vulkan = api == BrushApi::Vulkan;
+    if (state->vulkan) state->backend = makeVulkanBrushBackend();
 #if defined(GAMS_VIEWPORT_LAB) && defined(Q_OS_WIN)
     if (api == BrushApi::Direct3D11) state->backend = std::make_unique<BrushD3d11>();
 #endif
@@ -364,6 +366,10 @@ bool WalkGpu::hasWindowTarget() const {
 #endif
 }
 QString WalkGpu::device() const { return state->device; }
+bool WalkGpu::isVulkan() const { return state->vulkan; }
+qsizetype WalkGpu::lastReadbackBytes() const {
+    return state->backend ? state->backend->lastReadbackBytes() : 0;
+}
 qsizetype WalkGpu::staticBufferBytes() const { return state->staticBytes; }
 const QList<qsizetype>& WalkGpu::compositedBrushes() const { return state->compositedBrushes; }
 bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridStep, bool uvGrid) {

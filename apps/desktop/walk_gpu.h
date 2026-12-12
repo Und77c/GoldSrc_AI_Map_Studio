@@ -38,6 +38,7 @@ class WalkGpu {
               const WalkLightmap* lighting, bool selected, bool sky = false);
     bool configureSky(const EditorCamera&, QSize pixels);
     void model(const MapModel&, const EditorCamera&, const QMatrix4x4& view, RenderStyle, int entity, bool selected);
+    // On Vulkan an empty depth list skips CPU depth readback. The returned image may own new storage.
     bool resolve(QImage& image, QList<float>& depth, QImage* pointIds = nullptr, bool keepOnGpu = false);
 #ifdef GAMS_VIEWPORT_LAB
     void present(unsigned framebuffer, QSize windowPixels);
@@ -45,6 +46,8 @@ class WalkGpu {
 #endif
     void marker(const ScenePoint&, const EditorCamera&, const QMatrix4x4& view, bool selected);
     bool hasWindowTarget() const;
+    bool isVulkan() const;
+    qsizetype lastReadbackBytes() const;
     QString device() const;
 
   private:

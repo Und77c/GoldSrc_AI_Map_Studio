@@ -289,10 +289,9 @@ void MapEditor::rebuildVisibility() {
     visibilityRefresh = false;
 }
 void MapEditor::hideSelection(bool others) {
-    if (walkingPosition() || (solids.isEmpty() && entity < 0))
-        return;
-    const auto keep = solids;
-    const int point = solids.isEmpty() ? entity : -1;
+    if (walkingPosition()) return;
+    const auto keep = regionMembers();
+    if (keep.isEmpty()) return;
     const auto& draft = *studio.activeDraft();
     for (const auto& b : scene.brushes)
         if (keep.contains({b.entity, b.index}) != others) {
@@ -303,11 +302,11 @@ void MapEditor::hideSelection(bool others) {
                 QCryptographicHash::hash(draft.document().view(span), QCryptographicHash::Sha256);
         }
     for (const auto& p : scene.points)
-        if ((p.entity == point) != others)
+        if (keep.contains({p.entity,-1}) != others)
             hiddenEntities.insert(p.entity);
     rebuildVisibility();
     if (others)
-        setSelection(keep, point);
+        selectRegion(keep);
 }
 void MapEditor::editCordon() {
     QDialog d(this);
@@ -483,6 +482,7 @@ void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build
         hiddenBrushes.clear();
         hiddenBrushIdentity.clear();
         hiddenEntities.clear();
+        isolatedGroup.clear();
         rebuildVisibility();
     });
     shortcut(reveal, Qt::Key_U);

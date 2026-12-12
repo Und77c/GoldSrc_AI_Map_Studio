@@ -30,14 +30,13 @@ TEST(StudioDesktop, ProjectEntryDoubleClickReferencesAndAtomicBatch) {
     ASSERT_TRUE(window.createProject(project));
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* explorer = qobject_cast<QTreeWidget*>(tabs->widget(0));
+    auto* explorer = window.findChild<QTreeWidget*>("projectExplorer");
     ASSERT_TRUE(explorer);
     auto maps = explorer->findItems("MAP", Qt::MatchExactly);
     ASSERT_EQ(maps.size(), 1);
     explorer->itemDoubleClicked(maps.first(), 0);
-    ASSERT_EQ(tabs->tabText(tabs->currentIndex()), "实体工作台");
-    auto& studio = *static_cast<EntityStudio*>(tabs->currentWidget());
+    ASSERT_TRUE(window.findChild<QWidget*>("mapStudio")->isVisible());
+    auto& studio = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* tree = studio.findChild<QTreeWidget*>("mapEntityTree");
     auto* table = studio.findChild<QTableWidget*>("mapPairs");
     auto* links = studio.findChild<QListWidget*>("mapLinks");

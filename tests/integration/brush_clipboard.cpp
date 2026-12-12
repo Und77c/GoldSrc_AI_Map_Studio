@@ -154,9 +154,8 @@ TEST(BrushClipboard, MenuAndShortcutsPasteCancelCutDeleteUndoWholeGroup) {
     w.show();
     w.activateWindow();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-64, -16, 0}, {-32, 16, 32}, "GRID"));
     ASSERT_TRUE(d.addBox({32, -16, 0}, {64, 16, 32}, "GRID"));

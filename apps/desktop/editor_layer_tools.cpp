@@ -14,10 +14,91 @@
 #include <QTableWidget>
 
 namespace gams {
+QString MapEditor::numberedGroupName(int number) {
+    // Stored in the MAP like any other named visibility group, independent of UI language.
+    return QStringLiteral("组 %1").arg(number);
+}
+BrushKeys MapEditor::regionMembers() const {
+    auto members = solids;
+    for (int id : regionPoints) members.insert({id, -1});
+    const auto* d = studio.activeDraft();
+    if (solids.isEmpty() && entity >= 0 && d && d->editable(entity) &&
+        d->document().entities().at(d->rowOfEntity(entity)).brushes.isEmpty() &&
+        d->firstValue(entity, "classname") != "worldspawn") members.insert({entity, -1});
+    return members;
+}
+void MapEditor::selectRegion(BrushKeys members, bool additive) {
+    QSet<int> points;
+    members.removeIf([&](const auto& key) {
+        if (key.second >= 0) return false;
+        points.insert(key.first);
+        return true;
+    });
+    const int primary = members.isEmpty() && points.size() == 1 ? *points.cbegin() : -1;
+    setSelection(std::move(members), primary, {}, additive, std::move(points));
+}
+bool MapEditor::outsideNumberedGroup(int owner, int index) const {
+    if (isolatedGroup.isEmpty()) return false;
+    const auto found = layers.memberships.constFind({owner, index});
+    return found == layers.memberships.cend() || !found->contains(isolatedGroup);
+}
+void MapEditor::storeNumberedGroup(int number) {
+    auto* d = studio.activeDraft();
+    if (!d || walkingPosition()) return;
+    const auto members = regionMembers();
+    if (members.isEmpty()) {
+        hint->setText(uiText("先点选对象，或在二维视图框选要加入编号组的区域。"));
+        return;
+    }
+    const auto name = numberedGroupName(number);
+    auto next = layers;
+    if (!next.groups.contains(name)) next.groups.insert(name, true);
+    int added = 0;
+    for (auto key : members) {
+        auto& names = next.memberships[key];
+        if (!names.contains(name)) { names.append(name); ++added; }
+    }
+    if (added && !applyLayers(next, revision)) return;
+    hint->setText(uiText("已加入%1 · 新增 %2 个对象。Ctrl+%3 只看此组。").arg(name).arg(added).arg(number));
+}
+void MapEditor::showNumberedGroup(int number) {
+    if (!studio.activeDraft() || walkingPosition()) return;
+    if (!number) {
+        if (!isolatedGroup.isEmpty()) {
+            isolatedGroup.clear();
+            rebuildVisibility();
+            hint->setText(uiText("已退出编号组，恢复之前的视图。"));
+        }
+        return;
+    }
+    const auto name = numberedGroupName(number);
+    if (std::none_of(layers.memberships.cbegin(), layers.memberships.cend(),
+                     [&](const QStringList& names) { return names.contains(name); })) {
+        hint->setText(uiText("%1 还没有成员。先框选，再按 Ctrl+Shift+%2 加入。").arg(name).arg(number));
+        return;
+    }
+    if (problemSolo) clearProblem();
+    isolatedGroup = name;
+    rebuildVisibility();
+    BrushKeys visible;
+    for (const auto& b : scene.brushes)
+        if (!(b.displayGroups & viewportHiddenGroups())) visible.insert({b.entity, b.index});
+    for (const auto& p : scene.points) visible.insert({p.entity, -1});
+    selectRegion(visible);
+    hint->setText(uiText("仅显示%1 · %2 个可见对象。Ctrl+0 返回。").arg(name).arg(visible.size()));
+}
 void MapEditor::addLayerMenus(QMenu* edit) {
     layerMenu = edit->addMenu(uiText("自定义可见组"));
     connect(layerMenu, &QMenu::aboutToShow, this, [this] {
         layerMenu->clear();
+        for (int n = 1; n <= 4; ++n) {
+            auto* group = layerMenu->addMenu(uiText("编号组 %1").arg(n));
+            group->addAction(uiText("加入所选对象\tCtrl+Shift+%1").arg(n), this, [this,n] { storeNumberedGroup(n); });
+            group->addAction(uiText("选回并只显示此组\tCtrl+%1").arg(n), this, [this,n] { showNumberedGroup(n); });
+        }
+        layerMenu->addAction(uiText("退出编号组\tCtrl+0"), this, [this] { showNumberedGroup(0); })
+            ->setEnabled(!isolatedGroup.isEmpty());
+        layerMenu->addSeparator();
         layerMenu->addAction(uiText("管理组和所选对象…"), this, &MapEditor::manageLayers)->setObjectName("manageVisibilityGroups");
         if (!layers.groups.isEmpty()) layerMenu->addSeparator();
         for (auto i = layers.groups.begin(); i != layers.groups.end(); ++i) {
@@ -44,27 +125,23 @@ void MapEditor::addLayerMenus(QMenu* edit) {
         pathMenu->addAction(uiText(label), this, [this, cmd] { editPath(cmd); })->setObjectName(
             QStringList{"duplicatePath","reversePath","splitPath","mergePath"}.at(int(cmd)));
 }
-void MapEditor::applyLayers(const EditorLayers& next, quint64 expected) {
+bool MapEditor::applyLayers(const EditorLayers& next, quint64 expected) {
     auto* d = studio.activeDraft();
-    if (!d || document != d->documentId() || walkingPosition()) return;
-    const auto selected = solids;
-    const int point = entity;
+    if (!d || document != d->documentId() || walkingPosition()) return false;
+    auto members = regionMembers();
     const auto result = next.save(*d, expected, layers);
     changed(result);
-    if (!result) return;
-    BrushKeys visible;
-    for (const auto& key : selected)
-        if (!next.hidden(key.first, key.second)) visible.insert(key);
-    if (!visible.isEmpty()) setSelection(visible);
-    else if (selected.isEmpty() && point >= 0 && !next.hidden(point, -1)) choose(point, -1);
+    if (!result) return false;
+    members.removeIf([&](auto key) { return next.hidden(key.first, key.second) || outsideNumberedGroup(key.first, key.second); });
+    selectRegion(std::move(members));
+    return true;
 }
 void MapEditor::manageLayers() {
     auto* d = studio.activeDraft();
     if (!d || walkingPosition()) return;
     const auto expected = d->revision();
     const auto original = d->documentId();
-    BrushKeys members = solids;
-    if (members.isEmpty() && entity >= 0 && d->firstValue(entity, "classname") != "worldspawn") members.insert({entity,-1});
+    const BrushKeys members = regionMembers();
     QDialog dialog(this);
     dialog.setWindowTitle(uiText("自定义可见组"));
     QVBoxLayout layout(&dialog);

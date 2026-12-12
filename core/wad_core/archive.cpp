@@ -103,7 +103,7 @@ Result<QByteArray> readPackedWad(const QString& pak, const QString& name) {
         if (QString::fromLatin1(entry).compare(name,Qt::CaseInsensitive)) continue;
         const qint64 position = u32(index,offset+56), length = u32(index,offset+60);
         if (position < 12 || length < 12 || length > maxBytes || position + length > file.size() ||
-            !file.seek(position)) return invalid;
+            (position < start + size && position + length > start) || !file.seek(position)) return invalid;
         auto bytes = file.read(length);
         if (bytes.size() == length && bytes.startsWith("WAD3")) return bytes;
         return invalid;

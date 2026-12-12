@@ -50,7 +50,6 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
     connect(area, &QMdiArea::subWindowActivated, this, [this](QMdiSubWindow* sub) {
         if (!sub || switching) return;
         if (auto* page = documentFor(sub); page && page != activeDocument()) {
-            page->tabs.setCurrentWidget(page->editor);
             page->editor->viewportLayout()->showFourViews();
             activate(page);
         }
@@ -71,7 +70,6 @@ void MapWorkspace::showEvent(QShowEvent* event) {
 MapWorkspace::~MapWorkspace() {
     switching = true;
     for (auto* doc : documents()) {
-        doc->tabs.blockSignals(true);
         doc->editor->viewportLayout()->detachMapArea();
     }
     area->setParent(this);
@@ -185,7 +183,6 @@ void MapWorkspace::requestClose(Window* document) {
         setWindowTitle((QStringLiteral("GoldSrc AI Map Studio ") + QCoreApplication::applicationVersion()).trimmed());
     }
     pages->removeWidget(document);
-    document->tabs.blockSignals(true);
     document->editor->viewportLayout()->detachMapArea();
     document->deleteLater();
 }

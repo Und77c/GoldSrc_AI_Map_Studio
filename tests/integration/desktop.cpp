@@ -47,78 +47,69 @@ bool wait(Window& w) {
     return !w.busy();
 }
 } // namespace
-TEST(Desktop, ToolsMenuOpensLocalizedPagesAndReturnsToMap) {
+TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
     Window window;
-    window.resize(860, 620);
     window.show();
-    QApplication::processEvents();
-    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
+    auto* map = window.centralWidget();
+    auto* bar = window.findChild<QToolBar*>("mapFileBar");
     auto* menu = window.findChild<QMenu*>("studioToolsMenu");
-    auto* navigation = window.findChild<QToolBar*>("toolPageNavigation");
-    auto* title = window.findChild<QLabel*>("activeToolPage");
-    auto* back = window.findChild<QAction*>("toolReturnToMap");
-    auto* mapToolbar = window.findChild<QToolBar*>("mapFileBar");
-    ASSERT_TRUE(tabs && menu && navigation && title && back && mapToolbar);
-    const auto screenshots = qEnvironmentVariable("GAMS_TOOL_PAGE_SCREENSHOTS");
-    auto capture = [&](const QString& name) {
-        if (!screenshots.isEmpty()) {
-            QApplication::processEvents();
-            EXPECT_TRUE(window.grab().save(QDir(screenshots).filePath(name + ".png")));
-        }
-    };
-    auto* map = tabs->currentWidget();
-    EXPECT_TRUE(navigation->isHidden());
-    EXPECT_TRUE(mapToolbar->isVisible());
-    const QList<QStringList> groups{{"编译与检查", "编译工作台", "编译历史", "编译日志", "BSP 检查器", "检查报告"},
-                                    {"资源与预览", "资源管理器", "模型浏览器", "WAD 浏览器", "精灵浏览器"}};
-    for (const auto& expected : groups) {
-        auto* submenuAction = [&]() -> QAction* {
-            for (auto* action : menu->actions())
-                if (action->text() == expected.first()) return action;
-            return nullptr;
-        }();
-        ASSERT_TRUE(submenuAction && submenuAction->menu());
-        QStringList entries;
-        for (auto* action : submenuAction->menu()->actions()) {
-            entries.append(action->text());
-            action->trigger();
-            EXPECT_EQ(title->text(), action->text());
-            EXPECT_TRUE(navigation->isVisible());
-            EXPECT_TRUE(mapToolbar->isHidden());
-            EXPECT_NE(tabs->currentWidget(), map);
-        }
-        EXPECT_EQ(entries, expected.mid(1));
-    }
-    auto* detection = window.findChild<QAction*>("open_toolDetection");
-    ASSERT_TRUE(detection);
-    detection->trigger();
-    EXPECT_EQ(title->text(), "编译工具检测");
-    auto* results = window.findChild<QPlainTextEdit*>("toolInfo");
-    ASSERT_TRUE(results);
-    EXPECT_TRUE(results->isVisible());
-    EXPECT_GT(results->viewport()->height(), 60);
-    capture("tool-detection");
-    auto* compiler = window.findChild<QAction*>("open_compilerStudio");
-    ASSERT_TRUE(compiler);
-    compiler->trigger();
-    auto* diagnostics = window.findChild<QListWidget*>("issues");
-    ASSERT_TRUE(diagnostics);
-    EXPECT_TRUE(diagnostics->isVisible());
-    EXPECT_GT(diagnostics->viewport()->height(), 60);
-    capture("compiler-studio");
-    for (const auto& [id, name] : QList<QPair<QString, QString>>{{"open_projectExplorer", "工程浏览器"},
-                                                                 {"open_mapStudio", "实体工作台"}}) {
-        auto* action = window.findChild<QAction*>(id);
-        ASSERT_TRUE(action);
+    ASSERT_TRUE(map && bar && menu);
+    QList<QWidget*> opened;
+    auto check = [&](QAction* action) {
+        const auto id = action->objectName().sliced(5);
+        auto* content = window.findChild<QWidget*>(id);
+        ASSERT_TRUE(content);
         action->trigger();
-        EXPECT_EQ(title->text(), name);
+        auto* dialog = qobject_cast<QDialog*>(content->window());
+        ASSERT_TRUE(dialog);
+        EXPECT_TRUE(content->isVisible());
+        EXPECT_FALSE(dialog->isModal());
+        EXPECT_EQ(dialog->windowTitle(), action->text());
+        EXPECT_FALSE(opened.contains(dialog));
+        opened << dialog;
+        dialog->resize(dialog->size() + QSize(12, 8));
+        const auto size = dialog->size();
+        dialog->close();
+        EXPECT_TRUE(dialog->isHidden());
+        action->trigger();
+        EXPECT_EQ(content->window(), dialog);
+        EXPECT_EQ(dialog->size(), size);
+        EXPECT_TRUE(map->isVisible() && bar->isVisible());
+    };
+    const QMap<QString, QStringList> groups{
+        {"编译与检查", {"编译工作台", "编译历史", "编译日志", "BSP 检查器", "检查报告"}},
+        {"资源与预览", {"资源管理器", "模型浏览器", "WAD 浏览器", "精灵浏览器"}}};
+    for (auto* action : menu->actions()) {
+        if (action->menu()) {
+            QStringList entries;
+            for (auto* tool : action->menu()->actions()) {
+                entries << tool->text();
+                check(tool);
+            }
+            EXPECT_EQ(entries, groups.value(action->text()));
+        } else if (action->objectName().startsWith("open_")) {
+            check(action);
+        }
     }
-    capture("entity-studio");
-    EXPECT_EQ(back->text(), "返回地图");
-    back->trigger();
-    EXPECT_EQ(tabs->currentWidget(), map);
-    EXPECT_TRUE(navigation->isHidden());
-    EXPECT_TRUE(mapToolbar->isVisible());
+    ASSERT_EQ(opened.size(), 12);
+    for (auto* dialog : opened) EXPECT_TRUE(dialog->isVisible());
+    auto* info = window.findChild<QPlainTextEdit*>("toolInfo");
+    auto* issues = window.findChild<QListWidget*>("issues");
+    ASSERT_TRUE(info && issues);
+    EXPECT_GT(info->viewport()->height(), 60);
+    EXPECT_GT(issues->viewport()->height(), 60);
+    auto* last = opened.last();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return QApplication::activeWindow() == last; }));
+    QTest::keyClick(last, Qt::Key_F2);
+    EXPECT_TRUE(last->isHidden());
+    EXPECT_TRUE(map->isVisible());
+    const auto screenshots = qEnvironmentVariable("GAMS_TOOL_PAGE_SCREENSHOTS");
+    if (!screenshots.isEmpty()) {
+        EXPECT_TRUE(info->window()->grab().save(QDir(screenshots).filePath("tool-detection.png")));
+        EXPECT_TRUE(issues->window()->grab().save(QDir(screenshots).filePath("compiler-studio.png")));
+        auto* studio = window.findChild<QWidget*>("mapStudio");
+        EXPECT_TRUE(studio->window()->grab().save(QDir(screenshots).filePath("entity-studio.png")));
+    }
 }
 TEST(Desktop, AutosaveAndViewportPreferencesApplyAndCancel) {
     QTemporaryDir dir;
@@ -175,7 +166,7 @@ TEST(Desktop, AutosaveAndViewportPreferencesApplyAndCancel) {
     auto tick = [&] { EXPECT_TRUE(QMetaObject::invokeMethod(timer, "timeout", Qt::DirectConnection)); };
     tick();
     EXPECT_TRUE(recoveries().isEmpty());
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto* draft = studio->activeDraft();
     ASSERT_TRUE(draft);
     ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname","info_target"}}));
@@ -241,7 +232,7 @@ TEST(Desktop, FgdAssetReportUsesCompletedPreloadResultsAndFiltersMissingFiles) {
     window.show();
     auto* action = window.findChild<QAction*>("fgdAssetReport");
     ASSERT_TRUE(action);
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     const auto revision = studio->activeDraft()->revision();
     QTimer::singleShot(0, &window, [&] {
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -279,7 +270,7 @@ TEST(Desktop, FgdAssetReportUsesCompletedPreloadResultsAndFiltersMissingFiles) {
 }
 TEST(Desktop, BundledGameDefinitionsLoadOnStartupAndSwitch) {
     Window window;
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* picker = window.findChild<QComboBox*>("editorPointClass");
     ASSERT_TRUE(picker);
     EXPECT_GE(picker->findText("hostage_entity"), 0);
@@ -309,7 +300,7 @@ TEST(Desktop, BundledGameDefinitionsLoadOnStartupAndSwitch) {
     EXPECT_EQ(picker->findText("hostage_entity"), -1);
     Window reopened;
     EXPECT_EQ(reopened.findChild<QComboBox*>("editorPointClass")->findText("hostage_entity"), -1);
-    auto* restored = static_cast<EntityStudio*>(static_cast<QTabWidget*>(reopened.centralWidget())->widget(1));
+    auto* restored = static_cast<EntityStudio*>(reopened.findChild<QWidget*>("mapStudio"));
     const auto gameFgds = bundledGameFgds("Half-Life");
     EXPECT_EQ(restored->gameFgdPaths(), gameFgds);
     EXPECT_EQ(restored->fgdPaths(), gameFgds + compilerResources(Family::ZHLT, {}).fgds);
@@ -321,7 +312,7 @@ TEST(Desktop, ClearedOrLegacyFgdSettingsTakePriorityAndBundledFileCanBeRestored)
     EXPECT_EQ(activeGameFgds(prefs), QStringList{"legacy.fgd"});
     prefs.setValue("editor/game/fgds", QStringList{});
     Window window;
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     EXPECT_TRUE(studio->fgdPaths().isEmpty());
     QTimer::singleShot(0, &window, [&] {
         auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -358,7 +349,7 @@ TEST(Desktop, ObjectPickerTracksActivePointDefinitions) {
     prefs.setValue("editor/game/fgds", QStringList{main, extra});
     prefs.setValue("editor/defaultPointClass", "env_sprite");
     Window window;
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* picker = window.findChild<QComboBox*>("editorPointClass");
     ASSERT_TRUE(picker && studio->activeDraft());
     const auto revision = studio->activeDraft()->revision();
@@ -394,7 +385,7 @@ TEST(Desktop, MissingFgdSurvivesApplyAndCanBeRestored) {
     prefs.setValue("editor/game/fgds", files);
     Window w;
     w.show();
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->fgdPaths().isEmpty());
     QTimer::singleShot(0,&w,[&] {
         auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -666,6 +657,27 @@ TEST(Desktop, ChineseFgdEditionPreservesGameSchema) {
     ASSERT_TRUE(chinese.value().field("light", "_light"));
     EXPECT_EQ(chinese.value().field("light", "_light")->label, "亮度");
     EXPECT_EQ(chinese.value().field("light", "spawnflags")->options.first().label, "初始熄灭");
+}
+
+TEST(Desktop, BundledCsNumericChoicesRecognizeZeroAndLegacyEmptyValues) {
+    for (const auto& path : {csFgdOriginal, csFgdChinese}) {
+        const auto catalog = FgdCatalog::read(path);
+        ASSERT_TRUE(catalog);
+        for (const auto& cls : catalog.value().classes()) {
+            for (const auto& field : cls.fields) {
+                if (field.type != "choices") continue;
+                SCOPED_TRACE((path + " " + cls.name + "." + field.key).toStdString());
+                QMap<QString, QString> labels;
+                for (const auto& option : field.options)
+                    labels.insert(option.value, option.label);
+                if (!labels.contains(QString{})) continue;
+                ASSERT_TRUE(labels.contains("0"));
+                EXPECT_EQ(labels.value("0"), labels.value(QString{}));
+                ASSERT_TRUE(field.defaultValue && !field.defaultValue->isEmpty());
+                EXPECT_TRUE(labels.contains(*field.defaultValue));
+            }
+        }
+    }
 }
 
 TEST(Desktop, ChineseCompilerCaptionsFollowInstalledFieldsAndValues) {
@@ -1116,7 +1128,7 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
     Window reopened;
     EXPECT_EQ(reopened.findChild<QComboBox*>("editorGrid")->currentText(), oldGrid);
     EXPECT_EQ(reopened.findChild<QLineEdit*>("toolDir")->text(), oldPath);
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(reopened.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(reopened.findChild<QWidget*>("mapStudio"));
     EXPECT_TRUE(studio->catalog().classes().contains("layout_fixture"));
     QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
     EXPECT_TRUE(studio->catalog().classes().contains("extra_fixture"));
@@ -2156,9 +2168,8 @@ TEST(Desktop, BreakCancelsActiveBuildFromConsole) {
     auto* cancel = w.findChild<QAction*>("cancelBuild");
     ASSERT_TRUE(cancel);
     EXPECT_FALSE(cancel->isEnabled());
-    auto* tabs = qobject_cast<QTabWidget*>(w.centralWidget());
     auto* console = w.findChild<QPlainTextEdit*>("console");
-    tabs->setCurrentWidget(console);
+    w.findChild<QAction*>("open_console")->trigger();
     console->setFocus();
     w.compile();
     ASSERT_TRUE(QTest::qWaitFor([&] { return console->toPlainText().contains("Starting csg"); }, 10000));
@@ -2180,7 +2191,6 @@ TEST(Desktop, KeyboardF9CancelInterruptAndRetry) {
     ASSERT_TRUE(w.createProject(project));
     w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
     w.findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
-    auto* tabs = qobject_cast<QTabWidget*>(w.centralWidget());
     auto* console = w.findChild<QPlainTextEdit*>("console");
     auto* history = w.findChild<QListWidget*>("history");
     auto* status = w.findChild<QLabel*>("buildStatus");
@@ -2209,7 +2219,7 @@ TEST(Desktop, KeyboardF9CancelInterruptAndRetry) {
             }
         });
         responder.start(0);
-        QTest::keyClick(tabs->currentWidget(), Qt::Key_F9, modifiers);
+        QTest::keyClick(w.centralWidget(), Qt::Key_F9, modifiers);
         return opened;
     };
 
@@ -2243,17 +2253,14 @@ TEST(Desktop, EntityWarningDoubleClickPropertiesAndSnapshotIdentity) {
     window.show();
     window.inspect(path);
     ASSERT_TRUE(wait(window));
-    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
     auto* warnings = window.findChild<QListWidget*>("entityWarnings");
     auto* report = window.findChild<QTextBrowser*>("qaReportBody");
     auto* list = window.findChild<QListWidget*>("entityList");
     auto* props = window.findChild<QTableWidget*>("entityProperties");
     auto* links = window.findChild<QListWidget*>("entityLinks");
     auto* identity = window.findChild<QLabel*>("entityIdentity");
-    ASSERT_TRUE(tabs && warnings && report && list && props && links && identity);
-    for (int i = 0; i < tabs->count(); ++i)
-        if (tabs->tabText(i) == "检查报告")
-            tabs->setCurrentIndex(i);
+    ASSERT_TRUE(warnings && report && list && props && links && identity);
+    window.findChild<QAction*>("open_qaReport")->trigger();
     QApplication::processEvents();
     EXPECT_TRUE(report->toPlainText().contains("BSP 检查报告"));
     EXPECT_TRUE(report->toPlainText().contains("严重程度"));

@@ -98,15 +98,14 @@ TEST(SnapshotDesktop, RerunAsIsRestoresGameResourcesAndIdenticalPackage) {
     auto* rerun = w.findChild<QPushButton*>("rerunHistoricalBuild");
     ASSERT_EQ(history->count(), 1);
     history->setCurrentRow(0);
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    tabs->setCurrentWidget(w.findChild<QWidget*>("buildHistory"));
+    w.findChild<QAction*>("open_buildHistory")->trigger();
     w.findChild<QPushButton*>("inspectBuildAssets")->click();
-    auto* assetStatus = tabs->currentWidget()->findChild<QLabel*>("assetStatus");
+    auto* assetStatus = w.findChild<QLabel*>("assetStatus");
     ASSERT_TRUE(assetStatus);
     ASSERT_TRUE(QTest::qWaitFor([&] { return assetStatus->text().contains("处引用"); }, 10000))
         << assetStatus->text().toStdString();
     EXPECT_TRUE(assetStatus->toolTip().contains(original.filePath("snapshot/resources")));
-    tabs->setCurrentWidget(w.findChild<QWidget*>("buildHistory"));
+    w.findChild<QAction*>("open_buildHistory")->trigger();
     ASSERT_TRUE(rerun->isEnabled());
     rerun->click();
     ASSERT_TRUE(finished(w));
@@ -205,7 +204,7 @@ TEST(SnapshotDesktop, RerunAsIsUsesSelectedInputsCommandsAndProducesIdenticalBsp
     for (int i = 0; i < order.size(); ++i) EXPECT_TRUE(expected[i].startsWith(order[i].toLatin1() + " stdout | "));
     EXPECT_TRUE(expected[2].contains("input.rad"));
 
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto* draft = studio->activeDraft();
     ASSERT_TRUE(draft);
     ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname", "info_target"}, {"targetname", "draft_only"}}));
@@ -281,8 +280,7 @@ TEST(SnapshotDesktop, BuildSelectedDraftThenCompareViewAndReplayHistory) {
     Window w;
     w.show();
     ASSERT_TRUE(w.createProject(p));
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto* input = w.findChild<QComboBox*>("buildInput");
     auto* family = w.findChild<QComboBox*>("family");
     auto* build = w.findChild<QPushButton*>("build");
@@ -336,10 +334,10 @@ TEST(SnapshotDesktop, BuildSelectedDraftThenCompareViewAndReplayHistory) {
     view->click();
     EXPECT_TRUE(sawOldMap);
     w.findChild<QPushButton*>("inspectBuildAssets")->click();
-    ASSERT_EQ(tabs->tabText(tabs->currentIndex()), "资源管理器");
-    auto* resources=tabs->currentWidget()->findChild<QLabel*>("assetStatus");
+    ASSERT_TRUE(w.findChild<QWidget*>("assetManager")->isVisible());
+    auto* resources=w.findChild<QLabel*>("assetStatus");
     ASSERT_TRUE(QTest::qWaitFor([&]{return resources->text().contains("处引用");},10000));
-    EXPECT_FALSE(tabs->currentWidget()->findChild<QPushButton*>("assetPlace")->isEnabled());
+    EXPECT_FALSE(w.findChild<QPushButton*>("assetPlace")->isEnabled());
     build->click();
     ASSERT_TRUE(finished(w));
     ASSERT_EQ(status->text(), "编译成功");

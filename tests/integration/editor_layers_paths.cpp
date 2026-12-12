@@ -2,6 +2,7 @@
 #include "apps/desktop/editor_paths.h"
 #include "apps/desktop/entity_studio.h"
 #include "apps/desktop/map_editor.h"
+#include "apps/desktop/window.h"
 #include "core/map_core/map_copy.h"
 #include <QApplication>
 #include <QMenu>
@@ -274,6 +275,164 @@ TEST(EditorLayers, EditMenuAssignsTwoGroupsTogglesVisibilityAndEditsSelectedPath
     reverse->trigger();
     EXPECT_EQ(studio.activeDraft()->firstValue(3,"target"),"n2");
     EXPECT_TRUE(edit.findChild<QAction*>("gridUnderlay3"));
+}
+TEST(EditorLayers, NumberedGroupsRecallMixedRegionsAppendAndRestoreVisibility) {
+    QTemporaryDir tmp;
+    const auto file = tmp.filePath("numbered.map");
+    MapDraft fixture(MapDocument::parse(world).value());
+    for (double x : {-160., 160.}) {
+        ASSERT_TRUE(fixture.addBox({x-72,-64,0}, {x+72,64,8}, "GRID"));
+        ASSERT_TRUE(fixture.addBox({x-72,52,8}, {x+72,64,80}, "GRID"));
+        ASSERT_TRUE(fixture.addBox({x-72,-64,8}, {x-60,52,80}, "GRID"));
+        ASSERT_TRUE(fixture.addBox({x+60,16,8}, {x+72,52,80}, "GRID"));
+        ASSERT_TRUE(fixture.createPoint(fixture.revision(), {{"classname","light"},{"origin",QString("%1 22 48").arg(x)}}));
+        ASSERT_TRUE(fixture.createPoint(fixture.revision(), {{"classname","info_target"},{"origin",QString("%1 -28 24").arg(x+24)}}));
+    }
+    auto door = fixture.convertBrush(0, 3, "func_door");
+    ASSERT_TRUE(door);
+    ASSERT_TRUE(writeSource(file, fixture.document().originalBytes()));
+    EntityStudio studio;
+    MapEditor editor(studio);
+    QMenu edit;
+    editor.addBrushActions(&edit);
+    studio.documentChanged = [&] { editor.refresh(); };
+    ASSERT_TRUE(studio.openMap(file));
+    editor.resize(1340, 850);
+    editor.show();
+    QApplication::processEvents();
+    editor.frame();
+    auto* top = editor.findChild<QWidget*>("topView");
+    auto* camera = editor.findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(top && camera);
+    auto* modes = camera->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(modes);
+    modes->activated(modes->findData(5)); // Flat colors make the pieces easy to see in the demonstration.
+    top->setFocus();
+    auto* draft = studio.activeDraft();
+    const auto initial = draft->document().originalBytes();
+    const auto captureDir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    auto capture = [&](QString name) {
+        if (captureDir.isEmpty()) return;
+        QApplication::processEvents();
+        EXPECT_TRUE(top->grab().save(QDir(captureDir).filePath(name+"-top.png")));
+        EXPECT_TRUE(camera->grab().save(QDir(captureDir).filePath(name+"-camera.png")));
+    };
+    auto dragRoom = [&](int centerX, bool record) {
+        const double scale = std::min(2., .82 * std::min(top->width()/464., top->height()/128.));
+        auto pixel = [&](int x,int y) { return QPoint(qRound(top->width()*.5+x*scale), qRound(top->height()*.5-y*scale)); };
+        const QPoint from = pixel(centerX-82,73), to = pixel(centerX+82,-73);
+        QTest::mousePress(top, Qt::LeftButton, {}, from);
+        for (int i=1; i<=6; ++i) {
+            QTest::mouseMove(top, from + (to-from)*i/6);
+            if (record) capture("drag"+QString::number(i));
+        }
+        QTest::mouseRelease(top, Qt::LeftButton, {}, to);
+    };
+    auto key = [&](Qt::Key n, bool store = false) {
+        QTest::keyClick(top,n,store ? Qt::ControlModifier|Qt::ShiftModifier : Qt::ControlModifier);
+        QApplication::processEvents();
+    };
+    auto countVisible = [&] {
+        const auto visible = editor.visibleCompileMap();
+        EXPECT_TRUE(visible);
+        int brushes = 0, points = 0;
+        if (visible) for (const auto& ent : visible.value().entities()) {
+            brushes += int(ent.brushes.size());
+            points += ent.brushes.isEmpty();
+        }
+        return qMakePair(brushes,points);
+    };
+    capture("all");
+    dragRoom(-160,true);
+    capture("selected");
+    key(Qt::Key_1,true);
+    const auto first = EditorLayers::read(*draft);
+    ASSERT_EQ(first.memberships.size(),6);
+    EXPECT_EQ(first.memberships.value({door.value().first,0}), QStringList{"组 1"});
+    capture("stored");
+    // The first slot works immediately, without a second group or clearing the selection.
+    const auto storedRevision = draft->revision();
+    EXPECT_EQ(countVisible(),qMakePair(8,4));
+    key(Qt::Key_1);
+    EXPECT_EQ(countVisible(),qMakePair(4,2));
+    capture("focus1");
+    key(Qt::Key_0);
+    EXPECT_EQ(countVisible(),qMakePair(8,4));
+    EXPECT_EQ(draft->revision(),storedRevision);
+    capture("exit1");
+    key(Qt::Key_Q);
+    dragRoom(160,false);
+    key(Qt::Key_2,true);
+    capture("stored2");
+    key(Qt::Key_Q);
+    const auto revision = draft->revision();
+    key(Qt::Key_1);
+    EXPECT_EQ(countVisible(),qMakePair(4,2));
+    capture("one");
+    key(Qt::Key_2);
+    EXPECT_EQ(countVisible(),qMakePair(4,2));
+    capture("two");
+    key(Qt::Key_0);
+    EXPECT_EQ(countVisible(),qMakePair(8,4));
+    capture("restored");
+    EXPECT_EQ(draft->revision(),revision);
+    editor.locateEntity(3,false);
+    key(Qt::Key_1,true);
+    EXPECT_TRUE(EditorLayers::read(*draft).memberships.value({3,-1}).contains("组 1"));
+    key(Qt::Key_1);
+    EXPECT_EQ(countVisible(),qMakePair(4,3));
+    editor.undo(false);
+    EXPECT_EQ(countVisible(),qMakePair(4,2));
+    auto created = draft->createPoint(draft->revision(), {{"classname","info_target"},{"origin","-140 0 32"}});
+    ASSERT_TRUE(created);
+    studio.refreshDraft();
+    editor.locateEntity(created.value(),false);
+    key(Qt::Key_1,true);
+    key(Qt::Key_1);
+    EXPECT_EQ(countVisible(),qMakePair(4,3));
+    editor.setEntityHidden(1,true);
+    key(Qt::Key_2);
+    key(Qt::Key_0);
+    EXPECT_EQ(countVisible(),qMakePair(8,4));
+    MapDraft reopened(MapDocument::parse(draft->document().originalBytes()).value());
+    EXPECT_EQ(EditorLayers::read(reopened).memberships, EditorLayers::read(*draft).memberships);
+    EXPECT_EQ(MapDocument::read(file).value().originalBytes(),initial);
+}
+TEST(EditorLayers, AssignedSlotOverridesTheWindowShortcutOnlyInAnEditingViewport) {
+    Window window;
+    window.resize(1240,800);
+    window.show();
+    ASSERT_TRUE(window.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/project.gams")));
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(top && studio);
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    top->setFocus();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return top->hasFocus(); }));
+    auto* equalize = window.findChild<QAction*>("equalizeViews");
+    ASSERT_TRUE(equalize);
+    int equalized = 0;
+    QObject::connect(equalize,&QAction::triggered,[&] { ++equalized; });
+    QTest::keyClick(top,Qt::Key_4,Qt::ControlModifier);
+    EXPECT_EQ(equalized,1);
+    editor->locateEntity(1,false);
+    QTest::keyClick(top,Qt::Key_4,Qt::ControlModifier|Qt::ShiftModifier);
+    ASSERT_TRUE(EditorLayers::read(*studio->activeDraft()).groups.contains("组 4"));
+    const auto rev = studio->activeDraft()->revision();
+    QTest::keyClick(top,Qt::Key_4,Qt::ControlModifier);
+    EXPECT_EQ(equalized,1);
+    ASSERT_TRUE(editor->visibleCompileMap());
+    EXPECT_EQ(editor->visibleCompileMap().value().entities().size(),2);
+    editor->preview();
+    ASSERT_TRUE(editor->walkingPosition());
+    editor->stopPreview();
+    top->setFocus();
+    QTest::keyClick(top,Qt::Key_0,Qt::ControlModifier);
+    EXPECT_EQ(editor->visibleCompileMap().value().entities().size(),3);
+    EXPECT_EQ(studio->activeDraft()->revision(),rev);
 }
 } // namespace
 } // namespace gams

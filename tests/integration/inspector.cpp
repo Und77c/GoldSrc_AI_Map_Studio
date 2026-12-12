@@ -14,12 +14,6 @@ bool write(const QString& path, const QByteArray& text) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(text) == text.size();
 }
-template <class T> T* tab(QTabWidget* tabs) {
-    for (int i = 0; i < tabs->count(); ++i)
-        if (auto* result = dynamic_cast<T*>(tabs->widget(i)))
-            return result;
-    return nullptr;
-}
 } // namespace
 TEST(InspectorDesktop, LocatesDuplicateFieldWithoutChangingSource) {
     QTemporaryDir dir;
@@ -71,14 +65,12 @@ TEST(InspectorDesktop, AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
     Window window;
     ASSERT_TRUE(window.openProject(root + "project.gams"));
     window.show();
-    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
-    ASSERT_TRUE(tabs);
-    auto* studio = tab<EntityStudio>(tabs);
-    auto* assets = tab<AssetManager>(tabs);
+    auto* studio = dynamic_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* assets = dynamic_cast<AssetManager*>(window.findChild<QWidget*>("assetManager"));
     ASSERT_TRUE(studio && assets);
     ASSERT_TRUE(studio->openMap(root + "beacon.map"));
     const auto sourceHash = hashFile(root + "beacon.map").value();
-    tabs->setCurrentWidget(assets);
+    window.findChild<QAction*>("open_assetManager")->trigger();
     ASSERT_TRUE(QTest::qWaitFor([&] { return assets->evidence().has_value(); }, 10000));
     ASSERT_TRUE(studio->assetEvidence);
     auto snapshot = studio->assetEvidence();
@@ -87,7 +79,7 @@ TEST(InspectorDesktop, AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
     ASSERT_TRUE(evidence);
     EXPECT_EQ(evidence.value().resources[0].toObject().value("status"), "Resolved");
     EXPECT_EQ(evidence.value().resources[1].toObject().value("status"), "Missing");
-    tabs->setCurrentWidget(studio);
+    window.findChild<QAction*>("open_mapStudio")->trigger();
     auto* tree = studio->findChild<QTreeWidget*>("mapEntityTree");
     ASSERT_TRUE(tree);
     tree->clearSelection();

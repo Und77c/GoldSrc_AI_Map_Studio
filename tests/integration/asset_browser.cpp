@@ -15,12 +15,6 @@
 using namespace gams;
 namespace {
 QString fixture(QString path) { return QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/") + path; }
-template <class T> T* tab(QTabWidget* tabs) {
-    for (int i = 0; i < tabs->count(); ++i)
-        if (auto* w = dynamic_cast<T*>(tabs->widget(i)))
-            return w;
-    return nullptr;
-}
 bool select(QTableView* table, QString name) {
     auto* m = table->model();
     for (int i = 0; i < m->rowCount(); ++i) {
@@ -67,9 +61,8 @@ TEST(AssetBrowser, PlacesWavAndAttachesWadFromAnAddedDirectory) {
     Window win;
     win.show();
     ASSERT_TRUE(win.createProject(p));
-    auto* tabs = qobject_cast<QTabWidget*>(win.centralWidget());
-    auto* assets = tab<AssetManager>(tabs);
-    auto* studio = tab<EntityStudio>(tabs);
+    auto* assets = dynamic_cast<AssetManager*>(win.findChild<QWidget*>("assetManager"));
+    auto* studio = dynamic_cast<EntityStudio*>(win.findChild<QWidget*>("mapStudio"));
     auto* action = win.findChild<QAction*>("openMapResources");
     ASSERT_TRUE(action);
     action->trigger();
@@ -115,13 +108,11 @@ TEST(AssetBrowser, OpenIndexedEntriesPlaceAndUndo) {
     win.resize(1280, 800);
     win.show();
     ASSERT_TRUE(win.openProject(fixture("project.gams")));
-    auto* tabs = qobject_cast<QTabWidget*>(win.centralWidget());
-    ASSERT_TRUE(tabs);
-    auto* assets = tab<AssetManager>(tabs);
-    auto* sprite = tab<SpriteBrowser>(tabs);
-    auto* studio = tab<EntityStudio>(tabs);
+    auto* assets = dynamic_cast<AssetManager*>(win.findChild<QWidget*>("assetManager"));
+    auto* sprite = dynamic_cast<SpriteBrowser*>(win.findChild<QWidget*>("spriteBrowser"));
+    auto* studio = dynamic_cast<EntityStudio*>(win.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(assets && sprite && studio);
-    tabs->setCurrentWidget(assets);
+    win.findChild<QAction*>("open_assetManager")->trigger();
     auto* state = assets->findChild<QLabel*>("assetStatus");
     auto* table = assets->findChild<QTableView*>("assetTable");
     ASSERT_TRUE(QTest::qWaitFor([&] { return state->text().contains("处引用"); }, 10000));
@@ -141,15 +132,15 @@ TEST(AssetBrowser, OpenIndexedEntriesPlaceAndUndo) {
     candidates->setCurrentIndex(1);
     auto folder = qEnvironmentVariable("GAMS_P43_IMAGES");
     if (!folder.isEmpty())
-        ASSERT_TRUE(win.grab().save(folder + "/asset-manager.png"));
+        ASSERT_TRUE(assets->window()->grab().save(folder + "/asset-manager.png"));
     auto* open = assets->findChild<QPushButton*>("assetOpen");
     open->click();
-    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "WAD 浏览器");
-    EXPECT_TRUE(tabs->currentWidget()->findChild<QLabel*>("wadDetails")->text().contains("alternate.wad"));
-    tabs->setCurrentWidget(assets);
+    EXPECT_TRUE(win.findChild<QWidget*>("wadBrowser")->isVisible());
+    EXPECT_TRUE(win.findChild<QLabel*>("wadDetails")->text().contains("alternate.wad"));
+    win.findChild<QAction*>("open_assetManager")->trigger();
     ASSERT_TRUE(select(table, "beacon.spr"));
     open->click();
-    EXPECT_EQ(tabs->currentWidget(), sprite);
+    EXPECT_TRUE(sprite->isVisible());
     auto* slider = sprite->findChild<QSlider*>("sprFrame");
     ASSERT_EQ(slider->maximum(), 3);
     auto* canvas = sprite->findChild<QWidget*>("sprCanvas");
@@ -158,7 +149,7 @@ TEST(AssetBrowser, OpenIndexedEntriesPlaceAndUndo) {
     EXPECT_NE(first, canvas->grab().toImage());
     EXPECT_TRUE(sprite->findChild<QLabel*>("sprFrameInfo")->text().contains("48 × 48"));
     if (!folder.isEmpty())
-        ASSERT_TRUE(win.grab().save(folder + "/sprite-browser.png"));
+        ASSERT_TRUE(sprite->window()->grab().save(folder + "/sprite-browser.png"));
     auto* play = sprite->findChild<QPushButton*>("sprPlay");
     play->click();
     EXPECT_TRUE(QTest::qWaitFor([&] { return slider->value() != 2; }, 1500));
@@ -166,7 +157,7 @@ TEST(AssetBrowser, OpenIndexedEntriesPlaceAndUndo) {
     EXPECT_FALSE(sprite->openSprite(fixture("beacon.spr"), QString(64, '0')));
     auto baseline = MapDocument::read(fixture("beacon.map"));
     ASSERT_TRUE(baseline);
-    tabs->setCurrentWidget(assets);
+    win.findChild<QAction*>("open_assetManager")->trigger();
     ASSERT_TRUE(select(table, "beacon.spr"));
     auto* place = assets->findChild<QPushButton*>("assetPlace");
     ASSERT_TRUE(place->isEnabled());
@@ -178,7 +169,7 @@ TEST(AssetBrowser, OpenIndexedEntriesPlaceAndUndo) {
     QDropEvent drop(QPointF(8, 8), Qt::CopyAction, drag.get(), Qt::LeftButton, Qt::NoModifier);
     QApplication::sendEvent(place, &drop);
     EXPECT_TRUE(drop.isAccepted());
-    ASSERT_EQ(tabs->currentWidget(), studio);
+    ASSERT_TRUE(studio->isVisible());
     ASSERT_TRUE(studio->draft());
     auto& draft = *studio->draft();
     EXPECT_EQ(draft.document().entities().size(), baseline.value().entities().size() + 1);

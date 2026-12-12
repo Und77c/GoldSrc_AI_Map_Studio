@@ -5,6 +5,7 @@
 #include "tests/fixtures/face_geometry.h"
 #include "tests/fixtures/t_junction.h"
 #include <cmath>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -187,6 +188,51 @@ TEST(Qa, OnlyFullLightStyleFacesAreListedWithStoredStyleOrder) {
     const auto noFull = evaluate(inspectBsp(unlit));
     EXPECT_TRUE(noFull.html(false, ReportLanguage::Chinese).contains("没有面用满四个样式槽"));
 }
+TEST(Qa, EqualVisibilityRowsAtDifferentOffsetsKeepLeafIdsAndValidateTheLastRow) {
+    auto bytes = fixture::threeLeafRankingBsp(true);
+    fixture::replaceLump(bytes, 4, QByteArray::fromHex("070703"));
+    const auto parsed = inspectBsp(bytes);
+    ASSERT_TRUE(parsed);
+    auto pvs = parsed.value().pvs;
+    const auto top = pvs.topLeaves();
+    ASSERT_TRUE(top && top->size() == 3);
+    for (int i = 0; i < 3; ++i) {
+        const auto single = pvs.visibility(i + 1);
+        EXPECT_EQ(top->at(i).leaf, i + 1);
+        EXPECT_EQ(top->at(i).visibleLeaves, single.visibleLeaves);
+        EXPECT_EQ(top->at(i).candidateFaces, single.faces.count(true));
+    }
+    pvs.compressed.chop(1);
+    EXPECT_FALSE(pvs.topLeaves());
+}
+
+TEST(Qa, DISABLED_DenseVisibilityTiming) {
+    constexpr int n = 2048;
+    WorldPvs pvs;
+    pvs.visLeaves = pvs.faceCount = n;
+    pvs.leaves.resize(28 * (n + 1), 0);
+    pvs.marks.resize(2 * n, 0);
+    pvs.compressed = QByteArray(n * (n / 8), char(0xff));
+    for (int i = 0; i < n; ++i) {
+        const int at = 28 * (i + 1);
+        fixture::put(pvs.leaves, at, -1);
+        fixture::put(pvs.leaves, at + 4, i * (n / 8));
+        fixture::put(pvs.leaves, at + 20, quint16(i));
+        fixture::put(pvs.leaves, at + 22, quint16(1));
+        fixture::put(pvs.marks, 2 * i, quint16(i));
+    }
+    QElapsedTimer timer;
+    for (int i = -2; i < 15; ++i) {
+        timer.start();
+        const auto top = pvs.topLeaves();
+        const auto us = timer.nsecsElapsed() / 1000;
+        ASSERT_TRUE(top && top->size() == 10);
+        ASSERT_EQ(top->last().leaf, 10);
+        ASSERT_EQ(top->last().candidateFaces, n);
+        if (i >= 0) printf("pvs_us %lld\n", static_cast<long long>(us));
+    }
+}
+
 TEST(Qa, WorldLeafRankingCountsDistinctWorldFacesAndRejectsIncompleteVis) {
     const auto valid = fixture::threeLeafRankingBsp(true);
     const auto report = evaluate(inspectBsp(valid));

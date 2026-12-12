@@ -1,5 +1,7 @@
 # GoldSrc FGD
 
+类说明、字段文字和选项标签可以用 `+` 拼接。若加号后缺少内容，读取器返回文件和行号，避免静默丢弃不完整的片段。显式空串 `""` 仍是合法值。用 `Fgd.ConcatenationRequiresAnotherValueAndKeepsExplicitEmptyDefaults` 核对。
+
 桌面版把 [TWHL 游戏定义](../../resources/fgd)随程序打包。每个游戏选择一份入口文件，启动和切换配置均使用同一 FGD 读取器。Counter-Strike 使用 `counter-strike.fgd`，Half-Life 使用 `half-life.fgd`，Sven Co-op 4.8 使用归档的 `sven-coop4.8.fgd`。当前版 Sven Co-op 可在配置中选择本机 `svencoop/sven-coop.fgd`。[来源与许可](../../THIRD_PARTY_NOTICES.md)
 
 Counter-Strike 提供可选的简体中文版，和原版共用素材目录。选择记录在游戏配置的 FGD 路径中。SDHLT、ZHLT 按类名、字段名、类型和选项值匹配中文版说明，实际工具包决定字段、默认值、位掩码和可选项。工具包独有的扩展使用其原文。
@@ -9,6 +11,8 @@ Counter-Strike 提供可选的简体中文版，和原版共用素材目录。�
 支持 PointClass、SolidClass、BaseClass、多基类、字段标签/默认值、choices 的值和标签，以及 flags 的位值、标签和默认勾选状态。类头的 `size(宽 深 高)` 表示居中的尺寸，`size(最小坐标, 最大坐标)` 表示相对于实体原点的边界。子类可以覆盖继承的尺寸。3D 放置工具用这些边界贴合表面。字段类型原样记录，界面提供整数、浮点、坐标、选项和位掩码的提示。未收录的类型可按文本编辑。
 
 类头的 `studio`、`sprite` 和 `iconsprite` 可以指定实体外观，也可从基类继承。空括号允许使用 `model` 字段默认值。3D 视图优先读取地图里写明的 `model`。使用 FGD 外观时，先查找地图所在目录和配置的资源目录，再使用声明该外观的 FGD 同目录中的素材。内置 CS 配置启用时解码并缓存随附的 MDL 和 SPR，多处实体共享同一份素材。其他游戏的模型和精灵从本机资源目录读取。FGD 外观仅供编辑器显示，地图保存和编译打包沿用地图自己的资源引用。
+
+内置 CS 中英文定义用 `0` 表示数字下拉框里的零号选项。智能属性按字段显示对应名称，例如墙体的“可穿过”显示“否”，按钮的音效显示“无”。旧地图写入的空字符串也能匹配零号选项，打开属性直接确认会保留原值。新建实体按各字段的定义取默认值，例如新建人质的动画序列为 `27`，选“行走”才是 `0`。平移门的速度默认是 `100`，关闭前延迟默认是 `4` 秒。
 
 基类与实体可以同名。例如 `@BaseClass = Light` 和 `@PointClass base(Light) = light` 同时存在时，`classes()["light"]` 返回点实体，`base(Light)` 从基类继承。两条声明可按任意顺序出现在所选文件中。
 

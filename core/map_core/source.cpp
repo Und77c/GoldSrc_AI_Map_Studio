@@ -2,7 +2,6 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
-#include <QStringDecoder>
 namespace gams {
 qsizetype sourceLineBreaks(QByteArrayView text) {
     return text.count('\n') + text.count('\r') - text.count("\r\n");
@@ -91,15 +90,16 @@ Result<std::optional<WadField>> worldWads(const QByteArray& b) {
         skip();
         if (!quoted(start, val))
             return bad;
-        if (key == "classname")
-            world = (val == "worldspawn");
+        if (key == "classname") {
+            if (world || val != "worldspawn")
+                return bad;
+            world = true;
+        }
         if (key == "wad") {
             if (field)
                 return bad;
-            QStringDecoder decoder(QStringDecoder::Utf8);
-            QString decoded = decoder.decode(val);
-            if (decoder.hasError())
-                decoded = QString::fromLocal8Bit(val);
+            // The quoted value is a complete byte sequence, never a streaming chunk.
+            const auto decoded = val.isValidUtf8() ? QString::fromUtf8(val) : QString::fromLocal8Bit(val);
             field = WadField{start, val.size(), decoded.split(';', Qt::SkipEmptyParts)};
         }
     }
@@ -125,9 +125,7 @@ Result<MapSourceInfo> mapInfo(const QString& path) {
         return read.error();
     const auto& data = read.value();
     const QFileInfo info(path);
-    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
-    [[maybe_unused]] const QString decoded = decoder.decode(data);
-    const QString encoding = decoder.hasError()                ? "Unknown (non-UTF-8)"
+    const QString encoding = !data.isValidUtf8()               ? "Unknown (non-UTF-8)"
                              : data.startsWith("\xef\xbb\xbf") ? "UTF-8 BOM"
                                                                : "UTF-8 compatible";
     auto refs = worldWads(data);

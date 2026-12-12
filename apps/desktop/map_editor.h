@@ -128,11 +128,19 @@ class MapEditor final : public QWidget {
     int modelDistance{500};
     QSet<int> hiddenEntities;
     EditorLayers layers;
+    QString isolatedGroup;
+    QSet<int> regionPoints; // Point members of the current region, alongside the brush selection.
+    BrushKeys regionMembers() const;
+    void selectRegion(BrushKeys members, bool additive = false);
+    void storeNumberedGroup(int number);
+    void showNumberedGroup(int number);
+    bool outsideNumberedGroup(int owner, int index) const;
+    static QString numberedGroupName(int number);
     QMenu *layerMenu{}, *underlayMenu{}, *pathMenu{};
     void addLayerMenus(QMenu*);
     void manageLayers();
     void editUnderlay(int plane);
-    void applyLayers(const EditorLayers&, quint64 expected);
+    bool applyLayers(const EditorLayers&, quint64 expected);
     void editPath(PathCommand);
     BrushKeys hiddenBrushes;
     QHash<QPair<int,int>,QByteArray> hiddenBrushIdentity;
@@ -170,7 +178,8 @@ class MapEditor final : public QWidget {
     QAction* linkAction{};
     std::optional<DoorConnection> doorLink;
     void connectSelectedEntities();
-    void setSelection(BrushKeys keys, int point = -1, std::optional<DoorConnection> link = {}, bool additive = false);
+    void setSelection(BrushKeys keys, int point = -1, std::optional<DoorConnection> link = {}, bool additive = false,
+                      QSet<int> points = {});
     BrushKeys expandGroups(BrushKeys keys) const;
     void selectHit(int owner, int index, bool toggle, bool keepMembers);
     void groupSelection(bool ungroup);

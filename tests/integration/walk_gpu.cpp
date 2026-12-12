@@ -1,7 +1,10 @@
 #include "apps/desktop/walk_gpu.h"
+#include "apps/desktop/brush_backend.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/map_models.h"
 #include "apps/desktop/walk_lighting.h"
+#include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <gtest/gtest.h>
 #ifdef GAMS_VIEWPORT_LAB
 #include <QOffscreenSurface>
@@ -10,6 +13,159 @@
 #endif
 namespace gams {
 namespace {
+TEST(VulkanReadback, OpaqueFramesSkipUnusedPlanesAndRestoreThemForOverlays) {
+    const auto map = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
+    ASSERT_TRUE(map);
+    auto scene = BrushScene::build(MapDraft(map.value()));
+    scene.points.clear();
+    WalkGpu gpu(BrushApi::Vulkan);
+    MapModels models;
+    EditorCamera camera{{0,0,60}, 0, 0};
+    camera.cacheStaticBrushes = true;
+    camera.models = &models;
+    QImage ids;
+    const QSize size(211, 133);
+    const auto plane = size.width() * size.height() * 4;
+    auto draw = [&] {
+        return renderMapGpu(gpu, scene, camera, size, {}, -1, -1, {}, {}, RenderStyle::Flat, false);
+    };
+    const auto room = draw();
+    ASSERT_FALSE(room.isNull());
+    EXPECT_EQ(gpu.lastReadbackBytes(), plane);
+    camera.pointIds = &ids;
+    scene.points.append({7, {60,0,60}, "info_target"});
+    const auto visible = draw();
+    ASSERT_FALSE(visible.isNull());
+    EXPECT_NE(visible, room);
+    EXPECT_EQ(ids.pixel(105,66), 8u);
+    EXPECT_EQ(gpu.lastReadbackBytes(), 2 * plane);
+    scene.points.first().position.setX(200);
+    EXPECT_EQ(draw(), room);
+    EXPECT_EQ(ids.pixel(105,66), 0u);
+    scene.points.first().position.setX(-60);
+    ids.fill(0xffffffffu);
+    EXPECT_EQ(draw(), room);
+    EXPECT_EQ(ids.pixel(105,66), 0u);
+    EXPECT_EQ(gpu.lastReadbackBytes(), plane);
+    camera.targetLinks = {{{160,20,60},{160,-20,60}}};
+    EXPECT_EQ(draw(), room);
+    EXPECT_EQ(gpu.lastReadbackBytes(), 2 * plane);
+    camera.targetLinks.clear();
+    scene.points.clear();
+    camera.farClip = 1;
+    const auto empty = draw();
+    ASSERT_FALSE(empty.isNull());
+    EXPECT_EQ(empty.pixel(105,66), qRgb(28,34,41));
+    EXPECT_EQ(gpu.lastReadbackBytes(), plane);
+    camera.farClip = 0;
+    EXPECT_EQ(draw(), room);
+}
+
+TEST(VulkanReadback, RetainedFrameSurvivesResizeRendererDestructionAndEditsToCopy) {
+    QImage snapshot;
+    const QSize size(127, 83);
+    {
+        WalkGpu gpu(BrushApi::Vulkan);
+        MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(draft.addBox({64,-16,-16}, {72,16,16}, "BLACK"));
+        const auto scene = BrushScene::build(draft);
+        const EditorCamera camera{{0,0,0}, 0, 0};
+        QImage black(2, 2, QImage::Format_ARGB32);
+        black.fill(Qt::black);
+        snapshot = renderMapGpu(gpu, scene, camera, size, {{"BLACK",black}}, -1,-1, {},{}, RenderStyle::Textured, false);
+        ASSERT_FALSE(snapshot.isNull());
+        for (const auto next : {QSize(64,64), size, QSize(320,180)}) {
+            const auto frame = renderMapGpu(gpu, {}, camera, next, {}, -1,-1, {},{}, RenderStyle::Flat, false);
+            ASSERT_EQ(frame.size(), next);
+            EXPECT_EQ(frame.pixel(0,0), qRgb(28,34,41));
+        }
+    }
+    auto copy = snapshot;
+    copy.fill(Qt::red);
+    EXPECT_EQ(snapshot.format(), QImage::Format_RGB32);
+    EXPECT_EQ(snapshot.pixel(63,41), qRgb(0,0,0));
+    EXPECT_EQ(snapshot.pixel(0,0), qRgb(28,34,41));
+}
+
+TEST(VulkanReadback, DISABLED_FixedRoomTiming) {
+    const auto map = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
+    ASSERT_TRUE(map);
+    auto scene = BrushScene::build(MapDraft(map.value()));
+    scene.points.clear();
+    WalkGpu gpu(BrushApi::Vulkan);
+    MapModels models;
+    EditorCamera camera{{0,0,60}, 0, 0};
+    camera.models = &models;
+    const QSize size(1280,720);
+    QImage ids;
+    for (int mode = 0; mode < 3; ++mode) {
+        camera.cacheStaticBrushes = mode != 0;
+        camera.pointIds = mode ? &ids : nullptr;
+        if (mode == 2) scene.points.append({7,{60,0,60},"info_target"});
+        QElapsedTimer timer;
+        QList<qint64> times;
+        QImage image;
+        for (int i = -30; i < 240; ++i) {
+            timer.start();
+            image = renderMapGpu(gpu, scene, camera, size, {}, -1, -1, {}, {}, RenderStyle::Flat, false);
+            const auto ns = timer.nsecsElapsed();
+            ASSERT_FALSE(image.isNull());
+            if (i >= 0) times.append(ns);
+        }
+        std::sort(times.begin(), times.end());
+        const auto hash = QCryptographicHash::hash(
+            QByteArrayView(reinterpret_cast<const char*>(image.constBits()), image.sizeInBytes()), QCryptographicHash::Sha256);
+        std::cout << gpu.device().toStdString() << " mode=" << mode << " bytes=" << gpu.lastReadbackBytes()
+                  << " median_us=" << (times[119]+times[120])/2000. << " p95_us=" << times[227]/1000.
+                  << " sha256=" << hash.toHex().constData() << std::endl;
+        if (mode) EXPECT_EQ(ids.pixel(640,360), mode == 2 ? 8u : 0u);
+    }
+}
+
+TEST(VulkanLifetime, DropPendingTexturesAndUploadEachSurvivingTextureOnce) {
+    auto backend = makeVulkanBrushBackend();
+    const QSize size(64, 64);
+    ASSERT_TRUE(backend->begin(size, .5f, false, false, 0, false));
+    std::cout << backend->deviceName().toStdString() << std::endl;
+    const auto initial = backend->textureStats();
+    QImage rgba(2, 2, QImage::Format_RGBA8888);
+    rgba.fill(Qt::red);
+    const auto first = backend->colorTexture(rgba);
+    for (int i = 0; i < 256; ++i) {
+        const auto id = backend->colorTexture(rgba);
+        ASSERT_NE(id, 0u);
+        backend->releaseTexture(id);
+    }
+    EXPECT_EQ(backend->textureStats().pending, initial.pending + 1);
+    EXPECT_EQ(backend->textureStats().live, initial.live + 1);
+    const auto middle = backend->colorTexture(rgba);
+    const auto tail = backend->colorTexture(rgba);
+    ASSERT_TRUE(middle && tail);
+    backend->releaseTexture(middle);
+    backend->releaseTexture(tail); // The moved entry must now point at the vacated slot.
+    EXPECT_EQ(backend->textureStats().pending, initial.pending + 1);
+    const BrushGpuVertex vertices[] = {{-4,-4,2,0,0,0,0,1,1,1}, {4,-4,2,0,0,0,0,1,1,1}, {0,4,2,0,0,0,0,1,1,1}};
+    QImage image(size, QImage::Format_RGB32);
+    QList<float> depth(size.width() * size.height());
+    for (int i = 0; i < 64; ++i) {
+        const auto color = i % 2 ? Qt::green : Qt::red;
+        rgba.fill(color);
+        const auto discarded = backend->colorTexture(rgba);
+        const auto id = i ? backend->colorTexture(rgba) : first;
+        backend->releaseTexture(discarded);
+        const BrushGpuBatch batches[] = {{id, 0, 0, 3}};
+        for (int repeat = 0; repeat < 2; ++repeat) {
+            ASSERT_TRUE(backend->begin(size, .5f, false, false, 0, false));
+            ASSERT_TRUE(backend->render(vertices, batches, WalkGpu::BrushPass::Stream, {}, 0, image, depth, nullptr));
+            ASSERT_EQ(image.pixelColor(32, 32), QColor(color));
+            ASSERT_EQ(backend->textureStats().uploads, initial.pending + i + 1);
+            ASSERT_EQ(backend->textureStats().pending, 0u);
+        }
+        backend->releaseTexture(id);
+        ASSERT_EQ(backend->textureStats().live, initial.live);
+    }
+}
+
 class BrushRendererTest : public ::testing::TestWithParam<BrushApi> {};
 const char* brushRendererName(const ::testing::TestParamInfo<BrushApi>& p) {
 #ifdef GAMS_VIEWPORT_LAB
@@ -306,6 +462,18 @@ TEST_P(BrushRendererTest, OpaqueModelInstancesShareDepthAndReturnVisibleEntityId
                                            frame == 1 ? QColor(30,120,210) : QColor(28,34,41));
         EXPECT_NEAR(depth[32*64+32], frame == 0 ? 1./8 : frame == 1 ? 1./12 : 0, 1e-6);
         EXPECT_EQ(ids.pixel(0,0), 0u);
+        if (gpu.isVulkan()) {
+            const auto reference = image;
+            const auto referenceIds = ids;
+            ASSERT_TRUE(gpu.begin(size, .5f, false, true));
+            gpu.model(front, camera, {}, RenderStyle::Textured, 0x123456, true);
+            gpu.model(rear, camera, {}, RenderStyle::Textured, 22, false);
+            QList<float> noDepth;
+            ASSERT_TRUE(gpu.resolve(image, noDepth, &ids));
+            EXPECT_EQ(gpu.lastReadbackBytes(), 2 * image.sizeInBytes());
+            EXPECT_EQ(image, reference);
+            EXPECT_EQ(ids, referenceIds);
+        }
     }
 }
 TEST_P(BrushRendererTest, GrowingInstanceCountKeepsBrushLightingAndPerInstanceIds) {

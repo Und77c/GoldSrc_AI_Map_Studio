@@ -312,9 +312,8 @@ TEST(MapEditor, ClipVisibilityControlsDrawingAndPickingWithoutEditingMap) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-32, -32, 0}, {32, 32, 48}, "CLIP"));
     studio->refreshDraft();
@@ -342,9 +341,8 @@ TEST(MapEditor, WorkbenchGripsPrimitivesPathsPaintAndDecals) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     auto* tool = editor->findChild<QComboBox*>("editorTool");
     auto* shape = editor->findChild<QComboBox*>("brushPrimitive");
@@ -435,9 +433,8 @@ TEST(MapEditor, PerspectivePlacesPointOnlyOnVisibleSurface) {
     window.resize(1240, 800);
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     auto* view = editor->findChild<QWidget*>("cameraView");
     auto* tool = editor->findChild<QComboBox*>("editorTool");
@@ -491,9 +488,8 @@ TEST(MapEditor, PerspectivePlacesSpawnFeetAndFgdBoundsOnRaisedFloor) {
     window.resize(1240, 800);
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     QTemporaryDir dir;
     QFile fgd(dir.filePath("bounds.fgd"));
@@ -1065,9 +1061,8 @@ TEST(MapEditor, StrokeExtensionDrawsFromSelectionPreviewsCancelsAndCommits) {
     window.resize(1440,900);
     window.show();
     QApplication::processEvents();
-    auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     auto* xy=editor->findChild<QWidget*>("topView");
     auto* tool=editor->findChild<QComboBox*>("editorTool");
     auto* button=editor->findChild<QPushButton*>("extendSelectedStroke");
@@ -1122,9 +1117,8 @@ TEST(MapEditor, StrokeExtensionTurnsCameraWithDensePreviewBeforeCommit) {
     window.resize(1920,1040);
     window.show();
     QApplication::processEvents();
-    auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio=static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto* studio=static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto& draft=*studio->activeDraft();
     editor->setViewRenderer(ViewRenderer::Vulkan);
     ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-48,-16,0},{0,16,48},2,16,"STONE",false,false,1.,37));
@@ -1185,9 +1179,8 @@ TEST(MapEditor, MovePrimitiveBetweenViewsAndEditItsProfileBeforeEnter) {
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto& draft = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     auto* xz = editor->findChild<QWidget*>("frontView");
     auto* xy = editor->findChild<QWidget*>("topView");
     auto* shape = editor->findChild<QComboBox*>("brushPrimitive");
@@ -1421,9 +1414,8 @@ TEST(MapEditor, TerrainDrawingRerollsPreviewsCommitsAndUndoes) {
     window.setAttribute(Qt::WA_DontShowOnScreen);
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto& draft = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     auto* xy = editor->findChild<QWidget*>("topView");
     auto* shape = editor->findChild<QComboBox*>("brushPrimitive");
     auto* depth = editor->findChild<QDoubleSpinBox*>("primitiveThickness");
@@ -1525,9 +1517,8 @@ TEST(MapEditor, FreehandTerrainHeightCanBeSetPerHandleAndReset) {
     window.resize(1440,900);
     window.show();
     QApplication::processEvents();
-    auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto before=draft.document().originalBytes();
     auto* top=editor->findChild<QWidget*>("topView");
     auto* camera=editor->findChild<QWidget*>("cameraView");
@@ -1600,9 +1591,8 @@ TEST(MapEditor, FreehandTerrainElevationHandlesDragUpAndDownBeforeCommit) {
         window.resize(1440,900);
         window.show();
         QApplication::processEvents();
-        auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-        auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-        auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+        auto* editor=static_cast<MapEditor*>(window.centralWidget());
+        auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
         const auto before=draft.document().originalBytes();
         auto* top=editor->findChild<QWidget*>("topView");
         auto* elevation=editor->findChild<QWidget*>(shapeName=="山体" ? "frontView" : "sideView");
@@ -1685,9 +1675,8 @@ TEST(MapEditor, FreehandDoubleClickInsertsAndRaisesAPeakOnOpenAndClosingSegments
         window.resize(1440,900);
         window.show();
         QApplication::processEvents();
-        auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-        auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-        auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+        auto* editor=static_cast<MapEditor*>(window.centralWidget());
+        auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
         const auto before=draft.document().originalBytes();
         auto* top=editor->findChild<QWidget*>("topView");
         auto* side=editor->findChild<QWidget*>("frontView");
@@ -1780,9 +1769,8 @@ TEST(MapEditor, FreehandDeleteReconnectsPeakNeighboursAndKeepsTheirHeights) {
         window.resize(1440,900);
         window.show();
         QApplication::processEvents();
-        auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-        auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-        auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+        auto* editor=static_cast<MapEditor*>(window.centralWidget());
+        auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
         const auto before=draft.document().originalBytes();
         auto* top=editor->findChild<QWidget*>("topView");
         auto* side=editor->findChild<QWidget*>("frontView");
@@ -1876,9 +1864,8 @@ TEST(MapEditor, FreehandPerspectiveDragLeavesDraftEmpty) {
     window.setAttribute(Qt::WA_DontShowOnScreen);
     window.show();
     QApplication::processEvents();
-    auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     editor->findChild<QComboBox*>("brushPrimitive")->setCurrentText("自由画线");
     QApplication::processEvents();
     editor->frame();
@@ -1899,9 +1886,8 @@ TEST(MapEditor, FreehandPreviewUndoRestoresDeletedPeakAndGroupsDrags) {
     window.resize(1440,900);
     window.show();
     QApplication::processEvents();
-    auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto before=draft.document().originalBytes();
     auto* top=editor->findChild<QWidget*>("topView");
     auto* side=editor->findChild<QWidget*>("frontView");
@@ -2022,9 +2008,8 @@ TEST(MapEditor, FreehandRidgeDoubleClickReopensOriginalControlsAfterGenerationAn
     window.resize(1440,900);
     window.show();
     QApplication::processEvents();
-    auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio=static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto* studio=static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     QTemporaryDir dir;
     QFile source(dir.filePath("source.map"));
     ASSERT_TRUE(source.open(QIODevice::WriteOnly));
@@ -2107,9 +2092,8 @@ TEST(MapEditor, FreehandPathCanSwitchBetweenMountainAndCliffBeforeCommit) {
     window.resize(1440,900);
     window.show();
     QApplication::processEvents();
-    auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto original=draft.document().originalBytes();
     auto* top=editor->findChild<QWidget*>("topView");
     auto* camera=editor->findChild<QWidget*>("cameraView");
@@ -2173,9 +2157,8 @@ TEST(MapEditor, FreehandShowsPenAndSolidInAllViewsBeforeRelease) {
         window.resize(1440,900);
         window.show();
         QApplication::processEvents();
-        auto* tabs=static_cast<QTabWidget*>(window.centralWidget());
-        auto* editor=static_cast<MapEditor*>(tabs->currentWidget());
-        auto& draft=*static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+        auto* editor=static_cast<MapEditor*>(window.centralWidget());
+        auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
         const auto original=draft.document().originalBytes();
         auto* top=editor->findChild<QWidget*>("topView");
         auto* camera=editor->findChild<QWidget*>("cameraView");
@@ -2308,9 +2291,8 @@ TEST(MapEditor, SelectedSpherePreviewsInFourViewsAndOnlyEnterReplacesIt) {
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Sphere,{-64,-48,-32},{64,48,32},2,8,"STONE"));
     studio->refreshDraft();
@@ -2406,9 +2388,8 @@ TEST(MapEditor, SelectedPrimitiveSegmentsPreviewCancelApplyAndUndoInFourViews) {
         Window window;
         window.show();
         QApplication::processEvents();
-        auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto* editor = static_cast<MapEditor*>(window.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
         auto& draft = *studio->activeDraft();
         ASSERT_TRUE(draft.addPrimitive(shape, {-64, -48, -32}, {64, 48, 32}, 2, 8, "STONE"));
         studio->refreshDraft();
@@ -2589,9 +2570,8 @@ TEST(MapEditor, DraggingPointEntitiesShowsDestinationInFourViewsUntilReleaseOrEs
         Window window;
         window.show();
         QApplication::processEvents();
-        auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto* editor = static_cast<MapEditor*>(window.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
         ASSERT_TRUE(studio->openMap(path));
         auto& draft = *studio->activeDraft();
         const auto id = draft.entityIdAt(1);
@@ -2653,9 +2633,8 @@ TEST(MapEditor, PerspectiveDragsVisibleModelAndSpritePixelsWithSharedDestination
         Window window;
         window.resize(1240,800);
         window.show();
-        auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto* editor = static_cast<MapEditor*>(window.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
         ASSERT_TRUE(studio->openMap(path));
         QApplication::processEvents();
         auto& draft = *studio->activeDraft();
@@ -2764,9 +2743,8 @@ TEST(MapEditor, SelectedModelAndSpriteArrowsMoveOnlyTheirWorldAxis) {
     Window window;
     window.resize(1240,800);
     window.show();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->openMap(file.fileName()));
     QApplication::processEvents();
     auto& draft = *studio->activeDraft();
@@ -2843,9 +2821,8 @@ TEST(MapEditor, CyclerRotationRingsPreviewAndCommitAboutEachWorldAxis) {
     Window window;
     window.resize(1240,800);
     window.show();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->openMap(map.fileName()));
     QApplication::processEvents();
     auto& draft = *studio->activeDraft();
@@ -3069,9 +3046,8 @@ TEST(MapEditor, UniformScaleHandlePreviewsBothAssetsAndWritesOneScaleOnRelease) 
     Window window;
     window.resize(1240,800);
     window.show();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->openMap(map.fileName()));
     QApplication::processEvents();
     auto& draft = *studio->activeDraft();
@@ -3147,9 +3123,8 @@ TEST(MapEditor, SphereSegmentsAndSelectionDragsUpdateBothWiresWhileHeld) {
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto& draft = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     auto* xy = editor->findChild<QWidget*>("topView");
     auto* camera = editor->findChild<QWidget*>("cameraView");
     auto* shape = editor->findChild<QComboBox*>("brushPrimitive");
@@ -3207,9 +3182,8 @@ TEST(MapEditor, PerspectiveWireFollowsDragGripsAndAllShapeSettingsUntilEnter) {
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto& draft = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     auto* xy = editor->findChild<QWidget*>("topView");
     auto* camera = editor->findChild<QWidget*>("cameraView");
     auto* shape = editor->findChild<QComboBox*>("brushPrimitive");
@@ -3271,9 +3245,8 @@ TEST(MapEditor, PointLinkMovesAllSelectedBrushesToAnOutsideVertexInOneUndo) {
     w.resize(1440,900);
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({-96,-32,-16},{-64,0,0},"ROAD"));
     ASSERT_TRUE(draft.addBox({-64,-32,-16},{-32,0,0},"ROAD"));
@@ -3333,9 +3306,8 @@ TEST(MapEditor, PointLinkMovesAnEntireFacetedCliffByItsCrest) {
     w.resize(1440,900);
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Cliff,{-96,-32,-16},{-32,32,32},2,6,"STONE",true,false,1.,37));
     ASSERT_TRUE(draft.addBox({35,8,11},{96,32,32},"ROAD"));
@@ -3383,9 +3355,8 @@ TEST(MapEditor, RepeatedGridClicksCycleHandlesAndTransformInEachPlane) {
         w.resize(1440,900);
         w.show();
         QApplication::processEvents();
-        auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto* editor = static_cast<MapEditor*>(w.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
         auto& d = *studio->activeDraft();
         ASSERT_TRUE(d.addBox({-48,-32,-16},{48,32,16},"GRID"));
         studio->refreshDraft();
@@ -3483,9 +3454,8 @@ TEST(MapEditor, ShiftDragClonesSelectedGroupOnceAndCanBeCancelled) {
     w.resize(1440,900);
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-48,-16,-16},{-16,16,16},"LEFT"));
     ASSERT_TRUE(d.addBox({16,-16,-16},{48,16,16},"RIGHT"));
@@ -3533,9 +3503,8 @@ TEST(MapEditor, GroupSharesShearHandlesAndNewSelectionStartsAtScale) {
     w.resize(1440,900);
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-48,-32,-16},{0,32,16},"FIRST"));
     ASSERT_TRUE(d.addBox({0,-32,-16},{48,32,16},"SECOND"));
@@ -3567,9 +3536,8 @@ TEST(MapEditor, SelectedSolidCursorFollowsGripDirectionAndStaysLockedDuringStret
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({-32,-32,-32}, {32,32,32}, "GRID"));
     studio->refreshDraft();
@@ -3632,9 +3600,8 @@ TEST(MapEditor, StretchShowsTargetWireOverOriginalSolidUntilReleaseOrCancel) {
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Wedge, {-32,-32,-32}, {32,32,32}, 2, 4, "GAMS_RELAY"));
     studio->refreshDraft();
@@ -3698,9 +3665,8 @@ TEST(MapEditor, StretchSnapsTheGrabbedEdgeToWorldGridAndKeepsOppositeEdgeFixed) 
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({0,-512,0}, {513,587,576}, "GRID"));
     studio->refreshDraft();
@@ -3751,9 +3717,8 @@ TEST(MapEditor, ResizeDashedPrimitiveAcrossViewsBeforeConfirming) {
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto& draft = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     auto* top = editor->findChild<QWidget*>("topView");
     auto* side = editor->findChild<QWidget*>("sideView");
     editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(1);
@@ -3798,11 +3763,9 @@ TEST(MapEditor, DrawFromStartupMoveUndoPlaceAndPreviewWithoutCompiler) {
     Window window;
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    ASSERT_EQ(tabs->currentWidget()->objectName(), "mapEditor");
-    EXPECT_FALSE(tabs->tabBar()->isVisible());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    ASSERT_EQ(window.centralWidget()->objectName(), "mapEditor");
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* top = editor->findChild<QWidget*>("topView");
     auto* tools = editor->findChild<QComboBox*>("editorTool");
     ASSERT_TRUE(top && tools && top->isVisible());
@@ -3840,9 +3803,8 @@ TEST(MapEditor, NewProjectCreatesAnEditableSourceAndPreservesExistingFiles) {
     auto opened = Project::open(root.filePath("project.gams"));
     ASSERT_TRUE(opened);
     EXPECT_EQ(QFileInfo(opened.value().map).fileName(), "untitled.map");
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    ASSERT_EQ(tabs->currentWidget()->objectName(), "mapEditor");
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    ASSERT_EQ(w.centralWidget()->objectName(), "mapEditor");
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->activeDraft());
     ASSERT_EQ(studio->activeDraft()->sourcePath(), opened.value().map);
     EXPECT_FALSE(w.createProject(p));
@@ -3989,9 +3951,8 @@ TEST(MapEditor, F9WithSplitModelsAndInvalidResources) {
 TEST(MapEditor, ImportsPngJpegAndBmpIntoAnUntitledDraft) {
     QTemporaryDir tmp;
     Window w;
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
     for (const QString format : {QStringLiteral("PNG"), QStringLiteral("JPEG"), QStringLiteral("BMP")}) {
         QImage pixels(32, 16, QImage::Format_ARGB32);
         pixels.fill(qRgb(24, 80, 110));
@@ -4030,7 +3991,7 @@ TEST(MapEditor, ImportsImageAndEmbedsUsedTexturesThroughF9) {
     Window w;
     w.show();
     ASSERT_TRUE(w.createProject(p));
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto imported = w.importTextureImage(png, "GAMS_TILE", tmp.path());
     ASSERT_TRUE(imported) << imported.error().message.toStdString();
     ASSERT_TRUE(QFileInfo::exists(imported.value()));
@@ -4131,7 +4092,7 @@ TEST(MapEditor, CounterStrikeHostageProfileCompilesWithLocalVhlt) {
     });
     w.findChild<QAction*>("configureStudio")->trigger();
     ASSERT_EQ(prefs.value("editor/game/profile").toString(), profile);
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     ASSERT_EQ(studio->gameFgdPaths(), QStringList{fgd});
     ASSERT_EQ(w.findChild<QComboBox*>("family")->currentIndex(), int(Family::VHLT));
     ASSERT_EQ(w.findChild<QLineEdit*>("toolDir")->text(), tools);
@@ -4188,9 +4149,8 @@ TEST(MapEditor, F9BuildsExactEditedRoomThroughSelectedBackends) {
     Window w;
     w.show();
     ASSERT_TRUE(w.createProject(project));
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     const auto& worldPairs = draft.document().entities().first().pairs;
     for (int i = 0; i < worldPairs.size(); ++i) {
@@ -4418,9 +4378,8 @@ TEST(MapEditor, FileRunBuildsVisibleSnapshotAndLeavesDraftIntact) {
     w.findChild<QComboBox*>("family")->setCurrentIndex(int(family));
     w.findChild<QLineEdit*>("toolDir")->setText(directory);
     for (const auto* id : {"VISFamily", "RADFamily"}) w.findChild<QComboBox*>(id)->setCurrentIndex(0);
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto* draft = studio->activeDraft();
     for (int row = 0; row < draft->document().entities().size(); ++row) {
         const auto id = draft->entityIdAt(row);
@@ -5312,8 +5271,7 @@ void verifySlopedSlitF9(const QString& native, bool missingResource, bool chaine
     const auto rows = issues->findItems("洞口坐标", Qt::MatchContains);
     ASSERT_EQ(rows.size(), 1) << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
     EXPECT_TRUE(rows.first()->text().contains(missingResource ? "估算" : "点文件"));
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    tabs->setCurrentWidget(w.findChild<QWidget*>("compilerStudio"));
+    w.findChild<QAction*>("open_compilerStudio")->trigger();
     issues->scrollToItem(rows.first());
     QApplication::processEvents();
     const QPoint rowCenter = issues->visualItemRect(rows.first()).center();
@@ -5338,7 +5296,7 @@ void verifySlopedSlitF9(const QString& native, bool missingResource, bool chaine
                                      : "( 384 48 34 ) ( 386 48 35 ) ( 384 50 36 )";
     const QByteArray closed = chained ? "( 368 48 40 ) ( 370 48 39 ) ( 368 50 42 )"
                                       : "( 384 48 32 ) ( 386 48 33 ) ( 384 50 34 )";
-    auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto& draft = *static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto& brushes = draft.document().entities().first().brushes;
     bool repaired = false;
     for (int i=0; i<brushes.size(); ++i) {
@@ -5395,8 +5353,7 @@ void openFaceTestRoom(Window& w, const QTemporaryDir& tmp, const QString& name, 
 void inspectFaceIssue(Window& w, QListWidgetItem* item, int brushIndex, const QList<int>& sides,
                       const char* evidenceKey, const std::function<void(QTextCursor)>& repair = {}) {
     auto* issues = w.findChild<QListWidget*>("issues");
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    tabs->setCurrentWidget(w.findChild<QWidget*>("compilerStudio"));
+    w.findChild<QAction*>("open_compilerStudio")->trigger();
     issues->scrollToItem(item);
     QApplication::processEvents();
     const auto center = issues->visualItemRect(item).center();
@@ -5407,7 +5364,7 @@ void inspectFaceIssue(Window& w, QListWidgetItem* item, int brushIndex, const QL
     ASSERT_TRUE(dock && dock->isVisible());
     auto* details = dock->findChild<QLabel*>("problemBrushDetails");
     ASSERT_TRUE(details);
-    const auto& draft = *static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    const auto& draft = *static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto& doc = draft.document();
     const auto brush = doc.entities().first().brushes[brushIndex];
     EXPECT_TRUE(details->text().contains(QString("Entity 0, Brush %1").arg(brushIndex)));

@@ -49,9 +49,8 @@ TEST(TextureLights, LiveViewportFollowsSliderAndOpenPickerThenRestoresOnCancel) 
     window.resize(1200, 800);
     window.show();
     ASSERT_TRUE(window.createProject(project));
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->activeDraft()->addBox({-48,-48,0},{48,48,96},"GRID"));
     studio->refreshDraft();
     editor->frame();
@@ -225,9 +224,8 @@ TEST(TextureLights, FaceMenuUsesHitTextureAndPaletteUsesCurrentTextureInConfigur
     Window window;
     window.show();
     ASSERT_TRUE(window.createProject(project));
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->activeDraft()->addBox({-48,-48,0}, {48,48,96}, "LAMP"));
     studio->refreshDraft();
     editor->frame();
@@ -808,9 +806,8 @@ TEST(EditorMaterials, Building26SegmentCliffWithLoadedPalette) {
     window.resize(1280, 720);
     window.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* draft = static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     ASSERT_TRUE(editor->hasMaterial("GAMS_RELAY"));
     auto* top = editor->findChild<QWidget*>("topView");
     editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(1);
@@ -855,9 +852,8 @@ TEST(EditorMaterials, ConfigurationStagesWadsAndDirectoriesUntilApply) {
     prefs.clear();
     Window window;
     window.show();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* draft = static_cast<EntityStudio*>(tabs->widget(1))->activeDraft();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto revision = draft->revision();
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -1100,9 +1096,8 @@ TEST(SurfaceProperties, SelectedFaceBlendsRedOverVisibleTexelsAndKeepsUVMarkers)
 TEST(SurfaceProperties, UndoRedoRestoresTexturePreviewAndAppliedFaceWithFieldFocus) {
     Window window;
     window.show();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     const auto empty = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
     ASSERT_TRUE(empty);
     MapDraft fixture(empty.value(), {});
@@ -1174,9 +1169,8 @@ TEST(SurfaceProperties, DockedSelectionApplyMarkersCancelAndReplaceFromViewport)
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-64,-32,0},{0,32,8},"GAMS_RELAY"));
     ASSERT_TRUE(d.addBox({0,-32,0},{64,32,8},"GAMS_RELAY"));
@@ -1563,9 +1557,8 @@ TEST(SurfaceProperties, ClassicProjectionKeepsTheViewCoordinatesOnTheFace) {
 TEST(SurfaceProperties, MouseModesAndShortcutsPaintTheClickedBrush) {
     Window w;
     w.show();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     QTemporaryDir dir;
     QFile file(dir.filePath("surface.map"));
     ASSERT_TRUE(file.open(QIODevice::WriteOnly));
@@ -1656,9 +1649,8 @@ TEST(SurfaceProperties, MouseModesAndShortcutsPaintTheClickedBrush) {
 TEST(EditorMaterials, DockSelectionBrowserZoomMarkAndReplace) {
     Window window;
     window.show();
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({0, 0, 0}, {32, 32, 32}, "GAMS_RELAY"));
     studio->refreshDraft();
@@ -1733,9 +1725,8 @@ TEST(EditorMaterials, DockSelectionBrowserZoomMarkAndReplace) {
 TEST(SurfaceProperties, ReplaceDialogScopesPreviewScaleMarkAndHiddenObjects) {
     Window w;
     w.show();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({0, 0, 0}, {32, 32, 32}, "WALL_A"));
     ASSERT_TRUE(d.addBox({64, 0, 0}, {96, 32, 32}, "WALL_B"));
@@ -1819,9 +1810,8 @@ TEST(EditorMaterials, PickFilterCancelPaintOneFaceOrPaintTheWholeBrush) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-48, -48, 0}, {48, 48, 96}, "GAMS_RELAY"));
     ASSERT_TRUE(d.paintFace(0, 0, 3, "GAMS_RELAY", FaceMapping{{7, -12}, {0.25, 2}}));

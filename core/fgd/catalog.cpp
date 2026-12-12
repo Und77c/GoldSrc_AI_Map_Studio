@@ -90,11 +90,13 @@ class Cursor {
         return !done() && (tokens_[pos_].quoted || !QString("@()[]=:,+").contains(tokens_[pos_].text));
     }
     int line() const { return done() ? (tokens_.empty() ? 1 : tokens_.last().line) : tokens_[pos_].line; }
-    QString string() {
-        QString text = pop();
-        while (take(u"+") && scalar())
+    bool readString(QString& text) {
+        text = pop();
+        while (take(u"+")) {
+            if (!scalar()) return false;
             text += pop();
-        return text;
+        }
+        return true;
     }
 
   private:
@@ -199,8 +201,8 @@ class FgdReader {
             if (!c.scalar())
                 return fail("Missing classname");
             cls.name = c.pop();
-            if (c.take(u":") && c.scalar())
-                cls.description = c.string();
+            if (c.take(u":") && c.scalar() && !c.readString(cls.description))
+                return fail("Expected class description after +");
             const FgdClass* translated = nullptr;
             if (captions) {
                 const auto found = captions->classes().constFind(cls.name.toLower());
@@ -225,7 +227,8 @@ class FgdReader {
                 int part = 0;
                 while (c.take(u":")) {
                     if (c.scalar()) {
-                        const auto value = c.string();
+                        QString value;
+                        if (!c.readString(value)) return fail("Expected field text after +");
                         if (part == 0)
                             f.label = value;
                         if (part == 1)
@@ -243,7 +246,7 @@ class FgdReader {
                         option.value = c.pop();
                         if (!c.take(u":") || !c.scalar())
                             return fail("Expected option label");
-                        option.label = c.string();
+                        if (!c.readString(option.label)) return fail("Expected option label after +");
                         if (c.take(u":")) {
                             if (!c.scalar())
                                 return fail("Expected flag default");

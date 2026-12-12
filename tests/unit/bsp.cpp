@@ -2,6 +2,34 @@
 #include "tests/fixtures/synthetic.h"
 #include <gtest/gtest.h>
 using namespace gams;
+TEST(Bsp, RejectInvalidSplittingPlanesAndUnlitTextureAxes) {
+    for (int offset : {0, 4, 8, 12}) {
+        auto bytes = fixture::bsp();
+        fixture::put(bytes, fixture::offset(bytes, 1) + offset, 0x7fc00000);
+        const auto result = inspectBsp(bytes);
+        EXPECT_FALSE(result);
+        if (!result) {
+            EXPECT_EQ(result.error().code, "bsp.plane");
+            EXPECT_EQ(result.error().location, "Planes[0]");
+        }
+    }
+    auto bytes = fixture::bsp();
+    fixture::put(bytes, fixture::offset(bytes, 1) + 8, 0);
+    EXPECT_FALSE(inspectBsp(bytes));
+    bytes = fixture::bsp();
+    fixture::put(bytes, fixture::offset(bytes, 7) + 16, -1);
+    fixture::put(bytes, fixture::offset(bytes, 6) + 28, 0x7f800000);
+    const auto result = inspectBsp(bytes);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code, "bsp.texinfo");
+}
+TEST(Bsp, WorldVisibilityCountExcludesReservedLeafZero) {
+    auto bytes = fixture::bsp();
+    fixture::put(bytes, fixture::offset(bytes, 14) + 52, 2); // Only leaves 0 and 1 exist.
+    const auto invalid = inspectBsp(bytes);
+    ASSERT_FALSE(invalid);
+    EXPECT_EQ(invalid.error().location, "Models[0]");
+}
 TEST(Bsp, ValidAllLumps) {
     auto r = inspectBsp(fixture::bsp());
     ASSERT_TRUE(r);

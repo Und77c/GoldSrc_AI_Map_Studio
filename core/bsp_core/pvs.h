@@ -23,5 +23,8 @@ struct WorldPvs {
     bool isWorldLeaf(int leaf) const;
     Visibility visibility(int leaf) const;
     std::optional<QList<LeafVisibilityCount>> topLeaves() const;
+
+  private:
+    Visibility decodeVisibility(int leaf, const Visibility* previous) const;
 };
 } // namespace gams

@@ -94,6 +94,7 @@ QVector3D pointOrigin(const PointStamp& stamp) {
     return QVector3D(p[0], p[1], p[2]);
 }
 constexpr int freehandShape = -1, patternShape = -2;
+constexpr int walkStepMs = 10;
 constexpr auto boxInstructions = "拖出虚线框。拖框内移动，拖白点调大小，右侧参数实时预览。右键或 Enter 创建，Esc 取消。";
 constexpr auto strokeInstructions = "按住左键画线，靠近亮起的起点可闭合。松开后可拖动控制点。右键或 Enter 生成，Esc 取消。";
 enum Tool { Select, Box, PointEntity, ClipBrush, Vertex, FacePaint, SampleTexture, Decal, Path, Magnify, CameraTool };
@@ -243,7 +244,8 @@ class MapViewport final : public QWidget {
         setMinimumSize(120, 100);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         connect(&timer, &QTimer::timeout, this, [this] { tick(); });
-        timer.setInterval(16);
+        timer.setTimerType(Qt::PreciseTimer);
+        timer.setInterval(walkStepMs);
         for (auto* bar : {&scrollX, &scrollY}) {
             bar->hide();
             connect(bar, &QScrollBar::valueChanged, this, [this, bar](int value) {
@@ -273,6 +275,14 @@ class MapViewport final : public QWidget {
         walkSpeedReadout.setStyleSheet("color: white; background-color: rgba(22, 26, 31, 220); padding: 2px 7px;");
         walkSpeedReadout.move(7, 32);
         walkSpeedReadout.hide();
+        walkFpsReadout.setObjectName("walkFpsReadout");
+        walkFpsReadout.setAttribute(Qt::WA_TransparentForMouseEvents);
+        walkFpsReadout.setStyleSheet("color: white; background-color: #161a1f; padding: 2px 7px;");
+        walkFpsReadout.setAttribute(Qt::WA_OpaquePaintEvent);
+        walkFpsReadout.setAlignment(Qt::AlignCenter);
+        walkFpsReadout.setText(QStringLiteral("9999 FPS"));
+        walkFpsReadout.setFixedSize(walkFpsReadout.sizeHint());
+        walkFpsReadout.hide();
         connect(&modePicker,&QComboBox::activated,this,[this](int row) {
             const auto mode = modePicker.itemData(row);
             if (!walking && mode.isValid()) { setMode(mode.toInt()); setFocus(); }
@@ -283,6 +293,7 @@ class MapViewport final : public QWidget {
             advanceFlight(qMin<qint64>(100, flyClock.restart()));
         });
         repaintTimer.setSingleShot(true);
+        repaintTimer.setTimerType(Qt::PreciseTimer);
         linkedGridTimer.setSingleShot(true);
         linkedGridTimer.setTimerType(Qt::PreciseTimer);
         connect(&linkedGridTimer, &QTimer::timeout, this, [this] { requestFrame(); });
@@ -428,7 +439,8 @@ class MapViewport final : public QWidget {
         directFrame = false;
         lastPixels = {};
         pickFrame.reset();
-        timer.setInterval(e.maxFps ? qMax(1, 1000 / e.maxFps) : 16);
+        // With no frame cap, show each new 100 Hz movement step when rendering keeps up.
+        timer.setInterval(e.maxFps ? (1000 + e.maxFps - 1) / e.maxFps : walkStepMs);
         requestFrame();
     }
     void cameraMoved() {
@@ -448,7 +460,7 @@ class MapViewport final : public QWidget {
     }
     QVector3D playerOrigin() const { return walkOrigin; }
     const BrushScene& prepareWalk(const MapDraft& draft) {
-        return simulation.emplace(draft, e.hiddenEntities.isEmpty() && e.hiddenBrushes.isEmpty() &&
+        return simulation.emplace(draft, e.isolatedGroup.isEmpty() && e.hiddenEntities.isEmpty() && e.hiddenBrushes.isEmpty() &&
             !e.layers.groups.values().contains(false) && !e.cordonEnabled ? e.scene :
             BrushScene::build(draft, &e.studio.catalog()), e.previewRadPath).scene();
     }
@@ -469,11 +481,18 @@ class MapViewport final : public QWidget {
         detailTimer.stop();
         flyTimer.stop();
         walking = active;
-        resetRenderer();
+        // The editor and walker share the same renderer and uploaded textures.
+        if (!walkGpu) candidates = rendererCandidates(e.viewRenderer);
+        reportedRenderer.clear();
+        configureRendering();
         modePicker.setVisible(!active);
         velocity = {};
         if (active) updateWalkSpeed();
         walkSpeedReadout.setVisible(active);
+        walkFrameCount = 0;
+        walkSampleStartMs = 0;
+        walkFpsReadout.setText(QStringLiteral("— FPS"));
+        walkFpsReadout.setVisible(active);
         simulatedMs = 0;
         clearNavigationInput();
         if (dragging == Qt::RightButton) dragging = Qt::NoButton;
@@ -524,6 +543,9 @@ class MapViewport final : public QWidget {
     View kind;
     QComboBox modePicker{this};
     QLabel walkSpeedReadout{this};
+    QLabel walkFpsReadout{this};
+    int walkFrameCount{};
+    qint64 walkSampleStartMs{};
     QVector3D handleAnchor;
     bool movingCutStart{};
     QPointF press, last;
@@ -1125,6 +1147,7 @@ class MapViewport final : public QWidget {
     QImage lastFrame;
     void resizeEvent(QResizeEvent* event) override {
         QWidget::resizeEvent(event);
+        walkFpsReadout.move(width() - walkFpsReadout.width() - 7, 6);
 #ifdef GAMS_VIEWPORT_LAB
         if (canvas) canvas->setGeometry(rect());
 #endif
@@ -1558,23 +1581,29 @@ class MapViewport final : public QWidget {
         };
         if (!simulation)
             return;
+        const auto sampleMs = now - walkSampleStartMs;
+        if (sampleMs >= 500) {
+            walkFpsReadout.setText(QStringLiteral("%1 FPS").arg(qRound(1000.0 * walkFrameCount / sampleMs)));
+            walkSampleStartMs = now;
+            walkFrameCount = 0;
+        }
         bool moved = false;
         // Fixed 100 Hz movement keeps air acceleration independent of redraw frequency.
         simulatedMs = std::max(simulatedMs, now - 1000);
-        while (now - simulatedMs >= 10) {
+        while (now - simulatedMs >= walkStepMs) {
             const auto dir = forward * (held(WalkControls::Forward) - held(WalkControls::Back)) +
                              camera.right() * (held(WalkControls::Right) - held(WalkControls::Left));
             // A short duck, like a jump tap, needs a release between consecutive wheel inputs.
             const int nextJump = wheelAfterRelease(WalkControls::Jump, simulation->walker().jumpHeld);
             const int nextDuck = wheelAfterRelease(WalkControls::Crouch, simulation->walker().duckHeld);
-            moved |= simulation->advance(walkOrigin, velocity, dir, held(WalkControls::Jump) && !nextJump, .01f,
+            moved |= simulation->advance(walkOrigin, velocity, dir, held(WalkControls::Jump) && !nextJump, walkStepMs / 1000.f,
                                          held(WalkControls::Slow), e.walkControls.maxSpeed, e.walkControls.airAcceleration,
                                          held(WalkControls::Crouch) && !nextDuck);
             taps.clear();
             if (nextJump) taps.insert(nextJump);
             if (nextDuck) taps.insert(nextDuck);
             camera.eye = walkOrigin + QVector3D(0, 0, simulation->walker().viewOffset);
-            simulatedMs += 10;
+            simulatedMs += walkStepMs;
         }
         if (camera.eye.z() < walkFallLimit) {
             e.preview();
@@ -1583,6 +1612,11 @@ class MapViewport final : public QWidget {
         }
         updateWalkSpeed();
         if (moved) cameraMoved();
+        if (!e.maxFps) {
+            // Wake for the next simulation step. A tick just before its deadline
+            // would otherwise skip a picture and leave a 20 ms gap.
+            timer.start(int(std::clamp<qint64>(simulatedMs + walkStepMs - elapsed.elapsed(), 1, walkStepMs)));
+        }
     }
     QSize frameSize() const {
         const QSize maximum = e.powerSaving ? QSize(480, 360) : QSize(900, 650);
@@ -1904,7 +1938,8 @@ class MapViewport final : public QWidget {
             const QRectF marker(xy - QPointF(4, 4), QSizeF(8, 8));
             QRectF bounds = marker;
             const bool teleport = entity.isTeleportDestination();
-            p.setPen(entity.entity == e.entity ? selectionColor : teleport ? QColor(teleportMarkerColors[2]) : entityColor);
+            p.setPen(entity.entity == e.entity || selectedKeys.contains({entity.entity, -1}) ? selectionColor :
+                     teleport ? QColor(teleportMarkerColors[2]) : entityColor);
             if (teleport) {
                 p.fillRect(marker, QColor(teleportMarkerColors[1]));
             } else if (auto* model = e.gridModels ? e.models.get(entity.entity) : nullptr) {
@@ -1965,8 +2000,10 @@ class MapViewport final : public QWidget {
         const bool showRock = !walking && kind == Perspective && e.rockPreview && renderStyle() != RenderStyle::Wireframe;
         const auto& shown = walking ? simulation->scene() : showRock ? *e.rockPreview : e.shapePreview ? *e.shapePreview : e.scene;
         const auto* ghost = e.pasteStamp && e.pendingShape ? &e.pendingShape->pieces().first() : nullptr;
-        const auto& selectedKeys = e.pasteSolids ? e.pasteSolids->previewKeys() :
+        auto selectedKeys = e.pasteSolids ? e.pasteSolids->previewKeys() :
             e.pendingShape && e.pendingShape->selectionPreview() ? e.pendingShape->resultSelection() : e.solids;
+        if (!walking && !e.placing() && !e.pendingShape)
+            for (int id : e.regionPoints) selectedKeys.insert({id, -1});
         const auto delta = e.pasteSolids ? e.pasteOffset.value_or(QVector3D{}) : QVector3D{};
         const int selectedEntity = e.pasteSolids || (e.pendingShape && e.pendingShape->selectionPreview()) ? -1 : ghost ? ghost->entity : e.entity,
                   selectedBrush = e.pasteSolids ? -1 : ghost ? ghost->index : e.brush;
@@ -1974,6 +2011,7 @@ class MapViewport final : public QWidget {
             const QSize renderSize = frameSize();
             const int minInterval = e.maxFps ? (1000 + e.maxFps - 1) / e.maxFps : 0;
             if ((lastFrame.isNull() && (!directFrame || !target || !target->property("directGpuFrame").toBool())) || !minInterval || frameClock.elapsed() >= minInterval) {
+                repaintTimer.stop();
                 camera.spriteSeconds = e.models.animatedSprites ? animationClock.elapsed()/1000.0 : 0;
                 camera.modelSeconds = e.animateModels ? animationClock.elapsed()/1000.0 : 0;
                 camera.animationFrame = e.textureAnimation ? int((animationClock.elapsed() / 100) % 2520) : -1;
@@ -2080,7 +2118,8 @@ class MapViewport final : public QWidget {
                     }
                 } else pickFrame.reset();
                 if (!directFrame && e.supersample) lastFrame = lastFrame.scaled(renderSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-            } else if (!repaintTimer.isActive()) repaintTimer.start(qMax(1, int(minInterval - frameClock.elapsed()) + 1));
+                if (walking && (directFrame || !lastFrame.isNull())) ++walkFrameCount;
+            } else if (!repaintTimer.isActive()) repaintTimer.start(qMax(1, int(minInterval - frameClock.elapsed())));
 #ifdef GAMS_VIEWPORT_LAB
             if (directFrame && target) {
                 auto* gl = static_cast<CameraCanvas*>(target);
@@ -3611,9 +3650,11 @@ class MapViewport final : public QWidget {
                         if (!(b.displayGroups & e.viewportHiddenGroups()) && marqueeHits(b, box))
                             hits.insert({b.entity, b.index});
                     auto next = e.expandGroups(std::move(hits));
+                    for (const auto& point : e.scene.points)
+                        if (box.contains(screen(point.position))) next.insert({point.entity, -1});
                     if (addToSelection)
-                        next.unite(e.solids);
-                    if (e.autoConfirmSelection) e.setSelection(std::move(next), -1, {}, addToSelection);
+                        next.unite(e.regionMembers());
+                    if (e.autoConfirmSelection) e.selectRegion(std::move(next), addToSelection);
                     else {
                         pendingRectangle = box;
                         pendingMarquee = std::move(next);
@@ -3791,6 +3832,31 @@ class MapViewport final : public QWidget {
         ev->accept();
     }
     bool event(QEvent* event) override {
+        if ((event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress) &&
+            !walking && !rotation && !pendingMarquee && dragging == Qt::NoButton && e.layerMenu && e.layerMenu->isEnabled()) {
+            const auto* key = static_cast<QKeyEvent*>(event);
+            int number = key->key() - Qt::Key_0;
+#ifdef Q_OS_WIN
+            // Some Windows layouts report the shifted symbol (e.g. '!') instead of the digit.
+            if (key->nativeVirtualKey() >= '0' && key->nativeVirtualKey() <= '4')
+                number = int(key->nativeVirtualKey() - '0');
+#endif
+            if (number >= 0 && number <= 4) {
+                const auto mods = key->modifiers() & ~Qt::KeypadModifier;
+                const bool store = number && mods == (Qt::ControlModifier | Qt::ShiftModifier);
+                // Preserve the existing Ctrl+3 / Ctrl+4 view commands for unassigned slots.
+                const bool recall = mods == Qt::ControlModifier &&
+                    (number < 3 || e.layers.groups.contains(e.numberedGroupName(number)));
+                if (store || recall) {
+                    if (event->type() == QEvent::KeyPress && !key->isAutoRepeat()) {
+                        if (store) e.storeNumberedGroup(number);
+                        else e.showNumberedGroup(number);
+                    }
+                    event->accept();
+                    return true;
+                }
+            }
+        }
         if (rotation && event->type() == QEvent::ShortcutOverride) {
             const auto* key = static_cast<QKeyEvent*>(event);
             const int code = key->key();
@@ -3874,7 +3940,7 @@ class MapViewport final : public QWidget {
             auto selection = std::move(*pendingMarquee);
             pendingMarquee.reset();
             if (ev->key() != Qt::Key_Escape && gestureDocument == e.document && gestureRevision == e.revision)
-                e.setSelection(std::move(selection), -1, {}, addToSelection);
+                e.selectRegion(std::move(selection), addToSelection);
             requestFrame();
             return;
         }
@@ -5018,7 +5084,7 @@ void MapEditor::updateBrushActions() {
     for (auto* a : alignCommands) a->setEnabled(ready && tool->currentIndex()==Select && solids.size()>=2);
     for (auto* a : flipCommands) a->setEnabled(componentAction->isEnabled());
     if (mergeCommand) mergeCommand->setEnabled(ready && solids.size()>=2 && owners.size()==1);
-    for(auto* a : {hideCommand,isolateCommand}) if (a) a->setEnabled(ready && (point || !solids.isEmpty()));
+    for(auto* a : {hideCommand,isolateCommand}) if (a) a->setEnabled(ready && (point || !solids.isEmpty() || !regionPoints.isEmpty()));
     const auto* mime = ready ? QApplication::clipboard()->mimeData() : nullptr;
     const bool mapObject = mime && (mime->hasFormat(brushMime) || mime->hasFormat(pointMime) || mime->hasFormat(selectionMime));
     pasteAction->setEnabled(ready && mime && (mapObject || mime->hasText()));
@@ -6249,12 +6315,6 @@ void MapEditor::installLayoutMenu(QMenu* menu, QSettings& settings, QMainWindow*
         field->setTextFormat(Qt::PlainText);
         main->statusBar()->addPermanentWidget(field);
     }
-    auto* tabs = qobject_cast<QTabWidget*>(main->centralWidget());
-    connect(tabs, &QTabWidget::currentChanged, this, [this, tabs] {
-        workspace->setEditorActive(tabs->currentWidget() == this);
-        for (auto* field : {selectionStatus, cursorStatus, gridStatus})
-            field->setVisible(tabs->currentWidget() == this);
-    });
     connect(grid, &QComboBox::currentTextChanged, gridStatus, [this](const QString& step) {
         gridStatus->setText(uiText("网格 ") + step);
     });
@@ -6263,7 +6323,7 @@ void MapEditor::installLayoutMenu(QMenu* menu, QSettings& settings, QMainWindow*
     });
     barSettings=&settings;
     workspace->installMenu(menu, settings, main);
-    workspace->setEditorActive(tabs->currentWidget() == this);
+    workspace->setEditorActive(true);
 }
 namespace {
 std::optional<QPair<QVector3D,QVector3D>> facePointBounds(const MapBrush& brush) {
@@ -6805,9 +6865,10 @@ Result<MapDocument> MapEditor::visibleCompileMap() const {
         const bool world = draft->firstValue(id, "classname") == "worldspawn";
         QList<MapSpan> brushes;
         for (int i = 0; i < entity.brushes.size(); ++i)
-            if (omitPoints.contains(id) || omitted.contains({id, i}))
+            if (omitPoints.contains(id) || omitted.contains({id, i}) || outsideNumberedGroup(id, i))
                 brushes.append(entity.brushes[i].span);
-        if (!world && (omitPoints.contains(id) || (!brushes.isEmpty() && brushes.size() == entity.brushes.size()))) {
+        if (!world && (omitPoints.contains(id) || (entity.brushes.isEmpty() && outsideNumberedGroup(id, -1)) ||
+                       (!brushes.isEmpty() && brushes.size() == entity.brushes.size()))) {
             changes.insert(entity.span.begin, {entity.span, {}});
         } else {
             for (auto span : brushes)
@@ -6869,14 +6930,14 @@ void MapEditor::rebuildScene(const MapDraft& draft) {
         return false;
     };
     scene.brushes.removeIf([&](const SceneBrush& b) {
-        const bool omit = layers.hidden(b.entity, b.index) || hiddenEntities.contains(b.entity) || hiddenBrushes.contains({b.entity, b.index}) ||
+        const bool omit = outsideNumberedGroup(b.entity, b.index) || layers.hidden(b.entity, b.index) || hiddenEntities.contains(b.entity) || hiddenBrushes.contains({b.entity, b.index}) ||
                           excluded(b.low, b.high);
         if (omit && !b.group.isNull())
             hiddenMemberGroups.insert(b.group);
         return omit;
     });
     scene.points.removeIf([&](const ScenePoint& p) {
-        return layers.hidden(p.entity, -1) || hiddenEntities.contains(p.entity) || excluded(p.position, p.position);
+        return outsideNumberedGroup(p.entity, -1) || layers.hidden(p.entity, -1) || hiddenEntities.contains(p.entity) || excluded(p.position, p.position);
     });
 }
 QString MapEditor::visibilityGroupText(int id) const {
@@ -6918,7 +6979,7 @@ void MapEditor::centerSelection(bool perspective) {
     for (const auto& solid : scene.brushes)
         if (solids.contains({solid.entity, solid.index})) { include(solid.low); include(solid.high); }
     for (const auto& point : scene.points)
-        if (point.entity == entity) include(point.position);
+        if (point.entity == entity || regionPoints.contains(point.entity)) include(point.position);
     if (!found) return;
     const auto middle = (low + high) * 0.5f;
     if (perspective) {
@@ -6979,6 +7040,11 @@ void MapEditor::selectHit(int id, int index, bool toggle, bool keepMembers) {
             setSelection({}, id, link);
         else if (doorLink)
             setSelection(solids);
+        else if (id >= 0) {
+            auto members = regionMembers();
+            if (!members.remove({id, -1})) members.insert({id, -1});
+            selectRegion(std::move(members), true);
+        }
         return;
     }
     auto members = expandGroups({{id, index}});
@@ -6992,12 +7058,13 @@ void MapEditor::selectHit(int id, int index, bool toggle, bool keepMembers) {
     if (std::all_of(members.cbegin(), members.cend(), [id](const auto& key) { return key.first == id; }))
         link = connectionToHit();
     if (toggle) {
-        auto next = solids;
+        auto next = link ? solids : regionMembers();
         if (next.contains({id, index}))
             next.subtract(members);
         else
             next.unite(members);
-        setSelection(std::move(next), -1, link, true);
+        if (link) setSelection(std::move(next), -1, link, true);
+        else selectRegion(std::move(next), true);
     } else if (!keepMembers || !solids.contains({id, index})) {
         setSelection(std::move(members), -1, link);
     }
@@ -7038,7 +7105,14 @@ void MapEditor::setHandleMode(HandleMode mode) {
     case HandleMode::Shear: hint->setText(uiText("倾斜：沿边拖动菱形，对边固定。轻点选中固体切回缩放。")); break;
     }
 }
-void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnection> link, bool additive) {
+void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnection> link, bool additive, QSet<int> points) {
+    // A newly created object can be assigned to any slot immediately.
+    if (!isolatedGroup.isEmpty() && ((point >= 0 && keys.isEmpty() && outsideNumberedGroup(point, -1)) ||
+        std::any_of(keys.cbegin(), keys.cend(), [&](auto key) { return outsideNumberedGroup(key.first, key.second); }))) {
+        isolatedGroup.clear();
+        rebuildVisibility();
+    }
+    regionPoints = std::move(points);
     for (auto* pane : workspace->allViews()) static_cast<MapViewport*>(pane)->cancelRotation();
     clearShape();
     doorLink = link;
@@ -7115,6 +7189,11 @@ void MapEditor::refreshLanguageLabels() {
     if (doorLink && d)
         info += uiText("\n%1 → %2 · Ctrl+K 连接")
                     .arg(d->firstValue(doorLink->source, "classname"), d->firstValue(doorLink->door, "classname"));
+    if (regionPoints.size() > 1 && solids.isEmpty())
+        info = uiText("编号组选区 · %1 个点实体").arg(regionPoints.size());
+    else if (!regionPoints.isEmpty() && !solids.isEmpty())
+        info += uiText("\n编号组选区含 %1 个点实体").arg(regionPoints.size());
+    if (!isolatedGroup.isEmpty()) info.prepend(uiText("仅显示%1 · Ctrl+0 返回\n").arg(isolatedGroup));
     selection->setText(info);
     if (selectionStatus)
         selectionStatus->setText(info.section('\n', 0, 0));
@@ -7196,6 +7275,7 @@ void MapEditor::refresh() {
     revision = d->revision();
     if (fresh) {
         models.pickedFiles.clear();
+        isolatedGroup.clear();
         hiddenEntities.clear();
         cordonEnabled = false;
     }
@@ -7235,6 +7315,7 @@ void MapEditor::refresh() {
         }
     }
     layers = EditorLayers::read(*d, fresh ? nullptr : &layers);
+    if (!layers.groups.contains(isolatedGroup)) isolatedGroup.clear();
     rebuildScene(*d);
     loadSky();
     refreshMaterialImages();
@@ -7488,7 +7569,7 @@ void MapEditor::preview() {
         clearShape();
     if (start && !handles.isEmpty())
         clearShape();
-    if (start && scene.brushes.isEmpty()) {
+    if (start && scene.brushes.isEmpty() && isolatedGroup.isEmpty()) {
         hint->setText(uiText("先画一个地板，再开始行走预览。"));
         return;
     }

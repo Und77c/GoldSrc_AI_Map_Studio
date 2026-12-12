@@ -8,6 +8,7 @@
 #include <deque>
 #include <limits>
 #include <map>
+#include <vector>
 #include <rhi/qrhi.h>
 #include <rhi/qrhi_platform.h>
 
@@ -24,6 +25,8 @@ static_assert(sizeof(CameraBlock) == 144);
 struct Texture {
     Resource<QRhiTexture> gpu;
     QByteArray upload;
+    static constexpr size_t submitted = std::numeric_limits<size_t>::max();
+    size_t pendingIndex = submitted;
 };
 // Bindings refer to a specific uniform buffer. Grow by adding pages so a new
 // model in view cannot invalidate the bindings of already visible surfaces.
@@ -45,6 +48,10 @@ class BrushVulkan final : public BrushBackend {
     Resource<QRhiBuffer> walls, actors;
     Resource<QRhiSampler> nearest, linear, clamped;
     std::map<unsigned, Texture> textures;
+    // std::map keeps texture addresses stable. Unlink pending entries before erasing their owner.
+    std::vector<Texture*> pendingTextureUploads;
+    size_t textureUploads{};
+    qsizetype readbackBytes{};
     std::deque<UniformPage> pages;
     Resource<QRhiShaderResourceBindings> layoutBinding;
     Resource<QRhiTexture> color, depth, ids, reciprocalDepth;
@@ -63,8 +70,11 @@ class BrushVulkan final : public BrushBackend {
         Texture result{Resource<QRhiTexture>(rhi->newTexture(format, size)), std::move(data)};
         if (!result.gpu->create())
             return 0;
+        while (!nextTexture || textures.contains(nextTexture)) ++nextTexture;
         const auto id = nextTexture++;
-        textures.emplace(id, std::move(result));
+        auto& stored = textures.emplace(id, std::move(result)).first->second;
+        stored.pendingIndex = pendingTextureUploads.size();
+        pendingTextureUploads.push_back(&stored);
         return id;
     }
     bool ensureUniformPages(quint32 blockCount) {
@@ -207,7 +217,9 @@ class BrushVulkan final : public BrushBackend {
     QString deviceName() const override {
         return QStringLiteral("Vulkan · ") + QString::fromUtf8(rhi->driverInfo().deviceName);
     }
+    qsizetype lastReadbackBytes() const override { return readbackBytes; }
     bool begin(QSize size, float focal, bool filter, bool masked, int grid, bool uvGrid) override {
+        readbackBytes = 0;
         if (size.isEmpty() || !ensureInitialized())
             return false;
         if (filtered != filter)
@@ -246,11 +258,23 @@ class BrushVulkan final : public BrushBackend {
         }
         return texture({light.width, light.height}, QRhiTexture::RGBA32F, std::move(data));
     }
+    BrushTextureStats textureStats() const override {
+        return {textures.size(), pendingTextureUploads.size(), textureUploads};
+    }
     void releaseTexture(unsigned id) override {
+        const auto it = textures.find(id);
+        if (it == textures.end()) return;
+        const auto slot = it->second.pendingIndex;
+        if (slot != Texture::submitted) {
+            auto* last = pendingTextureUploads.back();
+            pendingTextureUploads[slot] = last;
+            last->pendingIndex = slot;
+            pendingTextureUploads.pop_back();
+        }
         for (auto& page : pages)
             std::erase_if(page.materials,
                           [id](const auto& entry) { return entry.first.first == id || entry.first.second == id; });
-        textures.erase(id);
+        textures.erase(it);
     }
     bool render(std::span<const BrushGpuVertex> geometry, std::span<const BrushGpuBatch> batches,
                 WalkGpu::BrushPass mode, const ModelGpuFrame& models, float farClip, QImage& image,
@@ -260,7 +284,10 @@ class BrushVulkan final : public BrushBackend {
         auto fits = [&](const QImage& output) {
             return output.size() == size && output.depth() == 32 && output.bytesPerLine() == size.width() * 4;
         };
-        if (!fits(image) || invDepth.size() != pixels || (pointIds && !fits(*pointIds)))
+        const bool readDepth = !invDepth.isEmpty();
+        const bool readIds = pointIds && !models.draws.empty();
+        const bool colorOnly = !readDepth && !readIds;
+        if (!fits(image) || (readDepth && invDepth.size() != pixels) || (pointIds && !fits(*pointIds)))
             return false;
         const size_t modelBytes = models.vertices.size() * sizeof(BrushGpuVertex);
         const size_t retained = actors && modelBytes <= size_t(actors->size()) ? models.uploadedVertices : 0;
@@ -273,13 +300,14 @@ class BrushVulkan final : public BrushBackend {
         if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess)
             return false;
         auto* upload = rhi->nextResourceUpdateBatch();
-        for (auto& [id, tex] : textures) {
-            if (tex.upload.isEmpty())
-                continue;
-            QRhiTextureSubresourceUploadDescription subresource(tex.upload);
-            upload->uploadTexture(tex.gpu.get(), QRhiTextureUploadDescription({0, 0, subresource}));
-            tex.upload.clear();
+        for (auto* tex : pendingTextureUploads) {
+            QRhiTextureSubresourceUploadDescription subresource(tex->upload);
+            upload->uploadTexture(tex->gpu.get(), QRhiTextureUploadDescription({0, 0, subresource}));
+            ++textureUploads;
+            tex->upload.clear();
+            tex->pendingIndex = Texture::submitted;
         }
+        pendingTextureUploads.clear();
         if (mode != WalkGpu::BrushPass::Reuse && !geometry.empty())
             upload->updateDynamicBuffer(walls.get(), 0, quint32(geometry.size_bytes()), geometry.data());
         if (retained < models.vertices.size()) {
@@ -306,7 +334,10 @@ class BrushVulkan final : public BrushBackend {
             skyCamera.sky = skyParams;
             uploadBlock(skySlot, skyCamera);
         }
-        cb->beginPass(target.get(), Qt::transparent, {0, 0}, upload);
+        // QRhi uses the same clear color on all attachments. Auxiliary planes need zero
+        // for empty pixels, but a color-only transfer can clear to the final background.
+        const QColor background(28, 34, 41);
+        cb->beginPass(target.get(), colorOnly ? background : QColor(Qt::transparent), {0, 0}, upload);
         auto bind = [&](QRhiBuffer* buffer, QRhiGraphicsPipeline* pipe) {
             cb->setGraphicsPipeline(pipe);
             cb->setViewport({0, 0, float(size.width()), float(size.height())});
@@ -341,17 +372,34 @@ class BrushVulkan final : public BrushBackend {
         QRhiReadbackResult rgb, z, id;
         read->readBackTexture(color.get(), &rgb);
         // The editor composites glass and sky against the same reciprocal depth as the GPU.
-        read->readBackTexture(reciprocalDepth.get(), &z);
-        if (pointIds)
+        if (readDepth)
+            read->readBackTexture(reciprocalDepth.get(), &z);
+        if (readIds)
             read->readBackTexture(ids.get(), &id);
         cb->endPass(read);
         const qsizetype bytes = qsizetype(size.width()) * size.height() * 4;
         if (rhi->endOffscreenFrame() != QRhi::FrameOpSuccess || !ok || rgb.data.size() != bytes ||
-            z.data.size() != bytes || (pointIds && id.data.size() != bytes))
+            (readDepth && z.data.size() != bytes) || (readIds && id.data.size() != bytes))
             return false;
-        memcpy(invDepth.data(), z.data.constData(), bytes);
-        if (pointIds)
+        readbackBytes = rgb.data.size() + z.data.size() + id.data.size();
+        if (readDepth)
+            memcpy(invDepth.data(), z.data.constData(), bytes);
+        if (readIds)
             memcpy(pointIds->bits(), id.data.constData(), bytes);
+        else if (pointIds)
+            pointIds->fill(0); // Brush fragments never carry an entity ID.
+        if (colorOnly) {
+            // BGRA8 already matches RGB32 here. The last QImage copy owns the readback
+            // storage, even if the next frame resizes or destroys the Vulkan target.
+            auto storage = std::make_unique<QByteArray>(std::move(rgb.data));
+            QImage frame(reinterpret_cast<uchar*>(storage->data()), size.width(), size.height(),
+                         size.width() * 4, QImage::Format_RGB32,
+                         [](void* data) { delete static_cast<QByteArray*>(data); }, storage.get());
+            if (frame.isNull()) return false;
+            storage.release();
+            image = std::move(frame);
+            return true;
+        }
         // The target clears to transparent black. Every shaded fragment (even a
         // black texel) writes alpha 1. Restore the editor background as we copy.
         const auto* readColors = reinterpret_cast<const QRgb*>(rgb.data.constData());

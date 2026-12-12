@@ -484,7 +484,7 @@ Result<Bsp> inspectBsp(const QByteArray& data) {
     auto n = [&](int id) { return b.lumps[id].count; };
     auto index = [&](qint64 x, int id) { return x >= 0 && x < n(id); };
     auto range = [&](qint64 x, qint64 len, int id) { return fits(x, len, n(id)); };
-    for (int id : {5, 6, 7, 9, 10, 11, 12, 13, 14}) {
+    for (int id : {1, 5, 6, 7, 9, 10, 11, 12, 13, 14}) {
         for (qint64 row = 0; row < n(id); ++row) {
             const Bytes r = view[id].sliced(row * stride[id], stride[id]);
             auto i32 = [&](int p) { return number<qint32>(r, p); };
@@ -492,12 +492,25 @@ Result<Bsp> inspectBsp(const QByteArray& data) {
             auto u16 = [&](int p) { return number<quint16>(r, p); };
             bool ok = true;
             switch (id) {
+            case 1: {
+                const auto normal = position(r, 0);
+                if (normal == Position{} || !std::isfinite(normal[0]) || !std::isfinite(normal[1]) ||
+                    !std::isfinite(normal[2]) || !std::isfinite(fp(r, 12)))
+                    return issue("bsp.plane", "Plane has a zero normal or non-finite coefficients",
+                                 QString("Planes[%1]").arg(row));
+                break;
+            }
             case 5:
                 ok = index(i32(0), 1) && range(u16(20), u16(22), 7);
                 for (int p : {4, 6})
                     ok &= i16(p) < 0 ? index(-1 - i16(p), 10) : index(i16(p), 5);
                 break;
             case 6:
+                // Unlit faces bypass lightmap projection but still use these coordinates.
+                for (int p = 0; p < 32; p += 4)
+                    if (!std::isfinite(fp(r, p)))
+                        return issue("bsp.texinfo", "Non-finite texture axis or offset",
+                                     QString("Texinfo[%1]").arg(row));
                 ok = i32(32) >= 0 && i32(32) < b.textureSlots;
                 break;
             case 7:
@@ -526,6 +539,8 @@ Result<Bsp> inspectBsp(const QByteArray& data) {
             case 14:
                 ok = (i32(36) < 0 ? index(-1LL - i32(36), 10) : index(i32(36), 5)) &&
                      range(i32(56), i32(60), 7) && i32(52) >= 0 && i32(52) <= n(10);
+                if (row == 0 && i32(52) == n(10))
+                    return issue("bsp.reference", "World visleaf count includes the reserved solid leaf", "Models[0]");
                 for (int p : {40, 44, 48})
                     ok &= i32(p) < 0 ? i32(p) >= -15 : index(i32(p), 9);
                 break;

@@ -20,15 +20,8 @@ TEST(WadBrowser, MainWindowFiltersConflictsAndInspectsStoredPixels) {
     gams::Window w;
     w.resize(1260, 770);
     w.show();
-    auto* tabs = qobject_cast<QTabWidget*>(w.centralWidget());
-    ASSERT_TRUE(tabs);
-    gams::WadBrowser* browser = nullptr;
-    for (int i = 0; i < tabs->count(); ++i)
-        if (tabs->tabText(i) == "WAD 浏览器") {
-            tabs->setCurrentIndex(i);
-            browser = dynamic_cast<gams::WadBrowser*>(tabs->widget(i));
-            break;
-        }
+    w.findChild<QAction*>("open_wadBrowser")->trigger();
+    auto* browser = dynamic_cast<gams::WadBrowser*>(w.findChild<QWidget*>("wadBrowser"));
     ASSERT_TRUE(browser);
     ASSERT_TRUE(browser->openWads({sample("workshop.wad"), sample("alternate.wad"), sample("sdk_tile.wad")}));
     QApplication::processEvents();
@@ -43,7 +36,7 @@ TEST(WadBrowser, MainWindowFiltersConflictsAndInspectsStoredPixels) {
     EXPECT_EQ(model->rowCount(), 7);
     auto png = qEnvironmentVariable("GAMS_WAD_QA_IMAGE");
     if (!png.isEmpty())
-        ASSERT_TRUE(w.grab().save(png));
+        ASSERT_TRUE(browser->window()->grab().save(png));
     auto image = canvas->grab().toImage();
     ASSERT_FALSE(image.isNull());
     EXPECT_EQ(image.pixelColor(0, 0), QColor(64, 79, 87));
@@ -122,14 +115,12 @@ TEST(WadBrowser, ProjectExplorerOpensTheSelectedWad) {
     gams::Window w;
     ASSERT_TRUE(w.createProject(project));
     ASSERT_TRUE(w.openProject(tmp.filePath("project.gams")));
-    auto* tabs = qobject_cast<QTabWidget*>(w.centralWidget());
-    ASSERT_TRUE(tabs);
-    auto* tree = qobject_cast<QTreeWidget*>(tabs->widget(0));
+    auto* tree = w.findChild<QTreeWidget*>("projectExplorer");
     ASSERT_TRUE(tree);
     auto rows = tree->findItems("WAD", Qt::MatchExactly);
     ASSERT_EQ(rows.size(), 1);
     tree->itemDoubleClicked(rows.first(), 0);
-    EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "WAD 浏览器");
-    EXPECT_EQ(tabs->currentWidget()->findChild<QLabel*>("wadTitle")->text(), "SDK_TILE");
+    EXPECT_TRUE(w.findChild<QWidget*>("wadBrowser")->isVisible());
+    EXPECT_EQ(w.findChild<QLabel*>("wadTitle")->text(), "SDK_TILE");
 }
 } // namespace

@@ -397,14 +397,16 @@
 	light(integer) : "默认光照强度" : 0
 	WaveHeight(string) : "默认波浪高度" : "0"
 	MaxRange(string) : "最大可视距离" : "4096"
-	startdark(choices) : "关卡淡入" : "" =
+	startdark(choices) : "关卡淡入" : 0 =
 	[	
+		0 : "否"
 		"" : "否"
 		1 : "是"
 	]
 	// 否时保留当前状态，是时清除先前关卡状态。
-	newunit(choices) : "新关卡单元" : "" = 
+	newunit(choices) : "新关卡单元" : 0 =
 	[
+		0 : "否"
 		"" : "否"
 		1 : "是"
 	]
@@ -450,8 +452,9 @@
 
 @BaseClass = RenderFxChoices
 [
-	renderfx(choices) :"渲染特效" : "" =
+	renderfx(choices) :"渲染特效" : 0 =
 	[
+		0: "正常"
 		"": "正常"
 		//* Additive or Texture mode only.
 		1: "慢速脉动"
@@ -484,8 +487,9 @@
 
 @BaseClass base(RenderFxChoices) = RenderFields 
 [
-	rendermode(choices) : "渲染模式" : "" =
+	rendermode(choices) : "渲染模式" : 0 =
 	[
+		0: "普通，无光照"
 		"": "普通，无光照"
 		//*   For BSP objects, the object will be rendered as a pure area of whatever
 		//* color is specified in FX Color.
@@ -527,8 +531,9 @@
 //
 @BaseClass = TexLightType
 [
-	style(choices) : "纹理光照样式" : "" =
+	style(choices) : "纹理光照样式" : 0 =
 	[
+		0 : "正常"
 		"" : "正常"
 		-3: "由 TL@名称 切换"
 		1 : "闪烁 A"
@@ -577,8 +582,9 @@
 	firerate(string) : "射速" : "1"
 	bullet_damage(string) : "每发伤害" : "0"
 	persistence(string) : "持续射击时间" : "1"
-	firespread(choices) : "射击精度" : "" =
+	firespread(choices) : "射击精度" : 0 =
 	[
+		0: "完全精准"
 		"": "完全精准"
 		1: "小扩散角"
 		2: "中扩散角"
@@ -595,11 +601,12 @@
 	target(target_destination) : "破碎时触发的目标"
 	delay(string) : "触发前延迟" : "0"
 	health(integer) : "耐久度" : 1
-	material(choices) :"材质类型" : "" =
+	material(choices) :"材质类型" : 0 =
 	[
 		//*   <b>Gibs:</b> models/glassgibs.mdl
 		//*   <b>Break noise:</b> debris/bustglassX.wav
 		//*   <b>Bounce noise:</b> debris/glassX.wav
+		0: "玻璃"
 		"": "玻璃"
 		//*   <b>Gibs:</b> models/woodgibs.mdl
 		//*   <b>Break noise:</b> debris/bustcrateX.wav
@@ -636,14 +643,16 @@
 		//*   <b>Bounce noise:</b> debris/concreteX.wav
 		8: "岩石"
 	]
-	explosion(choices) : "碎片方向" : "" =
+	explosion(choices) : "碎片方向" : 0 =
 	[
+		0: "随机"
 		"": "随机"
 		1: "相对攻击方向"
 	]	
 	gibmodel(studio) : "碎片模型" : ""
-	spawnobject(choices) : "破碎时生成" : "" =
+	spawnobject(choices) : "破碎时生成" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "电池"
 		2: "医疗包"
@@ -672,8 +681,9 @@
 	//* The number against each sound corresponds to the wav file played.
 	//* e.g. Vacuum (4) plays "doors/doormove4.wav".
 	//* -----------------------------------------------------------------
-	movesnd(choices) : "移动音效" : "" = 
+	movesnd(choices) : "移动音效" : 0 =
 	[
+		0: "无声"
 		"": "无声"
 		1: "伺服滑动"
 		2: "气动滑动"
@@ -690,8 +700,9 @@
 	//* The number against each sound corresponds to the wav file played.
 	//* e.g. Chunk (4) plays "doors/doorstop4.wav".
 	//* -----------------------------------------------------------------
-	stopsnd(choices) : "停止音效" : "" = 
+	stopsnd(choices) : "停止音效" : 0 =
 	[
+		0: "无声"
 		"": "无声"
 		1: "制动撞击声"
 		2: "撞击回响"
@@ -719,13 +730,14 @@
 //* Normally a named door, or a door with "use only" selected, won't open when touched.
 		256: "仅使用键" : 0
 	]
-	locked_sound(choices) : "上锁音效" : "" = 
+	locked_sound(choices) : "上锁音效" : 0 =
 	[
 	//*   The locked sound & sentence will be played if
 	//*   The player walks into a door which has a name. 
 	//*   The number against each sound corresponds to the wav file played.
 	//* e.g. Buzz (10) plays "buttons/button10.wav".
 
+		0: "无"
 		"": "无"
 		2: "拒绝访问"
 		8: "轻微电击声"
@@ -733,7 +745,7 @@
 		11: "停止蜂鸣"
 		12: "门闩锁住"
 	]
-	unlocked_sound(choices) : "解锁音效" : "" = 
+	unlocked_sound(choices) : "解锁音效" : 0 =
 	[
 	//*   The unlocked sound & sentence will be played whenever a door starts to open and whenever
 	//* a button starts to push in. (They will never be played when a door starts to close, even if
@@ -741,6 +753,7 @@
 	//*
 	//*   The number against each sound (except lightswitch) corresponds to the wav file played.
 	//* e.g. Buzz (10) plays "buttons/button10.wav".
+		0: "无"
 		"": "无"
 		1: "强电击及预热声"
 		3: "允许访问"
@@ -753,10 +766,11 @@
 		10: "蜂鸣声"
 		13: "门闩解锁"
 	]
-	locked_sentence(choices) : "上锁语音" : "" = 
+	locked_sentence(choices) : "上锁语音" : 0 =
 	[
 	//* The letters correspond to the sentence group played (see sound/sentences.txt);
 	//* e.g. Blast Door (NF) will cycle through NF0, NF1 and NF3.
+		0: "无"
 		"": "无"
 		1: "通用：拒绝访问"
 		2: "安全锁定"
@@ -768,10 +782,11 @@
 		8: "维修门"
 		9: "损坏卡死的门"
 	]
-	unlocked_sentence(choices) : "解锁语音" : "" = 
+	unlocked_sentence(choices) : "解锁语音" : 0 =
 	[
 	//* The letters correspond to the sentence group played (see sound/sentences.txt);
 	//* e.g. Blast Door (EF) will cycle through EF0, EF1 and EF3.
+		0: "无"
 		"": "无"
 		1: "通用：允许访问"
 		2: "安全锁解除"
@@ -809,8 +824,9 @@
 [
 	_light(color255) : "亮度" : "255 255 255 200"
       //* This field will have no effect on a dynamic (i.e. named) light.
-	style(Choices) : "灯光样式（仅未命名时生效）" : "" =
+	style(Choices) : "灯光样式（仅未命名时生效）" : 0 =
 	[
+		0 : "正常"
 		"" : "正常"
 		2 : "缓慢强脉动"
 		5 : "轻柔脉动"
@@ -830,8 +846,9 @@
 	//* state other than 'on'. See trigger_lightstyle if you need this effect.
 	pattern(string) : "自定义灯光样式"
 	_fade(string) : "衰减系数（仅 ZHLT）" : "1.0"
-	_falloff(Choices) : "衰减方式（仅 ZHLT）" : "" =
+	_falloff(Choices) : "衰减方式（仅 ZHLT）" : 0 =
 	[
+		0 : "默认"
 		"" : "默认"
 		1 : "距离反比"
 		2 : "距离平方反比"
@@ -844,8 +861,9 @@
 
 @BaseClass = PlatSounds 
 [
-	movesnd(choices) : "移动音效" : "" = 
+	movesnd(choices) : "移动音效" : 0 =
 	[
+		0: "无声"
 		"": "无声"
 		//* plats/bigmove1.wav
 		1: "大型电梯 1"
@@ -874,8 +892,9 @@
 		//* plats/talkmove2.wav
 		13: "奇异电梯 2"
 	]
-	stopsnd(choices) : "停止音效" : "" = 
+	stopsnd(choices) : "停止音效" : 0 =
 	[
+		0: "无声"
 		"": "无声"
 		//* plats/bigstop1.wav
 		1: "大型电梯停止 1"
@@ -901,6 +920,7 @@
 [
     sequence(Choices) : "动画序列（编辑器）" : 1 =
     [
+	0 : "占位"
 	"" : "占位"
 	1 : "待机 1"
 	2 : "蹲姿待机"
@@ -1019,6 +1039,7 @@
 [
     sequence(Choices) : "动画序列（编辑器）" : 27 =
     [
+	0 : "行走"
 	"" : "行走"
 	1 : "惊恐行走"
 	2 : "奔跑"
@@ -1195,8 +1216,9 @@
 //* style commented out, seems to serve no purpose besides adding 
 //* to the lightdata load.
 //*	style(integer) : "Style" : 32
-	sounds(choices) : "音效样式" : "" = 
+	sounds(choices) : "音效样式" : 0 =
 	[
+		0: "无声"
 		"": "无声"
 		//* the rest of these may or may not work, copied from button
 		1: "强电击及预热声"
@@ -1225,18 +1247,21 @@
 
 @BaseClass = ZHLT
 [
-	zhlt_invisible(choices) :"不可见" : "" =
+	zhlt_invisible(choices) :"不可见" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
-	zhlt_noclip(choices) :"可穿过" : "" =
+	zhlt_noclip(choices) :"可穿过" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
-	zhlt_lightflags(choices) :"光照标志（ZHLT 2.2+）" : "" =
+	zhlt_lightflags(choices) :"光照标志（ZHLT 2.2+）" : 0 =
 	[
+		0: "正常"
 		"": "正常"
 		1: "修正嵌入光照"
 		2: "不透明（遮光）"
@@ -1255,8 +1280,9 @@
 [
 	message(sound) : "WAV 文件路径"
 	health(integer) : "音量（10 最大）" : 10
-	preset(choices) :"动态预设" : "" =
+	preset(choices) :"动态预设" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "巨型机器"
 		2: "大型机器"
@@ -1324,8 +1350,9 @@
 
 @PointClass base(Angles) iconsprite("sprites/CS/Armoury.spr") size(-16 -16 0, 16 16 16) = armoury_entity : "武器库物品" 
 [
-	item(choices)  : "物品" : "" = 
+	item(choices)  : "物品" : 0 =
 	[
+		0: "MP5NAVY"
 		"": "MP5NAVY"
 		1: "TMP"
 		2: "P90"
@@ -1419,8 +1446,9 @@
 @PointClass base(Targetname, Angles) size(-4 -4 -4, 4 4 4) Studio("models/can.mdl") = env_beverage : "饮料机"
 [
 	health(integer) : "容量" : 10
-	skin(choices) : "饮料类型" : "" = 
+	skin(choices) : "饮料类型" : 0 =
 	[
+		0 : "可口可乐"
 		"" : "可口可乐"
 		1 : "雪碧"
 		2 : "健怡可乐"
@@ -1433,8 +1461,9 @@
 
 @PointClass base(Targetname, Angles) size(-16 -16 -16, 16 16 16) color(255 0 0) iconsprite("sprites/CS/blood.spr") = env_blood : "血液效果" 
 [
-	color(choices) : "血液颜色" : "" =
+	color(choices) : "血液颜色" : 0 =
 	[
+		0 : "黑白血液和黄色贴花"
 		"" : "黑白血液和黄色贴花"
 		1 : "黄色血液和黄色贴花"
 		2 : "红色血液和红色贴花"
@@ -1487,15 +1516,17 @@
 @PointClass base(Targetname) iconsprite("sprites/CS/EnvGlobal.spr") color(255 255 128) = env_global : "全局状态"
 [
 	globalstate(string) : "要设置的全局状态"
-	triggermode(choices) : "触发模式" : "" =
+	triggermode(choices) : "触发模式" : 0 =
 	[
+		0 : "关"
 		"" : "关"
 		1 : "开"
 		2 : "失效"
 		3 : "切换"
 	]
-	initialstate(choices) : "初始状态" : "" =
+	initialstate(choices) : "初始状态" : 0 =
 	[
+		0 : "关"
 		"" : "关"
 		1 : "开"
 		2 : "失效"
@@ -1574,9 +1605,10 @@
 	]
 	messagesound(sound) : "音效"
 	messagevolume(string) : "音量（0–10）" : "10"
-	messageattenuation(Choices) : "声音半径" : "" =
+	messageattenuation(Choices) : "声音半径" : 0 =
 	[
 //*small is <~800 units range
+		0 : "小半径"
 		"" : "小半径"
 //*medium is <~1250 units range
 		1 : "中半径"
@@ -1619,6 +1651,7 @@
 	[
 		-1: "无"
 		//* debris/glass1-4.wav
+		0: "玻璃"
 		"": "玻璃"
 		//* debris/wood1-4.wav
 		1: "木材"
@@ -1639,8 +1672,9 @@
 @PointClass iconsprite("sprites/CS/EnvSound.spr") = env_sound : "DSP 环境音效" 
 [
 	radius(integer) : "半径" : 128
-	roomtype(Choices) : "房间类型" : "" =
+	roomtype(Choices) : "房间类型" : 0 =
 	[
+		0 : "正常（关闭）"
 		"" : "正常（关闭）"
 		1 : "通用"
 		
@@ -1746,206 +1780,240 @@
 	[
 		1: "仅使用键" : 0
 	]
-	weapon_knife (choices) : "给予匕首" : "" = 
+	weapon_knife (choices) : "给予匕首" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
 
-	weapon_usp (choices) : "给予 USP45（弹药：45acp）" : "" = 
+	weapon_usp (choices) : "给予 USP45（弹药：45acp）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_glock18 (choices) : "给予 Glock 18（弹药：9mm）" : "" = 
+	weapon_glock18 (choices) : "给予 Glock 18（弹药：9mm）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_deagle (choices) : "给予 Desert Eagle（弹药：50ae）" : "" = 
+	weapon_deagle (choices) : "给予 Desert Eagle（弹药：50ae）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_p228 (choices) : "给予 P-228（弹药：357sig）" : "" = 
+	weapon_p228 (choices) : "给予 P-228（弹药：357sig）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_elite (choices) : "给予 Beretta Elites（弹药：9mm）" : "" = 
+	weapon_elite (choices) : "给予 Beretta Elites（弹药：9mm）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_fiveseven (choices) : "给予 Five-Seven（弹药：57mm）" : "" = 
+	weapon_fiveseven (choices) : "给予 Five-Seven（弹药：57mm）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_m3 (choices) : "给予 Benelli M3 (12 Gauge)" : "" = 
+	weapon_m3 (choices) : "给予 Benelli M3 (12 Gauge)" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_xm1014 (choices) : "给予 Benelli XM1014 (12 Gauge)" : "" = 
+	weapon_xm1014 (choices) : "给予 Benelli XM1014 (12 Gauge)" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_mp5navy (choices) : "给予 MP5/Navy（弹药：9mm）" : "" = 
+	weapon_mp5navy (choices) : "给予 MP5/Navy（弹药：9mm）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_tmp (choices) : "给予 TMP（弹药：9mm）" : "" = 
+	weapon_tmp (choices) : "给予 TMP（弹药：9mm）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_p90 (choices) : "给予 FN P90（弹药：57mm）" : "" = 
+	weapon_p90 (choices) : "给予 FN P90（弹药：57mm）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
 
-	weapon_mac10 (choices) : "给予 Mac-10（弹药：45acp）" : "" = 
+	weapon_mac10 (choices) : "给予 Mac-10（弹药：45acp）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_ump45 (choices) : "给予 UMP 45（弹药：45acp）" : "" = 
+	weapon_ump45 (choices) : "给予 UMP 45（弹药：45acp）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_ak47 (choices) : "给予 AK-47（弹药：762nato）" : "" = 
+	weapon_ak47 (choices) : "给予 AK-47（弹药：762nato）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_sg552 (choices) : "给予 SG552（弹药：556nato）" : "" = 
+	weapon_sg552 (choices) : "给予 SG552（弹药：556nato）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_m4a1 (choices) : "给予 M4A1（弹药：556nato）" : "" = 
+	weapon_m4a1 (choices) : "给予 M4A1（弹药：556nato）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_aug (choices) : "给予 Aug（弹药：556nato）" : "" = 
+	weapon_aug (choices) : "给予 Aug（弹药：556nato）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_scout (choices) : "给予 Scout（弹药：762nato）" : "" = 
+	weapon_scout (choices) : "给予 Scout（弹药：762nato）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_awp (choices) : "给予 AWP（弹药：338magnum）" : "" = 
+	weapon_awp (choices) : "给予 AWP（弹药：338magnum）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_g3sg1 (choices) : "给予 G3/SG-1（弹药：762nato）" : "" = 
+	weapon_g3sg1 (choices) : "给予 G3/SG-1（弹药：762nato）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_sg550 (choices) : "给予 SG550（弹药：556nato）" : "" = 
+	weapon_sg550 (choices) : "给予 SG550（弹药：556nato）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_m249 (choices) : "给予 M249（弹药：556natobox）" : "" = 
+	weapon_m249 (choices) : "给予 M249（弹药：556natobox）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
-	weapon_famas (choices) : "CS 1.6 FAMAS（762nato）" : "" = 
+	weapon_famas (choices) : "CS 1.6 FAMAS（762nato）" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
 
-	weapon_galil (choices) : "CS 1.6 Galil（556natobox）"  : "" = 
+	weapon_galil (choices) : "CS 1.6 Galil（556natobox）"  : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
 
-	weapon_shield (choices) : "CS 1.6 警用防暴盾" : "" = 
+	weapon_shield (choices) : "CS 1.6 警用防暴盾" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
 	
-	item_kevlar (choices) : "给予防弹背心" : "" = 
+	item_kevlar (choices) : "给予防弹背心" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	item_assaultsuit (choices) : "给予防弹背心和头盔" : "" = 
+	item_assaultsuit (choices) : "给予防弹背心和头盔" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_flashbang (choices) : "给予闪光弹" : "" = 
+	weapon_flashbang (choices) : "给予闪光弹" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1"
 		2: "2"
 	]	
 
-	weapon_hegrenade (choices) : "给予高爆手雷" : "" = 
+	weapon_hegrenade (choices) : "给予高爆手雷" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_smokegrenade (choices) : "给予烟雾弹" : "" = 
+	weapon_smokegrenade (choices) : "给予烟雾弹" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	item_thighpack (choices) : "给予拆弹器" : "" = 
+	item_thighpack (choices) : "给予拆弹器" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	weapon_c4 (choices) : "给予 C4 炸药" : "" = 
+	weapon_c4 (choices) : "给予 C4 炸药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
 
-	ammo_9mm (choices) : "给予 9 毫米手枪弹药" : "" = 
+	ammo_9mm (choices) : "给予 9 毫米手枪弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 30 发）"
 		2: "2 个弹匣"
@@ -1953,8 +2021,9 @@
 		4: "4 个弹匣（补满 Elites, MP5 & TMP）"
 	]	
 
-	ammo_45acp (choices) : "给予 .45 ACP 弹药" : "" = 
+	ammo_45acp (choices) : "给予 .45 ACP 弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 12 发）"
 		2: "2 个弹匣"
@@ -1967,8 +2036,9 @@
 		9: "9 个弹匣（补满 UMP 45）"
 	]	
 
-	ammo_50ae (choices) : "给予 .50 沙漠之鹰弹药" : "" = 
+	ammo_50ae (choices) : "给予 .50 沙漠之鹰弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 7 发）"
 		2: "2 个弹匣"
@@ -1977,15 +2047,17 @@
 		5: "5 个弹匣（补满 Desert Eagle）"
 	]	
 
-	ammo_57mm (choices) : "给予 5.7 毫米弹药" : "" = 
+	ammo_57mm (choices) : "给予 5.7 毫米弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 50 发）"
 		2: "2 个弹匣（补满 Five-Seven & P90）"
 	]	
 
-	ammo_357sig (choices) : "给予 .357 SIG 弹药" : "" = 
+	ammo_357sig (choices) : "给予 .357 SIG 弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 13 发）"
 		2: "2 个弹匣"
@@ -1993,8 +2065,9 @@
 		4: "4 个弹匣（补满 P-228）"
 	]	
 
-	ammo_buckshot (choices) : "给予 12 号霰弹" : "" = 
+	ammo_buckshot (choices) : "给予 12 号霰弹" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 8 发）"
 		2: "2 个弹匣"
@@ -2002,24 +2075,27 @@
 		4: "4 个弹匣（补满 Benelli M3, XM1014）"
 	]	
 
-	ammo_762nato (choices) : "给予 7.62 毫米 NATO 弹药" : "" = 
+	ammo_762nato (choices) : "给予 7.62 毫米 NATO 弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 30 发）"
 		2: "2 个弹匣（补满 Scout & G3/S-G1）"
 		3: "3 个弹匣（补满 AK-47）"
 	]	
 
-	ammo_556nato (choices) : "给予 5.56 毫米 NATO 弹药" : "" = 
+	ammo_556nato (choices) : "给予 5.56 毫米 NATO 弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 30 发）"
 		2: "2 个弹匣"
 		3: "3 个弹匣（补满 SG552、M4A1、AUG、SG550）"
 	]	
 
-	ammo_556natobox (choices) : "给予 5.56 毫米 NATO 弹箱弹药" : "" = 
+	ammo_556natobox (choices) : "给予 5.56 毫米 NATO 弹箱弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 30 发）"
 		2: "2 个弹匣"
@@ -2031,16 +2107,18 @@
 
 	]	
 
-	ammo_338magnum (choices) : "给予 .338 AWP 弹药" : "" = 
+	ammo_338magnum (choices) : "给予 .338 AWP 弹药" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个弹匣（每匣 10 发）"
 		2: "2 个弹匣"
 		3: "3 个弹匣（补满 AWP）"
 	]	
 
-	item_healthkit (choices) : "给予医疗包" : "" = 
+	item_healthkit (choices) : "给予医疗包" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 个医疗包（15 点生命值）"
 		2: "2 个医疗包（30 点生命值）"
@@ -2051,8 +2129,9 @@
 		7: "7 个医疗包（100 点生命值）"
 	]	
 
-	item_battery (choices) : "给予 HEV 电池" : "" = 
+	item_battery (choices) : "给予 HEV 电池" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "1 块电池（15 点护甲）"
 		2: "2 块电池（30 点护甲）"
@@ -2064,14 +2143,16 @@
 	]	
 
 	// 远跳模块属于非常规物品。
-	item_longjump (choices) : "给予远跳模块" : "" = 
+	item_longjump (choices) : "给予远跳模块" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
 
-	spark_shower (choices) : "产生火花" : "" = 
+	spark_shower (choices) : "产生火花" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]	
@@ -2117,8 +2198,9 @@
 	[
 		1: "触发后移除" : 0
 	]
-	triggerstate(choices) : "触发状态" : "" = 
+	triggerstate(choices) : "触发状态" : 0 =
 	[
+		0: "关"
 		"": "关"
 		1: "开"
 		2: "切换"
@@ -2143,8 +2225,9 @@
 	message(string) : "消息文字（限 79 字符）"
 	x(string) : "X 位置（0–1 从左到右，-1 居中）" : "-1"
 	y(string) : "Y 位置（0–1 从上到下，-1 居中）" : "-1"
-	effect(Choices) : "文字效果" : "" =
+	effect(Choices) : "文字效果" : 0 =
 	[
+		0 : "淡入淡出"
 		"" : "淡入淡出"
 		1 : "演职员表"
 		2 : "逐字扫描"
@@ -2200,20 +2283,23 @@
 @PointClass iconsprite("sprites/CS/InfoCompileParameters.spr") = info_compile_parameters : "编译选项"
 [
 	texdata(string) : "纹理数据内存" : "4096"
-   	estimate(choices) :"估算编译时间" : "" =
+	estimate(choices) :"估算编译时间" : 0 =
 	[
+		0: "否"
 		"": "否"
 		1: "是"
 	]
 
-   	priority(choices) : "优先级" : "" =
+	priority(choices) : "优先级" : 0 =
 	[
+		0 : "正常"
 		"" : "正常"
 		1 : "高"
 		-1 : "低"
 	]
-    verbose(choices) : "详细编译日志" : "" =
+    verbose(choices) : "详细编译日志" : 0 =
     [
+        0 : "否"
         "" : "否"
         1 : "是"
     ]
@@ -2222,30 +2308,36 @@ hlcsg(choices) : "HLCSG" : 1 =
     [
         1 : "正常"
         2 : "仅更新实体"
+        0 : "关"
         "" : "关"
     ]
     wadautodetect(choices) : "自动检测 WAD" : 1 =
     [
         1 : "是"
+	0 : "否"
 	"" : "否"
     ]
-    noclipeconomy(choices) : "删除多余碰撞节点" : "" = 
+    noclipeconomy(choices) : "删除多余碰撞节点" : 0 =
     [
+        0 : "是"
         "" : "是"
         1 : "否"
     ]
-    noskyclip(choices) : "天空碰撞" : "" =
+    noskyclip(choices) : "天空碰撞" : 0 =
     [
+        0 : "是"
         "" : "是"
         1 : "否"
     ]
-    nocliphull(choices) : "生成碰撞外壳" : "" =
+    nocliphull(choices) : "生成碰撞外壳" : 0 =
     [
+        0 : "是"
         "" : "是"
         1 : "否"
     ]
     cliptype(choices) : "碰撞裁切方式" : 3 =
     [
+        0 : "最小"
         "" : "最小"
         1 : "标准化"
         2 : "简单"
@@ -2257,6 +2349,7 @@ hlcsg(choices) : "HLCSG" : 1 =
 
 hlbsp(choices) : "HLBSP" : 1 =
     [
+        0 : "关"
         "" : "关" 
         1 : "正常"
         2 : "仅查找泄漏"
@@ -2264,6 +2357,7 @@ hlbsp(choices) : "HLBSP" : 1 =
 
 hlvis(choices) : "HLVIS" : 2 = 
     [ 
+        0 : "关"
         "" : "关"
         1 : "快速"
         2 : "正常" 
@@ -2272,12 +2366,14 @@ hlvis(choices) : "HLVIS" : 2 =
 
 hlrad(choices) : "HLRAD" : 1 =
     [
+        0 : "关"
         "" : "关"
         1 : "正常"
         2 : "额外采样"
     ]
     sparse(choices) : "可见性矩阵算法" : 1 =
     [
+        0 : "无可见性矩阵"
         "" : "无可见性矩阵"
         1 : "稀疏可见性矩阵"
         2 : "正常"
@@ -2289,8 +2385,9 @@ hlrad(choices) : "HLRAD" : 1 =
     chop(integer) : "表面采样分块尺寸" : 64
     texchop(integer) : "纹理光源分块尺寸" : 32
     lightdata(string) : "光照数据内存（KB）" : "6144"
-    circus(choices) : "彩色 RAD 调试光照" : "" =
+    circus(choices) : "彩色 RAD 调试光照" : 0 =
     [
+        0 : "否"
         "" : "否"
         1 : "是"
     ]
@@ -2302,8 +2399,9 @@ hlrad(choices) : "HLRAD" : 1 =
 
 @PointClass iconsprite("sprites/CS/MapParams.spr") = info_map_parameters : "地图杂项参数"
 [
-	buying(choices)  : "武器购买规则" : "" =
+	buying(choices)  : "武器购买规则" : 0 =
 	[
+		0: "双方都可购买"
 		"": "双方都可购买"
 		1: "仅反恐精英可购买"
 		2: "仅恐怖分子可购买"
@@ -2379,8 +2477,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 	pitch(integer) : "俯仰角" : -90
 	_cone(integer) : "内锥角（明亮区）" : 30
 	_cone2(integer) : "外锥角（衰减区）" : 45
-	_sky(Choices) : "是否为天空光" : "" = 
+	_sky(Choices) : "是否为天空光" : 0 =
 	[ 
+		0 : "否"
 		"" : "否"
 		1 : "是"
 	]
@@ -2456,6 +2555,7 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
       body(Choices) : "身体组" : -1 =
 	[
 		-1 : "随机"
+		0 : "眼镜"
 		"" : "眼镜"
 		1 : "爱因斯坦"
 		2 : "卢瑟"
@@ -2479,8 +2579,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 		1 : "触发后移除" : 1
 	]
 	globalstate(string) : "读取的全局状态"
-	triggerstate(choices) : "触发状态" : "" = 
+	triggerstate(choices) : "触发状态" : 0 =
 	[
+		0 : "关"
 		"" : "关"
 		1 : "开"
 		2 : "切换"
@@ -2550,8 +2651,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 		32:"仅玩家接触生效" : 0
 	]
 	dmg(integer) : "伤害" : 10
-	damagetype(choices) : "伤害类型" : "" =
+	damagetype(choices) : "伤害类型" : 0 =
 	[
+		0 : "通用"
 		"" : "通用"
 		1 : "挤压"
 		2 : "子弹"
@@ -2616,8 +2718,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 	[
 		1: "触发后移除" : 0
 	]
-	triggerstate(choices) : "触发状态" : "" = 
+	triggerstate(choices) : "触发状态" : 0 =
 	[
+		0: "关"
 		"": "关"
 		1: "开"
 		2: "切换"
@@ -2672,8 +2775,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 	lip(integer) : "关闭时留下的边距" : 0
 	//* The number against each sound (except Lightswitch) corresponds to the wav file
 	//* played. e.g. Buzz (10) plays "buttons/button10.wav".
-	sounds(choices) : "音效" : "" = 
+	sounds(choices) : "音效" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "强电击及预热声"
 		2: "拒绝访问"
@@ -2698,8 +2802,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 		256:"接触激活": 0
 	]
 //* see baseclass door sound notes
-	locked_sound(choices) : "上锁音效" : "" = 
+	locked_sound(choices) : "上锁音效" : 0 =
 	[
+		0: "无"
 		"": "无"
 		2: "拒绝访问"
 		8: "轻微电击声"
@@ -2707,8 +2812,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 		11: "停止蜂鸣"
 		12: "门闩锁住"
 	]
-	unlocked_sound(choices) : "解锁音效" : "" = 
+	unlocked_sound(choices) : "解锁音效" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "强电击及预热声"
 		3: "允许访问"
@@ -2722,8 +2828,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 		13: "门闩解锁"
 		14: "电灯开关"
 	]
-	locked_sentence(choices) : "上锁语音" : "" = 
+	locked_sentence(choices) : "上锁语音" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "通用：拒绝访问"
 		2: "安全锁定"
@@ -2735,8 +2842,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 		8: "维修门"
 		9: "损坏卡死的门"
 	]
-	unlocked_sentence(choices) : "解锁语音" : "" = 
+	unlocked_sentence(choices) : "解锁语音" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "通用：允许访问"
 		2: "安全锁解除"
@@ -2752,8 +2860,9 @@ model(choices)  : "模型（编辑器）" : "models/player/gsg9/gsg9.mdl" =
 
 @SolidClass = func_buyzone : "购买区" 
 [
-	team(choices) : "队伍" : "" =
+	team(choices) : "队伍" : 0 =
 	[
+		0: "所有队伍（未指定）"
 		"": "所有队伍（未指定）"
 		1: "恐怖分子"
 		2: "反恐精英"
@@ -2881,8 +2990,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 [
 	m_flSpread(integer) : "散布半径" : 64
 	m_iCount(integer) : "重复次数" : 1
-	m_fControl(Choices) : "定位方式" : "" =
+	m_fControl(Choices) : "定位方式" : 0 =
 	[
+		0 : "随机"
 		"" : "随机"
 		1 : "触发者"
 		2 : "控制台"
@@ -2942,8 +3052,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 
 @SolidClass base(Breakable, RenderFields, ZHLT, TexLightType) = func_pushable : "可推动物体"
 [
-	size(choices) : "碰撞外壳尺寸" : "" =
+	size(choices) : "碰撞外壳尺寸" : 0 =
 	[
+		0: "点大小"
 		"": "点大小"
 		1: "玩家大小"
 		2: "大尺寸"
@@ -3011,8 +3122,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 	fanfriction(integer) : "摩擦力（0–100%）" : 20
 	//* The number against each sound corresponds to the wav file
 	//* played. e.g. Slow Rush (2) plays "fans/fan2.wav".	
-	sounds(choices) : "风扇音效" : "" =
+	sounds(choices) : "风扇音效" : 0 =
 	[
+		0 : "无声"
 		"" : "无声" 
 		1 : "高速啸叫"
 		2 : "低速风声"
@@ -3046,8 +3158,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 
 @SolidClass base(BaseTank, ZHLT, TexLightType) = func_tank : "笔刷机枪炮塔" 
 [
-	bullet(choices) : "弹药" : "" = 
+	bullet(choices) : "弹药" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "9 毫米"
 		2: "MP5"
@@ -3098,8 +3211,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 //*
 	//* The number against each sound corresponds to the wav file
 	//* played. e.g. Rail 1 plays "plats/ttrain1.wav".
-	sounds(choices) : "音效" : "" =
+	sounds(choices) : "音效" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "铁轨 1"
 		2: "铁轨 2"
@@ -3142,8 +3256,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 @SolidClass base(Targetname, Global, RenderFields, ZHLT, TexLightType) = func_train : "移动平台" 
 [
 	target(target_source) : "首个停靠目标"
-	movesnd(choices) : "移动音效" : "" = 
+	movesnd(choices) : "移动音效" : 0 =
 	[
+		0: "无声"
 		"": "无声"
 		//* plats/bigmove1.wav
 		1: "大型电梯 1"
@@ -3172,8 +3287,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 		//* plats/talkmove2.wav
 		13: "奇异电梯 2"
 	]
-	stopsnd(choices) : "停止音效" : "" = 
+	stopsnd(choices) : "停止音效" : 0 =
 	[
+		0: "无声"
 		"": "无声"
 		//* plats/bigstop1.wav
 		1: "大型电梯停止 1"
@@ -3201,8 +3317,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 //*
 	avelocity(string) : "角速度（Y Z X）" : "0 0 0"
 	dmg(integer) : "挤压伤害" : 0
-	skin(choices) : "空间内容（非实体时）" : "" =
+	skin(choices) : "空间内容（非实体时）" : 0 =
 	[
+		 0: "默认"
 		 "": "默认"
 		-1: "非实体时为空"
 		-3: "非实体时为可游泳水域"
@@ -3240,8 +3357,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 		8 : "可穿过" : 0
 	]
 	target(target_destination) : "首个停靠目标"
-	sounds(choices) : "音效" : "" =
+	sounds(choices) : "音效" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "载具 1"
 		2: "载具 2"
@@ -3339,8 +3457,9 @@ zhlt_invisible(choices) :"不可见" : 1 =
 [
 	target(target_destination) : "被控制的物体"
 	speed(integer) : "速度" : 50
-	sounds(choices) : "音效" : "" = 
+	sounds(choices) : "音效" : 0 =
 	[
+		0: "无"
 		"": "无"
 		1: "强电击及预热声"
 		2: "拒绝访问"

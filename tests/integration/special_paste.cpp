@@ -186,9 +186,8 @@ TEST(SpecialPaste, ContextMenuDialogCancelRetryAndUndo) {
     w.show();
     w.activateWindow();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-16, -8, 0}, {16, 8, 16}, "GRID"));
     studio->refreshDraft();

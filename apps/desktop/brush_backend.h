@@ -7,6 +7,9 @@
 class QVulkanInstance;
 struct QRhiVulkanNativeHandles;
 namespace gams {
+struct BrushTextureStats {
+    size_t live{}, pending{}, uploads{};
+};
 // Offscreen renderers return the same top-down color, reciprocal depth and entity IDs
 // used by the editor's sky, transparency and selection compositing.
 class BrushBackend {
@@ -19,10 +22,12 @@ class BrushBackend {
     virtual unsigned colorTexture(const QImage& rgba) = 0;
     virtual unsigned lightTexture(const WalkLightmap&) = 0;
     virtual void releaseTexture(unsigned id) = 0;
+    virtual BrushTextureStats textureStats() const { return {}; }
     virtual bool render(std::span<const BrushGpuVertex>, std::span<const BrushGpuBatch>, WalkGpu::BrushPass,
                         const ModelGpuFrame&, float modelFarClip, QImage&, QList<float>& depth,
                         QImage* pointIds) = 0;
     virtual QString deviceName() const = 0;
+    virtual qsizetype lastReadbackBytes() const { return 0; }
 };
 std::unique_ptr<BrushBackend> makeVulkanBrushBackend();
 std::shared_ptr<VulkanRayDevice> createViewportRayDevice(const std::shared_ptr<QVulkanInstance>& instance,

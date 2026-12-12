@@ -112,7 +112,7 @@ Result<QString> newWorkspace(const Project& p, bool release) {
             (!info.canonicalFilePath().isEmpty() && inside(info.canonicalFilePath(), group)))
             return bad;
     }
-    if (!QDir().mkpath(group) || linked(group) || QFileInfo(group).canonicalPath() != root)
+    if (!QDir().mkpath(group) || linked(group) || QFileInfo(group).canonicalPath() != root || gameTree(group))
         return bad;
     auto dest = QDir(group).filePath(QUuid::createUuid().toString(QUuid::WithoutBraces));
     std::error_code ec;

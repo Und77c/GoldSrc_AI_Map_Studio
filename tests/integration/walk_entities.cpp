@@ -162,6 +162,64 @@ TEST(WalkEntities, AirborneHullStopsAtThinWallAndSlidesAlongIt) {
     EXPECT_FLOAT_EQ(vel.y(), 150);
     EXPECT_FALSE(scene.blocksCamera(pos));
 }
+TEST(WalkEntities, FullStepAcrossThinWallsMatchesNearestIndividualContact) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int x : {80, -66, 41, -39})
+        ASSERT_TRUE(draft.addBox({float(x),-32,-64}, {float(x+1),32,160}, "WALL"));
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(), 4);
+    for (float direction : {-1.f, 1.f}) {
+        // 100 units in one tick. Test every box analytically, including both behind the start.
+        float distance = 100;
+        for (const auto& box : scene.brushes) {
+            const float entry = (direction > 0 ? box.low.x() : -box.high.x()) - 16;
+            if (entry >= 0) distance = std::min(distance, entry);
+        }
+        WalkerState player;
+        QVector3D pos{0,0,64}, velocity{direction * 2000,100,0};
+        scene.advanceWalker(player, pos, velocity, {}, false, .05f);
+        EXPECT_NEAR(pos.x(), direction * (distance - 1.f/32), .001f);
+        EXPECT_NEAR(pos.y(), 5.f, .001f);
+        EXPECT_FLOAT_EQ(velocity.x(), 0.f);
+    }
+}
+
+TEST(WalkEntities, DistantBrushesPreserveTheLocalWalkingRoute) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-256,-256,-16}, {256,256,0}, "FLOOR"));
+    ASSERT_TRUE(draft.addBox({64,-256,0}, {65,256,128}, "WALL"));
+    const auto local = BrushScene::build(draft);
+    auto large = local;
+    for (int i = 0; i < 4096; ++i) {
+        auto box = local.brushes.last();
+        const QVector3D offset{float(1024 + (i % 64) * 64), float((i / 64) * 64), 0};
+        box.low += offset;
+        box.high += offset;
+        for (auto& face : box.faces) {
+            face.distance += QVector3D::dotProduct(face.inward, offset);
+            for (auto& vertex : face.vertices) vertex += offset;
+        }
+        large.brushes.append(std::move(box));
+    }
+    auto run = [&](const BrushScene& scene) {
+        WalkerState walker;
+        QVector3D pos{0,0,36.03125f}, velocity;
+        QList<QVector3D> positions;
+        for (int tick = 0; tick < 1200; ++tick) {
+            const bool forward = (tick / 32) % 2 == 0;
+            scene.advanceWalker(walker, pos, velocity, {forward ? 1.f : -1.f,0,0},
+                                tick % 96 == 0, .01f);
+            positions.append(pos);
+        }
+        return positions;
+    };
+    const auto expected = run(local);
+    QElapsedTimer clock;
+    clock.start();
+    const auto actual = run(large);
+    RecordProperty("movement_ms", std::to_string(clock.nsecsElapsed() / 1.e6));
+    EXPECT_EQ(actual, expected);
+}
 TEST(WalkEntities, CrouchFitsUnderCeilingAndStandsAfterClearingIt) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({-160, -64, -16}, {240, 64, 0}, "FLOOR"));
@@ -1599,6 +1657,9 @@ TEST(WalkEntities, HeldForwardAtTwoInputRotatingDoorPassesFromEitherSide) {
 enum class Controller { Direct, Relay, Manager, Multisource, Counter, Auto, AutoManager, AutoManagerRelay, TwoManagers,
                         ManagerMultisource };
 void f5Walkthrough(bool rotating, Controller controller = Controller::Direct, ManagerLink link = ManagerLink::ViaRelay) {
+    // Keep the scripted heading independent of the desktop cursor. Mouse turning has its own UI test.
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/navigation/walkMouseLook", false);
     const bool autoManager = controller == Controller::AutoManager || controller == Controller::AutoManagerRelay ||
                              controller == Controller::TwoManagers;
     const bool automatic = controller == Controller::Auto || autoManager || controller == Controller::ManagerMultisource;
@@ -1609,9 +1670,8 @@ void f5Walkthrough(bool rotating, Controller controller = Controller::Direct, Ma
         w.show();
         w.activateWindow();
         QApplication::processEvents();
-        auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto* editor = static_cast<MapEditor*>(w.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
         auto& d = *studio->activeDraft();
         int door = -1, source = -1;
         const auto activator = automatic ? "trigger_auto" : use ? "func_button" : "trigger_once";

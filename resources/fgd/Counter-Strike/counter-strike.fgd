@@ -396,13 +396,15 @@
 	light(integer) : "Default light level" : 0
 	WaveHeight(string) : "Default Wave Height" : "0"
 	MaxRange(string) : "Max viewable distance" : "4096"
-	startdark(choices) : "Level Fade In" : "" =
+	startdark(choices) : "Level Fade In" : 0 =
 	[	
+		0 : "No"
 		"" : "No"
 		1 : "Yes"
 	]
-	newunit(choices) : "New Level Unit" : "" = 
+	newunit(choices) : "New Level Unit" : 0 =
 	[
+		0 : "No, keep current"
 		"" : "No, keep current"
 		1 : "Yes, clear previous levels"
 	]
@@ -448,8 +450,9 @@
 
 @BaseClass = RenderFxChoices
 [
-	renderfx(choices) :"Render FX" : "" =
+	renderfx(choices) :"Render FX" : 0 =
 	[
+		0: "Normal"
 		"": "Normal"
 		//* Additive or Texture mode only.
 		1: "Slow Pulse"
@@ -482,8 +485,9 @@
 
 @BaseClass base(RenderFxChoices) = RenderFields 
 [
-	rendermode(choices) : "Render Mode" : "" =
+	rendermode(choices) : "Render Mode" : 0 =
 	[
+		0: "Normal - no light"
 		"": "Normal - no light"
 		//*   For BSP objects, the object will be rendered as a pure area of whatever
 		//* color is specified in FX Color.
@@ -525,8 +529,9 @@
 //
 @BaseClass = TexLightType
 [
-	style(choices) : "Texture Light Style" : "" =
+	style(choices) : "Texture Light Style" : 0 =
 	[
+		0 : "Normal"
 		"" : "Normal"
 		-3: "Switch with TL@name"
 		1 : "Flicker A"
@@ -575,8 +580,9 @@
 	firerate(string) : "Rate of Fire" : "1"
 	bullet_damage(string) : "Damage Per Bullet" : "0"
 	persistence(string) : "Firing persistence" : "1"
-	firespread(choices) : "Bullet accuracy" : "" =
+	firespread(choices) : "Bullet accuracy" : 0 =
 	[
+		0: "Perfect Shot"
 		"": "Perfect Shot"
 		1: "Small cone"
 		2: "Medium cone"
@@ -593,11 +599,12 @@
 	target(target_destination) : "Target on break"
 	delay(string) : "Delay before fire" : "0"
 	health(integer) : "Strength" : 1
-	material(choices) :"Material type" : "" =
+	material(choices) :"Material type" : 0 =
 	[
 		//*   <b>Gibs:</b> models/glassgibs.mdl
 		//*   <b>Break noise:</b> debris/bustglassX.wav
 		//*   <b>Bounce noise:</b> debris/glassX.wav
+		0: "Glass"
 		"": "Glass"
 		//*   <b>Gibs:</b> models/woodgibs.mdl
 		//*   <b>Break noise:</b> debris/bustcrateX.wav
@@ -634,14 +641,16 @@
 		//*   <b>Bounce noise:</b> debris/concreteX.wav
 		8: "Rocks"
 	]
-	explosion(choices) : "Gibs Direction" : "" =
+	explosion(choices) : "Gibs Direction" : 0 =
 	[
+		0: "Random"
 		"": "Random"
 		1: "Relative to Attack"
 	]	
 	gibmodel(studio) : "Gib Model" : ""
-	spawnobject(choices) : "Spawn On Break" : "" =
+	spawnobject(choices) : "Spawn On Break" : 0 =
 	[
+		0: "Nothing"
 		"": "Nothing"
 		1: "Battery"
 		2: "Healthkit"
@@ -670,8 +679,9 @@
 	//* The number against each sound corresponds to the wav file played.
 	//* e.g. Vacuum (4) plays "doors/doormove4.wav".
 	//* -----------------------------------------------------------------
-	movesnd(choices) : "Move Sound" : "" = 
+	movesnd(choices) : "Move Sound" : 0 =
 	[
+		0: "No Sound"
 		"": "No Sound"
 		1: "Servo (Sliding)"
 		2: "Pneumatic (Sliding)"
@@ -688,8 +698,9 @@
 	//* The number against each sound corresponds to the wav file played.
 	//* e.g. Chunk (4) plays "doors/doorstop4.wav".
 	//* -----------------------------------------------------------------
-	stopsnd(choices) : "Stop Sound" : "" = 
+	stopsnd(choices) : "Stop Sound" : 0 =
 	[
+		0: "No Sound"
 		"": "No Sound"
 		1: "Clang with brake"
 		2: "Clang reverb"
@@ -717,13 +728,14 @@
 //* Normally a named door, or a door with "use only" selected, won't open when touched.
 		256: "Use Only" : 0
 	]
-	locked_sound(choices) : "Locked Sound" : "" = 
+	locked_sound(choices) : "Locked Sound" : 0 =
 	[
 	//*   The locked sound & sentence will be played if
 	//*   The player walks into a door which has a name. 
 	//*   The number against each sound corresponds to the wav file played.
 	//* e.g. Buzz (10) plays "buttons/button10.wav".
 
+		0: "None"
 		"": "None"
 		2: "Access Denied"
 		8: "Small zap"
@@ -731,7 +743,7 @@
 		11: "Buzz Off"
 		12: "Latch Locked"
 	]
-	unlocked_sound(choices) : "Unlocked Sound" : "" = 
+	unlocked_sound(choices) : "Unlocked Sound" : 0 =
 	[
 	//*   The unlocked sound & sentence will be played whenever a door starts to open and whenever
 	//* a button starts to push in. (They will never be played when a door starts to close, even if
@@ -739,6 +751,7 @@
 	//*
 	//*   The number against each sound (except lightswitch) corresponds to the wav file played.
 	//* e.g. Buzz (10) plays "buttons/button10.wav".
+		0: "None"
 		"": "None"
 		1: "Big zap & Warmup"
 		3: "Access Granted"
@@ -751,10 +764,11 @@
 		10: "Buzz"
 		13: "Latch Unlocked"
 	]
-	locked_sentence(choices) : "Locked Sentence" : "" = 
+	locked_sentence(choices) : "Locked Sentence" : 0 =
 	[
 	//* The letters correspond to the sentence group played (see sound/sentences.txt);
 	//* e.g. Blast Door (NF) will cycle through NF0, NF1 and NF3.
+		0: "None"
 		"": "None"
 		1: "Gen. Access Denied"
 		2: "Security Lockout"
@@ -766,10 +780,11 @@
 		8: "Maintenance Door"
 		9: "Broken Shut Door"
 	]
-	unlocked_sentence(choices) : "Unlocked Sentence" : "" = 
+	unlocked_sentence(choices) : "Unlocked Sentence" : 0 =
 	[
 	//* The letters correspond to the sentence group played (see sound/sentences.txt);
 	//* e.g. Blast Door (EF) will cycle through EF0, EF1 and EF3.
+		0: "None"
 		"": "None"
 		1: "Gen. Access Granted"
 		2: "Security Disengaged"
@@ -807,8 +822,9 @@
 [
 	_light(color255) : "Brightness" : "255 255 255 200"
       //* This field will have no effect on a dynamic (i.e. named) light.
-	style(Choices) : "Appearance (no name allowed)" : "" =
+	style(Choices) : "Appearance (no name allowed)" : 0 =
 	[
+		0 : "Normal"
 		"" : "Normal"
 		2 : "Slow, strong pulse"
 		5 : "Gentle pulse"
@@ -828,8 +844,9 @@
 	//* state other than 'on'. See trigger_lightstyle if you need this effect.
 	pattern(string) : "Custom Appearance"
 	_fade(string) : "Fade (ZHLT Only)" : "1.0"
-	_falloff(Choices) : "Falloff (ZHLT Only)" : "" =
+	_falloff(Choices) : "Falloff (ZHLT Only)" : 0 =
 	[
+		0 : "Default"
 		"" : "Default"
 		1 : "Inverse Linear"
 		2 : "Inverse Square"
@@ -842,8 +859,9 @@
 
 @BaseClass = PlatSounds 
 [
-	movesnd(choices) : "Move Sound" : "" = 
+	movesnd(choices) : "Move Sound" : 0 =
 	[
+		0: "No Sound"
 		"": "No Sound"
 		//* plats/bigmove1.wav
 		1: "big elev 1"
@@ -872,8 +890,9 @@
 		//* plats/talkmove2.wav
 		13: "odd elev 2"
 	]
-	stopsnd(choices) : "Stop Sound" : "" = 
+	stopsnd(choices) : "Stop Sound" : 0 =
 	[
+		0: "No Sound"
 		"": "No Sound"
 		//* plats/bigstop1.wav
 		1: "big elev stop1"
@@ -899,6 +918,7 @@
 [
     sequence(Choices) : "Animation Sequence (editor)" : 1 =
     [
+	0 : "dummy"
 	"" : "dummy"
 	1 : "idle1"
 	2 : "crouch_idle"
@@ -1017,6 +1037,7 @@
 [
     sequence(Choices) : "Animation Sequence (editor)" : 27 =
     [
+	0 : "walk"
 	"" : "walk"
 	1 : "walk_scared"
 	2 : "run"
@@ -1193,8 +1214,9 @@
 //* style commented out, seems to serve no purpose besides adding 
 //* to the lightdata load.
 //*	style(integer) : "Style" : 32
-	sounds(choices) : "Sound style" : "" = 
+	sounds(choices) : "Sound style" : 0 =
 	[
+		0: "No Sound, None"
 		"": "No Sound, None"
 		//* the rest of these may or may not work, copied from button
 		1: "Big zap & Warmup"
@@ -1223,18 +1245,21 @@
 
 @BaseClass = ZHLT
 [
-	zhlt_invisible(choices) :"Invisible" : "" =
+	zhlt_invisible(choices) :"Invisible" : 0 =
 	[
+		0: "no"
 		"": "no"
 		1: "yes"
 	]
-	zhlt_noclip(choices) :"Non solid" : "" =
+	zhlt_noclip(choices) :"Non solid" : 0 =
 	[
+		0: "no"
 		"": "no"
 		1: "yes"
 	]
-	zhlt_lightflags(choices) :"Light Flags (Zhlt 2.2+)" : "" =
+	zhlt_lightflags(choices) :"Light Flags (Zhlt 2.2+)" : 0 =
 	[
+		0: "Normal"
 		"": "Normal"
 		1: "Embedded Fix"
 		2: "Opaque (Blocks Light)"
@@ -1253,8 +1278,9 @@
 [
 	message(sound) : "Path/filename.wav of WAV"
 	health(integer) : "Volume (10 = loudest)" : 10
-	preset(choices) :"Dynamic Presets" : "" =
+	preset(choices) :"Dynamic Presets" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "Huge Machine"
 		2: "Big Machine"
@@ -1322,8 +1348,9 @@
 
 @PointClass base(Angles) iconsprite("sprites/CS/Armoury.spr") size(-16 -16 0, 16 16 16) = armoury_entity : "Items in the armoury" 
 [
-	item(choices)  : "Item" : "" = 
+	item(choices)  : "Item" : 0 =
 	[
+		0: "weapon_mp5navy"
 		"": "weapon_mp5navy"
 		1: "weapon_tmp"
 		2: "weapon_p90"
@@ -1417,8 +1444,9 @@
 @PointClass base(Targetname, Angles) size(-4 -4 -4, 4 4 4) Studio("models/can.mdl") = env_beverage : "Beverage Dispenser"
 [
 	health(integer) : "Capacity" : 10
-	skin(choices) : "Beverage Type" : "" = 
+	skin(choices) : "Beverage Type" : 0 =
 	[
+		0 : "Coca-Cola"
 		"" : "Coca-Cola"
 		1 : "Sprite"
 		2 : "Diet Coke"
@@ -1431,8 +1459,9 @@
 
 @PointClass base(Targetname, Angles) size(-16 -16 -16, 16 16 16) color(255 0 0) iconsprite("sprites/CS/blood.spr") = env_blood : "Blood Effects" 
 [
-	color(choices) : "Blood Color" : "" =
+	color(choices) : "Blood Color" : 0 =
 	[
+		0 : "Black/White blood with yellow decals"
 		"" : "Black/White blood with yellow decals"
 		1 : "Yellow blood with yellow decals"
 		2 : "Red blood with red decals"
@@ -1485,15 +1514,17 @@
 @PointClass base(Targetname) iconsprite("sprites/CS/EnvGlobal.spr") color(255 255 128) = env_global : "Global State"
 [
 	globalstate(string) : "Global State to Set"
-	triggermode(choices) : "Trigger Mode" : "" =
+	triggermode(choices) : "Trigger Mode" : 0 =
 	[
+		0 : "Off"
 		"" : "Off"
 		1 : "On"
 		2 : "Dead"
 		3 : "Toggle"
 	]
-	initialstate(choices) : "Initial State" : "" =
+	initialstate(choices) : "Initial State" : 0 =
 	[
+		0 : "Off"
 		"" : "Off"
 		1 : "On"
 		2 : "Dead"
@@ -1572,9 +1603,10 @@
 	]
 	messagesound(sound) : "Sound effect"
 	messagevolume(string) : "Volume 0-10" : "10"
-	messageattenuation(Choices) : "Sound Radius" : "" =
+	messageattenuation(Choices) : "Sound Radius" : 0 =
 	[
 //*small is <~800 units range
+		0 : "Small Radius"
 		"" : "Small Radius"
 //*medium is <~1250 units range
 		1 : "Medium Radius"
@@ -1617,6 +1649,7 @@
 	[
 		-1: "None"
 		//* debris/glass1-4.wav
+		0: "Glass"
 		"": "Glass"
 		//* debris/wood1-4.wav
 		1: "Wood"
@@ -1637,8 +1670,9 @@
 @PointClass iconsprite("sprites/CS/EnvSound.spr") = env_sound : "DSP Sound" 
 [
 	radius(integer) : "Radius" : 128
-	roomtype(Choices) : "Room Type" : "" =
+	roomtype(Choices) : "Room Type" : 0 =
 	[
+		0 : "Normal (off)"
 		"" : "Normal (off)"
 		1 : "Generic"
 		
@@ -1744,206 +1778,240 @@
 	[
 		1: "Use Only" : 0
 	]
-	weapon_knife (choices) : "Give Knife" : "" = 
+	weapon_knife (choices) : "Give Knife" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]
 
-	weapon_usp (choices) : "Give USP45 (45acp Calibre)" : "" = 
+	weapon_usp (choices) : "Give USP45 (45acp Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_glock18 (choices) : "Give Glock 18 (9mm Calibre)" : "" = 
+	weapon_glock18 (choices) : "Give Glock 18 (9mm Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_deagle (choices) : "Give Desert Eagle (50ae Calibre)" : "" = 
+	weapon_deagle (choices) : "Give Desert Eagle (50ae Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_p228 (choices) : "Give P-228 (357sig Calibre)" : "" = 
+	weapon_p228 (choices) : "Give P-228 (357sig Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_elite (choices) : "Give Beretta Elites (9mm Calibre)" : "" = 
+	weapon_elite (choices) : "Give Beretta Elites (9mm Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_fiveseven (choices) : "Give Five-Seven (57mm Calibre)" : "" = 
+	weapon_fiveseven (choices) : "Give Five-Seven (57mm Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_m3 (choices) : "Give Benelli M3 (12 Gauge)" : "" = 
+	weapon_m3 (choices) : "Give Benelli M3 (12 Gauge)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_xm1014 (choices) : "Give Benelli XM1014 (12 Gauge)" : "" = 
+	weapon_xm1014 (choices) : "Give Benelli XM1014 (12 Gauge)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_mp5navy (choices) : "Give MP5/Navy (9mm Calibre)" : "" = 
+	weapon_mp5navy (choices) : "Give MP5/Navy (9mm Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_tmp (choices) : "Give TMP (9mm Calibre)" : "" = 
+	weapon_tmp (choices) : "Give TMP (9mm Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_p90 (choices) : "Give FN P90 (57mm Calibre)" : "" = 
+	weapon_p90 (choices) : "Give FN P90 (57mm Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]
 
-	weapon_mac10 (choices) : "Give Mac-10 (45acp Calibre)" : "" = 
+	weapon_mac10 (choices) : "Give Mac-10 (45acp Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_ump45 (choices) : "Give UMP 45 (45acp Calibre)" : "" = 
+	weapon_ump45 (choices) : "Give UMP 45 (45acp Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_ak47 (choices) : "Give AK-47 (762nato Calibre)" : "" = 
+	weapon_ak47 (choices) : "Give AK-47 (762nato Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_sg552 (choices) : "Give SG552 (556nato Calibre)" : "" = 
+	weapon_sg552 (choices) : "Give SG552 (556nato Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_m4a1 (choices) : "Give M4A1 (556nato Calibre)" : "" = 
+	weapon_m4a1 (choices) : "Give M4A1 (556nato Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_aug (choices) : "Give Aug (556nato Calibre)" : "" = 
+	weapon_aug (choices) : "Give Aug (556nato Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_scout (choices) : "Give Scout (762nato Calibre)" : "" = 
+	weapon_scout (choices) : "Give Scout (762nato Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_awp (choices) : "Give AWP (338magnum Calibre)" : "" = 
+	weapon_awp (choices) : "Give AWP (338magnum Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_g3sg1 (choices) : "Give G3/SG-1 (762nato Calibre)" : "" = 
+	weapon_g3sg1 (choices) : "Give G3/SG-1 (762nato Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_sg550 (choices) : "Give SG550 (556nato Calibre)" : "" = 
+	weapon_sg550 (choices) : "Give SG550 (556nato Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_m249 (choices) : "Give M249 (556natobox Calibre)" : "" = 
+	weapon_m249 (choices) : "Give M249 (556natobox Calibre)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
-	weapon_famas (choices) : "CS 1.6 Famas (762nato)" : "" = 
+	weapon_famas (choices) : "CS 1.6 Famas (762nato)" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]
 
-	weapon_galil (choices) : "CS 1.6 Galil (556natobox)"  : "" = 
+	weapon_galil (choices) : "CS 1.6 Galil (556natobox)"  : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]
 
-	weapon_shield (choices) : "CS 1.6 Police Riot Shield" : "" = 
+	weapon_shield (choices) : "CS 1.6 Police Riot Shield" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]
 	
-	item_kevlar (choices) : "Give Kevlar Vest" : "" = 
+	item_kevlar (choices) : "Give Kevlar Vest" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	item_assaultsuit (choices) : "Give Kevlar Vest+Ballistic Helmet" : "" = 
+	item_assaultsuit (choices) : "Give Kevlar Vest+Ballistic Helmet" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_flashbang (choices) : "Give Flash Bang" : "" = 
+	weapon_flashbang (choices) : "Give Flash Bang" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1"
 		2: "2"
 	]	
 
-	weapon_hegrenade (choices) : "Give High-Explosive Grenade" : "" = 
+	weapon_hegrenade (choices) : "Give High-Explosive Grenade" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_smokegrenade (choices) : "Give Smoke Grenade" : "" = 
+	weapon_smokegrenade (choices) : "Give Smoke Grenade" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	item_thighpack (choices) : "Give Defuse Kit" : "" = 
+	item_thighpack (choices) : "Give Defuse Kit" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	weapon_c4 (choices) : "Give C4 Plastique Bomb" : "" = 
+	weapon_c4 (choices) : "Give C4 Plastique Bomb" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
 
-	ammo_9mm (choices) : "Give 9mm Parabellum Ammo" : "" = 
+	ammo_9mm (choices) : "Give 9mm Parabellum Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (30 Bullets Per Clip)"
 		2: "2 Clips"
@@ -1951,8 +2019,9 @@
 		4: "4 Clips (Fill Elites, MP5 & TMP)"
 	]	
 
-	ammo_45acp (choices) : "Give .45 ACP Ammo" : "" = 
+	ammo_45acp (choices) : "Give .45 ACP Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (12 Bullets Per Clip)"
 		2: "2 Clips"
@@ -1965,8 +2034,9 @@
 		9: "9 Clips (Fill UMP 45)"
 	]	
 
-	ammo_50ae (choices) : "Give .50 Deagle Ammo" : "" = 
+	ammo_50ae (choices) : "Give .50 Deagle Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (7 Bullets Per Clip)"
 		2: "2 Clips"
@@ -1975,15 +2045,17 @@
 		5: "5 Clips (Fill Desert Eagle)"
 	]	
 
-	ammo_57mm (choices) : "Give 5.7mm Ammo" : "" = 
+	ammo_57mm (choices) : "Give 5.7mm Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (50 Bullets Per Clip)"
 		2: "2 Clips (Fill Five-Seven & P90)"
 	]	
 
-	ammo_357sig (choices) : "Give .357 SIG Ammo" : "" = 
+	ammo_357sig (choices) : "Give .357 SIG Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (13 Bullets Per Clip)"
 		2: "2 Clips"
@@ -1991,8 +2063,9 @@
 		4: "4 Clips (Fill P-228)"
 	]	
 
-	ammo_buckshot (choices) : "Give 12 Gauge Ammo" : "" = 
+	ammo_buckshot (choices) : "Give 12 Gauge Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (8 Shells Per Clip)"
 		2: "2 Clips"
@@ -2000,24 +2073,27 @@
 		4: "4 Clips (Fill Benelli M3, XM1014)"
 	]	
 
-	ammo_762nato (choices) : "Give 7.62mm NATO Ammo" : "" = 
+	ammo_762nato (choices) : "Give 7.62mm NATO Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (30 Bullets Per Clip)"
 		2: "2 Clips (Fill Scout & G3/S-G1)"
 		3: "3 Clips (Fill AK-47)"
 	]	
 
-	ammo_556nato (choices) : "Give 5.56mm NATO Ammo" : "" = 
+	ammo_556nato (choices) : "Give 5.56mm NATO Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (30 Bullets Per Clip)"
 		2: "2 Clips"
 		3: "3 Fill SG552 M4A1 Aug SG550"
 	]	
 
-	ammo_556natobox (choices) : "Give 5.56mm NATO Box Ammo" : "" = 
+	ammo_556natobox (choices) : "Give 5.56mm NATO Box Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (30 Bullets Per Clip)"
 		2: "2 Clips"
@@ -2029,16 +2105,18 @@
 
 	]	
 
-	ammo_338magnum (choices) : "Give .338 AWP Ammo" : "" = 
+	ammo_338magnum (choices) : "Give .338 AWP Ammo" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Clip (10 Bullets Per Clip)"
 		2: "2 Clips"
 		3: "3 Clips (Fill AWP)"
 	]	
 
-	item_healthkit (choices) : "Give Health Kit" : "" = 
+	item_healthkit (choices) : "Give Health Kit" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Healthkit = 15 Health Points"
 		2: "2 Healthkits = 30 Health Points"
@@ -2049,8 +2127,9 @@
 		7: "7 Healthkits = 100 Health Points"
 	]	
 
-	item_battery (choices) : "Give HL HEV Battery" : "" = 
+	item_battery (choices) : "Give HL HEV Battery" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "1 Battery = 15 Kevlar Points"
 		2: "2 Batteries = 30 Kevlar Points"
@@ -2061,14 +2140,16 @@
 		7: "7 Batteries = 100 Kevlar Points"
 	]	
 
-	item_longjump (choices) : "Give HL Long Jump Module" : "" = 
+	item_longjump (choices) : "Give HL Long Jump Module" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes (An Unrealistic Item)"
 	]
 
-	spark_shower (choices) : "Make sparks" : "" = 
+	spark_shower (choices) : "Make sparks" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "Yes"
 	]	
@@ -2114,8 +2195,9 @@
 	[
 		1: "Remove On fire" : 0
 	]
-	triggerstate(choices) : "Trigger State" : "" = 
+	triggerstate(choices) : "Trigger State" : 0 =
 	[
+		0: "Off"
 		"": "Off"
 		1: "On"
 		2: "Toggle"
@@ -2140,8 +2222,9 @@
 	message(string) : "Message Text (79 Char. Limit)"
 	x(string) : "X (0 - 1.0 = left to right) (-1 centers)" : "-1"
 	y(string) : "Y (0 - 1.0 = top to bottom) (-1 centers)" : "-1"
-	effect(Choices) : "Text Effect" : "" =
+	effect(Choices) : "Text Effect" : 0 =
 	[
+		0 : "Fade In/Out"
 		"" : "Fade In/Out"
 		1 : "Credits"
 		2 : "Scan Out"
@@ -2197,20 +2280,23 @@
 @PointClass iconsprite("sprites/CS/InfoCompileParameters.spr") = info_compile_parameters : "Compile Options"
 [
 	texdata(string) : "Texture Data Memory" : "4096"
-   	estimate(choices) :"Estimate Compile Times?" : "" =
+	estimate(choices) :"Estimate Compile Times?" : 0 =
 	[
+		0: "No"
 		"": "No"
 		1: "yes"
 	]
 
-   	priority(choices) : "Priority Level" : "" =
+	priority(choices) : "Priority Level" : 0 =
 	[
+		0 : "Normal"
 		"" : "Normal"
 		1 : "High"
 		-1 : "Low"
 	]
-    verbose(choices) : "Verbose compile messages" : "" =
+    verbose(choices) : "Verbose compile messages" : 0 =
     [
+        0 : "Off"
         "" : "Off"
         1 : "On"
     ]
@@ -2219,30 +2305,36 @@ hlcsg(choices) : "HLCSG" : 1 =
     [
         1 : "Normal"
         2 : "Onlyents"
+        0 : "Off"
         "" : "Off"
     ]
     wadautodetect(choices) : "Wad Auto Detect" : 1 =
     [
         1 : "On"
+	0 : "Off"
 	"" : "Off"
     ]
-    noclipeconomy(choices) : "Strip Uneeded Clipnodes?" : "" = 
+    noclipeconomy(choices) : "Strip Uneeded Clipnodes?" : 0 =
     [
+        0 : "Yes"
         "" : "Yes"
         1 : "No"
     ]
-    noskyclip(choices) : "Clip sky" : "" =
+    noskyclip(choices) : "Clip sky" : 0 =
     [
+        0 : "Yes"
         "" : "Yes"
         1 : "No"
     ]
-    nocliphull(choices) : "Generate clipping hulls" : "" =
+    nocliphull(choices) : "Generate clipping hulls" : 0 =
     [
+        0 : "Yes"
         "" : "Yes"
         1 : "No"
     ]
     cliptype(choices) : "clipping type" : 3 =
     [
+        0 : "Smallest"
         "" : "Smallest"
         1 : "Normalized"
         2 : "simple"
@@ -2254,6 +2346,7 @@ hlcsg(choices) : "HLCSG" : 1 =
 
 hlbsp(choices) : "HLBSP" : 1 =
     [
+        0 : "Off"
         "" : "Off" 
         1 : "Normal"
         2 : "Leakonly"
@@ -2261,6 +2354,7 @@ hlbsp(choices) : "HLBSP" : 1 =
 
 hlvis(choices) : "HLVIS" : 2 = 
     [ 
+        0 : "Off"
         "" : "Off"
         1 : "Fast"
         2 : "Normal" 
@@ -2269,12 +2363,14 @@ hlvis(choices) : "HLVIS" : 2 =
 
 hlrad(choices) : "HLRAD" : 1 =
     [
+        0 : "Off"
         "" : "Off"
         1 : "Normal"
         2 : "Extra"
     ]
     sparse(choices) : "Vismatrix Method" : 1 =
     [
+        0 : "No Vismatrix"
         "" : "No Vismatrix"
         1 : "Sparse Vismatrix"
         2 : "Normal"
@@ -2286,8 +2382,9 @@ hlrad(choices) : "HLRAD" : 1 =
     chop(integer) : "Chop Size" : 64
     texchop(integer) : "Texture Light Chop Size" : 32
     lightdata(string) : "Light Data Memory in KB" : "6144"
-    circus(choices) : "Circus RAD lighting" : "" =
+    circus(choices) : "Circus RAD lighting" : 0 =
     [
+        0 : "Off"
         "" : "Off"
         1 : "On"
     ]
@@ -2299,8 +2396,9 @@ hlrad(choices) : "HLRAD" : 1 =
 
 @PointClass iconsprite("sprites/CS/MapParams.spr") = info_map_parameters : "Miscellaneous mapping parameters"
 [
-	buying(choices)  : "Weapon_Buying" : "" =
+	buying(choices)  : "Weapon_Buying" : 0 =
 	[
+		0: "Both teams can buy guns"
 		"": "Both teams can buy guns"
 		1: "Only CT's can buy guns"
 		2: "Only T's can buy guns"
@@ -2376,8 +2474,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 	pitch(integer) : "Pitch" : -90
 	_cone(integer) : "Inner (bright) angle" : 30
 	_cone2(integer) : "Outer (fading) angle" : 45
-	_sky(Choices) : "Is Sky" : "" = 
+	_sky(Choices) : "Is Sky" : 0 =
 	[ 
+		0 : "No"
 		"" : "No"
 		1 : "Yes"
 	]
@@ -2453,6 +2552,7 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
       body(Choices) : "Body" : -1 =
 	[
 		-1 : "Random"
+		0 : "Glasses"
 		"" : "Glasses"
 		1 : "Einstein"
 		2 : "Luther"
@@ -2476,8 +2576,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 		1 : "Remove On fire" : 1
 	]
 	globalstate(string) : "Global State to Read"
-	triggerstate(choices) : "Trigger State" : "" = 
+	triggerstate(choices) : "Trigger State" : 0 =
 	[
+		0 : "Off"
 		"" : "Off"
 		1 : "On"
 		2 : "Toggle"
@@ -2547,8 +2648,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 		32:"TouchClientOnly" : 0
 	]
 	dmg(integer) : "Damage" : 10
-	damagetype(choices) : "Damage Type" : "" =
+	damagetype(choices) : "Damage Type" : 0 =
 	[
+		0 : "GENERIC"
 		"" : "GENERIC"
 		1 : "CRUSH"
 		2 : "BULLET"
@@ -2613,8 +2715,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 	[
 		1: "Remove On fire" : 0
 	]
-	triggerstate(choices) : "Trigger State" : "" = 
+	triggerstate(choices) : "Trigger State" : 0 =
 	[
+		0: "Off"
 		"": "Off"
 		1: "On"
 		2: "Toggle"
@@ -2669,8 +2772,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 	lip(integer) : "Lip" : 0
 	//* The number against each sound (except Lightswitch) corresponds to the wav file
 	//* played. e.g. Buzz (10) plays "buttons/button10.wav".
-	sounds(choices) : "Sounds" : "" = 
+	sounds(choices) : "Sounds" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "Big zap & Warmup"
 		2: "Access Denied"
@@ -2695,8 +2799,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 		256:"Touch Activates": 0
 	]
 //* see baseclass door sound notes
-	locked_sound(choices) : "Locked Sound" : "" = 
+	locked_sound(choices) : "Locked Sound" : 0 =
 	[
+		0: "None"
 		"": "None"
 		2: "Access Denied"
 		8: "Small zap"
@@ -2704,8 +2809,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 		11: "Buzz Off"
 		12: "Latch Locked"
 	]
-	unlocked_sound(choices) : "Unlocked Sound" : "" = 
+	unlocked_sound(choices) : "Unlocked Sound" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "Big zap & Warmup"
 		3: "Access Granted"
@@ -2719,8 +2825,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 		13: "Latch Unlocked"
 		14: "Lightswitch"
 	]
-	locked_sentence(choices) : "Locked Sentence" : "" = 
+	locked_sentence(choices) : "Locked Sentence" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "Gen. Access Denied"
 		2: "Security Lockout"
@@ -2732,8 +2839,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 		8: "Maintenance Door"
 		9: "Broken Shut Door"
 	]
-	unlocked_sentence(choices) : "Unlocked Sentence" : "" = 
+	unlocked_sentence(choices) : "Unlocked Sentence" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "Gen. Access Granted"
 		2: "Security Disengaged"
@@ -2749,8 +2857,9 @@ model(choices)  : "Model (editor)" : "models/player/gsg9/gsg9.mdl" =
 
 @SolidClass = func_buyzone : "Buy zone" 
 [
-	team(choices) : "Team" : "" =
+	team(choices) : "Team" : 0 =
 	[
+		0: "All teams (unassigned)"
 		"": "All teams (unassigned)"
 		1: "Terrorist"
 		2: "Counter-terrorist"
@@ -2878,8 +2987,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 [
 	m_flSpread(integer) : "Spread Radius" : 64
 	m_iCount(integer) : "Repeat Count" : 1
-	m_fControl(Choices) : "Targeting" : "" =
+	m_fControl(Choices) : "Targeting" : 0 =
 	[
+		0 : "Random"
 		"" : "Random"
 		1 : "Activator"
 		2 : "Table"
@@ -2939,8 +3049,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 
 @SolidClass base(Breakable, RenderFields, ZHLT, TexLightType) = func_pushable : "Pushable object"
 [
-	size(choices) : "Hull Size" : "" =
+	size(choices) : "Hull Size" : 0 =
 	[
+		0: "Point size"
 		"": "Point size"
 		1: "Player size"
 		2: "Big Size"
@@ -3008,8 +3119,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 	fanfriction(integer) : "Friction (0 - 100%)" : 20
 	//* The number against each sound corresponds to the wav file
 	//* played. e.g. Slow Rush (2) plays "fans/fan2.wav".	
-	sounds(choices) : "Fan Sounds" : "" =
+	sounds(choices) : "Fan Sounds" : 0 =
 	[
+		0 : "No Sound"
 		"" : "No Sound" 
 		1 : "Fast Whine"
 		2 : "Slow Rush"
@@ -3043,8 +3155,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 
 @SolidClass base(BaseTank, ZHLT, TexLightType) = func_tank : "Brush MG Turret" 
 [
-	bullet(choices) : "Bullets" : "" = 
+	bullet(choices) : "Bullets" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "9mm"
 		2: "MP5"
@@ -3095,8 +3208,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 //*
 	//* The number against each sound corresponds to the wav file
 	//* played. e.g. Rail 1 plays "plats/ttrain1.wav".
-	sounds(choices) : "Sound" : "" =
+	sounds(choices) : "Sound" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "Rail 1"
 		2: "Rail 2"
@@ -3139,8 +3253,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 @SolidClass base(Targetname, Global, RenderFields, ZHLT, TexLightType) = func_train : "Moving platform" 
 [
 	target(target_source) : "First stop target"
-	movesnd(choices) : "Move Sound" : "" = 
+	movesnd(choices) : "Move Sound" : 0 =
 	[
+		0: "No Sound"
 		"": "No Sound"
 		//* plats/bigmove1.wav
 		1: "big elev 1"
@@ -3169,8 +3284,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 		//* plats/talkmove2.wav
 		13: "odd elev 2"
 	]
-	stopsnd(choices) : "Stop Sound" : "" = 
+	stopsnd(choices) : "Stop Sound" : 0 =
 	[
+		0: "No Sound"
 		"": "No Sound"
 		//* plats/bigstop1.wav
 		1: "big elev stop1"
@@ -3198,8 +3314,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 //*
 	avelocity(string) : "Angular velocity (Y Z X)" : "0 0 0"
 	dmg(integer) : "Damage on crush" : 0
-	skin(choices) : "Contents (if not solid)" : "" =
+	skin(choices) : "Contents (if not solid)" : 0 =
 	[
+		 0: "default"
 		 "": "default"
 		-1: "if non solid Empty"
 		-3: "if non solid swimable water"
@@ -3237,8 +3354,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 		8 : "Passable" : 0
 	]
 	target(target_destination) : "First stop target"
-	sounds(choices) : "Sound" : "" =
+	sounds(choices) : "Sound" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "Vehicle 1"
 		2: "Vehicle 2"
@@ -3336,8 +3454,9 @@ zhlt_invisible(choices) :"Invisible" : 1 =
 [
 	target(target_destination) : "Targetted object"
 	speed(integer) : "Speed" : 50
-	sounds(choices) : "Sounds" : "" = 
+	sounds(choices) : "Sounds" : 0 =
 	[
+		0: "None"
 		"": "None"
 		1: "Big zap & Warmup"
 		2: "Access Denied"

@@ -32,6 +32,7 @@
 #include <QPointer>
 #include <QRegularExpression>
 #include <QSplitter>
+#include <QScreen>
 #include <QStatusBar>
 #include <QStyleHints>
 #include <QTemporaryDir>
@@ -43,12 +44,6 @@
 #include <algorithm>
 namespace gams {
 namespace {
-QWidget* page(QTabWidget& tabs, const QString& id, const QString& name) {
-    auto* w = new QWidget(&tabs);
-    w->setObjectName(id);
-    tabs.addTab(w, name);
-    return w;
-}
 QFormLayout* formSection(QBoxLayout& pageLayout, const QString& title) {
     auto* box = new QGroupBox(title);
     pageLayout.addWidget(box);
@@ -152,6 +147,21 @@ private:
 };
 void alert(QWidget* w, const Error& e) { QMessageBox::warning(w, e.code, e.message + "\n" + e.location); }
 } // namespace
+void Window::addToolWindow(QWidget* content, const QString& title) {
+    auto* dialog = new QDialog(this, Qt::WindowTitleHint | Qt::WindowMinMaxButtonsHint | Qt::WindowCloseButtonHint);
+    dialog->setWindowTitle(title);
+    auto* layout = new QVBoxLayout(dialog);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(content);
+    dialog->resize(QSize(960, 680).boundedTo(screen()->availableGeometry().size()));
+}
+void Window::showToolWindow(QWidget* content) {
+    auto* dialog = content->window();
+    dialog->setWindowState(dialog->windowState() & ~Qt::WindowMinimized);
+    dialog->show();
+    dialog->raise();
+    dialog->activateWindow();
+}
 Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt::Widget : Qt::Window),
     mapWorkspace(workspace), settings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio") {
     if (workspace) setWindowFlags(Qt::Widget);
@@ -161,7 +171,6 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     setWindowTitle("GoldSrc AI Map Studio");
     resize(1110, 730);
     if (!workspace) restoreGeometry(settings.value("editor/layout/windowGeometry").toByteArray());
-    setCentralWidget(&tabs);
     auto* file = menuBar()->addMenu(uiText("文件(&F)"));
     createAction = file->addAction(uiText("新建工程…"));
     openAction = file->addAction(uiText("打开工程…"));
@@ -174,17 +183,17 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
                 alert(this, r.error());
         }
     });
-    tabs.addTab(&explorer, uiText("工程浏览器"));
-    tabs.addTab(&studio, uiText("实体工作台"));
+    addToolWindow(&explorer, uiText("工程浏览器"));
+    addToolWindow(&studio, uiText("实体工作台"));
     explorer.setObjectName("projectExplorer");
     explorer.setHeaderLabels({uiText("文件类型"), uiText("路径")});
     explorer.header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     explorer.setRootIsDecorated(false);
     explorer.setAlternatingRowColors(true);
-    auto* wadBrowser = new WadBrowser(&tabs);
-    auto* modelBrowser = new ModelBrowser(&tabs);
-    auto* sprites = new SpriteBrowser(&tabs);
-    assetsPanel = new AssetManager(&tabs);
+    auto* wadBrowser = new WadBrowser(this);
+    auto* modelBrowser = new ModelBrowser(this);
+    auto* sprites = new SpriteBrowser(this);
+    assetsPanel = new AssetManager(this);
     wadBrowser->setObjectName("wadBrowser");
     modelBrowser->setObjectName("modelBrowser");
     sprites->setObjectName("spriteBrowser");
@@ -218,7 +227,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         if (type == "SPR" && sprites->openSprite(path, sha))
             target = sprites;
         if (target)
-            tabs.setCurrentWidget(target);
+            showToolWindow(target);
         return target != nullptr;
     };
     assetsPanel->place = [this](const QString& logical) {
@@ -239,7 +248,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     };
     connect(&explorer, &QTreeWidget::itemDoubleClicked, this, [this, wadBrowser](QTreeWidgetItem* item) {
         if (item->text(0) == "WAD" && !item->text(1).isEmpty()) {
-            tabs.setCurrentWidget(wadBrowser);
+            showToolWindow(wadBrowser);
             wadBrowser->openWads({item->text(1)});
         }
         if (item->text(0) == "MAP" && !item->text(1).isEmpty())
@@ -247,7 +256,13 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         if (item->text(0) == "BSP" && !item->text(1).isEmpty() && !busy_)
             inspect(item->text(1));
     });
-    auto* compiler = page(tabs, "compilerStudio", uiText("编译工作台"));
+    auto page = [this](const QString& id, const QString& title) {
+        auto* content = new QWidget;
+        content->setObjectName(id);
+        addToolWindow(content, title);
+        return content;
+    };
+    auto* compiler = page("compilerStudio", uiText("编译工作台"));
     auto* compilerLayout = new QVBoxLayout(compiler);
     auto* source = formSection(*compilerLayout, uiText("编译输入"));
     auto* projectAssets = new QPushButton(uiText("查看工程资源…"));
@@ -258,7 +273,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             for (const auto& wad : editorWads)
                 if (!context.wads.contains(wad, Qt::CaseInsensitive)) context.wads.append(wad);
         assetsPanel->setContext(context);
-        tabs.setCurrentWidget(assetsPanel);
+        showToolWindow(assetsPanel);
     });
     stage.addItem("CSG → BSP → VIS → RAD");
     stage.addItems(stageNames);
@@ -320,7 +335,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     diagnosticsLayout->addWidget(&issues);
     issues.setAlternatingRowColors(true);
     issues.setObjectName("issues");
-    auto* inspector = page(tabs, "bspInspector", uiText("BSP 检查器"));
+    auto* inspector = page("bspInspector", uiText("BSP 检查器"));
     auto* iv = new QVBoxLayout(inspector);
     auto* bspActions = new QHBoxLayout;
     iv->addLayout(bspActions);
@@ -395,7 +410,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         if (p.root.isEmpty())
             p.root = info.absolutePath();
         assetsPanel->setContext(p);
-        tabs.setCurrentWidget(assetsPanel);
+        showToolWindow(assetsPanel);
     });
     openEntities.setObjectName("openEntities");
     openEntities.setEnabled(false);
@@ -411,7 +426,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     lumps.setHorizontalHeaderLabels({uiText("数据块"), uiText("偏移量"), uiText("字节数"), uiText("记录数")});
     lumps.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     lumps.setEditTriggers(QAbstractItemView::NoEditTriggers);
-    auto* historyPage = page(tabs, "buildHistory", uiText("编译历史"));
+    auto* historyPage = page("buildHistory", uiText("编译历史"));
     auto* historyLayout = new QVBoxLayout(historyPage);
     auto* historySplit = new QSplitter(Qt::Vertical);
     historyLayout->addWidget(historySplit, 1);
@@ -510,7 +525,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     connect(&frozenMap, &QPushButton::clicked, this, &Window::viewFrozenMap);
     historyDetails();
     history.setObjectName("history");
-    auto* reports = page(tabs, "qaReport", uiText("检查报告"));
+    auto* reports = page("qaReport", uiText("检查报告"));
     auto* rv = new QVBoxLayout(reports);
     auto* reportActions = new QHBoxLayout;
     rv->addLayout(reportActions);
@@ -525,7 +540,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     qa.setObjectName("qaReportBody");
     qa.setPlaceholderText(uiText("打开 BSP 或运行编译后，可在这里查看检查结果。"));
     rv->addWidget(&qa);
-    auto* config = page(tabs, "toolDetection", uiText("编译工具检测"));
+    auto* config = page("toolDetection", uiText("编译工具检测"));
     auto* configLayout = new QVBoxLayout(config);
     auto* cv = formSection(*configLayout, uiText("主编译器"));
     auto familyLabels = familyNames;
@@ -585,11 +600,11 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     auto* detectionLayout = new QVBoxLayout(detection);
     detectionLayout->addWidget(&detect, 0, Qt::AlignLeft);
     detectionLayout->addWidget(&toolInfo, 1);
-    tabs.addTab(&console, uiText("编译日志"));
-    tabs.addTab(modelBrowser, uiText("模型浏览器"));
-    tabs.addTab(wadBrowser, uiText("WAD 浏览器"));
-    tabs.addTab(sprites,uiText("精灵浏览器"));
-    tabs.addTab(assetsPanel,uiText("资源管理器"));
+    addToolWindow(&console, uiText("编译日志"));
+    addToolWindow(modelBrowser, uiText("模型浏览器"));
+    addToolWindow(wadBrowser, uiText("WAD 浏览器"));
+    addToolWindow(sprites, uiText("精灵浏览器"));
+    addToolWindow(assetsPanel, uiText("资源管理器"));
     console.setReadOnly(true);
     console.setPlaceholderText(uiText("编译开始后，命令和输出会显示在这里。"));
     console.setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -678,7 +693,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             return;
         const auto block = console.document()->findBlockByNumber(pos - 1);
         if (locateLogLine(item->data(Qt::UserRole + 3).toString(), logArchive)) return;
-        tabs.setCurrentWidget(&console);
+        showToolWindow(&console);
         QTextCursor cursor(block);
         cursor.select(QTextCursor::BlockUnderCursor);
         console.setTextCursor(cursor);
@@ -863,7 +878,6 @@ Result<bool> Window::openProject(const QString& path) {
     liveMapHash.clear();
     console.clear();
     syncEditorWads(true);
-    tabs.setCurrentWidget(editor);
     assetsPanel->setContext(project);
     preview.closeScene();
     previewPath = project.bsp;
@@ -1407,7 +1421,7 @@ void Window::openBuildAssets(const QString& path) {
         fingerprints.insert(p.bsp,expected);
     }
     assetsPanel->setContext(p, m["build_id"].toString(dir.dirName()),fingerprints);
-    tabs.setCurrentWidget(assetsPanel);
+    showToolWindow(assetsPanel);
 }
 void Window::bindProblemLog(QPlainTextEdit& view, const QString& archive, QDialog* dialog) {
     view.setToolTip(uiText("双击含实体和固体编号或坐标的编译消息，可定位到地图。"));
@@ -1434,7 +1448,6 @@ bool Window::locateLogLine(const QString& line, const QString& archive) {
         const auto* d = target ? target->studio.activeDraft() : nullptr;
         if (!d || (d->document().sha256() != sourceHash && d->document().sha256() != stagedHash)) return false;
         if (!target->editor->locateProblem(issue)) return false;
-        target->tabs.setCurrentWidget(target->editor);
         target->activateMapWindow();
         return true;
     };
@@ -1564,7 +1577,7 @@ void Window::showHistory() {
     logArchive = dir;
     liveMapHash.clear();
     console.setPlainText(QString::fromUtf8(readSmall(dir + "/build.log", 32 * 1024 * 1024)));
-    tabs.setCurrentWidget(qa.parentWidget());
+    showToolWindow(qa.parentWidget());
     statusBar()->showMessage(dir);
 }
 } // namespace gams

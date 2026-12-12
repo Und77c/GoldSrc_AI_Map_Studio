@@ -39,6 +39,7 @@
 #include <QListWidget>
 #include <QMenuBar>
 #include <QStyleOptionComplex>
+#include <QProxyStyle>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenu>
@@ -97,6 +98,32 @@ class EditorLayoutTest : public testing::Test {
         if (!dir.isEmpty()) EXPECT_TRUE(window.grab().save(QDir(dir).filePath(name)));
     }
 };
+TEST_F(EditorLayoutTest, ToolWindowsBelongToTheMapThatOpenedThem) {
+    MapWorkspace host;
+    host.show();
+    auto* first = host.activeDocument();
+    trigger(*first, "open_console");
+    auto* log = first->findChild<QPlainTextEdit*>("console");
+    ASSERT_TRUE(log && log->isVisible());
+    log->setPlainText("first map");
+
+    auto result = host.open([](Window&) -> Result<bool> { return true; });
+    ASSERT_TRUE(result);
+    auto* second = result.value();
+    trigger(*second, "open_console");
+    auto* logView = second->findChild<QPlainTextEdit*>("console");
+    ASSERT_TRUE(logView);
+    QPointer<QWidget> secondLog = logView->window();
+    ASSERT_NE(secondLog.data(), log->window());
+    EXPECT_TRUE(second->centralWidget()->isVisible());
+    EXPECT_TRUE(secondLog->isVisible());
+    host.requestClose(second);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return secondLog.isNull(); }));
+    EXPECT_EQ(host.activeDocument(), first);
+    trigger(*first, "open_console");
+    EXPECT_TRUE(log->isVisible());
+    EXPECT_EQ(log->toPlainText(), "first map");
+}
 TEST_F(EditorLayoutTest, FourViewsRestoreTogetherFromMenuBarAndKeepTheSameDraft) {
     Window window;
     openRoom(window);
@@ -125,15 +152,11 @@ TEST_F(EditorLayoutTest, FourViewsRestoreTogetherFromMenuBarAndKeepTheSameDraft)
     const auto restore = buttons->style()->subControlRect(QStyle::CC_MdiControls, &option,
                                                           QStyle::SC_MdiNormalButton, buttons);
     ASSERT_TRUE(restore.isValid());
-    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
-    ASSERT_TRUE(tabs);
-    auto* editor = tabs->currentWidget();
-    tabs->setCurrentWidget(studio);
+    window.findChild<QAction*>("open_mapStudio")->trigger();
     QApplication::processEvents();
-    EXPECT_FALSE(buttons->isVisible());
-    tabs->setCurrentWidget(editor);
-    QApplication::processEvents();
-    ASSERT_TRUE(buttons->isVisible());
+    EXPECT_TRUE(studio->isVisible());
+    EXPECT_TRUE(buttons->isVisible());
+    studio->window()->close();
     capture(window, "map-window-maximized.png");
     QTest::mouseClick(buttons, Qt::LeftButton, {}, restore.center());
     ASSERT_FALSE(child->isMaximized());
@@ -1652,9 +1675,8 @@ TEST_F(EditorLayoutTest, OrthographicEntityColorsAndNames) {
     w.resize(1440, 900);
     w.show();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-120,20,0}, {-96,60,32}, "GRID"));
     ASSERT_TRUE(d.addBox({-16,40,0}, {16,64,32}, "GRID"));
@@ -1725,9 +1747,8 @@ TEST_F(EditorLayoutTest, OverlappingGridBrushesPickOutlinesAndCycleInViewDepthOr
         w.resize(1440,900);
         w.show();
         QApplication::processEvents();
-        auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-        auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-        auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+        auto* editor = static_cast<MapEditor*>(w.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
         auto& d = *studio->activeDraft();
         auto box = [&](int halfWidth, int depth) {
             std::array<double,3> lo, hi;
@@ -2001,16 +2022,45 @@ TEST_F(EditorLayoutTest, FixedCameraViewportBenchmark) {
         QApplication::processEvents();
     };
     for (int i = 0; i < 30; ++i) draw();
+    QList<qint64> intervals, clicks;
+    intervals.reserve(720);
     for (int round = 0; round < 3; ++round) {
         QElapsedTimer timer;
         counter.paints = 0;
         timer.start();
-        for (int i = 0; i < 240; ++i) draw();
+        qint64 last = 0;
+        for (int i = 0; i < 240; ++i) {
+            draw();
+            const auto now = timer.nsecsElapsed();
+            intervals.append(now - last);
+            last = now;
+        }
         std::cout << view->width() << "x" << view->height() << " 240 repaints, ms " << timer.nsecsElapsed()/1.e6 << " viewport paints " << counter.paints << std::endl;
         EXPECT_GE(counter.paints, 240);
     }
     const auto capture = qEnvironmentVariable("GAMS_VIEW_BENCHMARK_IMAGE");
     if (!capture.isEmpty()) ASSERT_TRUE(view->grab().save(capture));
+    // Measure the synchronous mouse handler separately from the next repaint.
+    QList<int> selections;
+    for (int i = 0; i < 100; ++i) {
+        const QPoint at(view->width() * (i % 2 ? 1 : 2) / 4, view->height() / 2);
+        QElapsedTimer timer;
+        timer.start();
+        QTest::mouseClick(view, Qt::LeftButton, Qt::NoModifier, at, 0);
+        clicks.append(timer.nsecsElapsed());
+        selections.append(editor->selectedEntity());
+        draw();
+    }
+    auto report = [](const char* name, QList<qint64> samples) {
+        std::sort(samples.begin(), samples.end());
+        const auto n = samples.size();
+        std::cout << name << " n=" << n << " median_us=" << (samples[n/2-1]+samples[n/2])/2000.
+                  << " p95_us=" << samples[(95*n+99)/100-1]/1000. << std::endl;
+    };
+    report("repaint", intervals);
+    report("click", clicks);
+    std::cout << "Selected entity ids " << selections[0] << ", " << selections[1] << std::endl;
+    for (int i = 2; i < selections.size(); ++i) EXPECT_EQ(selections[i], selections[i % 2]);
 }
 
 TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
@@ -2027,14 +2077,13 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
     EXPECT_EQ(uiLanguage(), "zh-CN");
     Window window;
     window.show();
-    auto* mainPages = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(mainPages->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* draft = studio->activeDraft();
     ASSERT_TRUE(draft && draft->addBox({0,0,0}, {32,32,32}, "GRID"));
     studio->refreshDraft();
     const auto revision = draft->revision();
     const auto bytes = draft->document().originalBytes();
-    mainPages->setCurrentWidget(studio);
+    window.findChild<QAction*>("open_mapStudio")->trigger();
     auto* manual = window.findChild<QAction*>("openReferenceManual");
     ASSERT_TRUE(manual);
     manual->trigger();
@@ -2068,8 +2117,8 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
             }
             EXPECT_GE(buttons->button(QDialogButtonBox::Apply)->width(),
                       buttons->button(QDialogButtonBox::Apply)->fontMetrics().horizontalAdvance(uiText("应用")));
-            EXPECT_EQ(mainPages->tabText(1), uiText("实体工作台"));
-            EXPECT_EQ(mainPages->currentWidget(), studio);
+            EXPECT_EQ(studio->window()->windowTitle(), uiText("实体工作台"));
+            EXPECT_TRUE(studio->isVisible());
             EXPECT_EQ(QCoreApplication::translate("QPlatformTheme", "Cancel"), uiText("取消"));
             EXPECT_EQ(window.findChild<QAction*>("configureStudio")->text(), options[i]);
             EXPECT_EQ(dialog->windowTitle(), uiText("GAMS 参考手册"));
@@ -2306,7 +2355,7 @@ TEST_F(EditorLayoutTest, ClassicCommandBarChangesPixelsVisibilityAndExports) {
     QApplication::processEvents();
     auto* bar = window.findChild<QToolBar*>("mapFileBar");
     auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto& draft = *studio->activeDraft();
     auto* camera = editor->findChild<QWidget*>("cameraView");
     auto* top = editor->findChild<QWidget*>("topView");
@@ -2382,7 +2431,7 @@ TEST_F(EditorLayoutTest, MergeAndCordonRunFromToolbarAndUndoOnce) {
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({0, 0, 0}, {32, 32, 32}, "BRICK"));
@@ -2416,7 +2465,7 @@ TEST_F(EditorLayoutTest, HiddenBrushFollowsItsGeometryWhenEarlierBrushIsDeleted)
     Window w;
     w.show();
     QApplication::processEvents();
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(w.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
     auto& draft = *studio->activeDraft();
     const int world = draft.entityIdAt(0);
@@ -2678,7 +2727,7 @@ TEST_F(EditorLayoutTest, ReportFiltersLocatesHidesAndEditsWorldAtomically) {
     Window window;
     openRoom(window);
     auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
-    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto before = draft->document().originalBytes();
     const auto originalRevision = draft->revision();
     const int light = draft->entityIdAt(2);
@@ -2731,7 +2780,7 @@ TEST_F(EditorLayoutTest, ToolRailSwitchesObjectAndTextureControls) {
     auto* shape = dock->findChild<QComboBox*>("brushPrimitive");
     auto* texture = dock->findChild<QLineEdit*>("toolMaterial");
     ASSERT_TRUE(point && shape && texture && rail);
-    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto before = draft->revision();
     auto select = [&](QString name) {
         for (auto* action : rail->actions()) {
@@ -2774,9 +2823,8 @@ TEST_F(EditorLayoutTest, ToolRailSwitchesObjectAndTextureControls) {
 TEST_F(EditorLayoutTest, ChineseLightDisplaysTranslatedFieldsAndKeepsMapValues) {
     Window window;
     openRoom(window);
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
     ASSERT_TRUE(studio->importFgds({csFgdChinese}));
     auto* draft = studio->activeDraft();
     auto light = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "16 0 32"}, {"style", "10"}});
@@ -2800,6 +2848,52 @@ TEST_F(EditorLayoutTest, ChineseLightDisplaysTranslatedFieldsAndKeepsMapValues) 
     });
     EXPECT_EQ(draft->document().originalBytes(), before);
 }
+TEST_F(EditorLayoutTest, SlidingDoorChoicesShowZeroDefaultsAndPreserveLegacyValues) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto door = draft->convertBrushes({{draft->entityIdAt(0), 0}}, "func_door");
+    ASSERT_TRUE(door && !door.value().isEmpty());
+    const auto id = door.value().cbegin()->first;
+    ASSERT_TRUE(draft->apply(draft->revision(), {
+        {PairAction::Append, id, {}, "locked_sentence", "0"},
+        {PairAction::Append, id, {}, "movesnd", ""}
+    }));
+    studio->refreshDraft();
+    editor->locateEntity(id, true);
+    const auto before = draft->document().originalBytes();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        ASSERT_TRUE(table);
+        for (const auto& [key, label] : {std::pair{"style", "正常"}, {"zhlt_lightflags", "正常"},
+                {"zhlt_noclip", "否"}, {"locked_sentence", "无"}, {"unlocked_sentence", "无"},
+                {"locked_sound", "无"}, {"unlocked_sound", "无"}, {"movesnd", "无声"}, {"stopsnd", "无声"}}) {
+            SCOPED_TRACE(key);
+            const auto rows = table->findItems(key, Qt::MatchExactly);
+            ASSERT_EQ(rows.size(), 1);
+            const auto row = rows.first()->row();
+            auto* box = qobject_cast<QComboBox*>(table->cellWidget(row, 1));
+            ASSERT_TRUE(box);
+            EXPECT_EQ(box->currentText(), label);
+            EXPECT_EQ(box->currentData().toString(), "0");
+            EXPECT_EQ(box->findText("0"), -1);
+            EXPECT_EQ(box->findData(QStringLiteral("")), -1);
+            EXPECT_EQ(table->item(row, 1)->text(), qstrcmp(key, "movesnd") == 0 ? "" : "0");
+        }
+        for (const auto& [key, value] : {std::pair{"speed", "100"}, {"wait", "4"},
+                {"health", "0"}, {"lip", "0"}, {"dmg", "0"}, {"delay", "0"}}) {
+            const auto rows = table->findItems(key, Qt::MatchExactly);
+            ASSERT_EQ(rows.size(), 1);
+            EXPECT_EQ(table->item(rows.first()->row(), 1)->text(), value);
+        }
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+
 TEST_F(EditorLayoutTest, ChineseWallSwitchesUseYesAndNoWithOriginalValues) {
     Window window;
     openRoom(window);
@@ -2823,7 +2917,8 @@ TEST_F(EditorLayoutTest, ChineseWallSwitchesUseYesAndNoWithOriginalValues) {
             auto* choices = qobject_cast<QComboBox*>(table->cellWidget(rows.first()->row(), 1));
             ASSERT_TRUE(choices);
             EXPECT_EQ(choices->currentText(), "否");
-            EXPECT_TRUE(choices->currentData().toString().isEmpty());
+            EXPECT_EQ(choices->currentData().toString(), "0");
+            EXPECT_EQ(choices->findData(QStringLiteral("")), -1);
             const int yes = choices->findText("是");
             ASSERT_GE(yes, 0);
             EXPECT_EQ(choices->itemData(yes).toString(), "1");
@@ -2861,19 +2956,118 @@ TEST_F(EditorLayoutTest, ChineseFgdUsesYesAndNoForSwitchesAndKeepsAnimationNames
         const auto* field = catalog.value().field(cls, key);
         ASSERT_TRUE(field && field->defaultValue);
         EXPECT_EQ(label(*field, {}), "否");
+        EXPECT_EQ(label(*field, "0"), "否");
         EXPECT_EQ(label(*field, "1"), "是");
-        EXPECT_EQ(*field->defaultValue, qstrcmp(key, "wadautodetect") == 0 ? "1" : "");
+        EXPECT_EQ(*field->defaultValue, qstrcmp(key, "wadautodetect") == 0 ? "1" : "0");
     }
+    EXPECT_EQ(sequence->defaultValue.value_or(QString{}), "27");
+    EXPECT_EQ(label(*sequence, "0"), "行走");
     EXPECT_EQ(label(*sequence, "59"), "点头");
     EXPECT_EQ(label(*sequence, "60"), "摇头");
+}
+
+TEST_F(EditorLayoutTest, EmptyHostageSequenceDisplaysZeroWhileNewHostagesUseSequence27) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto entity = draft->createPoint(draft->revision(), {{"classname", "hostage_entity"}, {"origin", "0 0 32"}});
+    ASSERT_TRUE(entity);
+    for (bool legacy : {false, true}) {
+        if (legacy)
+            ASSERT_TRUE(draft->apply(draft->revision(), {{PairAction::Append, entity.value(), {}, "sequence", ""}}));
+        studio->refreshDraft();
+        editor->locateEntity(entity.value(), true);
+        const auto before = draft->document().originalBytes();
+        inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+            auto* table = dialog.findChild<QTableWidget*>("mapFields");
+            ASSERT_TRUE(table);
+            const auto rows = table->findItems("sequence", Qt::MatchExactly);
+            ASSERT_EQ(rows.size(), 1);
+            const int row = rows.first()->row();
+            auto* box = qobject_cast<QComboBox*>(table->cellWidget(row, 1));
+            ASSERT_TRUE(box);
+            EXPECT_EQ(box->currentData().toString(), legacy ? "0" : "27");
+            EXPECT_EQ(box->itemText(box->findData(QStringLiteral("0"))), "行走");
+            EXPECT_EQ(box->findData(QStringLiteral("")), -1);
+            EXPECT_EQ(table->item(row, 1)->text(), legacy ? "" : "27");
+            dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });
+        EXPECT_EQ(draft->document().originalBytes(), before);
+    }
+}
+
+TEST_F(EditorLayoutTest, ObjectPropertiesShowsCompactOriginAndKeepsExactValue) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* draft = studio->activeDraft();
+    const QString raw = "-14.9375 -1.90735e-06 0";
+    auto light = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", raw}});
+    ASSERT_TRUE(light);
+    studio->refreshDraft();
+    editor->locateEntity(light.value(), true);
+    const auto revision = draft->revision();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        auto* smart = dialog.findChild<QPushButton*>("objectSmart");
+        ASSERT_TRUE(table && smart);
+        const auto keys = table->findItems("origin", Qt::MatchExactly);
+        ASSERT_EQ(keys.size(), 1);
+        auto* value = table->item(keys.first()->row(), 1);
+        const auto index = table->indexFromItem(value);
+        class TextCapture final : public QProxyStyle {
+          public:
+            mutable QString text;
+            void drawControl(ControlElement element, const QStyleOption* option, QPainter*, const QWidget*) const override {
+                if (element == CE_ItemViewItem)
+                    text = static_cast<const QStyleOptionViewItem*>(option)->text;
+            }
+        } capture;
+        QWidget paintTarget;
+        paintTarget.setStyle(&capture);
+        QStyleOptionViewItem option;
+        option.widget = &paintTarget;
+        QPixmap pixmap(300, 30);
+        QPainter painter(&pixmap);
+        auto display = [&] {
+            table->itemDelegateForIndex(index)->paint(&painter, option, index);
+            return capture.text;
+        };
+        EXPECT_EQ(display(), "-14.94 0 0");
+        value->setText("100.00 2.500 3");
+        EXPECT_EQ(display(), "100 2.5 3");
+        value->setText("1 missing 3");
+        EXPECT_EQ(display(), "1 missing 3");
+        value->setText(raw);
+        smart->setChecked(false);
+        EXPECT_EQ(display(), raw);
+        smart->setChecked(true);
+        table->setCurrentItem(value);
+        const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!dir.isEmpty())
+            EXPECT_TRUE(dialog.grab().save(QDir(dir).filePath("origin-display.png")));
+        table->editItem(value);
+        auto* input = table->findChild<QLineEdit*>();
+        ASSERT_TRUE(input);
+        EXPECT_EQ(input->text(), raw);
+        if (!dir.isEmpty())
+            EXPECT_TRUE(dialog.grab().save(QDir(dir).filePath("origin-edit.png")));
+        QTest::keyClick(input, Qt::Key_Return);
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->firstValue(light.value(), "origin"), raw);
 }
 
 TEST_F(EditorLayoutTest, SparseLightShowsEveryFgdFieldInBothModes) {
     Window window;
     openRoom(window);
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
     ASSERT_TRUE(studio->importFgds(bundledGameFgds("Counter-Strike")));
     auto* draft = studio->activeDraft();
     auto light = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "16 0 32"}});
@@ -2917,9 +3111,8 @@ TEST_F(EditorLayoutTest, FgdPropertiesFollowClassAndCommitOnlyEditedValues) {
     )"));
     Window window;
     openRoom(window);
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
     ASSERT_TRUE(studio->importFgds({path}));
     auto* draft = studio->activeDraft();
     auto entity = draft->createPoint(draft->revision(), {{"classname", "first"}, {"origin", "16 0 32"},
@@ -3211,9 +3404,8 @@ TEST_F(EditorLayoutTest, ObjectPropertiesPaletteStagesRenderColorAndKeepsRawRgbE
 TEST_F(EditorLayoutTest, ObjectPropertiesStagesYawFlagsAndVisibility) {
     Window window;
     openRoom(window);
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* draft = studio->activeDraft();
     auto created = draft->createPoint(draft->revision(), {{"classname", "info_player_start"},
         {"origin", "1024 0 64"}, {"angles", "12.5 15.25 34.75"}, {"spawnflags", "1024"}});
@@ -3264,7 +3456,7 @@ TEST_F(EditorLayoutTest, ObjectPropertiesStagesYawFlagsAndVisibility) {
             EXPECT_EQ(draft->revision(), revision);
             dialog.findChild<QDialogButtonBox*>()->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
         });
-        EXPECT_EQ(tabs->currentWidget(), editor);
+        EXPECT_EQ(window.centralWidget(), editor);
         EXPECT_EQ(editor->isEntityHidden(created.value()), accept);
         EXPECT_EQ(draft->revision(), revision + int(accept));
     }
@@ -3344,9 +3536,8 @@ TEST_F(EditorLayoutTest, ObjectPropertiesPicksModelAndSpriteAsRelativeReferences
     prefs.setValue("editor/game/resources", QVariantMap{{"modDir", root.path()}});
     Window window;
     openRoom(window);
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
     auto* draft = studio->activeDraft();
     for (const QString& relative : {model, sprite}) {
         const bool isModel = relative == model;
@@ -3504,9 +3695,8 @@ TEST_F(EditorLayoutTest, BrowseButtonsFillIndividualResourceProperties) {
     prefs.setValue("editor/game/resources", QVariantMap{{"modDir", root.path()}});
     Window window;
     openRoom(window);
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
     ASSERT_TRUE(studio->importFgds({fgd}));
     auto* draft = studio->activeDraft();
     auto entity = draft->createPoint(draft->revision(), {{"classname", "picker"}, {"origin", "16 0 32"}});
@@ -3561,12 +3751,11 @@ TEST_F(EditorLayoutTest, BrowseButtonsFillIndividualResourceProperties) {
 TEST_F(EditorLayoutTest, OpeningPlayerPropertiesKeepsMissingAnglesImplicit) {
     Window window;
     openRoom(window);
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* draft = studio->activeDraft();
     const auto before = draft->document().originalBytes();
     const auto revision = draft->revision();
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
     editor->locateEntity(draft->entityIdAt(1), false);
     inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
         auto* classes = dialog.findChild<QComboBox*>("objectClass");
@@ -3751,7 +3940,7 @@ TEST_F(EditorLayoutTest, ClickingVisibleModelAwayFromOriginSelectsItInCameraAndG
     Window window;
     window.resize(1240, 800);
     window.show();
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
     ASSERT_TRUE(studio->openMap(path));
     QApplication::processEvents();
@@ -3790,9 +3979,8 @@ TEST_F(EditorLayoutTest, ClickingVisibleModelAwayFromOriginSelectsItInCameraAndG
 TEST_F(EditorLayoutTest, SelectedLightShowsPurpleMarkerInAllFourViews) {
     Window window;
     openRoom(window);
-    auto* tabs = static_cast<QTabWidget*>(window.centralWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
     studio->clearFgd();
     auto* draft = studio->activeDraft();
     auto light = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "2048 0 1024"}});
@@ -4231,7 +4419,7 @@ TEST_F(EditorLayoutTest, PreloadWarnsOnMapOpenAndClearsOnSwitch) {
     const auto high = dir.filePath("dense.map"), low = dir.filePath("sparse.map");
     ASSERT_TRUE(writeFile(high, header + fan.repeated(170)));
     ASSERT_TRUE(writeFile(low, header + fan));
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* warning = window.findChild<QAction*>("modelPreloadWarning");
     ASSERT_TRUE(warning);
     ASSERT_TRUE(studio->openMap(high));
@@ -4255,7 +4443,7 @@ TEST_F(EditorLayoutTest, ModelSettingsDrawInGridAndAltDragChangesOneUndoStep) {
     ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),temp.filePath("fan.mdl")));
     const QString path=temp.filePath("model.map");
     ASSERT_TRUE(writeFile(path,"{\n\"classname\" \"worldspawn\"\n}\n{\n\"classname\" \"cycler\"\n\"origin\" \"0 0 0\"\n\"model\" \"fan.mdl\"\n}\n"));
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->openMap(path));
     auto* editor=static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
     auto* top=window.findChild<QWidget*>("topView");
@@ -4283,7 +4471,7 @@ TEST_F(EditorLayoutTest, IndependentWindowsAndPanelPositionsSurviveRestart) {
         Window window;
         openRoom(window);
         auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
-        auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+        auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
         const auto bytes = draft->document().originalBytes();
         const auto revision = draft->revision();
         trigger(window, "independentLayout");
@@ -4494,7 +4682,7 @@ TEST_F(EditorLayoutTest, DockShortcutsAndMessages) {
 TEST_F(EditorLayoutTest, NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone) {
     Window window;
     openRoom(window);
-    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto revision = draft->revision();
     const auto bytes = draft->document().originalBytes();
     auto* top = window.findChild<QWidget*>("topView");
@@ -4697,7 +4885,7 @@ TEST_F(EditorLayoutTest, GoToSourceBrushByNumberAndClearSelection) {
     openRoom(window);
     auto* top = window.findChild<QWidget*>("topView");
     auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
-    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto revision = draft->revision();
     top->setFocus();
     bool opened = false;
@@ -4738,7 +4926,7 @@ TEST_F(EditorLayoutTest, ChangingToolsOrLeavingTheViewCancelsHeldMouseInput) {
     auto* top = window.findChild<QWidget*>("topView");
     auto* tools = window.findChild<QComboBox*>("editorTool");
     auto* input = window.findChild<QLineEdit*>("activeMaterial");
-    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto revision = draft->revision();
     const auto count = draft->document().entities().size();
     const auto from = top->rect().center(), to = from + QPoint(45, 35);
@@ -4770,7 +4958,7 @@ TEST_F(EditorLayoutTest, MagnifierLeavesPerspectiveRightDragAvailable) {
     openRoom(window);
     auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
     auto* camera = window.findChild<QWidget*>("cameraView");
-    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     const auto revision = draft->revision();
     camera->setFocus();
     for (auto toolKey : {Qt::Key_S, Qt::Key_G}) {
@@ -4821,6 +5009,39 @@ TEST_F(EditorLayoutTest, WalkingDoesNotSwitchEditingToolsOrCaptureMovementKeys) 
     top->setFocus();
     QTest::keyClick(top, Qt::Key_S, Qt::ShiftModifier);
     EXPECT_EQ(tools->currentText(), "选择 / 移动");
+}
+TEST_F(EditorLayoutTest, WalkFpsCountsFreshFramesAndResetsBetweenSessions) {
+    prefs.setValue("editor/render/limitFps", true);
+    prefs.setValue("editor/render/fps", 10);
+    prefs.setValue("editor/render/animateTextures", false);
+    prefs.setValue("editor/render/animateModels", false);
+    prefs.setValue("editor/bar/sky", false);
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* fps = camera->findChild<QLabel*>("walkFpsReadout");
+    ASSERT_TRUE(fps);
+    EXPECT_FALSE(fps->isVisible());
+    camera->setFocus();
+    QTest::keyClick(camera, Qt::Key_F5);
+    ASSERT_TRUE(fps->isVisible());
+    EXPECT_EQ(fps->text(), QStringLiteral("— FPS"));
+    auto rate = [&] { return fps->text().section(' ', 0, 0).toInt(); };
+    // Request paints faster than the configured cap, including cached paints.
+    QTimer repaint;
+    QObject::connect(&repaint, &QTimer::timeout, camera, [camera] { camera->update(); });
+    repaint.start(10);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return rate() >= 3; }, 3000));
+    EXPECT_LE(rate(), 12); // Allow one boundary frame in a half-second sample.
+    RecordProperty("capped_fps", rate());
+    repaint.stop();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return fps->text() == "0 FPS"; }, 3000));
+    QTest::keyClick(camera, Qt::Key_Escape);
+    EXPECT_FALSE(fps->isVisible());
+    QTest::keyClick(camera, Qt::Key_F5);
+    EXPECT_EQ(fps->text(), QStringLiteral("— FPS"));
+    QTest::keyClick(camera, Qt::Key_Escape);
 }
 TEST_F(EditorLayoutTest, WalkSpeedReadoutTracksHorizontalMotionAndResetsOnEntry) {
     Window window;
@@ -5391,7 +5612,7 @@ TEST_F(EditorLayoutTest, ExternalClosePromptsAbovePropertiesAndRestoresStagedVal
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&host));
     auto* doc = host.activeDocument();
     auto* studio = static_cast<EntityStudio*>(doc->findChild<QWidget*>("mapStudio"));
-    auto* editor = static_cast<MapEditor*>(static_cast<QTabWidget*>(doc->centralWidget())->currentWidget());
+    auto* editor = static_cast<MapEditor*>(doc->centralWidget());
     auto* draft = studio->activeDraft();
     auto entity = draft->createPoint(draft->revision(), {{"classname", "cycler"}, {"origin", "0 0 0"}});
     ASSERT_TRUE(entity);
@@ -5495,7 +5716,7 @@ TEST_F(EditorLayoutTest, PendingPlacementDoesNotFollowNewMapOrUndo) {
     host.show();
     Window& window = *host.activeDocument();
     openRoom(window);
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* top = window.findChild<QWidget*>("topView");
     const auto at = top->rect().center();
     top->setFocus();
@@ -5533,7 +5754,7 @@ TEST_F(EditorLayoutTest, NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap) {
     host.show();
     Window& window = *host.activeDocument();
     openRoom(window);
-    auto* studio = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     auto* draft = studio->activeDraft();
     ASSERT_TRUE(draft);
     const auto original = draft->documentId();
@@ -5710,7 +5931,7 @@ TEST_F(EditorLayoutTest, HeldPointPlacementCannotCrossProjectionOrWalkBoundary) 
     Window window;
     openRoom(window);
     auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
-    auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+    auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
     auto* pane = window.findChild<QWidget*>("cameraView");
     pane->setFocus();
     trigger(window, "layoutMode1");
@@ -5743,7 +5964,7 @@ TEST_F(EditorLayoutTest, PreviewProtectsSelectionAndUndoRedoHistory) {
         Window window;
         openRoom(window);
         auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
-        auto* draft = static_cast<EntityStudio*>(static_cast<QTabWidget*>(window.centralWidget())->widget(1))->activeDraft();
+        auto* draft = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
         auto* top = window.findChild<QWidget*>("topView");
         auto* camera = window.findChild<QWidget*>("cameraView");
         top->setFocus();
@@ -5830,25 +6051,22 @@ TEST_F(EditorLayoutTest, WindowMenuNavigatesAndDuplicatesTheSelectedProjection) 
     QTest::keyClick(mdi->currentSubWindow()->widget(), Qt::Key_Tab, Qt::ControlModifier | Qt::ShiftModifier);
     EXPECT_EQ(mdi->currentSubWindow(), copy);
 }
-TEST_F(EditorLayoutTest, WindowMessagesStayAvailableOnTheCompilerTab) {
+TEST_F(EditorLayoutTest, WindowMessagesStayAvailableWithCompilerWindowOpen) {
     Window window;
     openRoom(window);
-    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
     auto* create = window.findChild<QAction*>("newViewWindow");
-    ASSERT_TRUE(create && tabs);
+    ASSERT_TRUE(create);
     auto* menu = qobject_cast<QMenu*>(create->parent());
     auto* dock = window.findChild<QDockWidget*>("editorMessages");
     auto* console = window.findChild<QPlainTextEdit*>("console");
     auto* exportLog = window.findChild<QAction*>("exportCompileMessages");
     ASSERT_TRUE(menu && dock && console && exportLog);
-    auto* editorPage = tabs->currentWidget();
     auto* stage = window.findChild<QComboBox*>("stage");
     ASSERT_TRUE(stage);
-    for (int i = 0; i < tabs->count(); ++i)
-        if (tabs->widget(i)->isAncestorOf(stage)) tabs->setCurrentIndex(i);
-    ASSERT_TRUE(tabs->currentWidget()->isAncestorOf(stage));
+    window.findChild<QAction*>("open_compilerStudio")->trigger();
+    ASSERT_TRUE(stage->isVisible());
     EXPECT_TRUE(menu->menuAction()->isEnabled());
-    EXPECT_FALSE(create->isEnabled());
+    EXPECT_TRUE(create->isEnabled());
     EXPECT_TRUE(menu->actions().contains(dock->toggleViewAction()));
     EXPECT_TRUE(menu->actions().contains(exportLog));
     console->clear();
@@ -5876,7 +6094,7 @@ TEST_F(EditorLayoutTest, WindowMessagesStayAvailableOnTheCompilerTab) {
     QFile file(path);
     ASSERT_TRUE(file.open(QIODevice::ReadOnly));
     EXPECT_EQ(file.readAll(), console->toPlainText().toUtf8());
-    tabs->setCurrentWidget(editorPage);
+    stage->window()->close();
     EXPECT_TRUE(create->isEnabled());
 }
 TEST_F(EditorLayoutTest, FirstViewAfterClosingAllCanMaximizeByKeyboard) {

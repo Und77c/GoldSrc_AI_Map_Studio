@@ -1,5 +1,7 @@
 # WAD3 纹理读取与浏览
 
+`readPackedWad` 检查 PAK 内 WAD 的起止字节。即使成员没有超出整个文件，只要与 PAK 目录重叠也会返回 `pak.wad`。边界恰好相接仍然合法，见 `Wad.PackedWadUsesBoundedRootEntry`。
+
 Shift+T 打开纹理浏览器后，可用「添加图片…」把 PNG、JPEG 或 BMP 转成地图纹理。导入前会检查原图的 3200 万像素上限，并通过与编码器共用的 `imageTextureSize` 显示实际输出尺寸。确认后浏览器切换到生成的 WAD 并定位新纹理。
 
 `wad::fromImage` 将位图编码为单纹理 WAD3，长边最大 512，宽高取 16 的倍数。四级 mip 共用一个 256 色调色板。带 `{` 前缀的纹理以索引 255 表示透明，导入器对低于 128 的 alpha 使用这一索引。导入会检查当前地图中的纹理重名及已有输出文件。

@@ -209,7 +209,6 @@ void Window::showEntityReport() {
     connect(&table, &QTableWidget::itemSelectionChanged, &dialog, buttons);
     for (auto* button : {&mark, &locate})
         connect(button, &QPushButton::clicked, &dialog, [&, button] {
-            tabs.setCurrentWidget(editor);
             editor->locateEntity(selected(), button == &locate);
             dialog.accept();
         });

@@ -84,9 +84,8 @@ void checkFourViewLink(const QString& doorClass, const QString& controller = "tr
     w.show();
     w.activateWindow();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-64, -16, 0}, {-32, 16, 32}, "BTN"));
     auto from = d.convertBrush(0, 0, "trigger_multiple");
@@ -198,9 +197,8 @@ TEST(EntityLink, AutoSetsEntryDelayAndConnectsToDoorWithoutAnInput) {
     w.show();
     w.activateWindow();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     auto point = d.createPoint(d.revision(), {{"classname", "trigger_auto"}, {"origin", "-64 0 16"}});
     ASSERT_TRUE(point);
@@ -293,9 +291,8 @@ TEST(EntityLink, MultisourceConnectsTwoButtonsAndOneDoorInFourViews) {
     w.show();
     w.activateWindow();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     bool canPlace = false;
     for (auto* box : editor->findChildren<QComboBox*>())
@@ -359,9 +356,8 @@ void checkManagerLinks(const QString& sourceClass, const QString& secondClass = 
     w.show();
     w.activateWindow();
     QApplication::processEvents();
-    auto* tabs = static_cast<QTabWidget*>(w.centralWidget());
-    auto* editor = static_cast<MapEditor*>(tabs->currentWidget());
-    auto* studio = static_cast<EntityStudio*>(tabs->widget(1));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     auto manager = d.createPoint(d.revision(), {{"classname", "multi_manager"}, {"origin", "-32 0 16"}});
     ASSERT_TRUE(manager);

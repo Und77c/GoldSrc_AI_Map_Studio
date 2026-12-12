@@ -279,15 +279,8 @@ TEST(MdlBrowser, TabOpensScrubsRendersAndRetainsLastGoodModel) {
     Window window;
     window.resize(1140, 740);
     window.show();
-    ModelBrowser* browser = nullptr;
-    auto* tabs = qobject_cast<QTabWidget*>(window.centralWidget());
-    ASSERT_NE(tabs, nullptr);
-    for (int i = 0; i < tabs->count(); ++i)
-        if (tabs->tabText(i) == "模型浏览器") {
-            tabs->setCurrentIndex(i);
-            browser = dynamic_cast<ModelBrowser*>(tabs->widget(i));
-            break;
-        }
+    window.findChild<QAction*>("open_modelBrowser")->trigger();
+    auto* browser = dynamic_cast<ModelBrowser*>(window.findChild<QWidget*>("modelBrowser"));
     ASSERT_NE(browser, nullptr);
     const auto original = read(fixture());
     ASSERT_TRUE(browser->openModel(fixture()));
@@ -323,7 +316,7 @@ TEST(MdlBrowser, TabOpensScrubsRendersAndRetainsLastGoodModel) {
     if (!img.isEmpty()) {
         skin->setCurrentIndex(0);
         slider->setValue(1);
-        ASSERT_TRUE(window.grab().save(img));
+        ASSERT_TRUE(browser->window()->grab().save(img));
     }
     EXPECT_FALSE(browser->openModel(fixture() + ".missing"));
     EXPECT_EQ(browser->findChild<QComboBox*>("mdlSequence")->currentText(), "spin");

@@ -7,7 +7,7 @@
 #include <QComboBox>
 #include <QPushButton>
 #include <QUrlQuery>
-#include <QStackedWidget>
+#include <QShortcut>
 #include "compile_options.h"
 #include "texture_light_dialog.h"
 #include "texture_light_file.h"
@@ -44,7 +44,6 @@
 #include <QMessageBox>
 #include <QStatusBar>
 #include <QScrollBar>
-#include <QTabBar>
 #include <QToolBar>
 #include <algorithm>
 
@@ -489,8 +488,6 @@ void Window::editTextureLight(const QString& selected) {
     auto names = textures.values();
     names.removeIf([](const QString& name) { return !validTextureLightName(name); });
     auto* parent = QApplication::activeModalWidget();
-    auto* previousPage = tabs.currentWidget();
-    tabs.setCurrentWidget(editor);
     auto* viewport = editor->beginTextureLightPreview();
     const auto opacity = parent ? parent->windowOpacity() : 1.;
     if (parent && viewport) parent->setWindowOpacity(0.);
@@ -503,7 +500,6 @@ void Window::editTextureLight(const QString& selected) {
         statusBar()->showMessage(uiText("已保存 ") + QDir::toNativeSeparators(path));
     }
     editor->endTextureLightPreview();
-    if (previousPage) tabs.setCurrentWidget(previousPage);
 }
 void Window::refreshEditorRoots() {
     const auto context = editorAssetProject();
@@ -674,7 +670,6 @@ QList<Window*> Window::mapWindows() const {
 void Window::saveLastWindow() {
     if (!isVisible() || mapWindows().size() > 1) return;
     settings.setValue("editor/layout/windowGeometry", saveGeometry());
-    tabs.setCurrentWidget(editor);
     editor->saveSessionLayout();
 }
 void Window::activateMapWindow() {
@@ -753,13 +748,12 @@ Window* Window::showMapFile(const QString& path, const QString& filter, bool ent
         targetWindow = result.value();
     }
     rememberOpenedMapDirectory(path);
-    if (entityPage) targetWindow->tabs.setCurrentWidget(&targetWindow->studio);
-    else targetWindow->tabs.setCurrentWidget(targetWindow->editor);
+    if (entityPage) targetWindow->showToolWindow(&targetWindow->studio);
     return targetWindow;
 }
 
 void Window::setupEditor(QMenu* file) {
-    editor = new MapEditor(studio, &tabs);
+    editor = new MapEditor(studio, this);
     editor->editTextureLight = [this](const QString& texture) { editTextureLight(texture); };
     editor->supportsSolidHint = [this] {
         const auto overrides = selectedStageBackends();
@@ -772,10 +766,8 @@ void Window::setupEditor(QMenu* file) {
         return supports(Stage::CSG) && supports(Stage::BSP);
     };
     studio.fgdChanged = [this] { refreshEditorRoots(); editor->refreshFgd(); };
-    tabs.addTab(editor, uiText("地图编辑器"));
-    tabs.setDocumentMode(true);
-    tabs.tabBar()->hide();
-    auto showEditor = [this] { tabs.setCurrentWidget(editor); };
+    setCentralWidget(editor);
+    auto showEditor = [this] { editor->setFocus(); };
     auto* newMap = new QAction(uiText("新建地图"), this);
     newMap->setObjectName("newEditorMap");
     file->insertAction(createAction, newMap);
@@ -890,7 +882,7 @@ void Window::setupEditor(QMenu* file) {
         auto context = editorAssetProject();
         context.assetRoots = editorAssetRoots;
         assetsPanel->setContext(context);
-        tabs.setCurrentWidget(assetsPanel);
+        showToolWindow(assetsPanel);
     });
     auto* importImage=view->addAction(uiText("导入图片为地图纹理…"));
     importImage->setObjectName("importImageTexture");
@@ -987,29 +979,31 @@ void Window::setupEditor(QMenu* file) {
     auto* map2Prop = advanced->addAction("Map2Prop…");
     map2Prop->setObjectName("configureMap2Prop");
     connect(map2Prop, &QAction::triggered, this, [this] { showConfiguration(false, "Map2Prop"); });
-    auto syncF2 = [this, preferences, home] {
-        const bool onMap = tabs.currentWidget() == editor;
-        home->setShortcut(onMap ? QKeySequence() : QKeySequence(Qt::Key_F2));
-        preferences->setShortcut(onMap ? QKeySequence(Qt::Key_F2) : QKeySequence());
-    };
-    connect(&tabs, &QTabWidget::currentChanged, this, syncF2);
-    syncF2();
-    auto addToolPage = [this](QMenu* menu, const QString& id) {
-        auto* target = tabs.findChild<QWidget*>(id);
-        auto* action = menu->addAction(tabs.tabText(tabs.indexOf(target)));
+    preferences->setShortcut(Qt::Key_F2);
+    auto addToolWindowAction = [this, build](QMenu* menu, const QString& id) {
+        auto* content = findChild<QWidget*>(id);
+        auto* dialog = content->window();
+        auto* action = menu->addAction(dialog->windowTitle());
         action->setObjectName("open_" + id);
-        connect(action, &QAction::triggered, target, [this, target] { tabs.setCurrentWidget(target); });
+        dialog->addAction(build);
+        dialog->addAction(cancelBuildAction);
+        new QShortcut(QKeySequence::HelpContents, dialog, [this] { showReferenceManual(this); });
+        new QShortcut(Qt::Key_F2, dialog, [this, dialog] {
+            dialog->close();
+            activateMapWindow();
+        });
+        connect(action, &QAction::triggered, content, [content] { showToolWindow(content); });
     };
-    addToolPage(advanced, "toolDetection");
+    addToolWindowAction(advanced, "toolDetection");
     advanced->addSeparator();
-    addToolPage(advanced, "projectExplorer");
-    addToolPage(advanced, "mapStudio");
+    addToolWindowAction(advanced, "projectExplorer");
+    addToolWindowAction(advanced, "mapStudio");
     auto* compileTools = advanced->addMenu(uiText("编译与检查"));
     for (const auto* id : {"compilerStudio", "buildHistory", "console", "bspInspector", "qaReport"})
-        addToolPage(compileTools, id);
+        addToolWindowAction(compileTools, id);
     auto* resourceTools = advanced->addMenu(uiText("资源与预览"));
     for (const auto* id : {"assetManager", "modelBrowser", "wadBrowser", "spriteBrowser"})
-        addToolPage(resourceTools, id);
+        addToolWindowAction(resourceTools, id);
     editor->properties = [this] { showMapProperties(editor->selectedEntity()); };
     auto* extensions = menuBar()->addMenu(uiText("扩展(&X)"));
     auto* mcpService = extensions->addAction(uiText("MCP 服务"));
@@ -1062,40 +1056,6 @@ void Window::setupEditor(QMenu* file) {
     bar->setObjectName("mapFileBar");
     bar->setToolButtonStyle(Qt::ToolButtonIconOnly);
     bar->setIconSize({20, 20});
-    auto* toolNavigation = addToolBar(uiText("工具页面"));
-    insertToolBar(bar, toolNavigation);
-    toolNavigation->setObjectName("toolPageNavigation");
-    toolNavigation->setMovable(false);
-    toolNavigation->setFloatable(false);
-    toolNavigation->toggleViewAction()->setVisible(false);
-    auto* backToMap = toolNavigation->addAction(uiText("返回地图"));
-    backToMap->setObjectName("toolReturnToMap");
-    backToMap->setIcon(style()->standardIcon(QStyle::SP_ArrowBack));
-    toolNavigation->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    connect(backToMap, &QAction::triggered, this, showEditor);
-    toolNavigation->addSeparator();
-    auto* activeTool = new QLabel;
-    activeTool->setObjectName("activeToolPage");
-    activeTool->setTextFormat(Qt::PlainText);
-    auto toolTitleFont = activeTool->font();
-    toolTitleFont.setBold(true);
-    activeTool->setFont(toolTitleFont);
-    toolNavigation->addWidget(activeTool);
-    toolNavigation->hide();
-    connect(&tabs, &QTabWidget::currentChanged, this, [this, bar, toolNavigation, activeTool, mapBarVisible = true]() mutable {
-        const bool showingTool = tabs.currentWidget() != editor;
-        if (showingTool && toolNavigation->isHidden()) {
-            mapBarVisible = !bar->isHidden();
-            bar->hide();
-            bar->toggleViewAction()->setVisible(false);
-            toolNavigation->show();
-        } else if (!showingTool && !toolNavigation->isHidden()) {
-            toolNavigation->hide();
-            bar->toggleViewAction()->setVisible(true);
-            bar->setVisible(mapBarVisible);
-        }
-        activeTool->setText(tabs.tabText(tabs.currentIndex()));
-    });
     auto fileButton = [&](QAction* a, QStyle::StandardPixmap icon) {
         a->setIcon(style()->standardIcon(icon));
         bar->addAction(a);
@@ -1160,7 +1120,6 @@ void Window::setupEditor(QMenu* file) {
             action->setCheckable(true);
             action->setChecked(window == this);
             connect(action, &QAction::triggered, window, [window] {
-                window->tabs.setCurrentWidget(window->editor);
                 window->activateMapWindow();
             });
         }
@@ -1201,18 +1160,10 @@ void Window::setupEditor(QMenu* file) {
     if (!paths.isEmpty() || !toolResources.fgds.isEmpty()) studio.importFgds(paths, toolResources.fgds);
     editor->restoreConfiguration(settings);
     editor->previewChanged = [this, undo, redo, erase] {
-        const bool editing = tabs.currentWidget() == editor && !editor->walkingPosition();
+        const bool editing = !editor->walkingPosition();
         for (auto* action : {undo, redo, erase}) action->setEnabled(editing);
     };
-    connect(&tabs, &QTabWidget::currentChanged, this, [this, center2d, center3d](int) {
-        const bool active = tabs.currentWidget() == editor;
-        if (!active)
-            editor->stopPreview();
-        editor->previewChanged();
-        center2d->setEnabled(active);
-        center3d->setEnabled(active);
-    });
-    showEditor();
+    editor->previewChanged();
     QTimer::singleShot(0, editor, [this] { editor->frame(); });
 }
 bool Window::saveEditorCopy(bool repeat) {
@@ -1397,7 +1348,6 @@ void Window::buildEditor() {
     const auto profile = CompileOptions::selectedProfileName(settings, vis, rad);
     request.editorProfile = profile.isEmpty() ? QStringLiteral("自定义") : profile;
     startBuild(std::move(request), playtest);
-    tabs.setCurrentWidget(editor);
     compileMessages->show();
     compileMessages->raise();
 }
