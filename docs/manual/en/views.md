@@ -1,6 +1,6 @@
 # Views, walking and window layouts
 
-View → Show Entire Map fits the map in view. Select an object and press Ctrl+E to center it in 2D or Ctrl+3 to center it in 3D. View → Map Editor returns to the map from a tool page.
+View → Show Entire Map fits the map in view. Select an object and press Ctrl+E to center it in 2D or Ctrl+3 to center it in 3D. Click the map window to continue editing while a tool is open.
 
 In 2D, drag with the middle mouse button or hold Space and drag with the left button to pan. Scroll to zoom. Click the view name or choose Window → Current View Type to switch between top (XY), side (XZ), front (YZ) and perspective views. Perspective supports wireframe, solid, textured and shaded textured display.
 

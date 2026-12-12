@@ -18,7 +18,7 @@
 - Under Build and Inspection, choose Build Workbench to select inputs, Build Log to watch output, Build History for previous runs, BSP Inspector to read a compiled map, or QA Report to inspect diagnostics.
 - Under Assets and Preview, choose Asset Manager or a dedicated model, WAD or sprite browser. See [Textures and assets](materials.md).
 
-The toolbar on a tool page shows the page name. Back to Map or F2 returns to the same map.
+Tools open in separate windows alongside the map. Choose the same tool to bring it forward, or press F2 in its window to close it and return to the map.
 
 ## Extensions and help
 

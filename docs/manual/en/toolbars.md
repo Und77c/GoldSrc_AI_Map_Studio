@@ -33,4 +33,4 @@ Hover over an icon to read its name. The Map toolbar runs across the top, the Vi
 
 The View toolbar sets the snap step. The bracket keys change it one step at a time. Toggle grid lines, entity names and helper solids here. Fit shows the entire map and F5 starts walk preview.
 
-Under Window → Toolbars and Panels, enable the Transform toolbar for numeric transforms and both 90° rotations. The Object Operations toolbar groups, ungroups, hollows, carves, binds, detaches and links objects. On tool pages the top toolbar shows the page title and Back to Map.
+Under Window → Toolbars and Panels, enable the Transform toolbar for numeric transforms and both 90° rotations. The Object Operations toolbar groups, ungroups, hollows, carves, binds, detaches and links objects. Tool windows can be moved alongside the map.

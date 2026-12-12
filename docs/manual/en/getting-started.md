@@ -31,4 +31,4 @@ For help with an icon, see [Toolbars](toolbars.md). For keyboard commands, see [
 3. Press F9. In normal mode set CSG, BSP, VIS and LIGHT to Normal, clear the option to compile only visible objects and start the build. The message panel shows each stage.
 4. Open Tools → Build and Inspection → Build History. Select the new entry. A successful build contains `level.bsp`. If a stage failed, open its log and look for the first error.
 
-Use Project Explorer to check source files and Compiler Detection to check installed tools. The Build Workbench can use a file on disk, the current draft or an archived snapshot. In Build History, Ctrl-click two entries to compare them, or double-click one to open its report. On a tool page, press F2 or click Back to Map to return.
+Use Project Explorer to check source files and Compiler Detection to check installed tools. The Build Workbench can use a file on disk, the current draft or an archived snapshot. In Build History, Ctrl-click two entries to compare them, or double-click one to open its report. Click the map to keep editing, or press F2 in the tool window to close it.
