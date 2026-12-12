@@ -22,7 +22,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 最新功能操作动图
 
-以下功能均已包含在 [beta.14 Windows x64 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.14) 中。
+以下功能均已包含在 [beta.15 Windows x64 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.15) 中。
 
 ### 按 Ctrl+1 只显示组 1
 
@@ -103,7 +103,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.14** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.14/GAMS-0.1.0-beta.14-win-x64.zip) · [Windows x86 (beta.13 ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.15** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.15/GAMS-0.1.0-beta.15-win-x64.zip) · [Windows x86 (beta.13 ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的示例](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开一张地图并完成编译。
 
@@ -227,7 +227,7 @@ VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-Windows x64 用户可从 GitHub [下载 beta.14 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.14/GAMS-0.1.0-beta.14-win-x64.zip)。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
+Windows x64 用户可在「帮助 → 检查更新…」中获取新版，也可从 GitHub [下载 beta.15 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.15/GAMS-0.1.0-beta.15-win-x64.zip)。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
 
 在「帮助 → 检查更新…」点 SDHLT 或 HLTools 的「安装并使用」，GAMS 会下载官方 Windows 包、校验文件、测试四个阶段并在当前游戏配置启用。首次切换整套工具会清除旧的单阶段指定。默认开启「自动更新当前配置中由 GAMS 安装的工具组」，以后启动或每运行 6 小时发现新版会自动安装。后续自动升级保留单独设置的阶段。取消勾选即可改回手动安装。[更新服务维护说明](services/updates/README.md)
 

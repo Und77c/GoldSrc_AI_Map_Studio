@@ -143,7 +143,7 @@ qt_add_resources(gams gams_icon PREFIX "/icons" BASE "resources/icons" FILES res
 if(WIN32)
   target_sources(gams PRIVATE resources/icons/gams.rc)
 endif()
-set(GAMS_RELEASE_REVISION 14)
+set(GAMS_RELEASE_REVISION 15)
 set(GAMS_RELEASE_VERSION "${PROJECT_VERSION}-beta.${GAMS_RELEASE_REVISION}")
 target_sources(gams_compiler PRIVATE services/updates/compiler_install.cpp)
 target_link_libraries(gams_compiler PRIVATE Qt6::Network)
