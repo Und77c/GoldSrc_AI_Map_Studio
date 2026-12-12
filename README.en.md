@@ -15,7 +15,7 @@ A Windows map editor for Half-Life and other GoldSrc games. Build levels in four
 
 ## Download
 
-**0.1.0-beta.13** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x64.zip) · [Windows x86 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x86.zip)
+**0.1.0-beta.14** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.14/GAMS-0.1.0-beta.14-win-x64.zip) · [Windows x86 (beta.13 ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.13/GAMS-0.1.0-beta.13-win-x86.zip)
 
 Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map and compiling the sample room.
 
