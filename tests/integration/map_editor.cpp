@@ -681,6 +681,24 @@ TEST(MapEditor, CancelPendingEntityConversionKeepsOriginalBrushes) {
     EXPECT_EQ(draft->document().originalBytes(), before);
 }
 
+TEST(MapEditor, LargeSceneKeepsSourceIndicesAcrossOmittedBrushes) {
+    MapDraft one(MapDocument::parse(emptyMap()).value());
+    ASSERT_TRUE(one.addBox({-32,-32,-16}, {32,32,16}, "GRID"));
+    const auto box = one.document().view(one.document().entities().first().brushes.first().span).toByteArray();
+    const auto doc = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n" +
+        (box + '\n').repeated(512) + "{\n( 0 0 0 ) ( 0 1 0 ) ( 0 0 1 ) GRID 0 0 0 1 1\n}\n" +
+        (box + '\n').repeated(512) + "}\n");
+    ASSERT_TRUE(doc);
+    const auto scene = BrushScene::build(MapDraft(doc.value()));
+    EXPECT_EQ(scene.omitted, 1);
+    ASSERT_EQ(scene.brushes.size(), 1024);
+    for (int i = 0; i < scene.brushes.size(); ++i) {
+        const auto& b = scene.brushes.at(i);
+        ASSERT_EQ(b.index, i + (i >= 512));
+        ASSERT_EQ(b.faces.size(), 6);
+        EXPECT_EQ(b.faces.first().texture, "GRID");
+    }
+}
 TEST(MapEditor, LargeBrushGenerationAndConversionDispatchUiEventsBeforeCommit) {
     QTemporaryDir dir;
     MapDraft one(MapDocument::parse(emptyMap()).value());

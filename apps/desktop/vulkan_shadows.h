@@ -13,7 +13,7 @@ struct ShadowRay {
 };
 class VulkanShadows {
   public:
-    static constexpr size_t batchCapacity = 48 * 48;
+    static constexpr size_t batchCapacity = 8192; // 256 KiB of rays per dispatch.
     static std::unique_ptr<VulkanShadows> create(const QList<SceneBrush>& occluders,
                                                  std::shared_ptr<VulkanRayDevice> device = {});
     virtual ~VulkanShadows() = default;

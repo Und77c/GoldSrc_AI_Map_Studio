@@ -491,6 +491,48 @@ TEST(WalkEntities, RelayAtriumServiceButtonRunsTimedLampAndGateSequence) {
     EXPECT_EQ(reopened.value().sha256(), document.value().sha256());
 }
 
+TEST(WalkEntities, LargeShadowSceneMatchesSmallSceneAndPreservesSkyTies) {
+    MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(d.addBox({-96,-48,-16}, {96,48,0}, "FLOOR"));
+    ASSERT_TRUE(d.addBox({-120,-72,80}, {120,72,96}, "SKY"));
+    ASSERT_TRUE(d.addBox({-120,-72,80}, {120,72,96}, "WALL"));
+    ASSERT_TRUE(d.addBox({0,-72,32}, {120,72,48}, "WALL"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light_environment"}, {"origin","-64 0 64"}, {"pitch","-90"},
+                                             {"_light","255 0 0 255"}}));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"}, {"origin","64 0 70"},
+                                             {"_light","0 255 0 255"}}));
+    auto small = BrushScene::build(d);
+    auto sample = [&](const BrushScene& scene) {
+        WalkLighting lighting(d, scene, {});
+        const auto& floor = scene.brushes.first();
+        for (int i = 0; i < floor.faces.size(); ++i)
+            if (floor.faces[i].inward.z() < -.99f)
+                return *lighting.surface(floor, i, 2);
+        return WalkLightmap{};
+    };
+    for (bool skyFirst : {true, false}) {
+        if (!skyFirst) small.brushes.swapItemsAt(1, 2);
+        const auto reference = sample(small);
+        ASSERT_FALSE(reference.colors.isEmpty());
+        EXPECT_EQ(reference.sample(-64,0).x() > .5f, skyFirst);
+        EXPECT_LT(reference.sample(64,0).y(), .25f);
+        auto large = small;
+        for (int i = 0; i < 1024; ++i) {
+            auto b = small.brushes.last();
+            const QVector3D offset(512 + (i % 32)*128, (i / 32)*128, 0);
+            b.index = 4 + i;
+            b.low += offset;
+            b.high += offset;
+            for (auto& f : b.faces) {
+                f.distance += QVector3D::dotProduct(f.inward, offset);
+                for (auto& v : f.vertices) v += offset;
+            }
+            large.brushes.append(std::move(b));
+        }
+        EXPECT_EQ(sample(large).colors, reference.colors);
+    }
+}
+
 TEST(WalkEntities, SkylightRequiresSkyAndRadPanelLightsNearbySurfaces) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({-128, -64, -16}, {128, 64, 0}, "FLOOR"));

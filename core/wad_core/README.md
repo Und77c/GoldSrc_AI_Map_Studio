@@ -1,5 +1,7 @@
 # WAD3 纹理读取与浏览
 
+游戏配置页用 `Archive::previewableCount` 统计可预览条目。它与 `Archive::open` 共用文件大小、目录、图像和调色板检查，统计后丢弃数据，省去整包 SHA256 计算。编辑器加载和重新打开快照时仍计算完整 SHA256。Windows 优先使用系统 CNG，计算失败时使用 Qt。见[大批量 WAD 实测](../../docs/qa/wad-performance-2026-12-12.md)。
+
 `readPackedWad` 检查 PAK 内 WAD 的起止字节。即使成员没有超出整个文件，只要与 PAK 目录重叠也会返回 `pak.wad`。边界恰好相接仍然合法，见 `Wad.PackedWadUsesBoundedRootEntry`。
 
 Shift+T 打开纹理浏览器后，可用「添加图片…」把 PNG、JPEG 或 BMP 转成地图纹理。导入前会检查原图的 3200 万像素上限，并通过与编码器共用的 `imageTextureSize` 显示实际输出尺寸。确认后浏览器切换到生成的 WAD 并定位新纹理。

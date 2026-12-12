@@ -1792,16 +1792,29 @@ class MapViewport final : public QWidget {
                 auto& run = gridWire.last();
                 const auto center = projected((solid.low + solid.high) * .5f);
                 if (centers.insert(center).second) run.centers.append({center[0], center[1]});
+                auto edge = [&](const std::array<float,2>& from, const std::array<float,2>& to) {
+                    if (vertices.insert(to).second) run.vertices.append({to[0], to[1]});
+                    const auto& lo = std::min(from, to);
+                    const auto& hi = std::max(from, to);
+                    if (lo != hi && edges.insert({lo[0], lo[1], hi[0], hi[1]}).second)
+                        run.edges.append({lo[0], lo[1], hi[0], hi[1]});
+                };
+                if (solid.axisAlignedBox) {
+                    // All six faces project onto the same four corners in an orthographic view.
+                    const auto a = projected(solid.low), c = projected(solid.high);
+                    const std::array<float,2> b{a[0], c[1]}, d{c[0], a[1]};
+                    edge(a, b);
+                    edge(b, c);
+                    edge(c, d);
+                    edge(d, a);
+                    continue;
+                }
                 for (const auto& face : solid.faces) {
                     if (face.vertices.isEmpty()) continue;
                     auto from = projected(face.vertices.last());
                     for (const auto& v : face.vertices) {
                         const auto to = projected(v);
-                        if (vertices.insert(to).second) run.vertices.append({to[0], to[1]});
-                        const auto& lo = std::min(from, to);
-                        const auto& hi = std::max(from, to);
-                        if (lo != hi && edges.insert({lo[0], lo[1], hi[0], hi[1]}).second)
-                            run.edges.append({lo[0], lo[1], hi[0], hi[1]});
+                        edge(from, to);
                         from = to;
                     }
                 }

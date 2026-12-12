@@ -134,6 +134,8 @@ struct StaticBrushKey {
 };
 // Keep the existing streamed path for scenes that would require a large initial upload.
 constexpr qsizetype staticBufferLimit = 16 * 1024 * 1024;
+constexpr qsizetype textureCacheLimit = 128 * 1024 * 1024;
+constexpr qsizetype rgba32fBytes = 4 * sizeof(float);
 bool fitsStaticPass(const StaticBrushKey& key) {
     qsizetype bytes = 0;
     for (const auto& solid : key.brushes) {
@@ -147,7 +149,7 @@ bool fitsStaticPass(const StaticBrushKey& key) {
     qsizetype textureBytes = 0;
     for (const auto& image : key.textures) {
         textureBytes += qsizetype(image.width()) * image.height() * 4;
-        if (textureBytes > 128 * 1024 * 1024) return false;
+        if (textureBytes > textureCacheLimit) return false;
     }
     return bytes > 0;
 }
@@ -184,7 +186,11 @@ struct WalkGpu::State {
 #ifdef GAMS_VIEWPORT_LAB
     int lensUniform{}, maskUniform{}, gridStepUniform{}, uvGridUniform{}, focalPixelsUniform{};
 #endif
-    QHash<qint64, unsigned> textures;
+    struct DiffuseTexture {
+        unsigned id{};
+        qsizetype bytes{};
+    };
+    QHash<qint64, DiffuseTexture> textures;
     std::map<FaceKey, LightTexture> lights;
     qsizetype cacheBytes{};
     std::vector<Vertex> vertices;
@@ -248,14 +254,14 @@ struct WalkGpu::State {
         return backend->colorTexture(rgba);
     }
     unsigned diffuseTexture(const QImage& image) {
-        auto& id = textures[image.cacheKey()];
-        if (!id) {
+        auto& entry = textures[image.cacheKey()];
+        if (!entry.id) {
             const auto rgba = image.convertToFormat(QImage::Format_RGBA8888);
-            id = colorTexture(rgba);
-            if (!id) ready = false;
-            cacheBytes += rgba.sizeInBytes();
+            entry = {colorTexture(rgba), rgba.sizeInBytes()};
+            if (!entry.id) ready = false;
+            cacheBytes += entry.bytes;
         }
-        return id;
+        return entry.id;
     }
     unsigned lightTexture(const WalkLightmap& lighting) {
 #ifdef GAMS_VIEWPORT_LAB
@@ -267,13 +273,43 @@ struct WalkGpu::State {
 #endif
         return backend->lightTexture(lighting);
     }
-    void clearCache() {
+    void clearGeometry() {
         clearModelGeometry();
         staticKey.reset();
         staticBatches.clear();
         staticBytes = 0;
-        for (auto id : textures)
-            releaseTexture(id);
+    }
+    void trimVulkanCache() {
+        // Read last frame's actual draws before begin() resets the transient batches.
+        QSet<unsigned> active;
+        for (const auto& batch : pass == BrushPass::Stream ? batches : staticBatches) {
+            active.insert(batch.diffuse);
+            active.insert(batch.light);
+        }
+        for (const auto& draw : models.draws)
+            for (int i = draw.firstBatch; i < draw.endBatch; ++i)
+                active.insert(models.batches[i].diffuse);
+
+        // Cached batches contain texture IDs. Rebuild them after any eviction.
+        clearGeometry();
+        for (bool allowActive : {false, true}) {
+            auto evict = [&](unsigned id, qsizetype bytes) {
+                if (cacheBytes <= textureCacheLimit || (!allowActive && active.contains(id))) return false;
+                releaseTexture(id);
+                cacheBytes -= bytes;
+                return true;
+            };
+            textures.removeIf([&](auto it) { return evict(it.value().id, it.value().bytes); });
+            std::erase_if(lights, [&](const auto& item) {
+                return evict(item.second.id, item.second.samples.size() * rgba32fBytes);
+            });
+            if (cacheBytes <= textureCacheLimit) break;
+        }
+    }
+    void clearCache() {
+        clearGeometry();
+        for (const auto& entry : textures)
+            releaseTexture(entry.id);
         for (auto& item : lights)
             releaseTexture(item.second.id);
         textures.clear();
@@ -367,6 +403,9 @@ bool WalkGpu::hasWindowTarget() const {
 }
 QString WalkGpu::device() const { return state->device; }
 bool WalkGpu::isVulkan() const { return state->vulkan; }
+BrushTextureStats WalkGpu::textureStats() const {
+    return state->backend ? state->backend->textureStats() : BrushTextureStats{};
+}
 qsizetype WalkGpu::lastReadbackBytes() const {
     return state->backend ? state->backend->lastReadbackBytes() : 0;
 }
@@ -378,6 +417,8 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
         return false;
     const bool first = !s.attempted;
     s.nativeSky = false;
+    if (s.vulkan && s.filter == filter && s.cacheBytes > textureCacheLimit)
+        s.trimVulkanCache();
     if (std::any_of(s.residentPoses.begin(), s.residentPoses.end(),
                     [](const auto& entry) { return entry.second.mesh.expired(); }))
         s.clearModelGeometry();
@@ -391,7 +432,7 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     s.checkedStatic = false;
     s.attempted = true;
     if (s.backend) {
-        if (s.filter != filter || s.cacheBytes > 128 * 1024 * 1024) s.clearCache();
+        if (s.filter != filter || s.cacheBytes > textureCacheLimit) s.clearCache();
         s.filter = filter;
         s.ready = s.backend->begin(size, focal, filter, masked, gridStep, uvGrid);
         if (s.ready && first) s.device = s.backend->deviceName();
@@ -419,7 +460,7 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
         s.restore();
         return false;
     }
-    if (s.filter != filter || s.cacheBytes > 128 * 1024 * 1024)
+    if (s.filter != filter || s.cacheBytes > textureCacheLimit)
         s.clearCache();
     s.filter = filter;
     if (!s.target || s.target->size() != size)
@@ -550,13 +591,14 @@ void WalkGpu::face(const QList<WalkViewVertex>& poly, FaceKey key, const QImage*
     if (lighting) {
         auto& entry = s.lights[key];
         if (!entry.id || entry.samples.constData() != lighting->colors.constData()) {
-            if (entry.id)
-                s.releaseTexture(entry.id);
-            const qsizetype bytesPerSample = s.backend ? 16 : sizeof(QVector3D);
+            if (!entry.id || !s.backend || !s.backend->updateLightTexture(entry.id, *lighting)) {
+                if (entry.id) s.releaseTexture(entry.id);
+                entry.id = s.lightTexture(*lighting);
+                if (!entry.id) s.ready = false;
+            }
+            const qsizetype bytesPerSample = s.backend ? rgba32fBytes : sizeof(QVector3D);
             s.cacheBytes += (lighting->colors.size() - entry.samples.size()) * bytesPerSample;
             entry.samples = lighting->colors;
-            entry.id = s.lightTexture(*lighting);
-            if (!entry.id) s.ready = false;
         }
         light = entry.id;
         shade = 1;

@@ -813,7 +813,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                 // Submit the exact visible polygons in draw order, including unlit sky between lit faces.
                 litFaces.push_back({poly, keyFace, texture, flatColor, light, tint == SelectionTint::Object, dynamicSky && nativeSky});
                 lightmaps.push_back({name == "SKY" ? nullptr : &solid, faceIndex, normalAxis, {}});
-                if (litFaces.size() == 128) flushLitFaces();
+                if (litFaces.size() == 384) flushLitFaces();
                 continue;
             }
             const auto* lighting = camera.lighting && (style == RenderStyle::Shaded || previewLighting) && name != "SKY"

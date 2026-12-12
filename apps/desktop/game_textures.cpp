@@ -12,7 +12,6 @@
 #include <QSlider>
 #include <QTableWidget>
 #include <QVBoxLayout>
-#include <algorithm>
 
 namespace gams {
 GameTextures::GameTextures() {
@@ -123,6 +122,7 @@ void GameTextures::restore(const QVariantMap& value) {
 }
 void GameTextures::addFiles(const QStringList& paths) {
     auto known = values().value("wads").toStringList();
+    const int initialRows = table->rowCount();
     for (const auto& path : paths) {
         const QFileInfo file(path);
         const auto canonical = file.canonicalFilePath();
@@ -137,8 +137,8 @@ void GameTextures::addFiles(const QStringList& paths) {
         table->setItem(row, 0, label);
         if (isVisible())
             updateRow(row);
-        table->selectRow(row);
     }
+    if (table->rowCount() > initialRows) table->selectRow(table->rowCount() - 1);
     updateButtons();
 }
 void GameTextures::showEvent(QShowEvent* event) {
@@ -149,12 +149,10 @@ void GameTextures::showEvent(QShowEvent* event) {
 }
 void GameTextures::updateRow(int row) {
     const QFileInfo file(table->item(row, 0)->text());
-    const auto wad = wad::Archive::open(file.absoluteFilePath());
+    const auto wad = wad::Archive::previewableCount(file.absoluteFilePath());
     auto* count = new QTableWidgetItem;
     if (wad) {
-        const auto& entries = wad.value().entries();
-        count->setText(QString::number(
-            std::count_if(entries.cbegin(), entries.cend(), [](const auto& e) { return e.previewable(); })));
+        count->setText(QString::number(wad.value()));
     } else {
         count->setText(file.exists() ? uiText("无效") : uiText("缺失"));
         count->setToolTip(wad.error().message);

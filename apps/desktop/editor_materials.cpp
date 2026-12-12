@@ -3,7 +3,10 @@
 #include "missing_texture.h"
 #include "zhlt_texture_help.h"
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QPainter>
+#include <QtConcurrentMap>
+#include <QtConcurrentRun>
 #include <algorithm>
 
 namespace gams {
@@ -31,18 +34,16 @@ QStringList EditorMaterials::load(const QStringList& paths, bool reuseArchives) 
     textures.clear();
     sources.clear();
     rows.clear();
+    captionWidths.clear();
     names.clear();
     archives.clear();
     thumbs.clear();
     gallery.clear();
     QStringList errors;
-    for (const auto& path : paths) {
-        const QFileInfo file(path);
-        const auto modified = file.lastModified();
-        auto loaded = reusable.contains(path) ? Result<wad::Archive>(reusable.take(path)) : wad::Archive::open(path);
+    auto append = [&](const QString& path, const QDateTime& modified, const Result<wad::Archive>& loaded) {
         if (!loaded) {
             errors << QFileInfo(path).fileName() + " · " + loaded.error().message;
-            continue;
+            return;
         }
         const auto& archive = loaded.value();
         const int source = int(sources.size());
@@ -55,15 +56,53 @@ QStringList EditorMaterials::load(const QStringList& paths, bool reuseArchives) 
                     errors << QFileInfo(path).fileName() + " · " + e.name + " · " + e.problem;
                 continue;
             }
-            if (!names.contains(key)) names.insert(key, int(rows.size()));
-            rows.append({e.name, {e.mip.width, e.mip.height}, source, i});
+            const bool effective = !names.contains(key);
+            if (effective) names.insert(key, int(rows.size()));
+            rows.append({e.name, {e.mip.width, e.mip.height}, source, i, effective});
         }
         archives.insert(source, new wad::Archive(archive), archiveCost(archive));
+    };
+    // Read a small group concurrently, then publish in WAD precedence order on the GUI thread.
+    struct Read {
+        QString path;
+        QDateTime modified;
+        qint64 budget;
+        std::optional<Result<wad::Archive>> result;
+    };
+    for (qsizetype i = 0; i < paths.size();) {
+        QList<Read> batch;
+        qint64 bytes = 0;
+        while (i < paths.size() && batch.size() < 4) {
+            const auto& path = paths[i];
+            const QFileInfo file(path);
+            const auto size = file.size();
+            if (!batch.isEmpty() && size > 64 * 1024 * 1024 - bytes) break;
+            auto& job = batch.emplaceBack(Read{path, file.lastModified(), size, {}});
+            if (reusable.contains(path)) job.result.emplace(reusable.take(path));
+            bytes += size;
+            ++i;
+        }
+        auto read = [](Read& job) {
+            if (!job.result) job.result = wad::Archive::open(job.path, job.budget);
+        };
+        if (batch.size() == 1) read(batch.first());
+        else QtConcurrent::blockingMap(batch, read);
+        for (const auto& job : std::as_const(batch)) append(job.path, job.modified, *job.result);
     }
     endResetModel();
     return errors;
 }
 int EditorMaterials::find(const QString& name) const { return names.value(name.toUpper(), -1); }
+int EditorMaterials::captionWidth(int row, const QFontMetrics& metrics) const {
+    if (row < 0 || row >= rows.size()) return 0;
+    if (!captionMetrics || *captionMetrics != metrics || captionWidths.size() != rows.size()) {
+        captionMetrics = metrics;
+        captionWidths.fill(-1, rows.size());
+    }
+    auto& width = captionWidths[row];
+    if (width < 0) width = metrics.horizontalAdvance(rows.at(row).name);
+    return width;
+}
 QStringList EditorMaterials::unavailableUsedTextures() const {
     QStringList missing;
     for (auto it = uses.cbegin(); it != uses.cend(); ++it)
@@ -149,6 +188,43 @@ QStringList EditorMaterials::sourcePaths() const {
     return paths;
 }
 
+void EditorMaterials::prefetchGallery(const QList<int>& requestedRows) {
+    if (prefetching || requestedRows.isEmpty()) return;
+    QMap<int, Source> jobs;
+    qint64 remaining = 64 * 1024 * 1024;
+    for (const auto row : requestedRows) {
+        if (row < 0 || row >= rows.size()) continue;
+        const int id = rows.at(row).source;
+        const auto& source = sources.at(id);
+        if (archives.contains(id) || jobs.contains(id) || source.bytes > remaining) continue;
+        jobs.insert(id, source);
+        remaining -= source.bytes;
+    }
+    if (jobs.isEmpty()) return;
+    using Snapshots = QMap<int, wad::Archive>;
+    auto* watcher = new QFutureWatcher<Snapshots>(this);
+    prefetching = true;
+    const QPersistentModelIndex catalog(index(0));
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, catalog] {
+        prefetching = false;
+        watcher->deleteLater();
+        if (!catalog.isValid()) return;
+        const auto ready = watcher->result();
+        for (auto it = ready.cbegin(); it != ready.cend(); ++it)
+            if (!archives.contains(it.key()))
+                archives.insert(it.key(), new wad::Archive(it.value()), archiveCost(it.value()));
+    });
+    // No QObject, pixmap or cache access on the worker. Resetting the model invalidates catalog.
+    watcher->setFuture(QtConcurrent::run([jobs = std::move(jobs)] {
+        Snapshots ready;
+        for (auto it = jobs.cbegin(); it != jobs.cend(); ++it) {
+            auto archive = wad::Archive::open(it->path, it->bytes);
+            if (archive && archive.value().sha256() == it->digest) ready.insert(it.key(), archive.value());
+        }
+        return ready;
+    }));
+}
+
 QPixmap EditorMaterials::galleryImage(int row, QSize target, int frame) const {
     if (row < 0 || row >= rows.size()) return {};
     const QString name = rows[row].name.toUpper();
@@ -194,13 +270,13 @@ QVariant EditorMaterials::data(const QModelIndex& ix, int role) const {
     case Qt::DecorationRole:
         return thumbnail(ix.row());
     case EffectiveRole:
-        return find(m.name) == ix.row();
+        return m.effective;
     case SizeRole:
         return m.size;
     case SourceRole:
         return m.source;
     case UsedRole:
-        return find(m.name) == ix.row() ? uses.value(m.name.toUpper()) : 0;
+        return m.effective ? uses.value(m.name.toUpper()) : 0;
     case Qt::ToolTipRole: {
         auto info = uiText("%1 · %2 × %3 · %4 个面使用")
             .arg(QFileInfo(sources[m.source].path).fileName())

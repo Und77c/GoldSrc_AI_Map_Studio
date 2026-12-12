@@ -248,7 +248,7 @@ class BrushVulkan final : public BrushBackend {
         return texture(rgba.size(), QRhiTexture::RGBA8,
                        QByteArray(reinterpret_cast<const char*>(rgba.constBits()), rgba.sizeInBytes()));
     }
-    unsigned lightTexture(const WalkLightmap& light) override {
+    static QByteArray lightPixels(const WalkLightmap& light) {
         QByteArray data(light.colors.size() * sizeof(QVector4D), Qt::Uninitialized);
         auto* dst = data.data();
         for (const auto& sample : light.colors) {
@@ -256,7 +256,24 @@ class BrushVulkan final : public BrushBackend {
             memcpy(dst, &texel, sizeof(texel));
             dst += sizeof(texel);
         }
-        return texture({light.width, light.height}, QRhiTexture::RGBA32F, std::move(data));
+        return data;
+    }
+    unsigned lightTexture(const WalkLightmap& light) override {
+        return texture({light.width, light.height}, QRhiTexture::RGBA32F, lightPixels(light));
+    }
+    bool updateLightTexture(unsigned id, const WalkLightmap& light) override {
+        const auto it = textures.find(id);
+        if (it == textures.end()) return false;
+        auto& tex = it->second;
+        if (tex.gpu->format() != QRhiTexture::RGBA32F || tex.gpu->pixelSize() != QSize(light.width, light.height) ||
+            qint64(light.width) * light.height != light.colors.size()) return false;
+        // Keep all existing bindings. A pending upload can simply take the latest pixels.
+        tex.upload = lightPixels(light);
+        if (tex.pendingIndex == Texture::submitted) {
+            tex.pendingIndex = pendingTextureUploads.size();
+            pendingTextureUploads.push_back(&tex);
+        }
+        return true;
     }
     BrushTextureStats textureStats() const override {
         return {textures.size(), pendingTextureUploads.size(), textureUploads};

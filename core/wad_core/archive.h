@@ -31,6 +31,7 @@ Result<QByteArray> fromImage(const QImage& image, const QString& name);
 class Archive {
   public:
     static Result<Archive> open(const QString& path, qint64 budget = maxBytes);
+    static Result<int> previewableCount(const QString& path);
     const QList<Entry>& entries() const { return items; }
     const QString& path() const { return source; }
     const QByteArray& sha256() const { return hash; }
@@ -39,6 +40,7 @@ class Archive {
     QByteArray entryHash(int entry) const;
 
   private:
+    static Result<Archive> readChecked(const QString& path, qint64 budget, bool hashSnapshot);
     QByteArray bytes, hash;
     QString source;
     QList<Entry> items;

@@ -19,10 +19,14 @@ QString visualPath(const FgdClass& cls) {
 bool validAssetReference(const QString& name) {
     return !name.isEmpty() && QDir::isRelativePath(name) && !name.contains(':') && !name.split('/').contains("..");
 }
-QString findAsset(const QStringList& directories, const QString& name) {
+// A cache lasts for exactly one scan. A missing or retargeted root is rechecked on refresh.
+QString findAsset(const QStringList& directories, const QString& name, QHash<QString, QString>& canonicalRoots) {
     if (!validAssetReference(name)) return {};
     for (const auto& directory : directories) {
-        const auto root = QFileInfo(directory).canonicalFilePath();
+        auto found = canonicalRoots.constFind(directory);
+        if (found == canonicalRoots.cend())
+            found = canonicalRoots.insert(directory, QFileInfo(directory).canonicalFilePath());
+        const auto& root = found.value();
         if (root.isEmpty()) continue;
         const QFileInfo file(QDir(root).filePath(name));
         if (!file.isFile()) continue;
@@ -126,6 +130,7 @@ QFuture<FgdAssetCache> MapModels::preloadLocalFgdAssets(const FgdCatalog& catalo
             }
         }
         FgdAssetCache assets;
+        QHash<QString, QString> canonicalRoots;
         QHash<QString, FgdAssetSource> decoded;
         QMap<Location, FgdAssetRow> rows;
         for (const auto& [location, classes] : references.asKeyValueRange()) {
@@ -134,7 +139,7 @@ QFuture<FgdAssetCache> MapModels::preloadLocalFgdAssets(const FgdCatalog& catalo
             auto directories = search;
             const bool packaged = fallback.startsWith(":/");
             if (!fallback.isEmpty() && !packaged) directories << fallback;
-            const auto path = findAsset(directories, name);
+            const auto path = findAsset(directories, name, canonicalRoots);
             FgdAssetSource source;
             if (!path.isEmpty()) {
                 const auto key = assetKey(path);
@@ -175,6 +180,7 @@ void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, 
     directories.removeDuplicates();
     // Restrict hits and misses to this refresh so changes on disk are picked up on the next one.
     QHash<QPair<QString, QString>, QString> resolvedPaths;
+    QHash<QString, QString> canonicalRoots;
     for (const auto& point : points) {
         if (point.isTeleportDestination()) continue; // The editor draws its own marker and facing arrow.
         auto name = draft.firstValue(point.entity, "model");
@@ -212,7 +218,7 @@ void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, 
             } else {
                 auto searchRoots = directories;
                 if (!extraRoot.isEmpty()) searchRoots.append(extraRoot);
-                path = findAsset(searchRoots, name);
+                path = findAsset(searchRoots, name, canonicalRoots);
                 resolvedPaths.insert(key, path);
             }
         }

@@ -75,6 +75,18 @@ TEST(Wad, PackedWadUsesBoundedRootEntry) {
     ASSERT_TRUE(write(path,pak));
     EXPECT_FALSE(gams::wad::readPackedWad(path,"brick.wad"));
 }
+TEST(Wad, SnapshotDigestIncludesTrailingBytesAcrossBlockBoundaries) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("snapshot.wad");
+    auto bytes = read(sample("workshop.wad"));
+    for (const int padding : {1, 63, 64, 1024 * 1024}) {
+        bytes.append(QByteArray(padding, '\xff'));
+        ASSERT_TRUE(write(path, bytes));
+        auto archive = Archive::open(path);
+        ASSERT_TRUE(archive);
+        EXPECT_EQ(archive.value().sha256(), QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    }
+}
 TEST(Wad, StoredLevelsHashesAndPalette) {
     auto path = sample("workshop.wad");
     auto bytes = read(path);

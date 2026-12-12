@@ -4,7 +4,10 @@
 #include "brush_rotation.h"
 #include "brush_scene.h"
 #include <QtMath>
+#include <QtConcurrentMap>
+#include <QThreadPool>
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace gams {
@@ -136,6 +139,7 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
     solid.group = brushGroup(doc.view(brush.span));
     QList<BrushPolygon> polygons;
     if (!meshBrushPlanes(brush, polygons, solid.low, solid.high)) return false;
+    solid.faces.reserve(polygons.size());
     for (qsizetype i = 0; i < polygons.size(); ++i) {
         auto& polygon = polygons[i];
         const auto& face = brush.faces[i];
@@ -183,16 +187,36 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
         const int mode = draft.firstValue(id, "rendermode").toInt();
         const int effect = draft.firstValue(id, "renderfx").toInt();
         const int step = draft.firstValue(id, "zhlt_texturestep").toInt();
-        for (int index = 0; index < entity.brushes.size(); ++index) {
+        auto buildBrush = [&](int index) {
             SceneBrush brush{id, index};
             brush.lightmapStep = step >= 2 && step <= 64 ? step : worldStep;
             brush.renderMode = mode;
             brush.renderAmount = opacity;
             brush.renderEffect = effect;
-            if (SceneBrush::mesh(draft.document(), entity.brushes[index], brush, classname))
-                scene.brushes << std::move(brush);
-            else
-                ++scene.omitted;
+            if (!SceneBrush::mesh(draft.document(), entity.brushes[index], brush, classname))
+                brush.index = -1;
+            return brush;
+        };
+        const int count = int(entity.brushes.size());
+        if (count >= 512 && !QThreadPool::globalInstance()->contains(QThread::currentThread())) {
+            // Workers only read the draft. Each writes a disjoint slice in source order.
+            const auto base = scene.brushes.size();
+            scene.brushes.resize(base + count);
+            auto* output = scene.brushes.data() + base;
+            constexpr std::array<int, 8> slices{0,1,2,3,4,5,6,7};
+            QtConcurrent::blockingMap(slices.begin(), slices.end(), [&](int slice) {
+                for (int i = count * slice / 8; i < count * (slice + 1) / 8; ++i)
+                    output[i] = buildBrush(i);
+            });
+            auto end = std::remove_if(output, output + count, [](const auto& b) { return b.index < 0; });
+            scene.omitted += int(output + count - end);
+            scene.brushes.resize(base + (end - output));
+        } else {
+            for (int i = 0; i < count; ++i) {
+                auto brush = buildBrush(i);
+                if (brush.index < 0) ++scene.omitted;
+                else scene.brushes.append(std::move(brush));
+            }
         }
         if (!entity.brushes.isEmpty())
             continue;
@@ -222,6 +246,7 @@ void SceneBrush::rebuildBevels() {
         return face.vertices.size() == 4 && (int(n.x() != 0) + int(n.y() != 0) + int(n.z() != 0) == 1);
     });
     bevels.clear();
+    if (axisAlignedBox) return;
     QVector3D interior;
     int vertices = 0;
     for (const auto& face : faces)

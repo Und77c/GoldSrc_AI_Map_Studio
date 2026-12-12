@@ -4,6 +4,7 @@
 #include <QtMath>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <numeric>
 #include <random>
@@ -147,10 +148,16 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
             channels.append({{}, "m", true, 0, tint});
         }
     }
+    int lastEntity = -1;
+    bool castsShadow = false;
     for (const auto& b : scene.brushes) {
-        const auto cls = d.firstValue(b.entity, "classname");
+        if (lastEntity != b.entity) {
+            lastEntity = b.entity;
+            const auto cls = d.firstValue(b.entity, "classname");
+            castsShadow = cls == "worldspawn" || cls == "func_wall";
+        }
         if (!(b.displayGroups & (ClipGroup | HintGroup | TriggerGroup)) &&
-            (cls == "worldspawn" || cls == "func_wall"))
+            castsShadow)
             occluders.append(b);
         if (emission.isEmpty())
             continue;
@@ -184,10 +191,15 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
                     reflectance.insert(name, isVisibleSolidTexture(name)
                         ? materialReflectance(bounceMaterials->value(name)) : QVector3D{});
             }
-        indexOccluders(0, int(occluders.size()));
     }
     if (mode == Shadows::Hardware && !sources.isEmpty())
         hardware = VulkanShadows::create(occluders, std::move(device));
+    const bool softwareShadows = !hardware && mode != Shadows::DirectLight && !sources.isEmpty();
+    if (!occluders.isEmpty() && (!panels.isEmpty() || (softwareShadows && occluders.size() > 6))) {
+        occluderOrder.resize(occluders.size());
+        std::iota(occluderOrder.begin(), occluderOrder.end(), 0);
+        indexOccluders(0, int(occluders.size()));
+    }
     updateGains();
 }
 
@@ -256,11 +268,13 @@ bool WalkLighting::updateGains() {
 }
 
 int WalkLighting::indexOccluders(int begin, int end) {
-    BoundsNode node{occluders[begin].low, occluders[begin].high, begin, end};
+    const auto& first = occluders.at(occluderOrder.at(begin));
+    BoundsNode node{first.low, first.high, begin, end};
     for (int i = begin + 1; i < end; ++i)
         for (int axis = 0; axis < 3; ++axis) {
-            node.low[axis] = std::min(node.low[axis], occluders[i].low[axis]);
-            node.high[axis] = std::max(node.high[axis], occluders[i].high[axis]);
+            const auto& brush = occluders.at(occluderOrder.at(i));
+            node.low[axis] = std::min(node.low[axis], brush.low[axis]);
+            node.high[axis] = std::max(node.high[axis], brush.high[axis]);
         }
     const int index = int(bounds.size());
     bounds.append(node);
@@ -269,8 +283,9 @@ int WalkLighting::indexOccluders(int begin, int end) {
         int axis = width.y() > width.x() ? 1 : 0;
         if (width.z() > width[axis]) axis = 2;
         const int mid = begin + (end - begin) / 2;
-        std::nth_element(occluders.begin() + begin, occluders.begin() + mid, occluders.begin() + end,
-            [axis](const auto& a, const auto& b) { return a.low[axis]+a.high[axis] < b.low[axis]+b.high[axis]; });
+        auto center = [&](int i) { return occluders.at(i).low[axis] + occluders.at(i).high[axis]; };
+        std::nth_element(occluderOrder.begin()+begin, occluderOrder.begin()+mid, occluderOrder.begin()+end,
+                         [&](int a, int b) { return center(a) < center(b); });
         const int left = indexOccluders(begin, mid), right = indexOccluders(mid, end);
         bounds[index].left = left;
         bounds[index].right = right;
@@ -278,16 +293,20 @@ int WalkLighting::indexOccluders(int begin, int end) {
     return index;
 }
 
-const BrushSurface* WalkLighting::firstHit(QVector3D from, QVector3D dir, float limit, float* hitDistance) const {
+const BrushSurface* WalkLighting::firstHit(QVector3D from, QVector3D dir, float limit, float* hitDistance,
+                                           bool anyHit) const {
     const BrushSurface* hit = nullptr;
-    auto visitBrush = [&](const SceneBrush& b) {
+    int hitIndex = -1;
+    auto visitBrush = [&](int index) {
+        const auto& b = occluders[index];
         const auto end = from + dir * limit;
         bool outside = false;
         for (int i = 0; i < 3; ++i)
             outside |= std::max(from[i], end[i]) < b.low[i] || std::min(from[i], end[i]) > b.high[i];
         if (outside)
             return;
-        float enter = 0, leave = limit;
+        // A coincident SKY and wall must resolve in document order, even after partitioning.
+        float enter = 0, leave = index < hitIndex ? std::nextafter(limit, std::numeric_limits<float>::infinity()) : limit;
         const BrushSurface* entry = nullptr;
         for (const auto& face : b.faces) {
             const float side = dot(from, face.inward) - face.distance, speed = dot(dir, face.inward);
@@ -309,6 +328,7 @@ const BrushSurface* WalkLighting::firstHit(QVector3D from, QVector3D dir, float 
         }
         if (entry && enter < leave) {
             hit = entry;
+            hitIndex = index;
             limit = enter;
         }
     };
@@ -327,14 +347,17 @@ const BrushSurface* WalkLighting::firstHit(QVector3D from, QVector3D dir, float 
             }
         }
         if (node.left < 0) {
-            for (int i = node.begin; i < node.end; ++i) visitBrush(occluders[i]);
+            for (int i = node.begin; i < node.end; ++i) {
+                visitBrush(occluderOrder[i]);
+                if (anyHit && hit) return;
+            }
         } else {
             self(self, node.left);
-            self(self, node.right);
+            if (!anyHit || !hit) self(self, node.right);
         }
     };
     if (bounds.isEmpty()) {
-        for (const auto& b : occluders) visitBrush(b);
+        for (int i = 0; i < occluders.size(); ++i) visitBrush(i);
     } else visit(visit, 0);
     if (hitDistance) *hitDistance = limit;
     return hit;
@@ -397,7 +420,7 @@ static WalkLightmap makeLightmap(const BrushSurface& face, int axis) {
 // into their original colour channels, so recolouring can reuse all path lengths.
 void WalkLighting::sampleBounce(const SceneBrush& brush, QVector3D normal, const QList<QVector3D>& positions,
                                 const std::function<void(int, qsizetype, QVector3D)>& add) const {
-    if (!bounceCount || bounds.isEmpty()) return;
+    if (!bounceCount || panels.isEmpty() || bounds.isEmpty()) return;
     constexpr float reach = 1024.f;
     const float maxDistance = (bounceCount + 1) * reach;
     QList<int> nearby;
@@ -472,7 +495,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests) {
     std::vector<Sample> samples;
     size_t pendingPixels = 0;
     auto visibleInSoftware = [&](const ShadowRay& ray, bool sunlight) {
-        const auto* hit = firstHit(ray.origin, ray.direction, ray.distance);
+        const auto* hit = firstHit(ray.origin, ray.direction, ray.distance, nullptr, !sunlight);
         return sunlight ? hit && hit->texture.compare("SKY", Qt::CaseInsensitive) == 0 : !hit;
     };
     auto trace = [&] {

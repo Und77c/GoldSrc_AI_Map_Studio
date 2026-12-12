@@ -166,6 +166,87 @@ TEST(VulkanLifetime, DropPendingTexturesAndUploadEachSurvivingTextureOnce) {
     }
 }
 
+TEST(VulkanLifetime, LightChangesReuseStorageOnlyForMatchingDimensions) {
+    auto backend = makeVulkanBrushBackend();
+    const QSize size(64,64);
+    ASSERT_TRUE(backend->begin(size, .5f, false, false, 0, false));
+    const auto initial = backend->textureStats();
+    WalkLightmap light{0, 0, 1, 1, 2, 1, {{1,0,0}, {1,0,0}}};
+    const auto id = backend->lightTexture(light);
+    ASSERT_NE(id, 0u);
+    const BrushGpuVertex triangle[] = {{-4,-4,2,0,0,0,0,1,1,1}, {4,-4,2,0,0,0,0,1,1,1}, {0,4,2,0,0,0,0,1,1,1}};
+    const BrushGpuBatch batch[] = {{0,id,0,3}};
+    QImage image(size, QImage::Format_RGB32);
+    QList<float> depth;
+    for (int i = 0; i < 3; ++i) {
+        ASSERT_TRUE(backend->begin(size, .5f, false, false, 0, false));
+        light.colors.fill(i % 2 ? QVector3D(1,0,0) : QVector3D(0,1,0));
+        ASSERT_TRUE(backend->updateLightTexture(id, light));
+        EXPECT_EQ(backend->textureStats().pending, (i ? 0 : initial.pending) + 1);
+        ASSERT_TRUE(backend->render(triangle, batch, WalkGpu::BrushPass::Stream, {}, 0, image, depth, nullptr));
+        EXPECT_EQ(image.pixelColor(32,32), QColor(i % 2 ? Qt::red : Qt::green));
+        EXPECT_EQ(backend->textureStats().uploads, initial.pending + i + 1);
+    }
+    std::swap(light.width, light.height);
+    EXPECT_FALSE(backend->updateLightTexture(id, light));
+    std::swap(light.width, light.height);
+    ASSERT_TRUE(backend->updateLightTexture(id, light));
+    backend->releaseTexture(id);
+    EXPECT_EQ(backend->textureStats().pending, 0u);
+    EXPECT_FALSE(backend->updateLightTexture(id, light));
+}
+
+TEST(VulkanLifetime, PressureEvictsUnusedTexturesBeforeReuploadingVisibleOnes) {
+    WalkGpu gpu(BrushApi::Vulkan);
+    const QSize size(64, 64);
+    QImage output(size, QImage::Format_RGB32);
+    QList<float> depth;
+    const QList<WalkViewVertex> triangle{{{-4,-4,2}}, {{4,-4,2}}, {{0,4,2}}};
+    QList<QImage> images;
+    for (int i = 0; i < 9; ++i) {
+        QImage image(2048, 2048, QImage::Format_RGBA8888);
+        image.fill(i == 0 ? Qt::red : Qt::green);
+        images.append(image);
+    }
+    auto draw = [&](int first, int end) {
+        ASSERT_TRUE(gpu.begin(size, .5f, false, false));
+        for (int i = first; i < end; ++i)
+            gpu.face(triangle, {0,0,i}, &images.at(i), 0, 1, nullptr, false);
+        ASSERT_TRUE(gpu.resolve(output, depth));
+        EXPECT_EQ(gpu.textureStats().pending, 0u);
+    };
+    draw(0, 1);
+    EXPECT_EQ(output.pixelColor(32,32), QColor(Qt::red));
+    draw(1, 9);
+    const auto full = gpu.textureStats();
+    ASSERT_EQ(full.live, 10u); // Nine 16 MiB images and the white fallback.
+    draw(1, 9);
+    EXPECT_EQ(output.pixelColor(32,32), QColor(Qt::green));
+    EXPECT_EQ(gpu.textureStats().uploads, full.uploads);
+    EXPECT_EQ(gpu.textureStats().live, 9u);
+    draw(0, 9);
+    const auto crowded = gpu.textureStats();
+    draw(0, 9);
+    EXPECT_EQ(gpu.textureStats().uploads, crowded.uploads + 1);
+    EXPECT_EQ(gpu.textureStats().live, full.live);
+
+    // Changing filtering invalidates all bindings. A cold lightmap alone can put
+    // the next frame over budget, and should go before any visible color texture.
+    ASSERT_TRUE(gpu.begin(size, .5f, true, false));
+    ASSERT_EQ(gpu.textureStats().live, 1u);
+    WalkLightmap light{0, 0, 1, 1, 1, 1, {{1, 1, 1}}};
+    gpu.face(triangle, {0,0,0}, nullptr, qRgb(255,255,255), 1, &light, false);
+    ASSERT_TRUE(gpu.resolve(output, depth));
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        ASSERT_TRUE(gpu.begin(size, .5f, true, false));
+        for (int i = 1; i < 9; ++i)
+            gpu.face(triangle, {0,0,i}, &images.at(i), 0, 1, nullptr, false);
+        ASSERT_TRUE(gpu.resolve(output, depth));
+        EXPECT_EQ(gpu.textureStats().uploads, crowded.uploads + 10);
+        EXPECT_EQ(gpu.textureStats().live, repeat ? 9u : 10u);
+    }
+}
+
 class BrushRendererTest : public ::testing::TestWithParam<BrushApi> {};
 const char* brushRendererName(const ::testing::TestParamInfo<BrushApi>& p) {
 #ifdef GAMS_VIEWPORT_LAB
@@ -532,6 +613,11 @@ TEST_P(BrushRendererTest, RayScenesShareTheViewportDeviceAndOutliveItsRenderer) 
         EXPECT_EQ(rays[1].hit, -1);
     };
     trace(*floor, false);
+    std::vector<ShadowRay> rays(VulkanShadows::batchCapacity, {{3,7,48}, 96, {0,0,-1}});
+    ASSERT_TRUE(floor->trace(rays));
+    EXPECT_GE(rays.back().hit, 0);
+    rays.emplace_back();
+    EXPECT_FALSE(floor->trace(rays));
     floor.reset();
     trace(*sky, true);
 }

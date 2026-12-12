@@ -3,7 +3,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QtEndian>
+#include <algorithm>
 #include <cstring>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <bcrypt.h>
+#endif
 
 namespace gams::wad {
 namespace {
@@ -15,6 +20,16 @@ QString name16(View bytes) {
     return QString::fromLatin1(end < 0 ? n : n.first(end));
 }
 Error invalid(const QString& reason) { return {"WAD_INVALID", reason, "WAD3"}; }
+QByteArray snapshotDigest(QByteArray& bytes) {
+#ifdef Q_OS_WIN
+    // Archive reads are bounded to 256 MiB. CNG uses the system SHA-256 implementation.
+    QByteArray digest(32, Qt::Uninitialized);
+    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, reinterpret_cast<PUCHAR>(bytes.data()),
+                   ULONG(bytes.size()), reinterpret_cast<PUCHAR>(digest.data()), ULONG(digest.size())) >= 0)
+        return digest.toHex();
+#endif
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex();
+}
 } // namespace
 Result<Miptex> inspectMip(View tex) {
     if (tex.size() < 40)
@@ -110,7 +125,7 @@ Result<QByteArray> readPackedWad(const QString& pak, const QString& name) {
     }
     return invalid;
 }
-Result<Archive> Archive::open(const QString& path, qint64 budget) {
+Result<Archive> Archive::readChecked(const QString& path, qint64 budget, bool hashSnapshot) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
         return Error{"WAD_OPEN", file.errorString(), path};
@@ -126,8 +141,17 @@ Result<Archive> Archive::open(const QString& path, qint64 budget) {
     if (!d)
         return Error{d.error().code, d.error().message, path};
     a.items = d.value();
-    a.hash = QCryptographicHash::hash(a.bytes, QCryptographicHash::Sha256).toHex();
+    if (hashSnapshot) a.hash = snapshotDigest(a.bytes);
     return a;
+}
+Result<Archive> Archive::open(const QString& path, qint64 budget) {
+    return readChecked(path, budget, true);
+}
+Result<int> Archive::previewableCount(const QString& path) {
+    const auto result = readChecked(path, maxBytes, false);
+    if (!result) return result.error();
+    const auto& entries = result.value().items;
+    return int(std::count_if(entries.cbegin(), entries.cend(), [](const auto& e) { return e.previewable(); }));
 }
 Result<QImage> Archive::image(int entry, int level, bool masked) const {
     if (entry < 0 || entry >= items.size() || level < 0 || level > 3)

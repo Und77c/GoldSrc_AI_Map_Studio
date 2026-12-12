@@ -72,6 +72,7 @@ class WalkLighting {
         int begin{}, end{}, left{-1}, right{-1};
     };
     QList<BoundsNode> bounds;
+    QList<int> occluderOrder;
     QList<int> panels;
     int bounceCount{1};
     QHash<QString, QVector3D> reflectance;
@@ -88,7 +89,8 @@ class WalkLighting {
     int channel(const QString&, const QByteArray&, bool);
     bool updateGains();
     QVector3D contribution(const Source&, QVector3D position, QVector3D normal, ShadowRay& ray) const;
-    const BrushSurface* firstHit(QVector3D from, QVector3D direction, float distance, float* hitDistance = nullptr) const;
+    const BrushSurface* firstHit(QVector3D from, QVector3D direction, float distance, float* hitDistance = nullptr,
+                                 bool anyHit = false) const;
     Surface* cachedSurface(const SceneBrush&, int faceIndex);
     const WalkLightmap& resolve(Surface&);
 };

@@ -4,6 +4,7 @@
 #include <QCache>
 #include <QDateTime>
 #include <QFileInfo>
+#include <QFontMetrics>
 #include <QPixmap>
 #include <QSet>
 #include <optional>
@@ -13,7 +14,8 @@ class QLineEdit;
 namespace gams {
 class EditorMaterials final : public QAbstractListModel {
   public:
-    using QAbstractListModel::QAbstractListModel;
+    explicit EditorMaterials(QObject* parent = nullptr, int archiveKiB = wad::maxBytes / 1024)
+        : QAbstractListModel(parent), archives(qBound(1, archiveKiB, int(wad::maxBytes / 1024))) {}
     enum Role { UsedRole = Qt::UserRole + 1, SourceRole, SizeRole, EffectiveRole };
     enum class Action { Use, Brush, Mark, Replace, Load };
     struct Choice {
@@ -30,6 +32,8 @@ class EditorMaterials final : public QAbstractListModel {
     const QHash<QString, QImage>& renderImages() const { return textures; }
     QSize textureSize(const QString& name) const { const int row = find(name); return row < 0 ? QSize{} : rows[row].size; }
     int find(const QString& name) const;
+    const QString& nameAt(int row) const { return rows.at(row).name; }
+    int captionWidth(int row, const QFontMetrics& metrics) const;
     QStringList unavailableUsedTextures() const;
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex&, int role) const override;
@@ -37,6 +41,8 @@ class EditorMaterials final : public QAbstractListModel {
                                bool mapActions = false, const std::function<QString(QWidget*)>& addImage = {});
     QStringList sourcePaths() const;
     QPixmap galleryImage(int row, QSize target, int frame = 0) const;
+    void prefetchGallery(const QList<int>& requestedRows);
+    bool prefetchPending() const { return prefetching; }
     QWidget* createPalette(QWidget* parent, QLineEdit* active);
     QPixmap thumbnail(int row) const;
     QPixmap previewImage(const QString& name, QSize target = {}, QSize* textureDimensions = nullptr) const;
@@ -53,6 +59,7 @@ class EditorMaterials final : public QAbstractListModel {
         QString name;
         QSize size;
         int source, entry;
+        bool effective;
     };
     QHash<QString, QImage> textures;
     int budgetMiB{64}, brightness_{100};
@@ -62,9 +69,12 @@ class EditorMaterials final : public QAbstractListModel {
     QHash<QString, int> names, uses;
     QSet<QString> previewTextures;
     // Keep directory identity after eviction; a reopened WAD must still match its original contents.
-    mutable QCache<int, wad::Archive> archives{wad::maxBytes / 1024};
+    mutable QCache<int, wad::Archive> archives;
+    bool prefetching{};
     mutable QCache<int, QPixmap> thumbs{192};
     mutable QCache<int, QPixmap> gallery{32768};
+    mutable std::optional<QFontMetrics> captionMetrics;
+    mutable QList<int> captionWidths;
     QImage image(int row, int mip) const;
 };
 } // namespace gams

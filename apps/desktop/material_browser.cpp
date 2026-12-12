@@ -21,6 +21,7 @@
 #include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <utility>
 
 namespace gams {
 namespace {
@@ -30,29 +31,51 @@ QString groupTitle(const QString& path) {
 }
 class MaterialFilter final : public QSortFilterProxyModel {
   public:
-    using QSortFilterProxyModel::QSortFilterProxyModel;
+    MaterialFilter(EditorMaterials* library, QObject* parent) : QSortFilterProxyModel(parent), materials(library) {
+        setSourceModel(library);
+        sort(0);
+    }
     void filter(int pack, bool used, const QString& text) {
+        if (source == pack && usedOnly == used && query == text) return;
         source = pack;
         usedOnly = used;
-        setFilterFixedString(text);
+        query = text;
         invalidateFilter();
     }
 
   private:
+    EditorMaterials* materials;
+    QString query;
     int source{-1};
     bool usedOnly{};
+    bool lessThan(const QModelIndex& a, const QModelIndex& b) const override {
+        return materials->nameAt(a.row()).compare(materials->nameAt(b.row()), Qt::CaseInsensitive) < 0;
+    }
     bool filterAcceptsRow(int row, const QModelIndex& parent) const override {
         const auto ix = sourceModel()->index(row, 0, parent);
         const bool inGroup = source < 0 ? ix.data(EditorMaterials::EffectiveRole).toBool()
                                         : ix.data(EditorMaterials::SourceRole).toInt() == source;
         return inGroup && (!usedOnly || ix.data(EditorMaterials::UsedRole).toInt() > 0) &&
-               QSortFilterProxyModel::filterAcceptsRow(row, parent);
+               (query.isEmpty() || materials->nameAt(row).contains(query, Qt::CaseInsensitive));
     }
 };
 class Tiles final : public QStyledItemDelegate {
   public:
     Tiles(QListView* view, EditorMaterials* materials, MaterialFilter* filter, bool compact)
-        : QStyledItemDelegate(view), view(view), materials(materials), filter(filter), compact(compact) {}
+        : QStyledItemDelegate(view), view(view), materials(materials), filter(filter), compact(compact) {
+        idle.setSingleShot(true);
+        connect(&idle, &QTimer::timeout, this, [this] {
+            const int start = std::exchange(lastPainted, -1) + 1;
+            if (!start || !this->view->isVisible() || !this->filter->sourceModel() ||
+                this->materials->prefetchPending()) return;
+            QList<int> rows;
+            const int end = qMin(start + 32, this->filter->rowCount());
+            for (int i = start; i < end; ++i)
+                rows.append(this->filter->mapToSource(this->filter->index(i, 0)).row());
+            this->materials->prefetchGallery(rows);
+        });
+        connect(filter, &QAbstractItemModel::modelAboutToBeReset, this, [this] { lastPainted = -1; });
+    }
     double scale{1};
     int frame{};
     QSize imageSize(const QModelIndex& ix) const {
@@ -68,10 +91,13 @@ class Tiles final : public QStyledItemDelegate {
     }
     QSize sizeHint(const QStyleOptionViewItem& opt, const QModelIndex& ix) const override {
         const auto size = imageSize(ix);
-        return {qMax(opt.fontMetrics.horizontalAdvance(ix.data().toString()) + 5, size.width()) + 6,
+        const auto width = materials->captionWidth(filter->mapToSource(ix).row(), opt.fontMetrics);
+        return {qMax(width + 5, size.width()) + 6,
                 size.height() + opt.fontMetrics.height() + 10};
     }
     void paint(QPainter* p, const QStyleOptionViewItem& opt, const QModelIndex& ix) const override {
+        lastPainted = ix.row();
+        idle.start(35);
         const auto size = imageSize(ix);
         const QRect tile(opt.rect.topLeft() + QPoint(3, 3), size);
         const int row = filter->mapToSource(ix).row();
@@ -82,7 +108,7 @@ class Tiles final : public QStyledItemDelegate {
         if (!pix.isNull())
             p->drawPixmap(tile, pix, pix.rect());
         const QRect caption(tile.x(), tile.bottom() + 2,
-                            qMax(size.width(), opt.fontMetrics.horizontalAdvance(ix.data().toString()) + 5),
+                            qMax(size.width(), materials->captionWidth(row, opt.fontMetrics) + 5),
                             opt.fontMetrics.height() + 2);
         p->fillRect(caption, QColor(0, 22, 163));
         p->setPen(Qt::white);
@@ -96,6 +122,8 @@ class Tiles final : public QStyledItemDelegate {
     }
 
   private:
+    mutable QTimer idle;
+    mutable int lastPainted{-1};
     QListView* view;
     EditorMaterials* materials;
     MaterialFilter* filter;
@@ -109,11 +137,7 @@ struct Gallery {
 Gallery createGallery(EditorMaterials* materials, QWidget* parent, bool compact) {
     auto* list = new QListView(parent);
     list->setObjectName(compact ? "dockMaterialTiles" : "materialTiles");
-    auto* filter = new MaterialFilter(list);
-    filter->setSourceModel(materials);
-    filter->setFilterCaseSensitivity(Qt::CaseInsensitive);
-    filter->setSortCaseSensitivity(Qt::CaseInsensitive);
-    filter->sort(0);
+    auto* filter = new MaterialFilter(materials, list);
     list->setModel(filter);
     auto font = list->font();
     font.setPointSizeF(8);

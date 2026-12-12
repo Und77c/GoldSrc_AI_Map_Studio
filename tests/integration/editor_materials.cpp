@@ -262,6 +262,30 @@ TEST(TextureLights, FaceMenuUsesHitTextureAndPaletteUsesCurrentTextureInConfigur
     EXPECT_EQ(file.value().entries().value("OTHER").brightness, 700);
     EXPECT_FALSE(QFileInfo::exists(dir.filePath("test.rad")));
 }
+TEST(InstalledGameModels, RefreshRespectsNewHigherPriorityRootAndChangedSearchOrder) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto first = dir.filePath("first"), last = dir.filePath("last");
+    MapModels models;
+    models.roots = {first, last};
+    ASSERT_TRUE(QDir().mkpath(last + "/models"));
+    ASSERT_TRUE(QFile::copy(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl", last + "/models/test.mdl"));
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}\n{\"classname\" \"cycler\" "
+        "\"origin\" \"0 0 0\" \"model\" \"models/test.mdl\"}").value(), dir.filePath("scene.map"));
+    const auto points = BrushScene::build(draft).points;
+    ASSERT_EQ(points.size(), 1);
+    auto resolved = [&] {
+        models.refresh(draft, points);
+        const auto* model = models.get(points.first().entity);
+        return model ? model->mesh->source : QString{};
+    };
+    EXPECT_EQ(resolved(), QFileInfo(last + "/models/test.mdl").canonicalFilePath());
+    ASSERT_TRUE(QDir().mkpath(first + "/models"));
+    ASSERT_TRUE(QFile::copy(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl", first + "/models/test.mdl"));
+    EXPECT_EQ(resolved(), QFileInfo(first + "/models/test.mdl").canonicalFilePath());
+    models.roots.swapItemsAt(0, 1);
+    EXPECT_EQ(resolved(), QFileInfo(last + "/models/test.mdl").canonicalFilePath());
+}
 TEST(InstalledGameModels, SharedModelIsResolvedAgainAfterFileAppears) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -750,6 +774,75 @@ TEST(EditorMaterials, NamesRespectWadOrderAndOnlyUsedFacesOccupyRenderCache) {
     model.setCacheOptions(1, true, false);
     EXPECT_EQ(textures.size(), 1);
 }
+TEST(EditorMaterials, PrefetchChecksSnapshotDigestAndIgnoresOldCatalog) {
+    QTemporaryDir dir;
+    const auto a = dir.filePath("first.wad");
+    const auto b = dir.filePath("second.wad");
+    ASSERT_TRUE(QFile::copy(sample("alternate.wad"), a));
+    ASSERT_TRUE(QFile::copy(sample("sdk_tile.wad"), b));
+    EditorMaterials library(nullptr, 2); // Only one of the two archives fits at a time.
+    ASSERT_TRUE(library.load({a,b}).isEmpty());
+    auto wait = [&] {
+        return QTest::qWaitFor([&] { return !library.prefetchPending(); });
+    };
+    library.prefetchGallery({0,0});
+    ASSERT_TRUE(library.prefetchPending());
+    ASSERT_TRUE(wait());
+    ASSERT_TRUE(QFile::remove(a));
+    EXPECT_FALSE(library.thumbnail(0).isNull());
+    ASSERT_TRUE(QFile::copy(sample("alternate.wad"), a));
+    ASSERT_TRUE(library.load({a,b}).isEmpty());
+    ASSERT_TRUE(QFile::remove(a));
+    ASSERT_TRUE(QFile::copy(sample("sdk_tile.wad"), a));
+    library.prefetchGallery({0});
+    ASSERT_TRUE(wait());
+    EXPECT_TRUE(library.thumbnail(0).isNull());
+    ASSERT_TRUE(library.load({a,b}).isEmpty());
+    library.prefetchGallery({0});
+    ASSERT_TRUE(library.load({sample("alternate.wad")}).isEmpty());
+    ASSERT_TRUE(wait());
+    EXPECT_EQ(library.galleryImage(0, {32,16}).size(), QSize(32,16));
+}
+
+TEST(EditorMaterials, ParallelCatalogKeepsDuplicatesAndErrorsInFileOrder) {
+    EditorMaterials model;
+    const QStringList paths{sample("alternate.wad"), sample("one-missing.wad"), sample("workshop.wad"),
+                            sample("two-missing.wad"), sample("sdk_tile.wad"), sample("alternate.wad")};
+    const auto errors = model.load(paths);
+    ASSERT_EQ(errors.size(), 2);
+    EXPECT_TRUE(errors[0].startsWith("one-missing.wad"));
+    EXPECT_TRUE(errors[1].startsWith("two-missing.wad"));
+    EXPECT_EQ(model.sourcePaths(), QStringList({paths[0], paths[2], paths[4], paths[5]}));
+    EXPECT_EQ(model.textureSize("gams_relay"), QSize(32,16));
+    EXPECT_EQ(model.rowCount(), 7);
+}
+TEST(EditorMaterials, SortedPaletteSurvivesSourceOrderChangeAndPackFilter) {
+    EditorMaterials materials;
+    QLineEdit active;
+    std::unique_ptr<QWidget> panel(materials.createPalette(nullptr, &active));
+    auto* packs = panel->findChild<QComboBox*>("dockMaterialPack");
+    auto* list = panel->findChild<QListView*>("dockMaterialTiles");
+    ASSERT_TRUE(packs && list);
+    QStringList paths{sample("workshop.wad"), sample("alternate.wad")};
+    for (int i = 0; i < 2; ++i) {
+        ASSERT_TRUE(materials.load(paths, true).isEmpty());
+        packs->setCurrentIndex(0);
+        auto* model = list->model();
+        ASSERT_EQ(model->rowCount(), 4);
+        QString previous;
+        for (int row = 0; row < model->rowCount(); ++row) {
+            const auto index = model->index(row, 0);
+            const auto name = index.data().toString();
+            EXPECT_LT(previous.compare(name, Qt::CaseInsensitive), 0);
+            EXPECT_TRUE(index.data(EditorMaterials::EffectiveRole).toBool());
+            previous = name;
+        }
+        packs->setCurrentIndex(i ? 1 : 2);
+        ASSERT_EQ(model->rowCount(), 1);
+        EXPECT_EQ(model->index(0,0).data(EditorMaterials::SizeRole).toSize(), QSize(32,16));
+        paths.swapItemsAt(0, 1);
+    }
+}
 TEST(EditorMaterials, PaletteReuseReopensChangedArchiveAndReportsMissingFile) {
     QTemporaryDir dir;
     const auto path = dir.filePath("terrain.wad");
@@ -841,6 +934,28 @@ TEST(EditorMaterials, Building26SegmentCliffWithLoadedPalette) {
     EXPECT_TRUE(draft->undo());
     EXPECT_TRUE(draft->document().entities().first().brushes.isEmpty());
 }
+TEST(EditorMaterials, ConfigurationCountsOnlyDecodableEntriesAndKeepsErrors) {
+    QTemporaryDir dir;
+    const auto broken = dir.filePath("broken.wad");
+    ASSERT_TRUE(writeFile(broken, "WAD3"));
+    GameTextures panel;
+    panel.setAttribute(Qt::WA_DontShowOnScreen);
+    panel.show();
+    panel.addFiles({sample("workshop.wad"), sample("alternate.wad"), broken, dir.filePath("missing.wad")});
+    auto* table = panel.findChild<QTableWidget*>("profileWads");
+    ASSERT_TRUE(table);
+    ASSERT_EQ(table->rowCount(), 4);
+    EXPECT_EQ(table->currentRow(), 3);
+    table->selectRow(1);
+    panel.addFiles({sample("workshop.wad")});
+    EXPECT_EQ(table->currentRow(), 1);
+    EXPECT_EQ(table->rowCount(), 4);
+    EXPECT_EQ(table->item(0, 1)->text(), "4");
+    EXPECT_EQ(table->item(1, 1)->text(), "1");
+    EXPECT_TRUE(table->item(2, 1)->toolTip().contains("WAD3"));
+    EXPECT_FALSE(table->item(3, 1)->toolTip().isEmpty());
+}
+
 TEST(EditorMaterials, ConfigurationStagesWadsAndDirectoriesUntilApply) {
     QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
     QVariantMap prior;

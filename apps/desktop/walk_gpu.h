@@ -9,6 +9,9 @@ class QOpenGLContext;
 #endif
 
 namespace gams {
+struct BrushTextureStats {
+    size_t live{}, pending{}, uploads{};
+};
 struct WalkLightmap;
 struct VulkanRayDevice;
 struct MapModel;
@@ -47,6 +50,7 @@ class WalkGpu {
     void marker(const ScenePoint&, const EditorCamera&, const QMatrix4x4& view, bool selected);
     bool hasWindowTarget() const;
     bool isVulkan() const;
+    BrushTextureStats textureStats() const;
     qsizetype lastReadbackBytes() const;
     QString device() const;
 
