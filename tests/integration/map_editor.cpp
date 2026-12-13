@@ -6077,6 +6077,55 @@ TEST(MapEditor, PlaytestKeepsExistingAssetsAndRollsBackOnConflict) {
     EXPECT_TRUE(QDir(dir.filePath("mod/maps")).entryList(QDir::Files).isEmpty());
 }
 
+TEST(CompileOptions, CompatibleCarveHullPreservesExpertArgumentsAndProfile) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    QSettings prefs(tmp.filePath("hulls.ini"), QSettings::IniFormat);
+    CompileOptions dialog(prefs, "full", "normal", nullptr);
+    auto* compatible = dialog.findChild<QCheckBox*>("compatibleCarveHull");
+    auto* args = dialog.findChild<QLineEdit*>("stageArgumentsCSG");
+    auto* csg = dialog.findChild<QComboBox*>("editorCsgMode");
+    ASSERT_TRUE(compatible && args && csg);
+    EXPECT_FALSE(compatible->isChecked());
+    args->setText("-cliptype precise");
+    EXPECT_FALSE(compatible->isEnabled());
+    args->setText("-noclip");
+    EXPECT_FALSE(compatible->isEnabled());
+    args->setText("-verbose");
+    csg->setCurrentIndex(csg->findData("entities"));
+    EXPECT_FALSE(compatible->isEnabled());
+    csg->setCurrentIndex(csg->findData("normal"));
+    ASSERT_TRUE(compatible->isEnabled());
+    compatible->click();
+    EXPECT_EQ(args->text(), "-cliptype smallest -verbose");
+    compatible->click();
+    EXPECT_EQ(args->text(), "-verbose");
+    compatible->click();
+    dialog.accept();
+    CompileOptions again(prefs, "full", "normal", nullptr);
+    EXPECT_TRUE(again.findChild<QCheckBox*>("compatibleCarveHull")->isChecked());
+}
+
+TEST(CompileOptions, CarveSeamRepairIsOptInAndRequiresBsp) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    QSettings prefs(tmp.filePath("seams.ini"), QSettings::IniFormat);
+    CompileOptions dialog(prefs, "full", "normal", nullptr);
+    auto* option = dialog.findChild<QCheckBox*>("repairCarvedSurfaces");
+    ASSERT_NE(option, nullptr);
+    EXPECT_FALSE(option->isChecked());
+    option->setChecked(true);
+    auto* bsp = dialog.findChild<QComboBox*>("editorBspMode");
+    ASSERT_NE(bsp, nullptr);
+    bsp->setCurrentIndex(bsp->findData("off"));
+    EXPECT_FALSE(option->isEnabled());
+    bsp->setCurrentIndex(bsp->findData("normal"));
+    EXPECT_TRUE(option->isEnabled());
+    dialog.accept();
+    CompileOptions again(prefs, "full", "normal", nullptr);
+    EXPECT_TRUE(again.findChild<QCheckBox*>("repairCarvedSurfaces")->isChecked());
+}
+
 TEST(CompileOptions, PlaytestRequiresBspAndCancelPreservesPreference) {
     QTemporaryDir tmp;
     QSettings prefs(tmp.filePath("test.ini"), QSettings::IniFormat);

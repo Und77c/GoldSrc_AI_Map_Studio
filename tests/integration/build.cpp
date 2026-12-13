@@ -6,6 +6,7 @@
 #include "services/compiler/map_leak.h"
 #include "core/map_core/source.h"
 #include "core/map_core/brush_mesh.h"
+#include "core/map_core/carve_stamp.h"
 #include "tests/fixtures/fan_model_files.h"
 #include <QtCore/private/qzipreader_p.h>
 #include <QDir>
@@ -231,6 +232,30 @@ TEST_F(CompilerBuild, ReportsMapAndResourceIssuesTogetherBeforeCompiling) {
     EXPECT_TRUE(has(result, "map.player_spawn"));
     EXPECT_TRUE(has(result, "asset.missing"));
     EXPECT_FALSE(QFileInfo::exists(result.directory + "/CSG.stdout.log"));
+}
+
+TEST(MapDiagnostics, SmallCarvesKeepSourceWarningsAndRequireAnIntactStamp) {
+    const auto map = MapDocument::read(QStringLiteral(GAMS_FIXTURE_DIR "/room/small-brush-volumes.map"));
+    ASSERT_TRUE(map);
+    const auto& entity = map.value().entities().front();
+    ASSERT_EQ(entity.brushes.size(), 9);
+    auto tiny = map.value().view(entity.brushes[6].span).toByteArray();
+    auto tagged = tiny;
+    tagged.insert(tagged.size() - 1, carveStamp(tiny));
+    auto edited = tagged;
+    edited.insert(1, " ");
+    auto test = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n" + tiny + "\n" + tagged + "\n" + edited + "\n}\n");
+    ASSERT_TRUE(test);
+    QHash<QString, QByteArray> eligible;
+    const auto reports = checkMapInput(test.value(), false, {}, 8., &eligible);
+    EXPECT_EQ(std::count_if(reports.cbegin(), reports.cend(), [](const auto& item) {
+        return item.rule_id == "map.small_brush" && item.severity == "WARNING";
+    }), 3);
+    ASSERT_EQ(eligible.size(), 1);
+    EXPECT_TRUE(eligible.cbegin().key().endsWith("brush 1"));
+    EXPECT_EQ(eligible.cbegin().value(), carveStamp(tiny));
+    checkMapInput(test.value(), false, {}, 0., &eligible);
+    EXPECT_TRUE(eligible.isEmpty());
 }
 
 TEST(MapDiagnostics, SmallBrushUsesClippedVolumeAndStrictThreshold) {
@@ -1768,6 +1793,15 @@ TEST_F(CompilerBuild, SeedTampering) {
     ASSERT_TRUE(writeFile(req.seedDirectory + "/level.p0", "changed"));
     auto r = build(req, adapter);
     EXPECT_TRUE(has(r, "build.seed"));
+}
+TEST_F(CompilerBuild, SlowVisHelpAndRadArgumentProbesAllowColdStartup) {
+    ASSERT_TRUE(writeFile(root.filePath("slow-probe"), ""));
+    const auto vis = adapter.detect(Stage::VIS, req.toolDirectory, root.path());
+    EXPECT_TRUE(vis) << vis.error().message.toStdString();
+    ASSERT_TRUE(writeFile(root.filePath("slow-rad-args"), ""));
+    const auto rad = adapter.verifyInvocation(Stage::RAD,
+        {adapter.resolveProgram(Stage::RAD, req.toolDirectory), {"-extra", "level"}}, root.path());
+    EXPECT_TRUE(rad) << rad.error().message.toStdString();
 }
 TEST_F(CompilerBuild, Timeout) {
     ASSERT_TRUE(writeFile(req.project.map, data + "// wait-csg"));

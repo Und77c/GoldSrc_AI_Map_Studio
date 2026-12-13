@@ -1,4 +1,6 @@
 #include "build.h"
+#include "carve_seams.h"
+#include "bsp_precision.h"
 #include "history.h"
 #include "map2prop.h"
 #include "map2curve.h"
@@ -537,6 +539,7 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
     manifest["options"] = QJsonObject{{"threads", req.options.threads},
                                       {"small_brush_volume", req.smallBrushVolume},
                                       {"embed_textures", req.embedTextures},
+                                      {"repair_carved_surfaces", req.repairCarvedSurfaces},
                                       {"package_for_playtest", req.packageForPlaytest},
                                       {"use_map2prop", req.useMap2Prop},
                                       {"map2prop_program", req.map2PropProgram},
@@ -646,18 +649,24 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         const bool checkOpening = !problems.isEmpty() && plan.contains(Stage::BSP) &&
                                   !req.useMap2Prop && !req.map2Curve && !prerequisite;
         QList<Finding> sourceFindings;
+        QHash<QString, QByteArray> smallCarves;
+        QHash<int, QByteArray> smallRows;
+        auto* trackCarves = req.repairCarvedSurfaces && !req.map2Curve && !req.useMap2Prop &&
+                            req.smallBrushVolume == defaultSmallBrushVolume ? &smallCarves : nullptr;
         if (req.draft) {
-            sourceFindings = checkMapInput(req.draft->map, checkOpening, req.fgd, req.smallBrushVolume);
+            sourceFindings = checkMapInput(req.draft->map, checkOpening, req.fgd, req.smallBrushVolume, trackCarves);
         } else {
             const auto inputMap = MapDocument::read(dir.filePath("snapshot/level.map"));
             if (!inputMap) return inputMap.error();
-            sourceFindings = checkMapInput(inputMap.value(), checkOpening, req.fgd, req.smallBrushVolume);
+            sourceFindings = checkMapInput(inputMap.value(), checkOpening, req.fgd, req.smallBrushVolume, trackCarves);
         }
         bool warnedAboutSpawn = false;
         int invalidMapItems = 0;
         for (auto& finding : sourceFindings) {
             if (finding.severity == "ERROR") ++invalidMapItems;
             if (finding.rule_id == "map.player_spawn") warnedAboutSpawn = true;
+            if (finding.rule_id == "map.small_brush" && smallCarves.contains(finding.location))
+                smallRows.insert(result.report.items.size(), smallCarves.value(finding.location));
             line(finding.location + " · " + finding.description);
             if (!finding.description.contains(finding.location))
                 finding.description += " [" + finding.location + "]";
@@ -850,8 +859,11 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             std::array<qsizetype, 2> leakFinding{-1, -1};
             QList<QPair<qsizetype, QString>> markedLeaks;
             const bool freshPointfile = plan[i] == Stage::BSP && !dir.exists("level.lin");
+            bool leafConflict = false;
+            const auto stageFindings = result.report.items.size();
             auto emitLine = [&](int stream, QByteArray bytes) {
                 const QString msg = QString::fromLocal8Bit(bytes);
+                if (plan[i] == Stage::BSP && isLeafConflict(msg)) leafConflict = true;
                 line(stage + (stream ? " stderr | " : " stdout | ") + msg);
                 const auto at = QString("build.log:%1").arg(lines);
                 auto& leak = leakFinding[stream];
@@ -952,6 +964,116 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
                 stages[i] = row;
                 if (!checked) return checked.error();
                 line(stage + (before ? " 已确认本阶段新建或更新文件：" : " 已确认文件：") + output);
+            }
+            if (plan[i] == Stage::BSP && req.repairCarvedSurfaces) {
+                const auto alternate = overrideFor(req, Stage::BSP);
+                const auto kind = alternate ? alternate->family : adapter.family();
+                const auto path = checkedOutputFile(dir, "level.bsp");
+                QString status = "跳过，仅支持 SDHLT 和 HLTools 新生成的标准 BSP";
+                if ((kind == Family::SDHLT || kind == Family::UnifiedHLTools) &&
+                    !path.isEmpty() && !QFileInfo(dir.filePath("level.bsp")).isSymLink() &&
+                    (output.isEmpty() || output == "level.bsp")) {
+                    const auto source = MapDocument::read(dir.filePath("level.map"));
+                    const auto raw = readBspBytes(path);
+                    if (!source || !raw) {
+                        status = "未能读取本次 MAP 或 BSP，保留编译器输出";
+                    } else {
+                        PrecisionBsp retry;
+                        CarveSeamResult ordinary;
+                        const bool needsPrecision = leafConflict || !smallRows.isEmpty();
+                        if (!needsPrecision)
+                            ordinary = repairCarveSeams(source.value(), raw.value());
+                        if ((needsPrecision || ordinary.offPlane) && i > 0 && plan[i-1] == Stage::CSG &&
+                            stages.at(i-1).toObject()["family"] == row["family"] &&
+                            !checkedOutputFile(dir, "level.prt").isEmpty()) {
+                            line(leafConflict ? "检测到 BSP 空间冲突，正在独立副本中尝试提高编译精度。"
+                                              : "检测到雕刻小笔刷或面偏差，正在独立副本中尝试提高编译精度。");
+                            retry = retryPrecisionBuild(source.value(), raw.value(), dir, adapter, commands[i-1],
+                                commands[i], stages.at(i-1).toObject()["program_sha256"].toString(),
+                                row["program_sha256"].toString(), req.timeoutMs,
+                                QSet<QByteArray>(smallRows.cbegin(), smallRows.cend()), req.smallBrushVolume, leafConflict);
+                            if (adapter.isCancelled()) return Error{"process.cancel", "已取消 BSP 精度复编", stage};
+                            row["precision_attempts"] = retry.attempts;
+                            if (!retry.scale) line("未采用高精度复编，保留原诊断。");
+                        }
+                        if (!retry.scale && needsPrecision)
+                            ordinary = repairCarveSeams(source.value(), raw.value());
+                        const auto& fixed = retry.scale ? retry.surfaces : ordinary;
+                        row["carve_aligned_vertices"] = fixed.alignedVertices;
+                        status = fixed.message;
+                        row["carve_open_edges"] = fixed.openEdges;
+                        if (!fixed.bytes.isEmpty()) {
+                            const QString original = "level.before-seams.bsp";
+                            auto savedOriginal = writeFile(dir.filePath(original), raw.value());
+                            if (!savedOriginal) return savedOriginal.error();
+                            if (retry.scale) {
+                                const auto prt = dir.filePath("level.prt");
+                                if (!QFile::copy(prt, dir.filePath("level.before-seams.prt")))
+                                    return Error{"build.copy", "无法备份原始门户文件", prt};
+                                for (const auto& [name, data] : QList<QPair<QString, QByteArray>>{
+                                         {"CSG.precision.log", retry.csgLog}, {"BSP.precision.log", retry.bspLog},
+                                         {"level.prt", retry.portals}}) {
+                                    if (data.isEmpty()) continue;
+                                    auto savedFile = writeFile(dir.filePath(name), data);
+                                    if (!savedFile) return savedFile.error();
+                                }
+                                row["precision_scale"] = retry.scale;
+                                row["precision_preserved_collision"] = !leafConflict;
+                                if (!leafConflict) line("精度复编保留了首轮编译的站立、大型和蹲伏碰撞外壳。");
+                                row["precision_prt_sha256"] = QString::fromLatin1(
+                                    QCryptographicHash::hash(retry.portals, QCryptographicHash::Sha256).toHex());
+                            }
+                            if (dir.exists("level.ext")) {
+                                const auto ext = surfaceExtents(fixed.bytes);
+                                if (ext.isEmpty()) return Error{"build.extents", "无法重建光照范围", path};
+                                const auto updated = writeFile(dir.filePath("level.ext"), ext);
+                                if (!updated) return updated.error();
+                            }
+                            const auto written = writeFile(path, fixed.bytes);
+                            if (!written) return written.error();
+                            if (retry.scale) {
+                                for (auto j = stageFindings; j < result.report.items.size(); ++j) {
+                                    auto& item = result.report.items[j];
+                                    if (item.rule_id != "compiler.output" || item.severity != "WARNING" ||
+                                        !isLeafConflict(item.description)) continue;
+                                    item.severity = "INFO";
+                                    item.description.prepend("复编已消除原 BSP 空间冲突 · ");
+                                    item.suggestion = "查看 BSP.precision.log 核对复编结果。";
+                                }
+                                int checked = 0;
+                                double minimum = std::numeric_limits<double>::max();
+                                for (auto it = smallRows.cbegin(); it != smallRows.cend(); ++it) {
+                                    if (!retry.scaledVolumes.contains(it.value())) continue;
+                                    auto& item = result.report.items[it.key()];
+                                    const double volume = retry.scaledVolumes.value(it.value());
+                                    minimum = std::min(minimum, volume);
+                                    ++checked;
+                                    item.severity = "INFO";
+                                    item.description += QString(" 编译空间按 %1 倍复编，体积 %2 立方单位。原图尺寸保留。")
+                                                            .arg(retry.scale).arg(volume, 0, 'g', 12);
+                                    item.suggestion = "复编已通过检查，仍请检查窄道和斜面碰撞。";
+                                }
+                                if (checked) {
+                                    row["precision_brushes"] = checked;
+                                    row["precision_min_volume"] = minimum;
+                                    line(QString("已核实 %1 个雕刻小笔刷，编译空间最小体积 %2 立方单位。")
+                                             .arg(checked).arg(minimum, 0, 'g', 12));
+                                }
+                                line(QString(leafConflict ? "BSP 空间冲突已消除，按 %1 倍复编并还原地图尺寸。"
+                                                          : "已按 %1 倍复编并还原地图尺寸。").arg(retry.scale));
+                            }
+                            row["carve_original"] = original;
+                            row["carve_rebuilt_nodes"] = fixed.rebuiltNodes;
+                            auto digest = [](const QByteArray& bytes) {
+                                return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+                            };
+                            row["carve_original_sha256"] = digest(raw.value());
+                            row["output_after_sha256"] = digest(fixed.bytes);
+                        }
+                    }
+                }
+                row["carve_repair"] = status;
+                line("雕刻接缝 · " + status);
             }
             auto copies = row["file_copies"].toArray();
             for (qsizetype index = 0; index < copies.size(); ++index) {

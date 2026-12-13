@@ -64,6 +64,7 @@ Result<HistoricalBuild> readHistoricalBuild(const QJsonObject& m) {
     if (req.options.threads < 0 || req.options.threads > 256 || (req.options.fastVis && req.options.fullVis) ||
         req.timeoutMs < 1000 || req.timeoutMs > 86400000 || req.timeoutMs % 1000) return incomplete;
     req.embedTextures = options["embed_textures"].toBool();
+    req.repairCarvedSurfaces = options["repair_carved_surfaces"].toBool();
     if (options.contains("small_brush_volume")) {
         req.smallBrushVolume = options["small_brush_volume"].toDouble(-1);
         if (req.smallBrushVolume < 0) return incomplete;

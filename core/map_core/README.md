@@ -1,5 +1,9 @@
 # MAP Core
 
+`carve_stamp.h` 供桌面雕刻和编译服务共同使用。标记覆盖单个世界或实体笔刷。实体标记用于编译时识别切口，薄片清理仍仅适用于世界笔刷，校验时去掉末尾的 GAMS-CARVED 注释再比较 SHA-256。修改几何、材质或其他原始字节会使该笔刷的标记失效。读取时不补写标记。用 `BrushCarve.CompiledSeamsCloseAndKeepCollisionAndTextureData` 验证去除标记后跳过重建。
+
+整数圆柱生成时，若三点取整后共线、反折或转角过小，`primitiveGeometry` 会尝试沿一个截面轴将中间点调整 1 单位。保持轴向范围、外轮廓尺寸和分段数，重建两端与侧壁，再由 `orientConvexFaces` 复核整个凸体。仍然无法闭合时保留原有报错。小数模式沿用原始轮廓。用 `BrushCarve.SnappedFlatCylinderKeepsTwentyDistinctSides` 和 `MapEditor.RoundedCylinderRejectsCollapsedFacesAndKeepsFractionalMode` 覆盖三个轴向、过小空间与小数模式。
+
 `mapInfo` 直接在原始字节上校验 UTF-8 和 BOM，避免为编码识别再生成整份 UTF-16 文本。`worldWads` 要求首个实体只声明一次 `classname`，且值为 `worldspawn`。WAD 字段按完整字符串校验，UTF-8 不完整时按系统本地编码解码。无法可靠定位时，构建流程在重写工作副本前报错。用 `MapInfo.*` 检查编码和字段边界。
 
 生成岩壁和山体时，每条横截面上的相邻岩块共用顶点。写入前，生成器按预期段数核对分块数量，逐一检查三角柱的内部侧面。相邻两面必须共用四个顶点且绕序相反。闭环也检查尾段和首段。自由笔画在高度计算后检查每个顶点高于底面。校验失败时整组不写入草稿。

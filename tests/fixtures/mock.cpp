@@ -85,6 +85,7 @@ int main(int argc, char** argv) {
         return 0;
     }
     if (argc == 1) {
+        if (QFileInfo::exists("slow-probe")) QThread::msleep(5300);
         if (QFileInfo::exists("bad-probe")) {
             puts("unknown");
             return 1;
@@ -105,6 +106,8 @@ int main(int argc, char** argv) {
                                                     : "failed to load bsp 'gamsprobeabsent.bsp'");
             return 1;
         }
+        if (stage == "rad" && QFileInfo::exists("../slow-rad-args") && app.arguments().contains("-extra"))
+            QThread::msleep(5300);
         if (stage == "rad" && QFileInfo::exists("../missing-texlights")) {
             fputs("************ ERROR ************\nERROR: Couldn't open texlight file C:/synthetic tools/lights.rad\n", stderr);
             return 1;

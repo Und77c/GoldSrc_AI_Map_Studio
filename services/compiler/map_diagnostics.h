@@ -6,5 +6,6 @@
 namespace gams {
 inline constexpr double defaultSmallBrushVolume = 8.0;
 QList<Finding> checkMapInput(const MapDocument& map, bool checkOpening, const FgdCatalog& fgd = {},
-                             double smallBrushVolume = defaultSmallBrushVolume);
+                             double smallBrushVolume = defaultSmallBrushVolume,
+                             QHash<QString, QByteArray>* smallCarves = nullptr);
 }

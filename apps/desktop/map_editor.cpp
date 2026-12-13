@@ -5747,7 +5747,8 @@ void MapEditor::carveBrush() {
     auto* d = studio.activeDraft();
     if (!d || !carveAction->isEnabled() || solids.size() != 1)
         return;
-    const auto result = BrushReshape::carve(*d, scene, *solids.cbegin(), hiddenGroups);
+    int riskyPieces = 0, simplified = 0;
+    const auto result = BrushReshape::carve(*d, scene, *solids.cbegin(), hiddenGroups, &riskyPieces, &simplified);
     if (!result) {
         hint->setText(result.error().message);
         return;
@@ -5758,6 +5759,15 @@ void MapEditor::carveBrush() {
     }
     if (operationCompleted) operationCompleted("carve");
     studio.refreshDraft();
+    if (simplified > 0) {
+        hint->setText(uiText("连续雕刻已清理 %1 个极薄碎块，仍有 %2 个风险碎块。请检查切口，Ctrl+Z 可撤销。")
+                          .arg(simplified).arg(riskyPieces));
+        return;
+    }
+    if (riskyPieces > 0) {
+        hint->setText(uiText("雕刻后有 %1 个细小碎块可能导致编译失败。可按 Ctrl+Z 撤销，再减少刀具分段或调整位置。").arg(riskyPieces));
+        return;
+    }
     hint->setText(uiText("已雕刻 %1 个固体。墙块可单独编辑，Ctrl+Z 可还原刀具和原墙。").arg(result.value()));
 }
 void MapEditor::hollowBrush() {

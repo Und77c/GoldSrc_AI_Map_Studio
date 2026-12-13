@@ -18,10 +18,10 @@ Point cross(Point a, Point b) {
 }
 double dot(Point a, Point b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
-PrimitiveSolid prism(const PrimitiveFace& base, int axis) {
+PrimitiveSolid prism(const PrimitiveFace& base, int axis, double end = 1) {
     auto top = base;
     for (auto& p : top)
-        p[axis] = 1;
+        p[axis] = end;
     PrimitiveSolid solid{base, top};
     for (int i = 0; i < base.size(); ++i) {
         const auto j = (i + 1) % base.size();
@@ -467,6 +467,41 @@ QList<PrimitiveSolid> terrainGeometry(BrushPrimitive shape, const Point& size, i
     return solids;
 }
 
+// Rounding a flat ellipse can put three successive corners on the same
+// line. Keep its extent and segment count, adjusting only a weak turn.
+void stabilizeCylinder(PrimitiveSolid& solid, int axis, const Point& low, const Point& high) {
+    auto ring = solid.first();
+    const int count = int(ring.size());
+    const int h = (axis + 1) % 3, v = (axis + 2) % 3;
+    auto turns = [&](int i) {
+        const auto a = difference(ring[i], ring[(i + count - 1) % count]);
+        const auto b = difference(ring[(i + 1) % count], ring[i]);
+        return cross(a, b)[axis] > .01 * std::sqrt(dot(a, a) * dot(b, b));
+    };
+    bool changed = false;
+    for (int i = 0; i < count; ++i) {
+        if (turns(i))
+            continue;
+        const auto original = ring[i];
+        for (int dim : {h, v}) {
+            if (original[dim] == low[dim] || original[dim] == high[dim])
+                continue;
+            for (int step : {-1, 1}) {
+                ring[i][dim] += step;
+                if (turns(i) && turns((i + 1) % count) && turns((i + count - 1) % count))
+                    break;
+                ring[i] = original;
+            }
+            if (ring[i] != original) {
+                changed = true;
+                break;
+            }
+        }
+    }
+    if (changed)
+        solid = prism(ring, axis, high[axis]);
+}
+
 bool orientConvexFaces(PrimitiveSolid& solid) {
     std::set<Point> points;
     for (const auto& face : solid)
@@ -630,6 +665,8 @@ Result<QList<PrimitiveSolid>> primitiveGeometry(BrushPrimitive shape, Point low,
                     if (integerPoints)
                         p[i] = std::round(p[i]);
                 }
+        if (shape == BrushPrimitive::Cylinder && integerPoints)
+            stabilizeCylinder(solid, drawAxis, low, high);
         if (!orientConvexFaces(solid))
             return Error{"brush.edit", "固体面重合或无法构成凸体，请增大尺寸或减少分段。", "MAP"};
     }

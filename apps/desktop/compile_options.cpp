@@ -423,6 +423,28 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     embed->setObjectName("embedMapTextures");
     embed->setChecked(settings.value("editor/build/embedTextures", true).toBool());
     layout->addWidget(embed);
+    auto* seams = new QCheckBox(uiText("修复雕刻接缝（实验性）"));
+    seams->setObjectName("repairCarvedSurfaces");
+    seams->setChecked(settings.value("editor/build/repairCarvedSurfaces", false).toBool());
+    seams->setToolTip(uiText("只修改编译副本，保留原始 BSP。校正雕刻面的共享顶点。配合兼容碰撞外壳完整编译时，遇到空间冲突、默认阈值下的雕刻小笔刷或剩余面偏差会尝试高精度复编。请检查切口、贴图和碰撞。"));
+    auto* compatible = new QCheckBox(uiText("兼容碰撞外壳（CSG smallest）"));
+    compatible->setObjectName("compatibleCarveHull");
+    compatible->setToolTip(uiText("为 SDHLT 或 HLTools 添加 -cliptype smallest，减少雕刻笔刷缺少相邻面的警告。会改变整张地图的碰撞边界，请检查斜坡和窄道。已指定其他外壳参数时请在专家模式调整。"));
+    auto* seamRow = new QHBoxLayout;
+    seamRow->addWidget(seams);
+    seamRow->addWidget(compatible);
+    layout->addLayout(seamRow);
+    // Store the option in the normal CSG argument field. Profiles, history
+    // replay and prerequisite checks all use this same command line.
+    auto* csgArgs = argumentFields[int(Stage::CSG)];
+    const QString hullFlag = "-cliptype smallest";
+    connect(compatible, &QCheckBox::clicked, this, [=](bool checked) {
+        const auto text = csgArgs->text().trimmed();
+        if (checked)
+            csgArgs->setText(text.isEmpty() ? hullFlag : hullFlag + " " + text);
+        else if (text.startsWith(hullFlag, Qt::CaseInsensitive))
+            csgArgs->setText(text.mid(hullFlag.size()).trimmed());
+    });
     const bool useMap2Prop = settings.value("editor/build/useMap2Prop").toBool();
     auto* playtest = new QCheckBox(uiText("编译成功后启动游戏测试"));
     playtest->setObjectName("playtestAfterBuild");
@@ -570,6 +592,24 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
             if (run && stage >= 2) stages << (stage == 2 ? "VIS" : "RAD");
         }
         selectVisible();
+        seams->setEnabled(!entities && bsp.currentData() != "off");
+        const auto params = parseStageArguments(csgArgs->text(), Stage::CSG);
+        const auto raw = csgArgs->text().trimmed();
+        const bool prefix = raw.compare(hullFlag, Qt::CaseInsensitive) == 0 ||
+                            raw.startsWith(hullFlag + " ", Qt::CaseInsensitive);
+        const auto flags = params ? params.value() : QStringList{};
+        const bool explicitHull = flags.contains("-cliptype", Qt::CaseInsensitive) ||
+                                  flags.contains("-hullfile", Qt::CaseInsensitive) ||
+                                  flags.contains("-noclip", Qt::CaseInsensitive);
+        const auto families = stageFamilies ? stageFamilies() : QMap<Stage, Family>{};
+        const auto family = families.value(Stage::CSG, stageFamilies ? Family::Mock : Family::SDHLT);
+        bool selected = false;
+        for (int i = 0; i + 1 < flags.size(); ++i)
+            if (flags[i].compare("-cliptype", Qt::CaseInsensitive) == 0)
+                selected = flags[i+1].compare("smallest", Qt::CaseInsensitive) == 0;
+        compatible->setChecked(selected);
+        compatible->setEnabled(csg.currentData() == "normal" && params && (!explicitHull || prefix) &&
+                           (family == Family::SDHLT || family == Family::UnifiedHLTools));
         playtest->setEnabled(entities || bsp.currentData() != "off" || visMode() != "off" || radMode() != "off");
         if (layeredTerrain) layeredTerrain->setEnabled(csg.currentData() == "normal" && bsp.currentData() == "normal");
         syncCommandButtons(commands->currentRow());
@@ -630,7 +670,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
             rad.setCurrentIndex(rad.findData(modes[1]));
             const auto plan = profiles->itemData(index, Qt::UserRole + 1).toMap();
             if (!history && (index < firstUserProfile || !plan.isEmpty())) {
-                const QSignalBlocker blockCsg(csg), blockBsp(bsp), blockVisible(visible), blockEmbed(embed);
+                const QSignalBlocker blockCsg(csg), blockBsp(bsp), blockVisible(visible), blockEmbed(embed), blockSeams(seams);
                 auto select = [](QComboBox& box, const QVariant& value) {
                     const int at = box.findData(value);
                     box.setCurrentIndex(at < 0 ? box.findData("normal") : at);
@@ -639,6 +679,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
                 select(bsp, plan.value("bsp", "normal"));
                 visible->setChecked(plan.value("visibleOnly").toBool());
                 embed->setChecked(plan.value("embedTextures", true).toBool());
+                seams->setChecked(plan.value("repairCarvedSurfaces", false).toBool());
                 const auto expected = plan.value("outputs").toMap();
                 const auto updated = plan.value("requireUpdatedOutputs").toStringList();
                 const auto extra = plan.value("arguments").toMap();
@@ -698,6 +739,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
             {"outputs", fieldValues(outputs)}, {"arguments", fieldValues(argumentFields)},
             {"requireUpdatedOutputs", updatedOutputs()},
             {"fileCopies", copyPlans}, {"removedCommands", removedCommands()}, {"embedTextures", embed->isChecked()},
+            {"repairCarvedSurfaces", seams->isChecked()},
             {"visibleOnly", visible->isChecked()}, {"lightFirst", commands->item(2)->data(Qt::UserRole).toInt() == 3}};
     };
     connect(edit, &QPushButton::clicked, this, [=, this] {
@@ -720,6 +762,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     connect(&bsp, &QComboBox::currentIndexChanged, this, edited);
     connect(visible, &QCheckBox::toggled, this, edited);
     connect(embed, &QCheckBox::toggled, this, edited);
+    connect(seams, &QCheckBox::toggled, this, edited);
     connect(seed, &QLineEdit::textChanged, this, refresh);
     refresh();
     buttons->button(confirm)->setText(action == CompileAction::StartBuild ? uiText("开始编译") : uiText("保存选项"));
@@ -733,9 +776,10 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     connect(this, &QDialog::accepted, this, [volume, &settings] {
         settings.setValue("editor/build/smallBrushVolume", volume->value());
     });
-    connect(this, &QDialog::accepted, this, [this, profiles, firstUserProfile, visible, embed, playtest, commands, fieldValues, outputs, updatedOutputs, argumentFields, removedCommands, &settings] {
+    connect(this, &QDialog::accepted, this, [this, profiles, firstUserProfile, visible, embed, seams, playtest, commands, fieldValues, outputs, updatedOutputs, argumentFields, removedCommands, &settings] {
         settings.setValue("editor/build/playtest", playtest->isChecked());
         settings.setValue("editor/build/embedTextures", embed->isChecked());
+        settings.setValue("editor/build/repairCarvedSurfaces", seams->isChecked());
         settings.setValue("editor/build/expectedOutputs", fieldValues(outputs));
         settings.setValue("editor/build/requireUpdatedOutputs", updatedOutputs());
         settings.setValue("editor/build/stageArguments", fieldValues(argumentFields));

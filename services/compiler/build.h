@@ -42,6 +42,7 @@ struct BuildRequest {
     QMap<Stage, QString> programs, expectedOutputs, stageArguments;
     QMap<Stage, QList<StageFileCopy>> fileCopies;
     bool embedTextures = false;
+    bool repairCarvedSurfaces = false;
     bool packageForPlaytest = false;
     FgdCatalog fgd;
     QSet<Stage> requireUpdatedOutputs;

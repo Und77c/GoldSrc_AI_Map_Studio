@@ -1028,6 +1028,7 @@ void Window::startBuild(BuildRequest req, std::optional<GamePlaytest> playtest) 
     req.packageForPlaytest = playtest.has_value();
     req.smallBrushVolume = settings.value("editor/build/smallBrushVolume", defaultSmallBrushVolume).toDouble();
     req.embedTextures = settings.value("editor/build/embedTextures", true).toBool();
+    req.repairCarvedSurfaces = settings.value("editor/build/repairCarvedSurfaces", false).toBool();
     req.useMap2Prop = settings.value("editor/build/useMap2Prop").toBool();
     req.map2PropProgram = settings.value("editor/build/map2PropProgram").toString();
     req.studioMdlProgram = settings.value("editor/build/studioMdlProgram").toString();
@@ -1222,6 +1223,7 @@ void Window::restoreHistorySettings(bool rerun) {
     settings.setValue("editor/build/requireUpdatedOutputs", updated);
     settings.setValue("editor/build/fileCopies", copies);
     settings.setValue("editor/build/embedTextures", req.embedTextures);
+    settings.setValue("editor/build/repairCarvedSurfaces", req.repairCarvedSurfaces);
     settings.setValue("editor/build/smallBrushVolume", req.smallBrushVolume);
     settings.setValue("editor/build/visibleOnly", historical.visibleOnly);
     settings.setValue("editor/build/qualityProfile", QStringLiteral("自定义"));

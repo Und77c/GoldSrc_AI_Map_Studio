@@ -51,7 +51,7 @@ add_library(gams_qa services/qa/qa.cpp)
 target_link_libraries(gams_qa PUBLIC gams_bsp)
 add_library(gams_compiler services/compiler/adapter.cpp services/compiler/build.cpp services/compiler/history.cpp services/compiler/map2curve.cpp services/compiler/map2prop.cpp services/compiler/snapshot.cpp)
 target_link_libraries(gams_compiler PUBLIC gams_project gams_map gams_qa gams_assets PRIVATE Qt6::CorePrivate)
-target_sources(gams_compiler PRIVATE services/compiler/bsp_capacity.cpp)
+target_sources(gams_compiler PRIVATE services/compiler/bsp_capacity.cpp services/compiler/carve_seams.cpp services/compiler/bsp_precision.cpp)
 target_sources(gams_compiler PRIVATE services/compiler/map_diagnostics.cpp services/compiler/map_leak.cpp services/compiler/sloped_slit.cpp)
 target_sources(gams_compiler PRIVATE services/compiler/player_clearance.cpp)
 add_library(gams_ui apps/desktop/problem_location.cpp apps/desktop/map_workspace.cpp apps/desktop/window.cpp apps/desktop/editor_window.cpp apps/desktop/compile_options.cpp apps/desktop/compiler_parameters.cpp apps/desktop/compile_profiles.cpp apps/desktop/compile_file_copies.cpp apps/desktop/map_editor.cpp apps/desktop/pattern_dialog.cpp apps/desktop/surface_mapping.cpp apps/desktop/surface_dialog.cpp apps/desktop/brush_stamp.cpp apps/desktop/brush_selection.cpp apps/desktop/brush_clipboard.cpp apps/desktop/brush_rotation.cpp apps/desktop/entity_rotation.cpp apps/desktop/brush_reshape.cpp apps/desktop/selection_curve.cpp apps/desktop/stroke_extension.cpp apps/desktop/selection_curve_panel.cpp apps/desktop/preview_walk.cpp apps/desktop/walk_entities.cpp apps/desktop/walk_lighting.cpp

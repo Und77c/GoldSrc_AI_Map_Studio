@@ -33,7 +33,8 @@ class BrushReshape {
                                               int hiddenGroups = 0, bool lockUv = false,
                                               std::optional<qsizetype> candidate = {}, bool solidHint = false);
     // Returns the number of affected targets. A successful carve also consumes its cutter.
-    static Result<int> carve(MapDraft&, const BrushScene&, QPair<int, int> cutter, int hiddenGroups = 0);
+    static Result<int> carve(MapDraft&, const BrushScene&, QPair<int, int> cutter, int hiddenGroups = 0,
+                             int* riskyPieces = nullptr, int* simplifiedPieces = nullptr);
     static Result<BrushReshape> cut(const MapDraft&, const SceneBrush&, QVector3D start, QVector3D end,
                                     QVector3D extrusion, ClipSide side);
     static Result<BrushReshape> hollow(const MapDraft&, const SceneBrush&, int thickness,

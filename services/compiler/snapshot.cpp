@@ -1,4 +1,5 @@
 #include "snapshot.h"
+#include "snapshot_publish.h"
 #include "core/map_core/source.h"
 #include "services/qa/qa.h"
 #include <QCryptographicHash>
@@ -9,8 +10,41 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <algorithm>
+#ifdef Q_OS_WIN
+#include <QThread>
+#include <qt_windows.h>
+#endif
 
 namespace gams {
+Result<bool> detail::publishSnapshotDirectory(const QDir& workspace, const QString& stagedName) {
+    if (!validBuildFileName(stagedName) || stagedName == "." || stagedName == "..")
+        return Error{"build.snapshot", "Invalid snapshot staging directory", workspace.path()};
+#ifdef Q_OS_WIN
+    // An open child file can briefly prevent renaming the directory. Keep
+    // the verified staging area intact and never replace a competing snapshot.
+    const auto native = [&](const QString& name) {
+        auto path = QDir::toNativeSeparators(workspace.absoluteFilePath(name));
+        if (path.size() >= MAX_PATH && !path.startsWith("\\\\?\\"))
+            path = path.startsWith("\\\\") ? "\\\\?\\UNC\\" + path.mid(2) : "\\\\?\\" + path;
+        return path.toStdWString();
+    };
+    const auto source = native(stagedName), destination = native("snapshot");
+    DWORD errorCode = ERROR_SUCCESS;
+    for (int delay : {0, 10, 20, 40, 80, 160, 320, 400}) {
+        if (delay) QThread::msleep(delay);
+        if (MoveFileW(source.c_str(), destination.c_str())) return true;
+        errorCode = GetLastError();
+        if ((errorCode != ERROR_SHARING_VIOLATION && errorCode != ERROR_LOCK_VIOLATION &&
+             errorCode != ERROR_ACCESS_DENIED) || workspace.exists("snapshot"))
+            break;
+    }
+    return Error{"build.snapshot", QString("无法发布输入快照（Windows 错误 %1）。").arg(errorCode), workspace.path()};
+#else
+    if (!QDir(workspace).rename(stagedName, "snapshot"))
+        return Error{"build.snapshot", "Cannot publish complete snapshot", workspace.path()};
+    return true;
+#endif
+}
 bool validBuildFileName(const QString& name) {
     static const QRegularExpression invalid(R"re([<>:"/\\|?*\x00-\x1f])re");
     static const QRegularExpression device(R"(^(?:con|conin\$|conout\$|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$))",
@@ -130,8 +164,8 @@ Result<BuildSnapshot> publishSnapshot(const BuildSnapshot& snapshot, QTemporaryD
     auto saved = writeFile(QDir(temp.path()).filePath("snapshot.json"), encoded);
     if (!saved)
         return saved.error();
-    if (!QDir(workspace).rename(QFileInfo(temp.path()).fileName(), "snapshot"))
-        return error("Cannot publish complete snapshot", workspace.path());
+    auto published = detail::publishSnapshotDirectory(workspace, QFileInfo(temp.path()).fileName());
+    if (!published) return published.error();
     temp.setAutoRemove(false);
     return snapshot;
 }

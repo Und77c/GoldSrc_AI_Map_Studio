@@ -3,12 +3,17 @@
 #include "selection_curve.h"
 #include "road_seam.h"
 #include "brush_selection.h"
+#include "carve_merge.h"
 #include "core/map_core/source.h"
 #include "core/map_core/primitive_profile.h"
+#include "core/map_core/brush_mesh.h"
+#include "core/map_core/carve_stamp.h"
+#include "services/compiler/map_diagnostics.h"
 #include <QMap>
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <utility>
 
 namespace gams {
 namespace {
@@ -57,21 +62,27 @@ bool hasStableTextureAxes(QVector3D normal, QVector3D u, QVector3D v) {
     // the source check and still collapse when RAD reconstructs the face.
     return std::abs(dot(normal, cross(u.normalized(), v.normalized()))) >= .02f;
 }
-QByteArray projectedFaceLine(const MapDocument& doc, const MapFace& face, const Plane& plane) {
+bool hasStableProjection(const MapFace& face, QVector3D normal) {
     if (face.projection != MapProjection::Valve220)
-        return faceLine(doc, face, plane);
-    const auto normal = plane.normal();
+        return true;
     const auto axes = textureVectors(face, normal);
     auto vector = [](const auto& axis) { return QVector3D(float(axis[0]), float(axis[1]), float(axis[2])); };
-    if (hasStableTextureAxes(normal, vector(axes[0]), vector(axes[1])))
-        return faceLine(doc, face, plane);
+    return hasStableTextureAxes(normal, vector(axes[0]), vector(axes[1]));
+}
+QByteArray projectedAxes(const MapFace& face, QVector3D normal) {
     const auto basis = classicTextureBasis(normal);
     auto number = [](double value) { return QByteArray::number(value, 'g', 15); };
-    auto result = faceMaterial(doc, face, plane);
+    QByteArray result;
     for (int i = 0; i < 2; ++i)
         result += " [ " + number(basis[i].x()) + " " + number(basis[i].y()) + " " +
                   number(basis[i].z()) + " " + number(face.shift[i]) + " ]";
     return result + " " + number(face.rotation) + " " + number(face.scale[0]) + " " + number(face.scale[1]);
+}
+QByteArray projectedFaceLine(const MapDocument& doc, const MapFace& face, const Plane& plane) {
+    const auto normal = plane.normal();
+    if (hasStableProjection(face, normal))
+        return faceLine(doc, face, plane);
+    return faceMaterial(doc, face, plane) + projectedAxes(face, normal);
 }
 // Solve two planar texture gradients from the original UVs at three moved corners.
 Result<QByteArray> lockedFace(const MapDocument& doc, const MapFace& face, const BrushSurface& surface,
@@ -125,7 +136,7 @@ Result<QByteArray> lockedFace(const MapDocument& doc, const MapFace& face, const
 }
 // The paired cap planes share the same translated points, even when the source plane is oblique.
 QByteArray parallelFace(const MapDocument& doc, const MapFace& face, QVector3D offset, bool reversed = false,
-                        const MapFace* material = nullptr) {
+                        const MapFace* material = nullptr, QVector3D normal = {}) {
     if (offset.isNull() && !reversed && !material)
         return doc.view(face.span).toByteArray();
     QByteArray line;
@@ -139,6 +150,10 @@ QByteArray parallelFace(const MapDocument& doc, const MapFace& face, QVector3D o
     auto start = donor.texture.begin;
     if (doc.view({start - 1, start}) == "\"")
         --start;
+    if (material && !hasStableProjection(donor, normal)) {
+        const auto end = donor.texture.end + (start != donor.texture.begin);
+        return line + doc.view({start, end}).toByteArray() + projectedAxes(donor, normal);
+    }
     return line + doc.view({start, donor.span.end}).toByteArray();
 }
 // Replace only parsed face spans. Keep brush comments and unmodified face records verbatim.
@@ -206,16 +221,407 @@ bool splitAtStation(Fragment& rest, Fragment& left, QVector3D axis, double stati
     return left.load(low) && rest.load(high);
 }
 
+// Only facets with a patch inside the wall should split it. Apply all
+// other planes last to retain the separating-plane and containment checks.
+float contactArea(const SceneBrush& target, const BrushSurface& face) {
+    auto polygon = face.vertices;
+    for (const auto& wall : target.faces) {
+        auto a = polygon.last();
+        auto distance = [&](QVector3D p) { return dot(wall.inward, p - wall.vertices.front()); };
+        float da = distance(a);
+        QList<QVector3D> next;
+        for (auto b : std::as_const(polygon)) {
+            const float db = distance(b);
+            if ((da > 0) != (db > 0))
+                next << a + (b - a) * (da / (da - db));
+            if (db > 0)
+                next << b;
+            a = b;
+            da = db;
+        }
+        if (next.size() < 3)
+            return 0;
+        polygon = std::move(next);
+    }
+    QVector3D sum;
+    for (int i = 2; i < polygon.size(); ++i)
+        sum += cross(polygon[i - 1] - polygon[0], polygon[i] - polygon[0]);
+    return sum.length() * .5f;
+}
+
+// BSP can discard one of two almost coplanar triangles even when CSG emitted
+// both. Prefer moving one shared corner onto the plane of the other three.
+// If that would be too far, try a plane parallel to the shared edge through
+// the opposite corners. Both endpoints then move inward. Limit normal
+// depth to 1/8 unit even on an oblique edge with up to 1/4 unit travel.
+constexpr float maxCornerMove = .125f;
+constexpr float maxEdgeMove = .25f;
+bool flattenFold(MapBrush& tool, const SceneBrush& mesh, int i, int j, bool balanced) {
+    const auto& face = tool.faces.at(i);
+    const auto& other = tool.faces.at(j);
+    const auto inward = mesh.faces.at(i).inward;
+    using Point = std::array<double, 3>;
+    std::array<Point, 2> shared{};
+    Point a{}, b{};
+    int sharedCount = 0;
+    for (const auto& p : face.points) {
+        if (std::find(other.points.begin(), other.points.end(), p) == other.points.end())
+            a = p;
+        else if (sharedCount < 2)
+            shared[sharedCount++] = p;
+        else
+            return false;
+    }
+    if (sharedCount != 2)
+        return false;
+    for (const auto& p : other.points)
+        if (p != shared[0] && p != shared[1])
+            b = p;
+    auto vec = [](const Point& p) { return QVector3D(p[0], p[1], p[2]); };
+    // A MAP plane's defining points need not be actual brush corners.
+    for (int index : {i, j})
+        for (const auto& p : tool.faces.at(index).points)
+            if (std::none_of(
+                    mesh.faces[index].vertices.cbegin(), mesh.faces[index].vertices.cend(),
+                    [&](auto v) { return (v - vec(p)).lengthSquared() < maxCornerMove * maxCornerMove; }))
+                return false;
+    if (balanced) {
+        auto n = cross(vec(b) - vec(a), vec(shared[0]) - vec(shared[1])).normalized();
+        if (dot(n, inward) < 0)
+            n = -n;
+        for (const auto& corner : shared) {
+            const auto p = vec(corner);
+            const auto depth = dot(n, vec(a) - p);
+            if (depth <= 0 || depth >= maxCornerMove)
+                return false;
+            double best = maxEdgeMove;
+            Point to{};
+            for (const auto& side : mesh.faces)
+                for (auto v : side.vertices) {
+                    const auto diff = v - p;
+                    const auto d = dot(n, diff);
+                    if (d < depth)
+                        continue;
+                    const auto move = diff * (depth / d);
+                    if (move.length() >= best)
+                        continue;
+                    best = move.length();
+                    for (int k = 0; k < 3; ++k)
+                        to[k] = corner[k] + move[k];
+                }
+            if (best >= maxEdgeMove)
+                return false;
+            for (auto& side : tool.faces)
+                for (auto& v : side.points)
+                    if (v == corner)
+                        v = to;
+        }
+        return true;
+    }
+    double best = maxCornerMove;
+    Point from{}, to{};
+    for (int k : {0, 1}) {
+        auto p = vec(shared[k]);
+        auto n = QVector3D::normal(vec(a), vec(b), vec(shared[1 - k]));
+        if (dot(n, inward) < 0)
+            n = -n;
+        const auto depth = dot(n, vec(a) - p);
+        if (depth <= 0 || depth > maxCornerMove)
+            continue;
+        for (const auto& side : mesh.faces) {
+            for (auto corner : side.vertices) {
+                const auto dir = (corner - p).normalized();
+                const auto approach = dot(n, dir);
+                if (approach <= 0)
+                    continue;
+                const double distance = double(depth) / approach;
+                if (distance >= best || distance > (corner - p).length())
+                    continue;
+                best = distance;
+                from = shared[k];
+                for (int axis = 0; axis < 3; ++axis)
+                    to[axis] = from[axis] + distance * dir[axis];
+            }
+        }
+    }
+    if (best >= maxCornerMove)
+        return false;
+    for (auto& side : tool.faces)
+        for (auto& p : side.points)
+            if (p == from)
+                p = to;
+    return true;
+}
+
+// A flattened vertex can land on an edge rather than another vertex.
+// Check against the original hull so successive folds cannot drift.
+bool safeCutter(const QList<BrushSurface>& original, const SceneBrush& rebuilt, float budget,
+                bool allowInterior = false) {
+    for (const auto& face : rebuilt.faces)
+        for (auto p : face.vertices)
+            for (const auto& old : original)
+                if (dot(old.inward, p - old.vertices.front()) < -.0001f)
+                    return false;
+    for (const auto& old : original)
+        for (auto v : old.vertices) {
+            bool retained = false;
+            for (const auto& face : rebuilt.faces) {
+                for (int k = 0; k < face.vertices.size(); ++k) {
+                    const auto a = face.vertices[k];
+                    const auto edge = face.vertices[(k + 1) % face.vertices.size()] - a;
+                    const auto t =
+                        std::clamp(dot(v - a, edge) / std::max(edge.lengthSquared(), 1.e-10f), 0.f, 1.f);
+                    if ((v - a - t * edge).lengthSquared() <= budget * budget) {
+                        retained = true;
+                        break;
+                    }
+                }
+                if (retained)
+                    break;
+            }
+            if (!retained && allowInterior) {
+                // A corner can project into the interior of the joined polygon.
+                // Check the orthogonal projection against every half-space.
+                for (const auto& face : rebuilt.faces) {
+                    const float distance = dot(face.inward, face.vertices.first() - v);
+                    if (distance < 0 || distance > budget)
+                        continue;
+                    const auto projection = v + distance * face.inward;
+                    if (std::all_of(rebuilt.faces.cbegin(), rebuilt.faces.cend(), [&](const auto& side) {
+                            return dot(side.inward, projection - side.vertices.first()) >= -.0001f;
+                        })) {
+                        retained = true;
+                        break;
+                    }
+                }
+            }
+            if (!retained)
+                return false;
+        }
+    return true;
+}
+
+// The three MAP points can lie outside the actual polygon. Build a chord
+// from the clipped faces instead, leaving all other support planes fixed.
+bool chordFold(MapBrush& tool, const BrushSurface& a, const BrushSurface& b, int i, int j) {
+    int shared = 0;
+    for (auto p : a.vertices)
+        shared += contains(b.vertices, p);
+    if (shared < 2)
+        return false;
+    auto reach = [](const BrushSurface& side, const BrushSurface& other) {
+        float distance = 0;
+        for (auto p : side.vertices)
+            distance = std::max(distance, dot(other.inward, p - other.vertices.first()));
+        return distance;
+    };
+    const auto da = reach(a, b), db = reach(b, a);
+    if (da <= 0 || db <= 0)
+        return false;
+    const auto normal = (da * a.inward + db * b.inward).normalized();
+    const auto origin = a.vertices.first();
+    float depth = 0;
+    for (const auto* side : {&a, &b})
+        for (auto p : side->vertices)
+            depth = std::max(depth, dot(normal, p - origin));
+    for (const auto* side : {&a, &b})
+        for (auto p : side->vertices)
+            if (depth - dot(normal, p - origin) > maxCornerMove)
+                return false;
+    const auto center = origin + normal * depth;
+    const auto axis = std::abs(normal.z()) < .8f ? QVector3D(0, 0, 1) : QVector3D(0, 1, 0);
+    const auto u = cross(normal, axis).normalized() * 64;
+    auto& points = tool.faces[i].points;
+    int k = 0;
+    for (auto p : {center, center + u, center + cross(normal, u)}) {
+        if (std::max({std::abs(p.x()), std::abs(p.y()), std::abs(p.z())}) > 32768)
+            return false;
+        points[k++] = {p.x(), p.y(), p.z()};
+    }
+    tool.faces.removeAt(j);
+    return true;
+}
+
+void stabilizeCutter(const MapDocument& doc, MapBrush& tool, SceneBrush& mesh, bool spansBrushes) {
+    const auto original = mesh.faces;
+    for (int i = 0; i < mesh.faces.size(); ++i) {
+        for (int j = i + 1; j < mesh.faces.size(); ++j) {
+            const auto& a = mesh.faces.at(i);
+            const auto& b = mesh.faces.at(j);
+            // Limit this correction to normals differing by at most 1 in 100.
+            if ((a.inward - b.inward).lengthSquared() > .01f * .01f)
+                continue;
+            auto candidate = tool;
+            float budget = maxCornerMove;
+            if (!flattenFold(candidate, mesh, i, j, false)) {
+                candidate = tool;
+                if (!flattenFold(candidate, mesh, i, j, true))
+                    continue;
+                budget = maxEdgeMove;
+            }
+            candidate.faces.removeAt(j);
+            SceneBrush rebuilt;
+            if (!SceneBrush::mesh(doc, candidate, rebuilt) || !safeCutter(original, rebuilt, budget))
+                continue;
+            tool = std::move(candidate);
+            mesh = std::move(rebuilt);
+            break;
+        }
+    }
+    // A merge may expose another shallow fold earlier in the list.
+    // Always compare against the input hull, including on the second pass.
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto count = mesh.faces.size();
+        for (int i = 0; i < mesh.faces.size(); ++i) {
+            for (int j = i + 1; j < mesh.faces.size(); ++j) {
+                const auto& a = mesh.faces.at(i);
+                const auto& b = mesh.faces.at(j);
+                if ((a.inward - b.inward).lengthSquared() > .01f * .01f)
+                    continue;
+                auto candidate = tool;
+                SceneBrush rebuilt;
+                if (!chordFold(candidate, a, b, i, j) || !SceneBrush::mesh(doc, candidate, rebuilt) ||
+                    !safeCutter(original, rebuilt, maxEdgeMove, spansBrushes))
+                    continue;
+                tool = std::move(candidate);
+                mesh = std::move(rebuilt);
+                break;
+            }
+        }
+        if (count == mesh.faces.size())
+            break;
+    }
+}
+
+// Favor fragments with enough depth for CSG to distinguish their planes.
+struct CarveQuality {
+    QList<int> cuts, smallCuts, narrowCuts;
+    double totalVolume = 0;
+    int micro = 0;
+    int reported = 0;
+    int shortEdges = 0;
+    int smallFaces = 0;
+    int brittle = 0;
+    int warnings = 0;
+    int trimmed = 0;
+    bool thin = false;
+    bool tinyFace = false;
+    int pieces = 0;
+    // Nearest vertex outside a face's own plane. A long edge alone
+    // doesn't rule out a near miss between a vertex and a cutting plane.
+    float clearance = 1;
+    float smallestArea = 1;
+    float shortest = 1;
+    float worst = 1;
+    float penalty = 0;
+    bool measure(const SceneBrush& piece, const MapBrush& brush, bool clean) {
+        ++pieces;
+        QList<int> small;
+        float depth = 1000, maxArea = 0, minArea = 1000;
+        for (int index = 0; index < piece.faces.size(); ++index) {
+            const auto& wall = piece.faces[index];
+            float width = 0;
+            for (const auto& face : piece.faces)
+                for (auto p : face.vertices) {
+                    const float distance = dot(wall.inward, p - wall.vertices.front());
+                    width = std::max(width, distance);
+                    // Ignore round-off at incident vertices. This measurement
+                    // only ranks partitions and never changes a source plane.
+                    if (distance > .001f)
+                        clearance = std::min(clearance, distance);
+                }
+            depth = std::min(depth, width);
+            QVector3D sum;
+            const auto& v = wall.vertices;
+            for (int k = 0; k < v.size(); ++k) {
+                const auto length = (v[k] - v[(k + 1) % v.size()]).length();
+                shortest = std::min(shortest, length);
+                shortEdges += length < .5f;
+            }
+            for (int i = 2; i < v.size(); ++i)
+                sum += cross(v[i - 1] - v[0], v[i] - v[0]);
+            const float area = sum.length() * .5f;
+            if (clean && area < .1f)
+                small.prepend(index);
+            maxArea = std::max(maxArea, area);
+            minArea = std::min(minArea, area);
+        }
+        // Heuristics from synthetic CSG failures, not compiler limits. A single
+        // tiny bevel on an otherwise substantial solid need not be rejected.
+        const auto volume = convexBrushVolume(brush);
+        totalVolume += volume.value_or(std::numeric_limits<double>::infinity());
+        const bool undersized = volume && defaultSmallBrushVolume - *volume >
+            64 * std::numeric_limits<double>::epsilon() * defaultSmallBrushVolume;
+        micro += undersized;
+        smallFaces += minArea < .25f;
+        smallestArea = std::min(smallestArea, minArea);
+        thin |= depth < .5f;
+        tinyFace |= minArea < .02f;
+        const bool risk = depth < .31f && minArea < .4f;
+        warnings += risk;
+        reported += risk || undersized;
+        brittle += depth < .3f && minArea < .1f;
+        const float size = std::min({1.f, depth, maxArea * .1f});
+        worst = std::min(worst, size);
+        penalty += (1 - size) + .2f * (1 - std::min(1.f, minArea * 2));
+        // On repeated cuts CSG can lose both sides of a near-zero slice,
+        // or drop just enough tiny faces to leave a formerly bounded hull open.
+        // Keep authored walls, axis-aligned slabs and substantial pieces intact.
+        if (!clean || depth >= .25f || (depth >= .04f && small.isEmpty()))
+            return false;
+        if (std::all_of(piece.faces.cbegin(), piece.faces.cend(), [](const BrushSurface& face) {
+                const auto n = face.inward;
+                return std::max({std::abs(n.x()), std::abs(n.y()), std::abs(n.z())}) >= .999999f;
+            }))
+            return false;
+        if (!volume || !(*volume > 0 && *volume < 32))
+            return false;
+        if (depth >= .04f) {
+            auto retained = brush;
+            for (int i : std::as_const(small))
+                retained.faces.removeAt(i);
+            if (retained.faces.size() >= 4 && !hasUnboundedBrushInterior(retained))
+                return false;
+        }
+        warnings -= risk;
+        reported -= risk || undersized;
+        return true;
+    }
+    // These bounds steer retries only. They never authorize deletion.
+    bool improvesRecess(const CarveQuality& previous) const {
+        if (previous.thin && worst > previous.worst)
+            return true;
+        if (shortest < .125f || pieces > previous.pieces)
+            return false;
+        if (worst < previous.worst && !(shortest >= 1 && previous.penalty > 0))
+            return false;
+        return previous.penalty > 0 || pieces < previous.pieces || shortest >= 1;
+    }
+    bool improvesSweep(const CarveQuality& initial, const CarveQuality& best, bool smallCap) const {
+        if (trimmed || brittle > best.brittle || warnings > best.warnings || worst < .25f ||
+            worst * shortest <= best.worst * best.shortest)
+            return false;
+        // A single tiny cap can outweigh an otherwise healthy subdivision.
+        if (smallCap && worst >= .3f && smallestArea >= .1f && shortest >= .5f)
+            return true;
+        return worst >= initial.worst && penalty < initial.penalty * .75f && (shortest >= .1f || worst >= 1);
+    }
+    // Both incident faces count a short edge. Prefer avoiding whole small
+    // brushes, then tiny faces, and use edge count to break close ties.
+    int risk() const { return 16 * micro + 8 * smallFaces + shortEdges; }
+    float score() const { return worst - penalty * .01f - 10 * brittle - 100 * trimmed; }
+};
+
 // nullopt means no volume intersection; an empty replacement means complete containment.
-Result<std::optional<QByteArray>> subtractBrush(const MapDraft& draft, const SceneBrush& target,
-                                                const SceneBrush& cutter) {
+Result<std::optional<QByteArray>> cutInOrder(const MapDraft& draft, const SceneBrush& target,
+                                             const SceneBrush& cutter, const MapBrush& tool,
+                                             const QList<int>& order, CarveQuality& quality) {
     const auto& doc = draft.document();
     const auto& original = sourceBrush(draft, target);
-    const auto& tool = sourceBrush(draft, cutter);
     Fragment rest{doc, original, target};
     QList<QByteArray> outside;
     qsizetype total = 0;
-    for (int i = 0; i < cutter.faces.size(); ++i) {
+    for (int i : order) {
         const auto& plane = cutter.faces[i];
         const auto& coords = tool.faces[i].points[0];
         const QVector3D origin(coords[0], coords[1], coords[2]);
@@ -239,7 +645,7 @@ Result<std::optional<QByteArray>> subtractBrush(const MapDraft& draft, const Sce
         const auto& material = original.faces[donor - target.faces.cbegin()];
         auto half = [&](bool reversed) {
             return halfBrush(rest.doc, rest.brush, rest.mesh, reversed ? -plane.inward : plane.inward, origin,
-                             parallelFace(doc, tool.faces[i], {}, reversed, &material), 0);
+                             parallelFace(doc, tool.faces[i], {}, reversed, &material, plane.inward), 0);
         };
         auto piece = half(true);
         if (!target.group.isNull())
@@ -248,13 +654,846 @@ Result<std::optional<QByteArray>> subtractBrush(const MapDraft& draft, const Sce
         if (total > maxMapBytes)
             return invalid(uiText("雕刻结果超出 MAP 大小限制。"));
         outside.append(std::move(piece));
+        quality.cuts.append(i);
         if (!rest.load(half(false)))
             return invalid(uiText("刀具产生了无法闭合的切面，请调整位置或尺寸。"));
     }
-    for (const auto& piece : outside)
+    const bool world = target.entity == 0 && draft.firstValue(target.entity, "classname") == "worldspawn";
+    const auto stamp = verifiedStamp(doc.view(original.span).toByteArray());
+    const bool clean = world && !stamp.isEmpty() && tool.faces.size() > 6;
+    const bool mark = !stamp.isEmpty() || outside.size() > 1;
+    for (int i = int(outside.size()) - 1; i >= 0; --i) {
+        auto& piece = outside[i];
         if (!rest.load(piece))
             return invalid(uiText("雕刻后有墙块无法闭合，请调整刀具。"));
+        const int before = quality.micro, edges = quality.shortEdges;
+        if (quality.measure(rest.mesh, rest.brush, clean)) {
+            outside.removeAt(i);
+            ++quality.trimmed;
+            continue;
+        }
+        if (quality.micro != before)
+            quality.smallCuts.append(quality.cuts[i]);
+        else if (edges < quality.shortEdges)
+            quality.narrowCuts.append(quality.cuts[i]);
+        if (!stamp.isEmpty() && piece.endsWith(stamp + '}'))
+            piece.remove(piece.size() - 1 - stamp.size(), stamp.size());
+        if (mark)
+            piece.insert(piece.size() - 1, carveStamp(piece));
+    }
     return std::optional<QByteArray>{outside.join('\n')};
+}
+
+Result<std::optional<QByteArray>> subtractBrush(const MapDraft& draft, const SceneBrush& target,
+                                                const SceneBrush& cutter, const MapBrush& tool,
+                                                CarveQuality& quality) {
+    // Preserve the original subdivision for a simple block or ramp with a
+    // recess through just one face. Reordering healthy bevels can create
+    // additional T-junctions. A tiny facet on a slope can lose the entire
+    // side at BSP time even if the fragment itself has substantial depth.
+    int exposed = 0;
+    if (target.faces.size() <= 6) {
+        for (const auto& wall : target.faces) {
+            if (contactArea(cutter, wall) > .00001f && ++exposed > 1)
+                break;
+        }
+    }
+    const bool blockRecess = exposed == 1 && target.faces.size() == 6;
+    QList<int> order, deferred;
+    QList<float> areas;
+    auto contacts = [&] {
+        for (int i = 0; i < cutter.faces.size(); ++i) {
+            areas << contactArea(target, cutter.faces[i]);
+            (areas.last() > .00001f ? order : deferred).append(i);
+        }
+    };
+    // A short edge can disappear even on a thick slice. Try the contacting
+    // planes in reverse, retaining the other planes as containment checks.
+    auto retryRecess = [&](Result<std::optional<QByteArray>>& result) {
+        if (!blockRecess || !result || !result.value() || result.value()->isEmpty() || quality.shortest >= 1)
+            return;
+        if (!verifiedStamp(draft.document().view(sourceBrush(draft, target).span).toByteArray()).isEmpty())
+            return;
+        if (areas.isEmpty())
+            contacts();
+        if (order.size() < 2)
+            return;
+        auto reverse = order;
+        std::reverse(reverse.begin(), reverse.end());
+        CarveQuality other;
+        auto alternative = cutInOrder(draft, target, cutter, tool, reverse + deferred, other);
+        if (!alternative || !alternative.value() || alternative.value()->isEmpty() || other.trimmed)
+            return;
+        if (other.thin || other.worst < .25f) {
+            const bool smallCap = quality.thin && quality.smallestArea < .1f && quality.penalty < 1;
+            if (!smallCap && (quality.worst >= .35f || quality.penalty < 1))
+                return;
+            // Both directions create slivers. Try a bounded set of sweeps
+            // across the contact patch. Require a larger depth/edge product
+            // without introducing any new brittle or discarded pieces.
+            const auto initial = quality;
+            const auto middle = (target.low + target.high) * .5f;
+            auto sweep = [&](auto rank) {
+                auto indices = reverse;
+                std::stable_sort(indices.begin(), indices.end(), [&](int i, int j) {
+                    return rank(cutter.faces.at(i)) < rank(cutter.faces.at(j));
+                });
+                CarveQuality q;
+                auto probe = cutInOrder(draft, target, cutter, tool, indices + deferred, q);
+                if (probe && probe.value() && !probe.value()->isEmpty() &&
+                    q.improvesSweep(initial, quality, smallCap)) {
+                    quality = q;
+                    result = std::move(probe);
+                }
+            };
+            sweep([&](const BrushSurface& f) { return dot(f.inward, middle - f.vertices.first()); });
+            for (int axis = 0; axis < 3; ++axis)
+                for (int direction : {-1, 1})
+                    sweep([&](const BrushSurface& f) { return direction * f.vertices.first()[axis]; });
+            return;
+        }
+        // Prioritize depth when a slice is too thin. On solid cuts avoid
+        // adding seams or exchanging a sound layout for a shallower one.
+        if (other.improvesRecess(quality)) {
+            quality = other;
+            result = std::move(alternative);
+        }
+    };
+    if (exposed == 1) {
+        QList<int> original;
+        for (int i = 0; i < cutter.faces.size(); ++i)
+            original << i;
+        auto result = cutInOrder(draft, target, cutter, tool, original, quality);
+        const bool stable = blockRecess ? !quality.thin : !quality.tinyFace && quality.worst >= .3f;
+        if (result && (!result.value() || stable)) {
+            retryRecess(result);
+            return result;
+        }
+        quality = {};
+    }
+    contacts();
+    const auto center = (target.low + target.high) * .5f;
+    const auto depth = [&](int i) {
+        const auto& face = cutter.faces[i];
+        return dot(face.inward, center - face.vertices.front());
+    };
+    if (target.faces.size() > 6)
+        std::stable_sort(order.begin(), order.end(), [&](int i, int j) { return depth(i) > depth(j); });
+    auto best = cutInOrder(draft, target, cutter, tool, order + deferred, quality);
+    retryRecess(best);
+    if (order.size() < 2 || (best && (!best.value() || (best.value()->isEmpty() && !quality.trimmed) ||
+                                      (blockRecess && !quality.warnings))))
+        return best;
+    auto retry = [&](const QList<int>& candidate) {
+        CarveQuality q;
+        auto alternative = cutInOrder(draft, target, cutter, tool, candidate + deferred, q);
+        if (alternative && alternative.value() && !alternative.value()->isEmpty() &&
+            (!best || q.score() > quality.score())) {
+            best = std::move(alternative);
+            quality = q;
+        }
+    };
+    if (best && quality.score() >= 1)
+        return best;
+    // Bound the retries. Every attempt starts from the same source brush,
+    // includes all cutter planes and must rebuild every retained piece.
+    const auto initial = order;
+    std::stable_sort(order.begin(), order.end(), [&](int i, int j) { return areas[i] < areas[j]; });
+    retry(order);
+    if (!best || quality.score() < .5f) {
+        std::reverse(order.begin(), order.end());
+        retry(order);
+    }
+    if (!best || quality.score() < .5f) {
+        order = initial;
+        std::reverse(order.begin(), order.end());
+        retry(order);
+    }
+    if ((!best || quality.score() < .5f) && target.faces.size() <= 6) {
+        std::stable_sort(order.begin(), order.end(), [&](int i, int j) { return depth(i) > depth(j); });
+        retry(order);
+        std::reverse(order.begin(), order.end());
+        retry(order);
+    }
+    return best;
+}
+
+// Repartition from the same source planes. Changing their order can give a
+// sliver enough depth without moving any of the authored cutting surfaces.
+void improveCut(const MapDraft& draft, const SceneBrush& target, const SceneBrush& cutter,
+                const MapBrush& tool, bool previous, CarveQuality& quality, QByteArray& best) {
+    const double reference = quality.totalVolume;
+
+    QList<int> active, deferred;
+    QList<float> areas;
+    for (int i = 0; i < cutter.faces.size(); ++i) {
+        areas << contactArea(target, cutter.faces[i]);
+        (areas.last() > .00001f ? active : deferred).append(i);
+    }
+    if (active.size() < 2 || active.size() > 36)
+        return;
+    const auto center = (target.low + target.high) * .5f;
+    QList<QList<int>> tried;
+    const auto retry = [&](const QList<int>& order) {
+        if (!quality.risk() || tried.contains(order))
+            return;
+        tried.append(order);
+        CarveQuality q;
+        auto candidate = cutInOrder(draft, target, cutter, tool, order + deferred, q);
+        if (candidate && candidate.value() && !candidate.value()->isEmpty() && !q.trimmed &&
+            std::abs(q.totalVolume - reference) <= 1e-8 * std::max(1., reference) &&
+            q.warnings <= quality.warnings && q.brittle <= quality.brittle && q.micro <= quality.micro &&
+            (previous || q.smallFaces < quality.smallFaces) &&
+            (q.micro < quality.micro || q.shortEdges <= quality.shortEdges) &&
+            q.pieces <= quality.pieces && q.risk() < quality.risk()) {
+            best = *candidate.value();
+            quality = q;
+        }
+    };
+    auto sweep = [&](auto rank) {
+        auto order = active;
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return rank(a) < rank(b); });
+        retry(order);
+        std::reverse(order.begin(), order.end());
+        retry(order);
+    };
+    sweep([&](int i) { return areas[i]; });
+    sweep([&](int i) {
+        const auto& face = cutter.faces[i];
+        return dot(face.inward, center - face.vertices.first());
+    });
+    for (int axis = 0; axis < 3 && quality.risk(); ++axis)
+        sweep([&](int i) { return cutter.faces[i].inward[axis]; });
+}
+// A small end cap is often just the result of clipping its neighbours first.
+// Keep every original plane, including those that previously missed the remainder.
+void improveSmallCuts(const MapDraft& draft, const SceneBrush& target, const SceneBrush& cutter,
+                      const MapBrush& tool, bool includeShortEdges, CarveQuality& quality, QByteArray& best) {
+    const bool edgeOnly = !quality.micro;
+    if (quality.trimmed || quality.pieces < 2 || quality.pieces > 36 || !std::isfinite(quality.totalVolume))
+        return;
+    // Do not move seams just for an edge on an already thin wall, or
+    // for volume alone on a busy cut with ample depth and edge length.
+    if (edgeOnly && (!includeShortEdges || quality.smallFaces || quality.worst < 1))
+        return;
+    if (quality.pieces > 16 && quality.worst >= 1 && quality.shortest >= 1 && !quality.smallFaces)
+        return;
+    const double reference = quality.totalVolume;
+    int attempts = 0;
+    const int limit = std::min(300 / quality.pieces, 24);
+    QList<QList<int>> seen;
+    while (quality.risk() && attempts < limit) {
+        const auto initial = quality;
+        auto tryOrder = [&](QList<int> trial) {
+            if (attempts >= limit || seen.contains(trial) || trial == initial.cuts)
+                return false;
+            seen << trial;
+            for (int j = 0; j < cutter.faces.size(); ++j)
+                if (!initial.cuts.contains(j))
+                    trial << j;
+            ++attempts;
+            CarveQuality q;
+            auto candidate = cutInOrder(draft, target, cutter, tool, trial, q);
+            if (!candidate || !candidate.value() || candidate.value()->isEmpty() || q.trimmed ||
+                !std::isfinite(q.totalVolume) || std::abs(q.totalVolume - reference) > 5e-13 * std::max(1., reference) ||
+                (edgeOnly && q.risk()) || q.pieces > quality.pieces || q.warnings > quality.warnings ||
+                q.brittle > quality.brittle || q.reported > quality.reported ||
+                q.micro > quality.micro || q.smallFaces > quality.smallFaces || q.shortEdges > quality.shortEdges ||
+                (q.micro == quality.micro && q.shortEdges >= quality.shortEdges) ||
+                !sameCarveBoundary(best, *candidate.value()))
+                return false;
+            best = *candidate.value();
+            quality = q;
+            return true;
+        };
+        auto cuts = initial.smallCuts;
+        if (includeShortEdges)
+            cuts += initial.narrowCuts;
+        for (int i : cuts) {
+            if (attempts >= limit || !quality.risk())
+                break;
+            const int pos = int(initial.cuts.indexOf(i));
+            QList<int> positions{pos - 1, pos - 2, 0, pos / 2, int(initial.cuts.size()) - 1};
+            for (int k = pos - 3; k > 0; --k)
+                positions.append(k);
+            // Share the retry budget between problem planes on complex cuts.
+            const bool localOnly = initial.pieces > 16 && initial.micro > 1;
+            for (int index : positions) {
+                if (index < 0 || index == pos || (localOnly && std::abs(pos - index) > 2))
+                    continue;
+                auto trial = initial.cuts;
+                trial.move(pos, index);
+                if (tryOrder(trial))
+                    break;
+                trial = initial.cuts;
+                trial.swapItemsAt(pos, index);
+                if (tryOrder(trial))
+                    break;
+            }
+        }
+        if (quality.risk() == initial.risk())
+            break;
+    }
+}
+
+QByteArray restamp(const Fragment& f, QByteArray bytes) {
+    const auto stamp = verifiedStamp(f.doc.view(f.brush.span).toByteArray());
+    if (stamp.isEmpty() || !bytes.endsWith(stamp + '}'))
+        return {};
+    bytes.remove(bytes.size() - stamp.size() - 1, stamp.size());
+    bytes.insert(bytes.size() - 1, carveStamp(bytes));
+    return bytes;
+}
+
+bool matchesVolume(const CarveQuality& before, const CarveQuality& after) {
+    return std::isfinite(before.totalVolume) && std::isfinite(after.totalVolume) &&
+           std::abs(before.totalVolume - after.totalVolume) <= 5e-13 * std::max(1., before.totalVolume);
+}
+
+enum class ClearanceCheck { None, Full, Local, Bevel };
+constexpr float closePlane = .04f;
+
+bool separated(const CarveQuality& before, const CarveQuality& after, ClearanceCheck check) {
+    if (check == ClearanceCheck::Full || check == ClearanceCheck::Bevel) {
+        const float minimum = check == ClearanceCheck::Bevel ? .15f : .1f;
+        return !after.risk() && after.worst >= .5f && after.clearance >= minimum;
+    }
+    // Two intersecting recesses may already have very short edges. Allow
+    // up to two extra short edges (each counted twice) if clearance improves.
+    return after.micro <= before.micro && after.reported <= before.reported &&
+           after.smallFaces <= before.smallFaces && after.shortEdges <= before.shortEdges + 4 &&
+           after.shortest >= .1f && after.worst >= std::min(before.worst, .25f) &&
+           after.clearance >= .06f && after.clearance > before.clearance;
+}
+
+// Transfer the positive half of b to a. A replacement cap is needed only
+// when rotating the divider. Otherwise an existing side of a closes it.
+bool moveDivider(Fragment& a, Fragment& b, int i, int j, QVector3D normal, QVector3D origin,
+                 const QByteArray& front, const QByteArray& back, const CarveQuality& score,
+                 const CarveRidge* ridge = nullptr, ClearanceCheck check = ClearanceCheck::None) {
+    QList<QList<QByteArray>> lines(a.brush.faces.size());
+    for (int k = 0; k < a.brush.faces.size(); ++k)
+        if (k != i)
+            lines[k].append(a.doc.view(a.brush.faces[k].span).toByteArray());
+    if (!front.isEmpty())
+        lines[i].append(front);
+    bool inside = false, outside = false;
+    for (int k = 0; k < b.mesh.faces.size(); ++k) {
+        if (k == j)
+            continue;
+        bool keep = false;
+        for (auto p : b.mesh.faces[k].vertices) {
+            const auto dist = dot(normal, p - origin);
+            keep |= dist > tolerance;
+            outside |= dist < -tolerance;
+        }
+        if (!keep)
+            continue;
+        inside = true;
+        const auto& face = b.brush.faces[k];
+        const auto raw = b.doc.view(face.span).toByteArray();
+        const auto it = std::find_if(a.brush.faces.cbegin(), a.brush.faces.cend(),
+                                     [&](const auto& f) { return f.points == face.points; });
+        if (it == a.brush.faces.cend())
+            lines[i].append(raw);
+        else if (a.doc.view(it->span) != raw)
+            return false;
+    }
+    if (!inside || !outside)
+        return false;
+    auto grown = restamp(a, rewrite(a.doc, a.brush, lines));
+    auto rest = restamp(b, halfBrush(b.doc, b.brush, b.mesh, -normal, origin, back, j));
+    Fragment x = a, y = b;
+    if (!x.load(grown) || !y.load(rest))
+        return false;
+    CarveQuality next;
+    next.measure(x.mesh, x.brush, false);
+    next.measure(y.mesh, y.brush, false);
+    if (!matchesVolume(score, next))
+        return false;
+    if (check != ClearanceCheck::None) {
+        if (!separated(score, next, check))
+            return false;
+    } else {
+        if (next.micro || next.reported || next.smallFaces || next.shortest < .4f)
+            return false;
+        if (ridge && (next.shortEdges > score.shortEdges || (!score.micro && (next.risk() || next.worst < .5f))))
+            return false;
+        if (front.isEmpty() && (next.shortest <= score.shortest || next.shortEdges > score.shortEdges ||
+                                next.worst < std::max(.5f, score.worst)))
+            return false;
+    }
+    if (ridge || front.isEmpty()) {
+        const auto before = a.doc.view(a.brush.span).toByteArray() + '\n' + b.doc.view(b.brush.span).toByteArray();
+        if (!sameCarveBoundary(before, grown + '\n' + rest, ridge))
+            return false;
+    } else if (!sameSplitUnion(a.brush, b.brush, x.brush, y.brush)) {
+        return false;
+    }
+    a = std::move(x);
+    b = std::move(y);
+    return true;
+}
+
+enum class CapPass { Standard, FirstCut, Cone, Rock, Clearance };
+
+// Extend a side into the neighbour without introducing a new plane.
+bool exchangeDivider(Fragment& a, Fragment& b, int i, int j, const CarveQuality& score, CapPass pass,
+                     ClearanceCheck check = ClearanceCheck::None) {
+    if (check == ClearanceCheck::None && score.shortest >= .5f)
+        return false;
+    if (pass == CapPass::Standard && (a.brush.faces.size() != 5 || score.smallestArea < .125f || score.worst < .25f))
+        return false;
+    for (int k = 0; k < a.brush.faces.size(); ++k) {
+        if (k == i)
+            continue;
+        const auto& q = a.mesh.faces[k];
+        auto cap = parallelFace(a.doc, a.brush.faces[k], {}, true);
+        if (moveDivider(a, b, i, j, q.inward, q.vertices.front(), {}, cap, score, nullptr, check))
+            return true;
+    }
+    return false;
+}
+
+// Two adjacent sides of an extruded opening share an axis and a point.
+// Swing only the internal divider about that line, retaining both outer sides.
+bool swingDivider(Fragment& a, Fragment& b, int i, int j, const CarveQuality& score) {
+    const auto& p = a.mesh.faces[i];
+    for (int k = 0; k < a.mesh.faces.size(); ++k) {
+        const auto& q = a.mesh.faces[k];
+        if (k == i)
+            continue;
+        int axis = -1;
+        for (int d = 0; d < 3; ++d)
+            if (p.inward[d] == 0 && q.inward[d] == 0)
+                axis = d;
+        if (axis < 0)
+            continue;
+        const auto& pp = a.brush.faces[i].points;
+        const auto& qp = a.brush.faces[k].points;
+        const int u = (axis + 1) % 3, v = (axis + 2) % 3;
+        auto origin = std::find_if(pp.begin(), pp.end(), [&](const auto& o) {
+            return std::any_of(qp.begin(), qp.end(), [&](const auto& t) { return o[u] == t[u] && o[v] == t[v]; });
+        });
+        if (origin == pp.end())
+            continue;
+        // Sample a few directions between the original normals. Only the
+        // third point of the new, internal face is chosen on an integer grid.
+        for (float t : {1.f, .5f, .25f, 2.f, .125f}) {
+            auto n = (p.inward + q.inward * t).normalized();
+            if (n.isNull())
+                continue;
+            auto divider = a.brush.faces[i];
+            auto& points = divider.points;
+            points.fill(*origin);
+            points[1][axis] += 1;
+            points[2][u] += std::round(n[v] * 128);
+            points[2][v] -= std::round(n[u] * 128);
+            n[u] = float(points[0][v] - points[2][v]);
+            n[v] = float(points[2][u] - points[0][u]);
+            n.normalize();
+            const QVector3D o((*origin)[0], (*origin)[1], (*origin)[2]);
+            if (std::none_of(b.mesh.faces.cbegin(), b.mesh.faces.cend(), [&](const auto& f) {
+                    return std::any_of(f.vertices.cbegin(), f.vertices.cend(), [&](auto x) {
+                        return dot(n, x - o) > .25f;
+                    });
+                }))
+                continue;
+            auto cap = parallelFace(a.doc, divider, {}, false, &a.brush.faces[i], n);
+            auto back = parallelFace(b.doc, divider, {}, true, &b.brush.faces[j], -n);
+            if (moveDivider(a, b, i, j, n, o, cap, back, score))
+                return true;
+        }
+    }
+    return false;
+}
+
+// The two source points shared by the divider and a cutter facet
+// determine the entire hinge, even on a fractional, oblique slope.
+bool tiltDivider(Fragment& a, Fragment& b, int i, int j, const CarveQuality& score,
+                 ClearanceCheck check = ClearanceCheck::None) {
+    const auto& p = a.brush.faces[i];
+    for (int k = 0; k < a.brush.faces.size(); ++k) {
+        if (k == i)
+            continue;
+        const auto& q = a.brush.faces[k].points;
+        CarveRidge ridge{};
+        int count = 0;
+        for (const auto& point : p.points)
+            if (std::find(q.begin(), q.end(), point) != q.end() && count < 2)
+                ridge[count++] = point;
+        if (count != 2)
+            continue;
+        auto vec = [](const auto& v) { return QVector3D(v[0], v[1], v[2]); };
+        const auto origin = vec(ridge[0]);
+        const auto axis = (vec(ridge[1]) - origin).normalized();
+        if (axis.isNull())
+            continue;
+        // On a thin remnant try a smaller turn before the bisector.
+        std::array weights{1.f, .5f, .75f, .25f, 2.f, .125f, .625f, .6875f, .8125f, .5625f,
+                           .875f, .9375f, .96875f};
+        if (check == ClearanceCheck::Local)
+            std::swap(weights[0], weights[2]);
+        // For a new seam inside one original brush, refine toward the bisector.
+        const int attempts = check == ClearanceCheck::Full ? int(weights.size()) : 10;
+        for (int attempt = 0; attempt < attempts; ++attempt) {
+            const auto weight = weights[attempt];
+            auto n = (a.mesh.faces[i].inward + weight * a.mesh.faces[k].inward).normalized();
+            const auto across = cross(n, axis).normalized();
+            n = cross(axis, across).normalized();
+            if (n.isNull())
+                continue;
+            auto divider = p;
+            divider.points[0] = ridge[0];
+            divider.points[1] = ridge[1];
+            for (int d = 0; d < 3; ++d)
+                divider.points[2][d] = ridge[0][d] + 128. * across[d];
+            const auto cap = parallelFace(a.doc, divider, {}, false, &p, n);
+            const auto back = parallelFace(b.doc, divider, {}, true, &b.brush.faces[j], -n);
+            if (moveDivider(a, b, i, j, n, origin, cap, back, score, &ridge, check))
+                return true;
+        }
+    }
+    return false;
+}
+
+// With a tetrahedral tip, all three remaining faces may be exact
+// continuations of the neighbour's texture-mapped sides.
+// On rock cuts the combined brush can also need sides from both pieces.
+bool removeDivider(const Fragment& small, Fragment& neighbour, int i, int j, const CarveQuality& before, CapPass pass) {
+    QList<QList<QByteArray>> lines(neighbour.brush.faces.size());
+    for (int k = 0; k < neighbour.brush.faces.size(); ++k)
+        if (k != j)
+            lines[k].append(neighbour.doc.view(neighbour.brush.faces[k].span).toByteArray());
+    for (int k = 0; k < small.brush.faces.size(); ++k) {
+        if (k == i)
+            continue;
+        const auto& face = small.brush.faces[k];
+        const auto raw = small.doc.view(face.span);
+        const auto& sides = neighbour.brush.faces;
+        const auto it = std::find_if(sides.cbegin(), sides.cend(), [&](const auto& side) {
+            return side.points == face.points;
+        });
+        if (it == sides.cend()) {
+            if (pass != CapPass::Rock)
+                return false;
+            lines[j].append(raw.toByteArray());
+        } else if (neighbour.doc.view(it->span) != raw) {
+            return false;
+        }
+    }
+    auto data = restamp(neighbour, rewrite(neighbour.doc, neighbour.brush, lines));
+    const auto left = small.doc.view(small.brush.span).toByteArray();
+    const auto right = neighbour.doc.view(neighbour.brush.span).toByteArray();
+    Fragment combined = neighbour;
+    if (!combined.load(data))
+        return false;
+    CarveQuality after;
+    after.shortest = 2; // The standard tetrahedral pass requires extra clearance.
+    after.measure(combined.mesh, combined.brush, false);
+    if (after.reported || after.risk() ||
+        (pass != CapPass::Rock && (after.shortest < 2 || after.smallestArea < 1)) ||
+        !matchesVolume(before, after) ||
+        !sameCarveBoundary(left + '\n' + right, data))
+        return false;
+    neighbour = std::move(combined);
+    return true;
+}
+
+constexpr float veryShortEdge = .125f;
+
+bool tryRidge(Fragment& a, Fragment& b, int i, int j, const CarveQuality& score, CapPass pass) {
+    // Heuristics for choosing candidates, independent of warning thresholds.
+    // A repeated cut with no short edges needs more face area for a safe split.
+    if (score.micro) {
+        const bool bevel = score.shortEdges ? score.smallFaces > 0 : score.smallestArea < .5f;
+        if (pass == CapPass::Cone && !score.thin && (bevel || score.shortest >= .75f))
+            return false;
+    } else if (score.shortest >= veryShortEdge || (score.smallFaces && score.smallestArea >= .01f)) {
+        return false;
+    }
+    return tiltDivider(a, b, i, j, score) || tiltDivider(b, a, j, i, score);
+}
+
+// Try the simplest change first. Each operation checks the rebuilt solids,
+// total volume and oriented outer boundary before modifying either fragment.
+bool improveRockPair(Fragment& a, Fragment& b, int i, int j, const CarveQuality& score, bool sameSource,
+                     bool& removed) {
+    for (int axis = 0; axis < 3; ++axis)
+        if (a.mesh.high[axis] + tolerance < b.mesh.low[axis] || b.mesh.high[axis] + tolerance < a.mesh.low[axis])
+            return false;
+
+    // The following bounds limit retries on complex bevels. They never
+    // permit rounding an outer plane or deleting an undersized solid.
+    const auto smaller = std::min(a.brush.faces.size(), b.brush.faces.size());
+    const auto larger = std::max(a.brush.faces.size(), b.brush.faces.size());
+    const bool cap = smaller == 4 || (score.shortest < veryShortEdge && score.smallFaces);
+    const bool merge = score.micro ? cap && (!score.shortEdges || score.thin)
+                                   : score.shortest < .1f || score.smallFaces || score.thin;
+    if (merge && removeDivider(a, b, i, j, score, CapPass::Rock)) {
+        removed = true;
+        return true;
+    }
+    const bool shortSeam = score.smallFaces ? smaller <= 6 && score.shortest < .1f
+                                            : score.shortest < veryShortEdge;
+    if (shortSeam && !score.micro && !score.thin && !score.tinyFace &&
+        (tiltDivider(a, b, i, j, score) || tiltDivider(b, a, j, i, score)))
+        return true;
+
+    const bool thinTip = score.micro && smaller == 4 && score.thin && score.smallestArea >= .125f;
+    const bool bevel = !score.micro && !score.thin && score.smallestArea < .1f && smaller <= 5 && larger <= 6 &&
+                       (score.tinyFace || score.shortest >= .25f);
+    // On broad faces only move a seam created inside this source brush.
+    // Leave low-sided caps intact for any subsequent clipping operations.
+    const bool broad = sameSource && smaller >= 6 && !score.micro && score.worst >= 1 && score.smallestArea >= 1 &&
+                       score.shortest >= veryShortEdge && score.shortest < .25f;
+    if (!thinTip && !bevel && !broad)
+        return false;
+    return exchangeDivider(a, b, i, j, score, CapPass::Rock) || exchangeDivider(b, a, j, i, score, CapPass::Rock);
+}
+
+// Empirical retry bounds for repeated rock cuts. A small bevel needs
+// additional clearance even when its edges exceed the modelling tolerance.
+bool needsClearance(const CarveQuality& q) {
+    if (q.clearance < closePlane)
+        return q.micro || (!q.thin && (!q.tinyFace || q.shortest >= veryShortEdge));
+    if (!q.micro)
+        return q.clearance < .1f && q.shortEdges;
+    return q.clearance < 2 * closePlane && q.micro && !q.tinyFace && q.smallestArea < .1f &&
+           q.shortest < veryShortEdge;
+}
+
+bool separatePlanes(Fragment& a, Fragment& b, int i, int j, const CarveQuality& score, bool sameSource,
+                    const CarveQuality& one) {
+    const float clearance = one.clearance;
+    // With more clearance only revisit a thin bevel from this same cut.
+    // Require both rebuilt pieces to clear all the short-edge checks.
+    const bool bevel = clearance >= closePlane && !one.micro;
+    if (bevel && (!sameSource || score.micro || !score.thin || score.smallestArea < .1f ||
+                  score.clearance < clearance))
+        return false;
+    const bool full = sameSource && clearance < closePlane;
+    const auto check = bevel ? ClearanceCheck::Bevel : (full ? ClearanceCheck::Full : ClearanceCheck::Local);
+    if (score.micro > 1 || (score.tinyFace && (!full || score.shortest < veryShortEdge)))
+        return false;
+    if (!score.micro && !score.tinyFace && score.smallestArea < .1f &&
+        (score.shortest < .1f || score.shortEdges > 2))
+        return false;
+    // Don't trade a compact tetrahedron or an existing short seam for
+    // a different cut across two independently clipped solids.
+    if ((check == ClearanceCheck::Local && score.shortEdges && !score.smallFaces) ||
+        (b.brush.faces.size() == 4 && clearance < 2 * tolerance))
+        return false;
+    if (!score.micro && (exchangeDivider(a, b, i, j, score, CapPass::Clearance, check) ||
+                         exchangeDivider(b, a, j, i, score, CapPass::Clearance, check)))
+        return true;
+    if (!score.micro && !score.thin && score.shortEdges)
+        return false;
+    return tiltDivider(a, b, i, j, score, check) || tiltDivider(b, a, j, i, score, check);
+}
+
+// Clip broad spans before thin bevels. Only permute complete MAP lines
+// on verified rock fragments, leaving the plane and material together.
+bool orderRockFaces(Fragment& part) {
+    const auto& sides = part.mesh.faces;
+    if (sides.size() < 5 || sides.size() > 8)
+        return false;
+    QList<int> order;
+    QList<float> widths;
+    int closest = -1;
+    float clearance = 1;
+    for (int i = 0; i < sides.size(); ++i) {
+        const auto& side = sides[i];
+        float width = 0;
+        for (int j = 0; j < sides.size(); ++j) {
+            if (i == j)
+                continue;
+            const auto& other = sides[j];
+            for (auto v : other.vertices) {
+                const auto d = dot(side.inward, v - side.vertices.first());
+                width = std::max(width, d);
+                if (d > .001f && d < clearance) {
+                    clearance = d;
+                    closest = i;
+                }
+            }
+        }
+        order.append(i);
+        widths.append(width);
+    }
+    if (clearance < closePlane || clearance >= .1f || (closest != sides.size() - 1 && closest != 0))
+        return false;
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return widths[a] > widths[b]; });
+    // Look for two consecutive narrow sides and a separate end plane
+    // passing close to a vertex. Do not reorder an already thin solid.
+    const int first = order.last(), second = order.at(order.size() - 2);
+    if (first == closest || second == closest || std::abs(first - second) != 1 ||
+        widths[first] < .5f || widths[second] > 1.25f * widths[first])
+        return false;
+    QList<QList<QByteArray>> lines;
+    for (int i : order)
+        lines.append(QList<QByteArray>{part.doc.view(part.brush.faces[i].span).toByteArray()});
+    const auto data = restamp(part, rewrite(part.doc, part.brush, lines));
+    Fragment sorted = part;
+    if (data == part.doc.view(part.brush.span) || !sorted.load(data))
+        return false;
+    part = std::move(sorted);
+    return true;
+}
+
+int repartitionCaps(MapReplacements& changes, const QList<qsizetype>& offsets, CapPass pass = CapPass::Standard) {
+    if (offsets.isEmpty() || offsets.size() > 128)
+        return 0;
+    struct Part {
+        Fragment f;
+        qsizetype slot;
+        bool block;
+        bool changed = false;
+        bool removed = false;
+    };
+    QList<Part> parts;
+    for (auto offset : offsets) {
+        auto parsed = MapDocument::parse("{\n" + changes[offset].second + "\n}");
+        if (!parsed || parsed.value().region() != MapRegion::Known || parsed.value().entities().size() != 1)
+            return 0;
+        const auto& doc = parsed.value();
+        for (const auto& brush : doc.entities().first().brushes) {
+            const auto raw = doc.view(brush.span).toByteArray();
+            const bool block = raw.startsWith("{\n// GAMS-PRIMITIVE block\n");
+            const bool wedge = pass == CapPass::FirstCut && raw.startsWith("{\n// GAMS-PRIMITIVE wedge\n");
+            if (parts.size() >= 256 || verifiedStamp(raw).isEmpty() || raw.contains("/*") ||
+                raw.count("//") != 1 + int(block || wedge))
+                return 0;
+            Part p{{doc, brush, {}}, offset, block};
+            if (!SceneBrush::mesh(doc, brush, p.f.mesh))
+                return 0;
+            parts.append(std::move(p));
+        }
+    }
+    int saved = 0;
+    bool changed = false;
+    for (auto& small : parts) {
+        auto& a = small.f;
+        // The boundary checks reject larger pairs. Skip those before
+        // looking for opposing planes in every other fragment.
+        if (small.changed || a.brush.faces.size() > 12)
+            continue;
+        CarveQuality one;
+        one.measure(a.mesh, a.brush, false);
+        if (pass == CapPass::Clearance) {
+            if (!needsClearance(one))
+                continue;
+        } else if (pass == CapPass::Rock) {
+            if (!one.risk())
+                continue;
+        } else if (!one.micro && (pass == CapPass::Standard || one.shortest >= veryShortEdge)) {
+            continue;
+        }
+        for (auto& other : parts) {
+            if (&other == &small || small.changed || other.changed || small.block != other.block)
+                continue;
+            auto& b = other.f;
+            if (b.brush.faces.size() > 32)
+                continue;
+            for (int i = 0; i < a.brush.faces.size() && !small.changed; ++i) {
+                auto points = a.brush.faces[i].points;
+                std::swap(points[1], points[2]);
+                for (int j = 0; j < b.brush.faces.size(); ++j) {
+                    if (b.brush.faces[j].points != points)
+                        continue;
+                    auto score = one;
+                    score.measure(b.mesh, b.brush, false);
+                    if (!std::isfinite(score.totalVolume) || (pass == CapPass::Standard && !score.reported))
+                        continue;
+                    if (pass == CapPass::Clearance) {
+                        if (!separatePlanes(a, b, i, j, score, small.slot == other.slot, one))
+                            break;
+                        // A safer partition can still contain an undersized solid.
+                        CarveQuality remaining;
+                        remaining.measure(a.mesh, a.brush, false);
+                        remaining.measure(b.mesh, b.brush, false);
+                        saved -= remaining.reported;
+                    } else if (pass == CapPass::Rock) {
+                        if (!improveRockPair(a, b, i, j, score, small.slot == other.slot, small.removed))
+                            break;
+                    } else if (pass != CapPass::Standard) {
+                        if (!tryRidge(a, b, i, j, score, pass))
+                            break;
+                    } else if (a.brush.faces.size() == 4 && b.brush.faces.size() >= 6 && score.smallestArea >= .5f &&
+                        removeDivider(a, b, i, j, score, pass)) {
+                        small.removed = true;
+                    } else if (!exchangeDivider(a, b, i, j, score, pass) &&
+                               !(score.shortest >= 1 && swingDivider(a, b, i, j, score))) {
+                        break;
+                    }
+                    saved += score.reported;
+                    changed = small.changed = other.changed = true;
+                    break;
+                }
+            }
+        }
+    }
+    if (pass == CapPass::Clearance) {
+        for (auto& part : parts)
+            if (!part.changed && orderRockFaces(part.f))
+                changed = true;
+    }
+    if (changed) {
+        for (auto offset : offsets) {
+            QList<QByteArray> out;
+            for (const auto& p : std::as_const(parts))
+                if (p.slot == offset && !p.removed)
+                    out.append(p.f.doc.view(p.f.brush.span).toByteArray());
+            changes[offset].second = out.join('\n');
+        }
+    }
+    return saved;
+}
+
+// Revisit the two planes at a short edge, including the one that clipped
+// the sliver off its neighbour. Swapping those need not move the sliver itself.
+void improveJoints(const MapDraft& d, const SceneBrush& target, const SceneBrush& cutter, const MapBrush& tool,
+                   bool previous, CarveQuality& quality, QByteArray& bytes, bool rock = false) {
+    const auto initial = quality;
+    // Small splits can check all pairs of cuts. For larger splits keep
+    // exchanges at a short edge local so they do not cross distant seams.
+    const bool compact = initial.pieces <= 4;
+    const bool close = rock && previous && initial.clearance < closePlane &&
+                       initial.shortest >= (compact ? veryShortEdge : .25f) &&
+                       !initial.smallFaces && target.entity == 0 && target.group.isNull();
+    if (previous && ((!close && initial.smallestArea >= .1f) || !initial.shortEdges || initial.worst < 1))
+        return;
+    if (initial.pieces < 2 || initial.pieces >= 20 || initial.trimmed || initial.thin || initial.micro ||
+        initial.shortest <= tolerance || !std::isfinite(initial.totalVolume))
+        return;
+    auto order = initial.cuts;
+    for (int i = 0; i < cutter.faces.size(); ++i)
+        if (!order.contains(i))
+            order << i;
+    int tries = 0;
+    auto test = [&](const QList<int>& indices) {
+        ++tries;
+        CarveQuality q;
+        auto r = cutInOrder(d, target, cutter, tool, indices, q);
+        if (!r || !r.value() || r.value()->isEmpty() || q.trimmed || !matchesVolume(initial, q) ||
+            (previous && (q.risk() || q.worst < 1)) || (close && q.clearance < .1f) ||
+            q.pieces > initial.pieces || q.reported > initial.reported || q.brittle > initial.brittle ||
+            q.warnings > initial.warnings || q.micro > initial.micro || q.smallFaces > initial.smallFaces ||
+            q.shortEdges > initial.shortEdges || q.shortest <= initial.shortest || q.worst < .5f ||
+            (initial.smallFaces && q.worst < 1 && q.worst <= initial.worst + .0001f) ||
+            (q.risk() && q.shortest < .3f) || q.risk() >= quality.risk() || !sameCarveBoundary(bytes, *r.value()))
+            return;
+        quality = q;
+        bytes = *r.value();
+    };
+    for (int offset = 1; offset < initial.pieces && quality.risk() && (!close || compact || offset == 1); ++offset)
+        for (int i = initial.pieces - 1; i >= offset && quality.risk(); --i) {
+            if (tries >= 24)
+                return;
+            auto trial = order;
+            trial.swapItemsAt(i, i - offset);
+            test(trial);
+        }
 }
 struct Triangle {
     int a, b, c;
@@ -914,7 +2153,13 @@ Result<QPair<int, int>> BrushReshape::merge(MapDraft& draft, const BrushScene& s
         return result.error();
     return qMakePair(first.entity, first.index);
 }
-Result<int> BrushReshape::carve(MapDraft& d, const BrushScene& scene, QPair<int, int> key, int hiddenGroups) {
+Result<int> BrushReshape::carve(MapDraft& d, const BrushScene& scene, QPair<int, int> key, int hiddenGroups,
+                                int* riskyPieces, int* simplifiedPieces) {
+    if (riskyPieces)
+        *riskyPieces = 0;
+    if (simplifiedPieces)
+        *simplifiedPieces = 0;
+    int warnings = 0, simplified = 0;
     const auto cutter = std::find_if(scene.brushes.cbegin(), scene.brushes.cend(), [&](const SceneBrush& b) {
         return b.entity == key.first && b.index == key.second;
     });
@@ -922,37 +2167,162 @@ Result<int> BrushReshape::carve(MapDraft& d, const BrushScene& scene, QPair<int,
         return invalid(uiText("请选择一个可编辑的固体作为刀具。"));
 
     BrushSelection::Replacements changes;
+    auto tool = sourceBrush(d, *cutter);
+    auto cuttingMesh = *cutter;
+    const auto overlaps = [&](const SceneBrush& b) {
+        if (&b == &*cutter || (b.displayGroups & hiddenGroups))
+            return false;
+        for (int axis = 0; axis < 3; ++axis)
+            if (std::min(b.high[axis], cutter->high[axis]) - std::max(b.low[axis], cutter->low[axis]) <= tolerance)
+                return false;
+        return true;
+    };
+    // Across a joint the same crease is clipped independently on both sides.
+    // Use a common plane on the entire tool, before processing either wall.
+    int candidates = 0;
+    for (const auto& b : scene.brushes)
+        if (overlaps(b) && ++candidates == 2)
+            break;
+    if (!candidates)
+        return 0;
+    // Scene vertices are floats. Do not rank additional partitions by a
+    // rounded version of a high-precision cutter or snap it to a coarser grid.
+    const bool exactInput = std::all_of(tool.faces.cbegin(), tool.faces.cend(), [](const MapFace& f) {
+        for (const auto& point : f.points)
+            for (double coord : point)
+                if (double(float(coord)) != coord)
+                    return false;
+        return true;
+    });
+    stabilizeCutter(d.document(), tool, cuttingMesh, candidates > 1);
+    const auto cutterTag = sourceTag(d.document(), tool);
+    const bool rock = cutterTag.startsWith("boulder-");
+    QList<qsizetype> mergeOffsets;
+    bool mergeNeeded = false;
+    MapReplacements alternatives;
+    bool fewerPieces = false;
+    int warningDelta = 0, mergeWarnings = 0;
     QHash<int, int> removedBrushes;
     int hits = 0;
     qsizetype outputSize = 0;
     for (const auto& b : scene.brushes) {
-        if (&b == &*cutter || (b.displayGroups & hiddenGroups))
-            continue;
-        bool overlaps = true;
-        for (int axis = 0; axis < 3; ++axis)
-            overlaps &= std::min(b.high[axis], cutter->high[axis]) - std::max(b.low[axis], cutter->low[axis]) >
-                        tolerance;
-        if (!overlaps)
+        if (!overlaps(b))
             continue;
         if (!current(d, b))
             return invalid(uiText("草稿已改变，请重新选择刀具。"));
-        auto difference = subtractBrush(d, b, *cutter);
+        CarveQuality quality;
+        const auto span = sourceBrush(d, b).span;
+        const bool previous = !verifiedStamp(d.document().view(span).toByteArray()).isEmpty();
+        auto difference = subtractBrush(d, b, cuttingMesh, tool, quality);
         if (!difference)
             return difference.error();
         if (!difference.value())
             continue;
-        const auto& bytes = *difference.value();
+        auto bytes = *difference.value();
+        if (exactInput && !bytes.isEmpty() && quality.risk() && !quality.trimmed && std::isfinite(quality.totalVolume) &&
+            (previous || (candidates > 1 && quality.smallFaces))) {
+            if (previous) {
+                improveCut(d, b, cuttingMesh, tool, true, quality, bytes);
+            } else {
+                auto q = quality;
+                auto alternative = bytes;
+                improveCut(d, b, cuttingMesh, tool, false, q, alternative);
+                if (q.risk() < quality.risk()) {
+                    warningDelta += q.reported - quality.reported;
+                    fewerPieces |= q.pieces < quality.pieces;
+                    alternatives.insert(span.begin, {span, alternative});
+                }
+            }
+        }
+        // In a chain of fractional free-form cuts a different split can
+        // change which slivers the next operation cleans. Keep that layout.
+        // Straight extrusions can still be repartitioned across a groove.
+        auto canRepartition = [&] {
+            if (previous)
+                return std::all_of(b.faces.cbegin(), b.faces.cend(), [](const BrushSurface& face) {
+                    const auto& n = face.inward;
+                    return n.x() == 0 || n.y() == 0 || n.z() == 0;
+                });
+            return candidates > 1 || b.faces.size() != 6 ||
+                   std::count_if(b.faces.cbegin(), b.faces.cend(), [&](const auto& f) {
+                       return contactArea(cuttingMesh, f) > .00001f;
+                   }) > 1;
+        };
+        if (quality.risk() && canRepartition()) {
+            const bool pending = alternatives.contains(span.begin);
+            if (!pending)
+                improveSmallCuts(d, b, cuttingMesh, tool, !previous, quality, bytes);
+            if (!previous && quality.risk() && (!pending || quality.pieces <= 8))
+                improveJoints(d, b, cuttingMesh, tool, false, quality, bytes);
+        }
+        // The separate joint pass on marked solids accepts only a fully
+        // resolved subdivision, including all original clipping planes.
+        if (previous && quality.risk())
+            improveJoints(d, b, cuttingMesh, tool, true, quality, bytes, rock);
+        warnings += quality.reported;
+        simplified += quality.trimmed;
         outputSize += bytes.size();
         if (outputSize > maxMapBytes)
             return invalid(uiText("雕刻结果超出 MAP 大小限制。"));
-        const auto span = sourceBrush(d, b).span;
         changes.insert(span.begin, {span, bytes});
+        if (b.entity == 0 && b.group.isNull() && !bytes.isEmpty() && d.firstValue(0, "classname") == "worldspawn") {
+            if (previous) {
+                mergeWarnings += quality.reported;
+                mergeOffsets.append(span.begin);
+                mergeNeeded |= quality.risk() > 0;
+            } else if ((quality.micro || quality.shortest < veryShortEdge) && !quality.trimmed &&
+                       !alternatives.contains(span.begin) && (candidates > 1 || b.faces.size() != 6)) {
+                // The first cut may only transfer material within this source solid.
+                warnings -= repartitionCaps(changes, {span.begin}, CapPass::FirstCut);
+            }
+        }
         if (bytes.isEmpty())
             ++removedBrushes[b.entity];
         ++hits;
     }
     if (!hits)
         return 0;
+    // Keep existing seams across uncut neighbours unless the combined
+    // replacement removes at least one redundant subdivision.
+    if (fewerPieces) {
+        changes.insert(alternatives);
+        warnings += warningDelta;
+    }
+    if (exactInput && mergeNeeded && mergeCarvedPieces(changes, mergeOffsets)) {
+        // Recheck what will actually be written and count only surviving risks.
+        QByteArray pending = "{\n";
+        for (auto offset : std::as_const(mergeOffsets))
+            pending += changes[offset].second + '\n';
+        const auto parsed = MapDocument::parse(pending + '}');
+        if (!parsed || parsed.value().region() != MapRegion::Known || parsed.value().entities().size() != 1)
+            return invalid(uiText("雕刻后有墙块无法闭合，请调整刀具。"));
+        CarveQuality final;
+        for (const auto& brush : parsed.value().entities().first().brushes) {
+            SceneBrush mesh;
+            if (!SceneBrush::mesh(parsed.value(), brush, mesh))
+                return invalid(uiText("雕刻后有墙块无法闭合，请调整刀具。"));
+            final.measure(mesh, brush, false);
+        }
+        warnings += final.reported - mergeWarnings;
+    }
+    // Only previously stamped, ungrouped world brushes affected by this
+    // operation are eligible. Never borrow material from untouched neighbours.
+    if (warnings)
+        warnings -= repartitionCaps(changes, mergeOffsets);
+    if (mergeNeeded) {
+        if (cutterTag == "cone")
+            warnings -= repartitionCaps(changes, mergeOffsets, CapPass::Cone);
+        else if (rock) {
+            warnings -= repartitionCaps(changes, mergeOffsets, CapPass::Rock);
+            warnings -= repartitionCaps(changes, mergeOffsets, CapPass::Clearance);
+        }
+    }
+    outputSize = 0;
+    for (const auto& change : std::as_const(changes)) {
+        outputSize += change.second.size();
+        if (outputSize > maxMapBytes)
+            return invalid(uiText("雕刻结果超出 MAP 大小限制。"));
+    }
     const auto toolSpan = sourceBrush(d, *cutter).span;
     changes.insert(toolSpan.begin, {toolSpan, {}});
     ++removedBrushes[cutter->entity];
@@ -972,6 +2342,10 @@ Result<int> BrushReshape::carve(MapDraft& d, const BrushScene& scene, QPair<int,
     auto result = BrushSelection::commit(d, changes, "carve_brushes", removedOwners);
     if (!result)
         return result.error();
+    if (riskyPieces)
+        *riskyPieces = warnings;
+    if (simplifiedPieces)
+        *simplifiedPieces = simplified;
     return hits;
 }
 Result<BrushReshape> BrushReshape::cut(const MapDraft& draft, const SceneBrush& solid, QVector3D start,

@@ -1,5 +1,6 @@
 #include "map_diagnostics.h"
 #include "map_leak.h"
+#include "core/map_core/carve_stamp.h"
 #include "player_clearance.h"
 #include "core/map_core/brush_mesh.h"
 #include "core/map_core/source.h"
@@ -262,7 +263,8 @@ void checkEntityFields(const MapDocument& map, const FgdCatalog& fgd, QList<Find
 } // namespace
 
 QList<Finding> checkMapInput(const MapDocument& map, bool checkOpening, const FgdCatalog& fgd,
-                             double smallBrushVolume) {
+                             double smallBrushVolume, QHash<QString, QByteArray>* smallCarves) {
+    if (smallCarves) smallCarves->clear();
     QList<Finding> findings;
     // Only reject unambiguous delimiter errors. Opaque editor extensions pass through.
     static const QHash<QString, QString> syntax{
@@ -347,11 +349,16 @@ QList<Finding> checkMapInput(const MapDocument& map, bool checkOpening, const Fg
             const auto volume = convexBrushVolume(brush);
             // A sloped face can place a mathematically equal volume a few ulps below the limit.
             const double roundoff = 64 * std::numeric_limits<double>::epsilon() * smallBrushVolume;
-            if (volume && smallBrushVolume - *volume > roundoff)
+            if (volume && smallBrushVolume - *volume > roundoff) {
                 brushWarnings.append({"map.small_brush", "WARNING",
                     QString("小笔刷体积 %1 立方单位，低于阈值 %2。").arg(*volume, 0, 'g', 12).arg(smallBrushVolume, 0, 'g', 12),
                     brushLines.location(map, brush.span.begin, e) + QString(", brush %1").arg(b),
                     "核对该笔刷的尺寸和斜切面；有意保留的小细节可继续编译。"});
+                if (smallCarves) {
+                    const auto stamp = verifiedStamp(map.view(brush.span).toByteArray());
+                    if (!stamp.isEmpty()) smallCarves->insert(brushWarnings.last().location, stamp);
+                }
+            }
         }
     }
     if (!spawn && map.region() == MapRegion::Known)

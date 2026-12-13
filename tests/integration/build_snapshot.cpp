@@ -1,6 +1,11 @@
 #include "tests/fixtures/fan_model_files.h"
 #include "core/map_core/source.h"
 #include "services/compiler/build.h"
+#include "services/compiler/snapshot_publish.h"
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <thread>
+#endif
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonDocument>
@@ -47,6 +52,35 @@ class SnapshotBuild : public testing::Test {
     }
 };
 } // namespace
+#ifdef Q_OS_WIN
+TEST_F(SnapshotBuild, SnapshotPublicationWaitsForTransientFileLock) {
+    const QDir workspace(root.path());
+    ASSERT_TRUE(workspace.mkdir("staged"));
+    ASSERT_TRUE(writeFile(root.filePath("staged/snapshot.json"), "complete"));
+    const auto path = QDir::toNativeSeparators(root.filePath("staged/snapshot.json")).toStdWString();
+    const auto lock = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                  nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    ASSERT_NE(lock, INVALID_HANDLE_VALUE);
+    std::jthread release([lock] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        CloseHandle(lock);
+    });
+    const auto published = gams::detail::publishSnapshotDirectory(workspace, "staged");
+    ASSERT_TRUE(published) << published.error().message.toStdString();
+    EXPECT_EQ(contents(root.filePath("snapshot/snapshot.json")), "complete");
+    EXPECT_FALSE(workspace.exists("staged"));
+}
+#endif
+TEST_F(SnapshotBuild, SnapshotPublicationNeverReplacesAnExistingSnapshot) {
+    const QDir workspace(root.path());
+    ASSERT_TRUE(workspace.mkdir("staged"));
+    ASSERT_TRUE(workspace.mkdir("snapshot"));
+    ASSERT_TRUE(writeFile(root.filePath("snapshot/snapshot.json"), "previous"));
+    EXPECT_FALSE(gams::detail::publishSnapshotDirectory(workspace, "staged"));
+    EXPECT_EQ(contents(root.filePath("snapshot/snapshot.json")), "previous");
+    EXPECT_TRUE(workspace.exists("staged"));
+}
+
 TEST_F(SnapshotBuild, BuildingRevisionDoesNotFollowFurtherDraftEdits) {
     advance("checkpoint_a");
     req.draft = BuildMapRevision::capture(*draft);

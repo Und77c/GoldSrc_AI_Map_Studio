@@ -1,10 +1,14 @@
 #include "brush_reshape.h"
 #include "brush_selection.h"
+#include "carve_merge.h"
 #include "core/map_core/brush_group.h"
+#include "core/map_core/carve_stamp.h"
+#include "core/map_core/brush_mesh.h"
 #include "ui_language.h"
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 
 namespace gams {
 namespace {
@@ -121,7 +125,7 @@ bool containedIn(const Solid& solid, const HalfSpace& target) {
     return false;
 }
 
-std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b) {
+std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b, bool adjacentOnly = false) {
     if (a.group != b.group || a.planes.isEmpty() || b.planes.isEmpty())
         return {};
     for (int k = 0; k < 3; ++k)
@@ -146,6 +150,8 @@ std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b
     if (cutB == -2 || (cutA < 0) != (cutB < 0))
         return {};
 
+    if (adjacentOnly && cutA < 0)
+        return {};
     Solid result = a;
     if (cutA >= 0) {
         const auto& p = a.planes[cutA];
@@ -153,7 +159,7 @@ std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b
         // At least one of these two opposite half-spaces must contain every
         // point. Restoring that constraint places the point in its original
         // brush. This also proves coverage for overlapping ends of a wall.
-        if (q.n != Vec{-p.n[0], -p.n[1], -p.n[2]} || p.d > -q.d)
+        if (q.n != Vec{-p.n[0], -p.n[1], -p.n[2]} || p.d > -q.d || (adjacentOnly && p.d != -q.d))
             return {};
         result.planes.removeAt(cutA);
         result.brush.faces.removeAt(cutA);
@@ -183,7 +189,273 @@ std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b
     result.changed = true;
     return result;
 }
+QByteArray serializeSolid(const MapDocument& doc, const Solid& s) {
+    QByteArray bytes = "{" + brushGroupComment(s.group) + '\n';
+    for (const auto& face : s.brush.faces)
+        bytes += doc.view(face.span).toByteArray() + '\n';
+    return bytes + '}';
+}
 } // namespace
+
+// Volume alone cannot detect a missing wedge balanced by a protrusion.
+// On the line formed by each pair of source planes, record where oriented
+// edges start and end. Internal partitions cancel in opposite directions.
+// Identify endpoints by their third supporting plane, not rounded vertices.
+bool sameCarveBoundary(const QByteArray& before, const QByteArray& after, const CarveRidge* ridge) {
+    if (ridge && ridge->front() == ridge->back())
+        return false;
+    auto parsed = MapDocument::parse("{\n" + before + "\n}\n{\n" + after + "\n}");
+    if (!parsed || parsed.value().region() != MapRegion::Known || parsed.value().entities().size() != 2)
+        return false;
+    std::map<decltype(MapFace::points), int> ids;
+    std::map<Vec, int> vertices;
+    std::map<std::array<int, 3>, int> events;
+    struct Side {
+        Vec n;
+        double d;
+        int id;
+        const MapFace* face;
+        bool onRidge;
+    };
+    int sign = 1;
+    for (const auto& entity : parsed.value().entities()) {
+        if (entity.brushes.isEmpty())
+            return false;
+        for (const auto& brush : entity.brushes) {
+            if (brush.faces.size() < 4 || brush.faces.size() > 32)
+                return false;
+            QList<Side> sides;
+            for (const auto& face : brush.faces) {
+                auto points = face.points;
+                std::sort(points.begin(), points.end());
+                const auto id = ids.try_emplace(points, int(ids.size()) + 1).first->second;
+                Vec u, v;
+                for (int k = 0; k < 3; ++k) {
+                    u[k] = face.points[1][k] - face.points[0][k];
+                    v[k] = face.points[2][k] - face.points[0][k];
+                }
+                auto n = cross(u, v);
+                const double len = std::sqrt(dot(n, n));
+                if (!(len > 0) || !std::isfinite(len))
+                    return false;
+                for (double& x : n)
+                    x /= len;
+                const bool onRidge = ridge && std::all_of(ridge->begin(), ridge->end(), [&](const auto& p) {
+                    return std::find(points.begin(), points.end(), p) != points.end();
+                });
+                sides.append({n, dot(n, face.points.front()), id, &face, onRidge});
+            }
+            for (const auto& a : std::as_const(sides))
+                for (const auto& b : std::as_const(sides)) {
+                    if (a.id >= b.id)
+                        continue;
+                    const Vec axis = cross(a.n, b.n);
+                    const double length2 = dot(axis, axis);
+                    if (length2 == 0)
+                        continue;
+                    if (length2 < 1e-20)
+                        return false;
+                    Vec moment;
+                    for (int k = 0; k < 3; ++k)
+                        moment[k] = a.n[k] * b.d - b.n[k] * a.d;
+                    auto origin = cross(axis, moment);
+                    for (auto& x : origin)
+                        x /= length2;
+                    double low = -std::numeric_limits<double>::infinity(), high = -low;
+                    const Side *start = nullptr, *end = nullptr;
+                    for (const auto& h : std::as_const(sides)) {
+                        if (h.id == a.id || h.id == b.id)
+                            continue;
+                        const double slope = dot(h.n, axis);
+                        const double offset = h.d - dot(h.n, origin);
+                        if (std::abs(slope) < 1e-14) {
+                            if (offset > 0) {
+                                low = high;
+                                break;
+                            }
+                            continue;
+                        }
+                        const double t = offset / slope;
+                        if (slope > 0 && t > low) {
+                            low = t;
+                            start = &h;
+                        } else if (slope < 0 && t < high) {
+                            high = t;
+                            end = &h;
+                        }
+                    }
+                    if (low >= high)
+                        continue;
+                    if (!start || !end)
+                        return false;
+                    // Several planes can meet at a cutter vertex. A common
+                    // source point is an exact identity even if a different
+                    // face supplies the limiting bound after reordering.
+                    auto endpoint = [&](const Side& h) {
+                        auto uses = [](const Side& side, const Vec& point) {
+                            const auto& pts = side.face->points;
+                            return std::find(pts.begin(), pts.end(), point) != pts.end();
+                        };
+                        for (const auto& p : a.face->points)
+                            if (uses(b, p) && uses(h, p))
+                                return vertices.try_emplace(p, -int(vertices.size()) - 1).first->second;
+                        // Two hinge planes with a transverse plane always
+                        // meet at the same point, whichever divider was used.
+                        return h.onRidge && (a.onRidge != b.onRidge) ? 0 : h.id;
+                    };
+                    auto record = [&](int one, int two, int delta) {
+                        events[{one, two, endpoint(*start)}] += delta;
+                        events[{one, two, endpoint(*end)}] -= delta;
+                    };
+                    if (a.onRidge && b.onRidge) {
+                        // The cross product already orients the edge.
+                        record(a.id, 0, sign);
+                        record(b.id, 0, -sign);
+                    } else {
+                        record(a.id, b.id, sign);
+                    }
+                }
+        }
+        sign = -sign;
+    }
+    return !events.empty() && std::all_of(events.begin(), events.end(), [](const auto& e) { return e.second == 0; });
+}
+
+// For a pair of convex solids separated by P, a third solid X lies inside
+// their union iff each half of X satisfies all bounds on its side of P.
+// This also handles a new internal plane that meets two old ones on a line.
+bool sameSplitUnion(const MapBrush& a, const MapBrush& b, const MapBrush& x, const MapBrush& y) {
+    using Planes = QList<HalfSpace>;
+    auto bounds = [](const MapBrush& brush) {
+        Planes planes;
+        if (brush.faces.size() > 12)
+            return planes;
+        for (const auto& face : brush.faces) {
+            for (const auto& p : face.points)
+                for (double v : p)
+                    if (std::abs(v) > 8192 || v != std::trunc(v))
+                        return Planes{};
+            auto plane = sourcePlane(face);
+            if (!plane)
+                return Planes{};
+            planes.append(*plane);
+        }
+        return planes;
+    };
+    const auto A = bounds(a), B = bounds(b), X = bounds(x), Y = bounds(y);
+    if (A.isEmpty() || B.isEmpty() || X.isEmpty() || Y.isEmpty())
+        return false;
+    auto proves = [](const Planes& planes, const HalfSpace& h) {
+        for (int i = 0; i < planes.size(); ++i) {
+            if (planes[i].n == h.n && planes[i].d >= h.d)
+                return true;
+            for (int j = 0; j < i; ++j)
+                for (int k = 0; k < j; ++k)
+                    if (imply(planes[i], planes[j], planes[k], h))
+                        return true;
+        }
+        return false;
+    };
+    auto covers = [&](const Planes& left, const Planes& right, const Planes& u, const Planes& v) {
+        for (const auto& p : left)
+            for (const auto& q : right) {
+                if (p.n != Vec{-q.n[0], -q.n[1], -q.n[2]} || p.d != -q.d)
+                    continue;
+                for (const auto* piece : {&u, &v}) {
+                    auto check = [&](const Planes& side, const HalfSpace& cut, const HalfSpace& opposite) {
+                        if (proves(*piece, opposite))
+                            return true;
+                        auto half = *piece;
+                        half.append(cut);
+                        return std::all_of(side.cbegin(), side.cend(), [&](const auto& h) { return proves(half, h); });
+                    };
+                    if (!check(left, p, q) || !check(right, q, p))
+                        return false;
+                }
+                return true;
+            }
+        return false;
+    };
+    return covers(A, B, X, Y) && covers(X, Y, A, B);
+}
+
+bool mergeCarvedPieces(MapReplacements& changes, const QList<qsizetype>& offsets) {
+    if (offsets.size() < 2 || offsets.size() > 128)
+        return false;
+    // Parse the pending pieces together so plane and material spans have one owner.
+    // Keep the original replacement slots to avoid moving other brushes or comments.
+    QByteArray bytes = "{\n";
+    QList<qsizetype> starts;
+    for (auto offset : offsets) {
+        starts << bytes.size();
+        bytes += changes[offset].second + '\n';
+    }
+    const auto parsed = MapDocument::parse(bytes + '}');
+    if (!parsed || parsed.value().region() != MapRegion::Known || parsed.value().entities().size() != 1)
+        return false;
+    const auto& doc = parsed.value();
+    const auto& brushes = doc.entities().first().brushes;
+    if (brushes.size() > 256)
+        return false;
+    QList<Solid> pieces;
+    constexpr QByteArrayView blockHeader("{\n// GAMS-PRIMITIVE block\n");
+    const bool block = QByteArrayView(bytes).sliced(2).startsWith(blockHeader);
+    int slot = 0;
+    for (const auto& brush : brushes) {
+        while (slot + 1 < starts.size() && brush.span.begin >= starts[slot + 1])
+            ++slot;
+        const auto raw = doc.view(brush.span).toByteArray();
+        if (verifiedStamp(raw).isEmpty() || raw.startsWith(blockHeader) != block ||
+            raw.count("//") != 1 + int(block) || raw.contains("/*"))
+            return false;
+        Solid s{brush, {}, {}, {}, {}, {}, slot};
+        QList<BrushPolygon> faces;
+        if (!meshBrushPlanes(brush, faces, s.low, s.high))
+            return false;
+        for (const auto& f : faces)
+            s.corners.append(f.vertices);
+        for (const auto& f : brush.faces) {
+            auto plane = sourcePlane(f);
+            if (!plane)
+                return false;
+            s.planes.append(*plane);
+        }
+        pieces.append(std::move(s));
+    }
+    bool changed = false;
+    for (int i = 0; i < pieces.size(); ++i) {
+        if (pieces[i].planes.isEmpty())
+            continue;
+        for (int j = 0; j < pieces.size(); ++j) {
+            if (pieces[i].index == pieces[j].index)
+                continue;
+            auto merged = join(doc, pieces[j], pieces[i], true);
+            if (!merged)
+                continue;
+            pieces[j] = std::move(*merged);
+            pieces[i].planes.clear();
+            changed = true;
+            break;
+        }
+    }
+    if (!changed)
+        return false;
+    QList<QList<QByteArray>> output(offsets.size());
+    for (const auto& s : std::as_const(pieces)) {
+        if (s.planes.isEmpty())
+            continue;
+        auto part = s.changed ? serializeSolid(doc, s) : doc.view(s.brush.span).toByteArray();
+        if (s.changed) {
+            if (block)
+                part.insert(2, blockHeader.sliced(2));
+            part.insert(part.size() - 1, carveStamp(part));
+        }
+        output[s.index].append(part);
+    }
+    for (int i = 0; i < offsets.size(); ++i)
+        changes[offsets[i]].second = output[i].join('\n');
+    return true;
+}
 
 Result<BrushKeys> BrushReshape::mergePreservingShape(MapDraft& draft, const BrushScene& scene, const BrushKeys& keys) {
     if (keys.size() < 2)
@@ -242,11 +514,8 @@ Result<BrushKeys> BrushReshape::mergePreservingShape(MapDraft& draft, const Brus
         const int offset = int(std::lower_bound(removed.cbegin(), removed.cend(), s.index) - removed.cbegin());
         survivors.insert({owner, s.index - offset});
         if (s.changed) {
-            QByteArray bytes = "{" + brushGroupComment(s.group) + '\n';
-            for (const auto& face : s.brush.faces)
-                bytes += doc.view(face.span).toByteArray() + '\n';
             const auto span = s.brush.span;
-            changes.insert(span.begin, {span, bytes + '}'});
+            changes.insert(span.begin, {span, serializeSolid(doc, s)});
         }
     }
     auto committed = BrushSelection::commit(draft, changes, "merge_preserving_shape");

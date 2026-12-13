@@ -10,6 +10,20 @@
 #include <QtEndian>
 namespace gams {
 namespace {
+// Cold tools and concurrent builds can take several seconds to print help.
+// These commands never receive the project MAP. Keep their deadline separate
+// from the user-configured timeout of an actual compile stage.
+Result<ProcessExit> runProbe(CompilerAdapter& adapter, Stage stage, const Command& command,
+                             const QString& work, const Output& collect) {
+    constexpr int timeoutMs = 15000;
+    auto result = adapter.execute(command, work, timeoutMs, collect);
+    if (!result && result.error().code == "process.timeout")
+        return Error{"process.timeout",
+                     QString("%1 编译前工具探测超时（%2 秒），尚未开始正式编译。")
+                         .arg(stageNames.at(int(stage))).arg(timeoutMs / 1000),
+                     command.program};
+    return result;
+}
 QString executable(QString name) {
 #ifdef _WIN32
     return name + ".exe";
@@ -243,8 +257,8 @@ Result<Probe> CompilerAdapter::detect(Stage stage, const QString& directory, con
     QByteArray help;
     const bool unified = family() == Family::UnifiedHLTools;
     const auto sub = stageNames.at(int(stage)).toLower();
-    auto r = execute(
-        {program, unified ? QStringList{sub, "--help"} : QStringList{}}, work, 5000,
+    auto r = runProbe(*this, stage,
+        {program, unified ? QStringList{sub, "--help"} : QStringList{}}, work,
         [&](bool, const QByteArray& chunk) { help += chunk.left(qMax<qsizetype>(0, 131072 - help.size())); });
     if (!r)
         return r.error();
@@ -257,10 +271,10 @@ Result<Probe> CompilerAdapter::detect(Stage stage, const QString& directory, con
         auto collect = [&](bool, const QByteArray& s) {
             version += s.left(qMax<qsizetype>(0, 8192 - version.size()));
         };
-        auto res = execute({program, {"--version"}}, work, 5000, collect);
+        auto res = runProbe(*this, stage, {program, {"--version"}}, work, collect);
         if (res && !res.value().crashed && (res.value().code != 0 || !getVersion(stage, QString::fromLocal8Bit(version)))) {
             version.clear();
-            res = execute({program, {"--help"}}, work, 5000, collect);
+            res = runProbe(*this, stage, {program, {"--help"}}, work, collect);
         }
         if (!res)
             return res.error();
@@ -324,7 +338,7 @@ Result<bool> CompilerAdapter::accepts(Stage stage, const QString& program, QStri
     args << (family() == Family::UnifiedHLTools && stage == Stage::CSG ? "gamsprobeabsent.map"
                                                                        : "gamsprobeabsent");
     QByteArray evidence;
-    auto attempt = execute({program, args}, scratch.path(), 5000, [&](bool, const QByteArray& chunk) {
+    auto attempt = runProbe(*this, stage, {program, args}, scratch.path(), [&](bool, const QByteArray& chunk) {
         evidence += chunk.left(qMax<qsizetype>(0, 131072 - evidence.size()));
     });
     if (!attempt)
