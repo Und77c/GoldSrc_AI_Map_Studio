@@ -136,3 +136,9 @@ GPU 每帧照常做深度测试。`editor_render.cpp` 在提交绘制后判断 C
 只取颜色时，背景在绘制前清好，返回的 `QImage` 接管 BGRA8 数据，最后一个共享副本释放时回收。调用方应使用返回的图像，不能跨帧缓存像素地址。`WalkGpu::lastReadbackBytes()` 记录本帧 QRhi 返回的数据总字节数，不代表显存占用。
 
 `VulkanReadback.*` 检查读回切换、遮挡、编号清零、缩放和旧帧寿命。计时用例默认关闭，复测方法见[本轮 Vulkan 实测](../../docs/qa/vulkan-readback-2026-12-12.md)。
+
+## 界面翻译与手册
+
+在 F2 切换语言后，用 F1 对照[使用手册](../../docs/manual/getting-started.md)。草稿复核表用「已删除」描述结果，按钮用「删除」执行操作。底图菜单的侧视 XZ、前视 YZ 应与视口标题一致。贴图面板中的两种 NULL 操作分别作用于点击面和同一固体的其他面。
+
+修改文字时同步检查 `resources/i18n` 里的占位符、快捷键和文件筛选器。运行 `EditorLayoutTest.Language*` 和 `EditorLayers.*` 检查词典、手册及底图菜单。

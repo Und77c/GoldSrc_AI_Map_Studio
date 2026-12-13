@@ -1,6 +1,6 @@
 # Compiler guide
 
-Open Build → Run Map (F9) to compile the current draft. Shift+F9 saves its options. Compiler Settings selects the stage programs. During a build, Cancel Build interrupts the job. Export Compiler Messages saves the output as a log or text file.
+Build → Run Map (F9) opens the build dialog for the current draft. Click **Start Build** to begin. Shift+F9 saves its options. Compiler Settings selects the stage programs. During a build, Cancel Build interrupts the job. Export Compiler Messages saves the output as a log or text file.
 
 ## Build models and terrain
 
@@ -110,3 +110,35 @@ The test files remain in the mod directory. The map name starts with `gams_` fol
 A brush entity without any brushes, such as an empty `func_door`, must be fixed before CSG can start. Use the reported MAP line to locate the entity. GAMS also checks target references and property names against the active FGD. For example, compare `west_gtae` with the intended `west_gate`, or `speeed` with `speed`. Unresolved static targets and unknown properties produce warnings. Check custom mod fields before changing them.
 
 See [Textures and assets](materials.md) for texture lighting, saved bounce counts and bulk texture replacement.
+
+Before CSG runs, check the **QA Report** for missing files, broken quotes or braces, collinear points and duplicate planes. A Valve 220 texture axis must be nonzero and its projection onto the face must not vanish or coincide with the other axis. Double-click a finding to locate the brush. For leaks, inspect the route in `level.lin` when available. A suspected opening found before BSP runs is an estimate. Recheck after closing it.
+
+## ORIGIN brushes and small brushes
+
+F9 flags a brush covered entirely in `ORIGIN` if it belongs to `worldspawn`. Use the entity number, brush number and MAP line to find it. For a rotating door, bind the hinge brush and door to the same `func_door_rotating` entity. The center of the ORIGIN brush becomes the pivot. Remove unused markers and rebuild.
+
+**Small brush warning threshold (cubic units)** defaults to 8. Only closed convex brushes strictly below the threshold trigger a warning. A 2 × 2 × 2 cube passes, but half that cube has volume 4 and triggers a warning. The report gives the volume and MAP line. The build continues. Set the threshold to 0 to disable this check.
+
+For marked carve fragments, a full SDHLT or HLTools build at the default threshold can retry at higher precision if both **Repair carve seams (experimental)** and **Compatible hulls (CSG smallest)** are enabled. The retry uses a temporary copy. A retry for small brushes or plane deviations alone keeps the original collision hulls. A BSP leaf conflict requires rebuilding them. Recheck slopes, corners, narrow passages and water edges.
+
+## Compare BSPs at one viewpoint
+
+In Tools → Build and Inspection → Build History, Ctrl-click two builds. Choose **Compare BSPs at one viewpoint…**, enter eye coordinates such as `-80 0 48`, optionally enter a target and click **Compare**. Each BSP resolves the coordinates independently. A is the earlier build, or the first listed if timestamps are missing or equal. Negative B − A means a decrease. Invalid targets leave the viewpoint counts available. A difference requires valid counts on both sides.
+
+## Leaves with the most candidate world faces
+
+Open a BSP in **BSP Inspector** or finish a BSP build, then open **QA Report**. The top 10 leaves are ranked by distinct world faces referenced by their potentially visible set (PVS). Ties use ascending leaf number. Missing or incomplete VIS data makes the ranking unavailable. PVS counts ignore camera direction. Measure actual frame rate separately.
+
+## Spawn points and face geometry
+
+- A spawn origin inside a solid world leaf is reported with its class, coordinates, leaf number and `CONTENTS_SOLID = -2`. Check full player clearance separately.
+- `bsp.face_geometry` identifies zero-area or off-plane faces by number and texture. For off-plane vertices it reports the greatest perpendicular distance in map units.
+- `bsp.t_junction` gives the face with the long edge and the point where a neighboring vertex meets it. Split the edge at that point, rebuild and recheck.
+
+## Light samples and style slots
+
+The top 10 lit faces are ranked by RGB samples. A 4 × 2 grid with two styles contributes 16 samples. The full-slot table lists the zero-based BSP face number, texture and all four light style IDs in slot order. ID 0 is valid. A full table entry alone cannot establish overflow. A separate warning includes the RAD message and line in `build.log` when RAD explicitly reports an overflow. HTML and JSON retain the results.
+
+## Compare world faces by texture
+
+Select two builds and choose **Compare world faces by texture…**. Changes are sorted by B − A, largest increase first, then by name for ties. Names differing only in case are combined. Faces without a texture name appear separately. Doors and other submodels are excluded. This comparison works without VIS.

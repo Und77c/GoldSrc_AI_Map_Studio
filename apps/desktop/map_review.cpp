@@ -33,8 +33,8 @@ class ChangeTable final : public QAbstractTableModel {
         switch (idx.column()) {
         case 0:
             if (c.originalRow < 0)
-                return c.originalEntityRow < 0 ? uiText("新实体字段") : uiText("新增");
-            return c.currentRow < 0 ? uiText("删除") : uiText("修改");
+                return c.originalEntityRow < 0 ? uiText("新实体的字段") : uiText("已新增");
+            return c.currentRow < 0 ? uiText("已删除") : uiText("已修改");
         case 1:
             return c.entityId;
         case 2:

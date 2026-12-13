@@ -2,13 +2,17 @@
 
 **简体中文** · [English](README.en.md) · [Русский](README.ru.md)　|　[Wiki · 中文使用手册](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home) · [下载](#下载)
 
-在 Windows 上为《半条命》、CS 1.6 等 GoldSrc 游戏制作地图。用四视图编辑关卡，按 **F5** 在地图里试走，按 **F9** 用 SDHLT 或 HLTools 编译。
+在 Windows 上为《半条命》、CS 1.6 等 GoldSrc 游戏制作地图。用四视图编辑关卡，按 **F5** 试走，按 **F9** 打开编译设置，选好参数后点「开始编译」。
 
-**English** · Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in four views. Press **F5** to walk through your map and **F9** to compile it with SDHLT or HLTools.
+**English** · Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in four views. Press **F5** to walk through the map. Press **F9** to choose build settings, then click **Start Build**.
 
-**Русский** · Создавайте карты для Half-Life, CS 1.6 и других игр на GoldSrc в Windows. Работайте с четырьмя видами карты одновременно. Нажмите **F5**, чтобы пройтись по карте, или **F9**, чтобы скомпилировать её с помощью SDHLT или HLTools.
+**Русский** · Создавайте карты для Half-Life, CS 1.6 и других игр на GoldSrc в Windows. Редактируйте карту в четырёх окнах. Нажмите **F5**, чтобы пройтись по карте. Нажмите **F9**, выберите параметры и нажмите «Начать сборку».
 
 [![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
+
+按 **F2 → 常规 → 外观 → 语言** 切换界面。按 **F1** 打开[使用手册](docs/manual/getting-started.md)，用 **Ctrl+F** 搜索命令。用 **Ctrl+Shift+D** 测距。[快捷键速查](docs/manual/shortcuts.md)
+
+源码版已校对中、英、俄三语，部分菜单名称与 beta.17 便携包略有不同。
 
 <details>
 <summary>地图检查工具与 3D 视口测试</summary>
@@ -128,7 +132,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 **0.1.0-beta.17** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x86.zip) · [更新日志](CHANGELOG.md)
 
-64 位 Windows 建议下载 x64 版，内含 SDHLT 和 HLTools。32 位 Windows 请下载 x86 版，内含 SDHLT。完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的示例](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开一张地图并完成编译。
+64 位 Windows 建议下载 x64 版，内含 SDHLT 和 HLTools。32 位 Windows 请下载 x86 版，内含 SDHLT。完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的步骤](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开自己的地图。示例房间随源码提供。
 
 ## 问题反馈与功能提议
 
@@ -302,7 +306,7 @@ CSG 选 SDHLT 或 HLTools 时，GAMS 会把找到的 `sdhlt.wad` 自动加入本
 
 软件绘制时，三维视图会自动跳过细长三角形外侧的空白像素，并用多个 CPU 核心分担大面积绘制。带阴影纹理、纹理过滤和鼠标选面均可直接使用，无需安装扩展或编译地图。
 
-大型地板遮住天空时，三维预览会用双精度计算遮挡，避免转头时天空透进地板形成条纹。[同一视角的修复前后对照](build_qa/arte-stripes/comparison.png)
+大型地板遮住天空时，三维预览会用双精度计算遮挡，避免转头时天空透进地板形成条纹。本地测试生成的对照图位于 `build_qa/arte-stripes/comparison.png`。
 
 打开 MAP 或 RMF 后，可以在三维窗口按住右键转动。转头、靠近或远离物体时，三维窗口沿用静止时的分辨率和抗锯齿设置。转动时，如果二维网格的位置没变，三个二维窗口会复用已画好的地图，只更新相机标记等叠加内容。拖动二维网格时会临时收起相互遮挡的实体名，滚轮缩放会复用模型线框。停下约 150 毫秒后，二维窗口会补画完整名称和细节。
 
@@ -541,8 +545,8 @@ F9 里可点「编译器设置…」为四个阶段各选一个本机程序。�
 | 在 3D 视图看实体外观 | 选择游戏配置并点「应用」后，编辑器会在后台预加载当前 FGD 引用的本机 MDL 和 SPR，包括实体外观、字段默认值和可选路径。比如 CS 的 `item_battery` 可显示电池模型，`env_glow` 可显示发光精灵。地图中手动填写的 `model` 优先。按 F2 →「游戏配置 → 目录」可查看本机模型和精灵的搜索目录。 |
 | 查看 FGD 模型和精灵的加载结果 | 打开「地图 → FGD 素材清单」，查看每条引用的状态、来源文件和引用实体类。选择「未找到」可以只看缺失项。内置文件标有「内置资源」，悬停可读完整路径；「加载失败」的状态提示里有具体原因。 |
 | 用 Counter-Strike 配置编译 | 在「游戏配置」选中 Counter-Strike，在「编译器」选择本机 VHLT 目录。打开已有的 CS 工程，按 F9 编译。人质救援图需要在 MAP 中放置双方出生点、人质和救援区域。 |
-| 检查灯光和发光纹理 | 打开[灯光测试工程](build_qa/light-check/on/project.gams)，按 F5 查看点光源、聚光灯、天窗和发光纹理对表面的近似直射光。闪烁灯会随时间明暗变化，走近按钮按 E 可切换命名灯。修改工程的 `lab.rad` 后退出并重新进入 F5 即可查看变化。要核对最终光照，按 F9，将 LIGHT（RAD）设为「正常」。[六组 F5 实测截图](build_qa/light-check/fixed/f5-lights.png) |
-| 检查 JACK 特殊纹理 | 打开[工具纹理展廊](build_qa/fgd-special-check/gallery/project.gams)，按 F5 查看 19 种材质。要比较同一纹理用在普通墙或触发区时的碰撞，以及 ZHLT 实体参数是否影响预览，可打开[逐项测试报告](build_qa/fgd-special-check/report.md)中的对照工程。 |
+| 检查灯光和发光纹理 | 如已在本地生成灯光测试工程，打开 `build_qa/light-check/on/project.gams`，按 F5 查看点光源、聚光灯、天窗和发光纹理对表面的近似直射光。闪烁灯会随时间明暗变化，走近按钮按 E 可切换命名灯。修改工程的 `lab.rad` 后退出并重新进入 F5 即可查看变化。要核对最终光照，按 F9，将 LIGHT（RAD）设为「正常」。本地截图位于 `build_qa/light-check/fixed/f5-lights.png`。 |
+| 检查 JACK 特殊纹理 | 如已在本地生成工具纹理展廊，打开 `build_qa/fgd-special-check/gallery/project.gams`，按 F5 查看 19 种材质。要比较同一纹理用在普通墙或触发区时的碰撞，以及 ZHLT 实体参数是否影响预览，可打开本地报告 `build_qa/fgd-special-check/report.md` 中的对照工程。 |
 | 配置编译器 | 「编译 → 编译器设置…」直接打开「游戏配置 → 编译器」。工具版本及参数检测仍可在「工具 → 工具检测与高级设置…」使用 |
 
 启用「拖动时将所选内容对齐到网格」后，点实体按原点吸附，固体选区按边界吸附。关闭「在 2D 视图中自动确认选择」后，可用 Esc 放弃框选并保留上一次选择。使用顶点工具时，先单击顶点，再用方向键可以连续移动同一顶点。

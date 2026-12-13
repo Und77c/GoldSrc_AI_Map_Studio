@@ -182,6 +182,10 @@ TEST(EditorLayers, EmbeddedPngAndBmpReopenAndRenderUnderGridInChosenPlane) {
     EXPECT_EQ(count("sideView",true),0);
     auto* settings = edit.findChild<QAction*>("gridUnderlay2");
     ASSERT_TRUE(settings);
+    EXPECT_EQ(settings->text(), uiText("侧视图 (XZ)…"));
+    auto* yz = edit.findChild<QAction*>("gridUnderlay3");
+    ASSERT_TRUE(yz);
+    EXPECT_EQ(yz->text(), uiText("前视图 (YZ)…"));
     for (bool commit : {false,true}) {
         QTimer::singleShot(0,[commit] {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());

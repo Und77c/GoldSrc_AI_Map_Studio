@@ -11,7 +11,7 @@ Click a map view before using editing shortcuts, especially after typing in a pa
 | F2 | Configure GAMS on the map page, or return from a tool page |
 | Ctrl+N / Ctrl+O / Ctrl+S | New map / Open map / Save map as |
 | F4 | Repeat MAP export |
-| F9 / Shift+F9 | Run Map / Save build options without compiling |
+| F9 / Shift+F9 | Open the Run Map dialog / Save build options without compiling |
 | Alt+F3 / Break / Ctrl+Shift+P | Toggle compiler messages / Cancel build / Export messages |
 
 ## Views and windows
@@ -46,13 +46,14 @@ Click a map view before using editing shortcuts, especially after typing in a pa
 | Keys | Action |
 | --- | --- |
 | Ctrl+Q or Shift+Q / Alt+Enter | Clear selection / Object properties |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste to grid. Pasting XYZ coordinates or a build error locates it on the map. |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste to grid. Paste XYZ coordinates or a build error to jump to the corresponding location on the map. |
 | Ctrl+D / Ctrl+Shift+V | Duplicate one grid step right / Paste Special |
 | Del / Ctrl+Z / Ctrl+Y | Delete / Undo / Redo |
 | Ctrl+G / Ctrl+U | Group / Ungroup |
 | Ctrl+M / Ctrl+R / Ctrl+Shift+R | Numeric transform / Rotate 90° counterclockwise / Rotate 90° clockwise |
 | Ctrl+L / Ctrl+I | Flip horizontally / vertically |
-| Ctrl+H / Ctrl+Shift+C | Hollow / Carve with selected solids |
+| Ctrl+H / Ctrl+Shift+C | Hollow Room / Carve with selected solids |
 | Ctrl+T / Ctrl+W / Ctrl+K | Bind to entity class / Detach to world / Link entities |
+| Ctrl+Shift+D | Measure between two points or find the shortest gap between objects. Esc exits. |
 | Ctrl+Shift+G | Locate a solid by entity and solid numbers, XYZ coordinates or a build error |
 | Enter / Esc | Confirm / discard a block, path or cut |

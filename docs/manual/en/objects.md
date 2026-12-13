@@ -6,13 +6,21 @@ Open **Map → Spawn and teleport checks** to inspect the current draft. Select 
 
 ## Measure distance
 
-Choose Map → Measure distance (Ctrl+Shift+D). Click corners or edges to pin both ends of the cyan line, even on one brush. Click inside two objects to measure the shortest gap. The axis offsets use the same endpoints. Dashed boxes in 2D show point entity bounds based on FGD size, model bounds or the 10-unit marker. Click empty space to clear. Esc exits.
+Choose Map → Measure distance (Ctrl+Shift+D). Click corners or edges to pin both ends of the cyan line, even on one brush. Click inside two objects or Ctrl-select both before measuring to find the shortest gap. Touching or overlapping objects give 0. Click a corner and then inside another object for the shortest distance from that corner. The axis offsets use the same endpoints. Dashed boxes in 2D show point entity bounds based on FGD size, model bounds or the 10-unit marker. Click empty space to clear. Esc exits.
 
 ## Choose a skybox
 
 The middle row runs L, B, R, F with U above R and D below it. Hover over a face to see its filename. Reset clears the filter and restores the selection you saw when you opened the browser.
 
 In Map Properties, click **Browse skyboxes…** beside `skyname`. Search by name and check the six previews. Fix missing or unreadable files in one `gfx/env` directory and refresh the list. When all six faces are usable, click **Use skybox** and confirm Map Properties. Only the base name is stored.
+
+## Choose a sound in Object Properties
+
+Open the properties of `ambient_generic`. Under **Class info**, choose **Sound Browser**. For other entities, select a field of type `sound` first. Click a WAV and press **Play**. For a loop, choose **Loop from start** and **Save looped copy…**. The new copy becomes the selection.
+
+Click **Use this sound**. For `sound/ambience/wind.wav`, the field receives `ambience/wind.wav`. **OK** applies the change. Canceling leaves any saved copy on disk. Selecting a file leaves the flags unchanged. For loops, check flag 32 in [Textures and assets](materials.md).
+
+## Select, move and copy
 
 Click a map view and press Shift+S for the selection tool. Click an object to select it. Ctrl-click to select several solids. Drag inside the selection to move it. In a 2D view, drag a white edge handle to resize along one axis or a corner handle to resize along two. Alt+Enter opens Object Properties. Ctrl+Q clears the selection.
 
@@ -27,7 +35,7 @@ Click a map view and press Shift+S for the selection tool. Click an object to se
 
 ## Draw a freehand brush
 
-Choose the block tool, then **Basic geometry → Freehand**. Hold the left mouse button and draw in a 2D view. The blue stroke traces the path and a yellow outline shows its width and thickness. An open stroke makes a wall. Bring the pointer within 10 screen pixels of the start to close the outline. Choose the fill mode for a solid footprint or the wall mode for an open center. Adjust thickness and line width before pressing Enter. Esc discards the preview and Ctrl+Z undoes the whole stroke.
+Choose the block tool, then **Primitives → Object → Freehand**. Hold the left mouse button and draw in a 2D view. The cyan stroke traces the path and a yellow outline shows its width and thickness. An open stroke makes a wall. Bring the pointer within 10 screen pixels of the start to close the outline. Choose the fill mode for a solid footprint or the wall mode for an open center. Adjust thickness and line width before pressing Enter. Esc discards the preview and Ctrl+Z undoes the whole stroke.
 
 ## Edit entity properties
 
@@ -59,3 +67,9 @@ Select brushes and open **Object library → Save current selection…**. Give t
 - Under **Edit → Custom visibility groups**, open **Manage groups and selection…** to assign one object to several groups. Hiding any one of them hides the object, including for builds limited to visible objects.
 - Select a `path_corner` and choose **Edit → Whole path** to duplicate, reverse, split or join paths. Split breaks the link after the selected node. Join connects the end to the start of another open path.
 - In **Edit → 2D reference images**, load a PNG or BMP, place its upper left corner and set the map units per pixel. At 2 units per pixel, a 500-pixel image spans 1000 units. Saving a MAP copy preserves the image and group memberships.
+
+Choose Top (XY), Side (XZ) or Front (YZ) for each image. The saved copy includes the image, so you can reopen the map without the original PNG or BMP. Ctrl+Z undoes the change.
+
+## Join two groups of brushes
+
+Select the group to reshape, then Ctrl-click the group that should stay fixed. Choose **Current selection → Vertex snap**. If several edges are available, select one to preview the dashed yellow edge moving to the solid cyan edge. Click **Apply Docking**. Ctrl+Z undoes the operation. **Flip Objects** mirrors the selection along an axis. For rotation use Ctrl+R (counterclockwise) or Ctrl+Shift+R (clockwise).

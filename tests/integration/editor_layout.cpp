@@ -1,5 +1,7 @@
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/ui_language.h"
+#include "apps/desktop/map_review.h"
+#include <QTableView>
 #include "apps/desktop/compile_options.h"
 #include "apps/desktop/window.h"
 #include "apps/desktop/map_workspace.h"
@@ -2187,6 +2189,47 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
     EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "Compiler guide");
     EXPECT_EQ(qobject_cast<QTextBrowser*>(tabs->currentWidget())->textCursor().selectedText(), "-onlyents");
 }
+TEST_F(EditorLayoutTest, LanguageReviewDescribesChangesAndKeepsCommandsDistinct) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    QSettings settings(tmp.filePath("locale.ini"), QSettings::IniFormat);
+    const auto restore = qScopeGuard([&] { loadUiLanguage(prefs); });
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n\"a\" \"1\"\n\"b\" \"2\"\n}\n").value());
+    ASSERT_TRUE(draft.apply(draft.revision(), {
+        {PairAction::Remove, 0, draft.pairId(0, 1), {}, {}},
+        {PairAction::Set, 0, draft.pairId(0, 2), "b", "3"},
+        {PairAction::Append, 0, 0, "c", "4"}}));
+    const auto disk = inspectDiskSource(tmp.filePath("missing.map"));
+    for (const QString& code : QStringList{"zh-CN", "en", "ru"}) {
+        SCOPED_TRACE(code.toStdString());
+        settings.setValue(languageSetting, code);
+        loadUiLanguage(settings);
+        MapReview review(draft, disk, {}, nullptr);
+        auto* table = review.findChild<QTableView*>("mapChangeTable");
+        ASSERT_TRUE(table);
+        auto* model = table->model();
+        ASSERT_EQ(model->rowCount(), 3);
+        QStringList statuses;
+        for (int i = 0; i < model->rowCount(); ++i)
+            statuses << model->index(i, 0).data().toString();
+        const QStringList expected = code == "ru" ? QStringList{"Добавлено", "Удалено", "Изменено"}
+                                   : code == "en" ? QStringList{"Added", "Deleted", "Modified"}
+                                                  : QStringList{"已新增", "已删除", "已修改"};
+        for (const auto& status : expected) EXPECT_TRUE(statuses.contains(status)) << status.toStdString();
+        EXPECT_FALSE(statuses.contains(uiText("删除")));
+        EXPECT_NE(uiText("播放"), uiText("显示"));
+        EXPECT_EQ(uiText("对象属性…"), uiText("对象属性") + "…");
+        EXPECT_EQ(uiText("实体报告…"), uiText("实体报告") + "…");
+        EXPECT_EQ(uiText("模型绘制负载…"), uiText("模型绘制负载") + "…");
+        if (code == "ru") {
+            EXPECT_EQ(uiText("翻转对象"), "Отразить объекты");
+            EXPECT_EQ(uiText("有冲突"), "Конфликт");
+            EXPECT_EQ(uiText("播放"), "Воспроизвести");
+        }
+        if (code == "en") EXPECT_EQ(uiText("虚线网格"), "Dashed grid");
+    }
+}
+
 TEST_F(EditorLayoutTest, LanguageCatalogsCoverDesktopStringsAndCompilerHelp) {
     // Comparing catalogs with each other cannot detect a key missing in every language.
     QMap<QString, QString> required;
@@ -2319,6 +2362,18 @@ TEST_F(EditorLayoutTest, LanguageResourcesHaveMatchingKeysArgumentsAndChapterLin
             ASSERT_TRUE(file.open(QIODevice::ReadOnly)) << chapter.toStdString();
             const auto markdown = QString::fromUtf8(file.readAll());
             EXPECT_TRUE(markdown.startsWith("# "));
+            if (code == "zh-CN" || code == "en" || code == "ru") {
+                if (chapter == "shortcuts") {
+                    EXPECT_TRUE(markdown.contains("Ctrl+Shift+D"));
+                    EXPECT_TRUE(markdown.contains(QRegularExpression(R"(Ctrl\+F(?![0-9]))")));
+                } else if (chapter == "compiler") {
+                    for (const auto* term : {"worldspawn", "ORIGIN", "PVS", "func_door_rotating"})
+                        EXPECT_TRUE(markdown.contains(term)) << term;
+                } else if (chapter == "views") {
+                    EXPECT_TRUE(markdown.contains("Half-Life"));
+                    EXPECT_TRUE(markdown.contains("CS 1.6"));
+                }
+            }
             static const QRegularExpression link(R"(\]\(([^)#]+\.md)\))");
             auto links = link.globalMatch(markdown);
             while (links.hasNext()) EXPECT_TRUE(QFile::exists(directory + links.next().captured(1)));

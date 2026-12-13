@@ -92,7 +92,7 @@ Result<bool> orientTexture(EditableSurface& s, bool alongFace) {
         length[k] = std::hypot(a[k], b[k]);
     }
     if (std::abs(a[0]*a[1] + b[0]*b[1]) > 1e-5 * length[0]*length[1])
-        return invalid(uiText("经典 MAP 的单一角度无法表示此斜面的投影。可使用固体对齐。"));
+        return invalid(uiText("经典 MAP 的单一角度无法表示此斜面的投影。请尝试按世界轴对齐。"));
     const auto oldUv = textureVectors(s.face, n);
     const auto anchor = s.surface.vertices.first();
     s.face.rotation = qRadiansToDegrees(std::atan2(-b[0], a[0]));

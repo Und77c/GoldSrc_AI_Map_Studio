@@ -12,13 +12,15 @@
 
 ## Tools
 
-- On the map page, press F2 for Configure GAMS. Change grid, 3D view or game settings. Apply previews the changes. OK saves and closes the dialog.
+- On the map page, press F2 for Configure GAMS. Change grid, 3D view or game settings. Apply saves the settings and keeps the dialog open. OK saves and closes the dialog.
 - Compiler Detection lists the tools found for the selected family and directory. Run the detection after changing a program path.
 - Project Explorer shows files. Entity Studio shows map entities and their properties.
 - Under Build and Inspection, choose Build Workbench to select inputs, Build Log to watch output, Build History for previous runs, BSP Inspector to read a compiled map, or QA Report to inspect diagnostics.
-- Under Assets and Preview, choose Asset Manager or a dedicated model, WAD or sprite browser. See [Textures and assets](materials.md).
+- Under Assets and Preview, choose Asset Manager or a dedicated model, WAD, sprite or sound browser. See [Textures and assets](materials.md).
 
 Tools open in separate windows alongside the map. Choose the same tool to bring it forward, or press F2 in its window to close it and return to the map.
+
+In Entity Studio, open **Review Changes**. Added, Modified and Deleted describe differences between the draft and the original file. **Field of a new entity** identifies a field on a newly created entity. Closing the table leaves the draft unchanged.
 
 ## Extensions and help
 

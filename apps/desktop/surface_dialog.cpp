@@ -390,7 +390,7 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
             name.setText(choice->name);
         }
     });
-    worldAlign.setToolTip(uiText("固体对齐"));
+    worldAlign.setToolTip(uiText("按世界轴对齐"));
     faceAlign.setToolTip(uiText("面对齐"));
     connect(&worldAlign, &QCheckBox::clicked, this, [this] { orient(false, false); refreshAlignment(); });
     connect(&faceAlign, &QCheckBox::clicked, this, [this] { orient(true, false); refreshAlignment(); });
@@ -451,7 +451,7 @@ void SurfacePanel::addModes() {
     auto* menu = new QMenu(&modeButton);
     modeButton.setMenu(menu);
     const QStringList labels{uiText("提升+选择"), uiText("提升"), uiText("选择"), uiText("应用(仅纹理)"), uiText("应用(纹理+值)"),
-                             uiText("应用(纹理+轴+值)"), uiText("NULL为选定"), uiText("NULL为未选中"), uiText("对齐到视图")};
+                             uiText("应用(纹理+轴+值)"), uiText("将点击面设为 NULL"), uiText("将该固体的其他面设为 NULL"), uiText("对齐到视图")};
     for (int i = 0; i < labels.size(); ++i) {
         if (i == 3 || i == 6 || i == 8) menu->addSeparator();
         auto* action = menu->addAction(labels[i]);

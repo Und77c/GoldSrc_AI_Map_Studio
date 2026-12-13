@@ -120,7 +120,7 @@ void MapEditor::addLayerMenus(QMenu* edit) {
     });
     underlayMenu = edit->addMenu(uiText("二维视图底图"));
     int plane = 0;
-    for (const auto* label : {"顶视图 (XY)…", "正视图 (XZ)…", "侧视图 (YZ)…"}) {
+    for (const auto* label : {"顶视图 (XY)…", "侧视图 (XZ)…", "前视图 (YZ)…"}) {
         ++plane;
         underlayMenu->addAction(uiText(label), this, [this, plane] { editUnderlay(plane); })
             ->setObjectName("gridUnderlay" + QString::number(plane));

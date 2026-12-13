@@ -2,14 +2,18 @@
 
 [简体中文](README.md) · **English** · [Русский](README.ru.md)　|　[Wiki · User manual](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) · [Download](#download)
 
-Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in four views. Press **F5** to walk through your map and **F9** to compile it with SDHLT or HLTools.
+Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in four views. Press **F5** to walk through the map. Press **F9** to choose build settings, then click **Start Build**.
 
 [![GAMS showing the Relay Hall sample in a textured perspective view alongside top, side and front views](docs/media/overview/editor.png)](docs/media/overview/editor.png)
 
+Change the language under **F2 → General → Appearance → Language**. Open the [manual](docs/manual/en/getting-started.md) with **F1** and search with **Ctrl+F**. Press **Ctrl+Shift+D** to measure distances. [Keyboard shortcuts](docs/manual/en/shortcuts.md)
+
+The source version includes revised Chinese, English and Russian labels. Some menu names differ from the beta.17 ZIP.
+
 ## What’s new
 
-- Select a curved road and a cliff, then choose **Fit cliff to road** in the selection panel. Preview how the cliff follows the road edge and elevation, then confirm. Ctrl+Z undoes the whole seam.
-
+- [Join two groups of brushes](docs/manual/en/objects.md#join-two-groups-of-brushes). Select the group to reshape, then Ctrl-click the group to keep fixed. Choose **Current selection → Vertex snap**, check the highlighted edge and click **Apply Docking**. Ctrl+Z undoes the whole operation.
+- Check spawn points and teleport destinations for obstructions before building. See [map checks](docs/manual/en/objects.md) and the [compiler guide](docs/manual/en/compiler.md).
 - In F9 expert mode, select a command to insert the map name, a directory or a compiler option. You can also change the order of VIS and LIGHT.
 - Open several maps in one window. Double-click a compiler error that includes a location to jump there in all four views.
 
@@ -17,7 +21,7 @@ Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in fo
 
 **0.1.0-beta.17** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x86.zip)
 
-Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map and compiling the sample room.
+The x64 ZIP includes SDHLT and HLTools. The x86 ZIP includes SDHLT. Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map. The sample room comes with the source code.
 
 ## Compiler settings
 
@@ -54,7 +58,7 @@ Press **F9** to choose which stages to run. In expert mode, enter `-threads 2` f
 | Processor | x64, or x86 with SSE2. Two cores are an estimate for small maps. |
 | Memory | Allow an estimated 4 GB of system RAM for small maps. The x64 editor peaked at about 279 MiB when starting with an empty window. |
 | Graphics | The main editor uses Vulkan 1.1 for GPU rendering in the 3D viewport and F5 walkthrough. |
-| Storage | The x86 ZIP is 90.7 MiB, or 210.1 MiB extracted. The x64 ZIP is 68.6 MiB, or 162.8 MiB extracted. Allow extra space for maps and build output. |
+| Storage | The x86 ZIP is 94.6 MiB, or 217.3 MiB extracted. The x64 ZIP is 75.6 MiB, or 177.0 MiB extracted. Allow extra space for maps and build output. |
 
 Low-end hardware and native 32-bit Windows have not been tested.
 
