@@ -1,8 +1,8 @@
 # GoldSrc AI Map Studio
 
-[简体中文](README.md) · [English](README.en.md) · **Русский**　|　[Wiki · Руководство пользователя](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Руководство)
+[简体中文](README.md) · [English](README.en.md) · **Русский**　|　[Wiki · Руководство пользователя](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Руководство) · [Скачать](#скачать)
 
-Редактор карт Half-Life и других игр на GoldSrc для Windows. Работайте в четырёх проекциях и нажмите **F9**, чтобы скомпилировать карту с помощью SDHLT 1.3.1 или HLTools 1.26.0.
+Создавайте карты для Half-Life, CS 1.6 и других игр на GoldSrc в Windows. Работайте с четырьмя видами карты одновременно. Нажмите **F5**, чтобы пройтись по карте, или **F9**, чтобы скомпилировать её с помощью SDHLT или HLTools.
 
 [![Редактор GAMS показывает карту Relay Hall в текстурированном 3D-виде и в трёх проекциях](docs/media/overview/editor.png)](docs/media/overview/editor.png)
 

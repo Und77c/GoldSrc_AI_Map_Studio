@@ -1,8 +1,8 @@
 # GoldSrc AI Map Studio
 
-[简体中文](README.md) · **English** · [Русский](README.ru.md)　|　[Wiki · User manual](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide)
+[简体中文](README.md) · **English** · [Русский](README.ru.md)　|　[Wiki · User manual](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) · [Download](#download)
 
-A Windows map editor for Half-Life and other GoldSrc games. Build levels in four views and press **F9** to compile a map with SDHLT 1.3.1 or HLTools 1.26.0.
+Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in four views. Press **F5** to walk through your map and **F9** to compile it with SDHLT or HLTools.
 
 [![GAMS showing the Relay Hall sample in a textured perspective view alongside top, side and front views](docs/media/overview/editor.png)](docs/media/overview/editor.png)
 

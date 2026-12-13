@@ -1,5 +1,18 @@
 # GoldSrc AI Map Studio
 
+**简体中文** · [English](README.en.md) · [Русский](README.ru.md)　|　[Wiki · 中文使用手册](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home) · [下载](#下载)
+
+在 Windows 上为《半条命》、CS 1.6 等 GoldSrc 游戏制作地图。用四视图编辑关卡，按 **F5** 在地图里试走，按 **F9** 用 SDHLT 或 HLTools 编译。
+
+**English** · Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in four views. Press **F5** to walk through your map and **F9** to compile it with SDHLT or HLTools.
+
+**Русский** · Создавайте карты для Half-Life, CS 1.6 и других игр на GoldSrc в Windows. Работайте с четырьмя видами карты одновременно. Нажмите **F5**, чтобы пройтись по карте, или **F9**, чтобы скомпилировать её с помощью SDHLT или HLTools.
+
+[![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
+
+<details>
+<summary>地图检查工具与 3D 视口测试</summary>
+
 用「地图 → [出生点与传送检测](docs/manual/objects.md#检查出生点和传送落点)」检查当前草稿。勾选「仅看问题」，就能定位有卡墙风险的出生点、传送落点或挡住玩家的固体。F9 预检也会给出警告。
 
 用「地图 → 测量距离」或 `Ctrl+Shift+D`，[点两个边角测距离](docs/manual/objects.md#测量两个对象的距离)，也可以点两个对象内部测外沿之间的最短间距。按 Esc 退出。
@@ -20,11 +33,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 在「3D 对照测试」打开 `.prt` 后，选择「PRT 起点区域」可查看直接相连的绿色门户和邻区编号。再选「终点区域」，视口会高亮一条经过门户最少的路径，并列出经过的区域与门户数。选回「全部区域」恢复总览。[三区域合成地图](tests/fixtures/room/vis-region-chain.map)
 
-**简体中文** · [English](README.en.md) · [Русский](README.ru.md)　|　[Wiki · 中文使用手册](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)
-
-用于《半条命》等 GoldSrc 游戏的 Windows 地图编辑器。可在四视图中制作关卡，按 **F9** 调用 SDHLT 或 HLTools 编译地图。
-
-[![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
+</details>
 
 ## 最新功能操作动图
 
