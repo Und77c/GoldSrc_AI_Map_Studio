@@ -10,6 +10,8 @@ Press **F2 → General → Appearance → Language** on the map page. Choose 简
 
 Press F1 to open this offline manual. Use Ctrl+F to search for a menu item, tool name or shortcut. Click a result or press Enter to jump to the matching paragraph or table row. Clear the search field to hide the results.
 
+When the chapter tabs do not fit, use the chapter list below the search box.
+
 | Menu | Chapter | Common tasks |
 | --- | --- | --- |
 | File | [Projects and tools](projects.md) | Open a map or project, save a copy, repeat an export |

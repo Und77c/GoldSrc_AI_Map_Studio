@@ -63,7 +63,10 @@ void showPlayerClearance(MapEditor& editor, EntityStudio& studio) {
     table.setColumnCount(6);
     table.setHorizontalHeaderLabels({uiText("状态"), uiText("类型"), uiText("实体类与编号"), uiText("目标名称"),
                                      uiText("实体坐标"), uiText("阻挡固体")});
-    table.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    auto* columns = table.horizontalHeader();
+    columns->setSectionResizeMode(QHeaderView::Stretch);
+    const int minWidth = qMax(columns->sectionSizeHint(3), qMax(columns->sectionSizeHint(4), columns->sectionSizeHint(5)));
+    columns->setMinimumSectionSize(minWidth);
     for (int col : {0, 1, 2})
         table.horizontalHeader()->setSectionResizeMode(col, QHeaderView::ResizeToContents);
     table.verticalHeader()->hide();

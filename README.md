@@ -12,7 +12,7 @@
 
 按 **F2 → 常规 → 外观 → 语言** 切换界面。按 **F1** 打开[使用手册](docs/manual/getting-started.md)，用 **Ctrl+F** 搜索命令。用 **Ctrl+Shift+D** 测距。[快捷键速查](docs/manual/shortcuts.md)
 
-源码版已校对中、英、俄三语，部分菜单名称与 beta.17 便携包略有不同。
+**beta.18**　设置页和工具窗口会为长文字留出空间。F1 手册在窄窗口显示章节列表，二维视图会错开重叠的实体名称。
 
 <details>
 <summary>地图检查工具与 3D 视口测试</summary>
@@ -41,7 +41,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 最新功能操作动图
 
-以下功能均已包含在 [beta.17 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.17) 中。
+以下功能均已包含在 [beta.18 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.18) 中。
 
 ### 按 Ctrl+1 只显示组 1
 
@@ -130,7 +130,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.17** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.18** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.18/GAMS-0.1.0-beta.18-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.18/GAMS-0.1.0-beta.18-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 64 位 Windows 建议下载 x64 版，内含 SDHLT 和 HLTools。32 位 Windows 请下载 x86 版，内含 SDHLT。完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的步骤](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开自己的地图。示例房间随源码提供。
 
@@ -175,7 +175,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 | 处理器 | x64，或支持 SSE2 的 x86。小地图估算需要双核处理器。 |
 | 内存 | 小地图估算需要 4 GB 系统内存。实测 x64 版空窗口启动时进程峰值约 279 MiB。 |
 | 显卡 | 主程序的 GPU 绘制需要 Vulkan 1.1。 |
-| 磁盘 | x86 压缩包约 94.6 MiB，解压后约 217.3 MiB。x64 分别约为 75.6 和 177.0 MiB。地图及编译文件需要额外空间。 |
+| 磁盘 | x86 压缩包约 94.7 MiB，解压后约 217.5 MiB。x64 分别约为 75.7 和 177.2 MiB。地图及编译文件需要额外空间。 |
 
 低配真机和原生 32 位 Windows 尚未验证。
 
@@ -254,7 +254,7 @@ VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-从 GitHub [下载 beta.17 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.17)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
+从 GitHub [下载 beta.18 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.18)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
 
 在「帮助 → 检查更新…」点 SDHLT 或 HLTools 的「安装并使用」，GAMS 会下载官方 Windows 包、校验文件、测试四个阶段并在当前游戏配置启用。首次切换整套工具会清除旧的单阶段指定。默认开启「自动更新当前配置中由 GAMS 安装的工具组」，以后启动或每运行 6 小时发现新版会自动安装。后续自动升级保留单独设置的阶段。取消勾选即可改回手动安装。[更新服务维护说明](services/updates/README.md)
 

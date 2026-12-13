@@ -227,8 +227,15 @@ AssetManager::AssetManager(QWidget* parent) : QWidget(parent) {
     table->verticalHeader()->hide();
     table->setAlternatingRowColors(true);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
-    for (int i : {1, 2})
+    for (int i : {1, 2, 3})
         table->horizontalHeader()->setSectionResizeMode(i, QHeaderView::ResizeToContents);
+    // The last column can also contain long paths. Fit its title without sizing to every path.
+    auto* header = table->horizontalHeader();
+    const auto fitTitle = [header] {
+        header->resizeSection(4, qMax(header->sectionSize(4), header->sectionSizeHint(4)));
+    };
+    fitTitle();
+    connect(proxy, &QAbstractItemModel::headerDataChanged, table, fitTitle);
     split->addWidget(table);
     detail = new QPlainTextEdit;
     detail->setObjectName("assetDetail");
@@ -237,13 +244,15 @@ AssetManager::AssetManager(QWidget* parent) : QWidget(parent) {
     split->addWidget(detail);
     split->setSizes({380, 160});
     auto* tools = new QHBoxLayout;
-    layout->addLayout(tools);
     candidates = new QComboBox;
     candidates->setObjectName("assetCandidates");
     candidates->setAccessibleName(uiText("候选资源路径"));
     candidates->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     candidates->setMinimumContentsLength(12);
-    tools->addWidget(candidates, 1);
+    layout->addWidget(candidates);
+    layout->addLayout(tools);
+    connect(candidates, &QComboBox::currentTextChanged, candidates, &QWidget::setToolTip);
+    tools->addStretch();
     open = new QPushButton(uiText("在浏览器中打开"));
     open->setObjectName("assetOpen");
     tools->addWidget(open);

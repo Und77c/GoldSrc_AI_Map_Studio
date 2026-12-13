@@ -8,7 +8,7 @@ Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in fo
 
 Change the language under **F2 → General → Appearance → Language**. Open the [manual](docs/manual/en/getting-started.md) with **F1** and search with **Ctrl+F**. Press **Ctrl+Shift+D** to measure distances. [Keyboard shortcuts](docs/manual/en/shortcuts.md)
 
-The source version includes revised Chinese, English and Russian labels. Some menu names differ from the beta.17 ZIP.
+**beta.18** · Settings and tool windows make room for longer labels. F1 shows a chapter list in narrow windows. Entity names in 2D views move apart when they overlap.
 
 ## What’s new
 
@@ -19,7 +19,7 @@ The source version includes revised Chinese, English and Russian labels. Some me
 
 ## Download
 
-**0.1.0-beta.17** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x86.zip)
+**0.1.0-beta.18** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.18/GAMS-0.1.0-beta.18-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.18/GAMS-0.1.0-beta.18-win-x86.zip)
 
 The x64 ZIP includes SDHLT and HLTools. The x86 ZIP includes SDHLT. Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map. The sample room comes with the source code.
 
@@ -58,7 +58,7 @@ Press **F9** to choose which stages to run. In expert mode, enter `-threads 2` f
 | Processor | x64, or x86 with SSE2. Two cores are an estimate for small maps. |
 | Memory | Allow an estimated 4 GB of system RAM for small maps. The x64 editor peaked at about 279 MiB when starting with an empty window. |
 | Graphics | The main editor uses Vulkan 1.1 for GPU rendering in the 3D viewport and F5 walkthrough. |
-| Storage | The x86 ZIP is 94.6 MiB, or 217.3 MiB extracted. The x64 ZIP is 75.6 MiB, or 177.0 MiB extracted. Allow extra space for maps and build output. |
+| Storage | The x86 ZIP is 94.7 MiB, or 217.5 MiB extracted. The x64 ZIP is 75.7 MiB, or 177.2 MiB extracted. Allow extra space for maps and build output. |
 
 Low-end hardware and native 32-bit Windows have not been tested.
 

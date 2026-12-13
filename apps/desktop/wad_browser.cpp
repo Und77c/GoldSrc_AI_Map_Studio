@@ -224,7 +224,7 @@ WadBrowser::WadBrowser(QWidget* parent) : QWidget(parent) {
     table->verticalHeader()->setDefaultSectionSize(34);
     table->setAlternatingRowColors(true);
     table->horizontalHeader()->setStretchLastSection(false);
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     table->setColumnWidth(2, 117);
     table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
@@ -233,7 +233,14 @@ WadBrowser::WadBrowser(QWidget* parent) : QWidget(parent) {
     auto* preview = new QVBoxLayout(right);
     preview->setContentsMargins(6, 0, 0, 0);
     split->addWidget(right);
-    split->setSizes({460, 600});
+    // Leave room for localized column headings even before a WAD is loaded.
+    auto* header = table->horizontalHeader();
+    const auto fitName = [header] {
+        header->resizeSection(0, qMax(header->sectionSize(0), qMax(160, header->sectionSizeHint(0))));
+    };
+    fitName();
+    connect(proxy, &QAbstractItemModel::headerDataChanged, table, fitName);
+    split->setSizes({560, 440});
     title = plain("wadTitle");
     auto font = title->font();
     font.setBold(true);
@@ -263,8 +270,8 @@ WadBrowser::WadBrowser(QWidget* parent) : QWidget(parent) {
     userPreferences::remember(*mip, "browser/wad/mip");
     userPreferences::remember(*zoom, "browser/wad/zoom");
     userPreferences::remember(*mask, "browser/wad/mask");
-    options->addWidget(mask);
     options->addStretch();
+    preview->addWidget(mask);
     scroll = new QScrollArea;
     scroll->setAlignment(Qt::AlignCenter);
     canvas = new WadCanvas;

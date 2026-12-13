@@ -2,6 +2,8 @@
 
 View → Show Entire Map fits the map in view. Select an object and press Ctrl+E to center it in 2D or Ctrl+3 to center it in 3D. If group 3 or 4 exists, its shortcut takes priority over Ctrl+3 or Ctrl+4 in the viewport. Use the View or Window menu for the original command. Click the map window to continue editing while a tool is open.
 
+If entity names overlap in a 2D view, the selected entity takes priority. Other labels move to nearby free space or stay hidden until there is room. Zoom in or select the entity to see its name.
+
 In 2D, drag with the middle mouse button or hold Space and drag with the left button to pan. Scroll to zoom. Click the view name or choose Window → Current View Type to switch between top (XY), side (XZ), front (YZ) and perspective views. Perspective supports wireframe, solid, textured and shaded textured display.
 
 Tab cycles to the next display mode and Shift+Tab to the previous one. Each viewport remembers its mode.

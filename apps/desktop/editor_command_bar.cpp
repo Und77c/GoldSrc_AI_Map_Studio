@@ -311,6 +311,7 @@ void MapEditor::hideSelection(bool others) {
 void MapEditor::editCordon() {
     QDialog d(this);
     d.setWindowTitle(uiText("编辑警戒线边界"));
+    d.setMinimumWidth(d.fontMetrics().horizontalAdvance(d.windowTitle()) + 96);
     QFormLayout form(&d);
     std::array<QSpinBox, 6> inputs;
     for (int i = 0; i < 6; ++i) {

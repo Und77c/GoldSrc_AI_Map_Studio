@@ -5,6 +5,7 @@
 #include "mcp_service_dialog.h"
 #include <QDesktopServices>
 #include <QComboBox>
+#include <QTabBar>
 #include <QPushButton>
 #include <QUrlQuery>
 #include <QShortcut>
@@ -102,6 +103,28 @@ void showFeedback(QWidget* parent) {
     dialog->open();
 }
 
+// Keep chapter names intact on narrow windows, including after a live language change.
+class ManualChapters final : public QTabWidget {
+  public:
+    explicit ManualChapters(QWidget* parent) : QTabWidget(parent), picker(new QComboBox(parent)) {
+        picker->setObjectName("manualChapterPicker");
+        picker->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+        connect(picker, &QComboBox::activated, this, &QTabWidget::setCurrentIndex);
+        connect(this, &QTabWidget::currentChanged, picker, &QComboBox::setCurrentIndex);
+    }
+    void fitNavigation() {
+        const bool compact = tabBar()->sizeHint().width() > width();
+        tabBar()->setVisible(!compact);
+        picker->setVisible(compact);
+    }
+    QComboBox* picker;
+  protected:
+    void resizeEvent(QResizeEvent* event) override {
+        QTabWidget::resizeEvent(event);
+        fitNavigation();
+    }
+};
+
 void showReferenceManual(QWidget* parent) {
     auto* dialog = parent->findChild<QDialog*>("gamsReferenceManual");
     if (!dialog) {
@@ -110,7 +133,8 @@ void showReferenceManual(QWidget* parent) {
         dialog->setWindowTitle(uiText("GAMS 参考手册"));
         dialog->resize(800, 620);
         auto* layout = new QVBoxLayout(dialog);
-        auto* chapters = new QTabWidget(dialog);
+        auto* chapters = new ManualChapters(dialog);
+        layout->addWidget(chapters->picker);
         layout->addWidget(chapters);
         auto addChapter = [chapters](const QString& title, const QString& filename) {
             auto* page = new QTextBrowser(chapters);
@@ -128,6 +152,7 @@ void showReferenceManual(QWidget* parent) {
                     }
                 }
             });
+            chapters->picker->addItem(title);
             chapters->addTab(page, title);
         };
         addChapter(uiText("使用入门"), "getting-started.md");
@@ -152,7 +177,8 @@ void Window::changeDisplayLanguage(const QString& code) {
     studio.refreshLanguageLabels();
     refreshReportLabels();
     if (auto* manual = findChild<QDialog*>("gamsReferenceManual")) {
-        auto* chapters = manual->findChild<QTabWidget*>();
+        auto* chapters = static_cast<ManualChapters*>(manual->findChild<QTabWidget*>());
+        chapters->fitNavigation();
         for (int i = 0; i < chapters->count(); ++i) {
             auto* page = qobject_cast<QTextBrowser*>(chapters->widget(i));
             auto* scroll = page->verticalScrollBar();

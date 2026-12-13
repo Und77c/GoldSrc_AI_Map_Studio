@@ -1,5 +1,17 @@
 # GoldSrc AI Map Studio 更新日志
 
+## 2026-12-13 · 0.1.0-beta.18
+
+**Windows x64 和 x86（32 位）**　请完整解压到新的可写目录，运行 `gams.exe`。x64 包含 SDHLT 和 HLTools，x86 包含 SDHLT。3D 视口和 F5 漫游使用 Vulkan。
+
+- 校对中文、英文、俄文界面和使用手册。按 F2 切换语言后，设置页会按文字宽度调整。F1 手册在标签放不下时改用章节列表。
+- 调整编译历史、BSP 检查器、资源浏览器和实体属性的按钮与表头。F9 专家模式的输入框保留简短示例，悬停可看完整说明。
+- 二维视图优先显示所选实体名称，其他名称错开排列。过于拥挤时，放大视图或选中实体即可查看名称。
+
+**English** · Revised Chinese, English and Russian text. Settings and tool windows adapt to longer labels. F1 uses a chapter list in narrow windows. Overlapping entity labels in 2D views now give priority to the selected entity.
+
+**Русский** · Обновлены китайские, английские и русские тексты. Окна настроек и инструментов учитывают длину подписей. В узком окне справки F1 главы выбираются из списка. В двумерных видах приоритет имеет название выделенной сущности.
+
 ## 2026-12-13 · 0.1.0-beta.17
 
 **Windows x64 和 x86（32 位）便携版同步更新。** 64 位 Windows 建议下载 x64 版，内含 SDHLT 和 HLTools。32 位 Windows 请下载 x86 版，内含 SDHLT。完整解压到新的可写目录，双击 `gams.exe`。3D 视口和 F5 漫游需要 Vulkan。

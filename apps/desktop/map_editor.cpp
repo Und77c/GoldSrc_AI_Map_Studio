@@ -2149,8 +2149,8 @@ class MapViewport final : public QWidget {
             gridLabelDpi = logicalDpiY();
         }
         QRegion occupiedLabels;
-        for (auto it = labelBounds.cbegin(); it != labelBounds.cend(); ++it) {
-            const auto name = shown.entityLabels.value(it.key());
+        const auto drawLabel = [&](int id, const QRectF& bounds) {
+            const auto name = shown.entityLabels.value(id);
             auto cached = gridLabels.find(name);
             if (cached == gridLabels.end()) {
                 const auto label = metrics.elidedText(name, Qt::ElideRight, width() - 8);
@@ -2159,17 +2159,22 @@ class MapViewport final : public QWidget {
                 cached = gridLabels.insert(name, {text, metrics.horizontalAdvance(label)});
             }
             const auto labelWidth = cached->width;
-            const auto x = qBound(4., it.value().center().x() - labelWidth * .5,
-                                  double(qMax(4, width() - labelWidth - 4)));
-            const auto y = it.value().top() - 4 - metrics.descent();
-            const QPointF topLeft(x, y - metrics.ascent());
-            if (detailTimer.isActive()) {
-                const auto textRect = QRectF(topLeft, QSizeF(labelWidth, metrics.height())).toAlignedRect();
-                if (it.key() != e.entity && occupiedLabels.intersects(textRect)) continue;
-                occupiedLabels += textRect;
+            const int x = qBound(4, qRound(bounds.center().x() - labelWidth * .5), qMax(4, width() - labelWidth - 4));
+            const int line = metrics.height() + 2;
+            const int above = qFloor(bounds.top()) - line - 2;
+            const int below = qCeil(bounds.bottom()) + 4;
+            for (int y : {above, below, above - line, below + line}) {
+                const QRect box(x, y, labelWidth, line);
+                if (!rect().contains(box) || occupiedLabels.intersects(box)) continue;
+                occupiedLabels += box;
+                p.drawStaticText(box.topLeft(), cached->text);
+                return;
             }
-            p.drawStaticText(topLeft, cached->text);
-        }
+        };
+        // Reserve the selected entity's caption first, even when several projections coincide.
+        if (labelBounds.contains(e.entity)) drawLabel(e.entity, labelBounds.value(e.entity));
+        for (auto it = labelBounds.cbegin(); it != labelBounds.cend(); ++it)
+            if (it.key() != e.entity) drawLabel(it.key(), it.value());
     }
     void paintEvent(QPaintEvent*) override {
 #ifdef GAMS_VIEWPORT_LAB
@@ -7019,12 +7024,22 @@ void MapEditor::showModelLoad() {
         .arg(load.triangles)
         .arg(pane ? uiText("相机视野内估算 %1 个三角形").arg(load.viewTriangles) : uiText("当前无透视视图"))
         .arg(load.unresolved));
+    summary->setWordWrap(true);
     layout->addWidget(summary);
     auto* table = new QTableWidget(int(load.rows.size()), 6);
     table->setHorizontalHeaderLabels({uiText("模型"), uiText("全图实例"), uiText("全图三角形"), uiText("视野实例"), uiText("视野三角形"), uiText("未解析实例")});
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
-    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    auto* header = table->horizontalHeader();
+    for (int i = 1; i < table->columnCount(); ++i) {
+        auto* item = table->horizontalHeaderItem(i);
+        auto title = item->text();
+        if (header->fontMetrics().horizontalAdvance(title) <= 112) continue;
+        const int space = title.indexOf(' ');
+        if (space > 0) item->setText(title.replace(space, 1, '\n'));
+    }
+    header->setMinimumSectionSize(qMax(80, header->sectionSizeHint(0)));
+    header->setSectionResizeMode(0, QHeaderView::Stretch);
     table->verticalHeader()->hide();
     for (int i = 0; i < load.rows.size(); ++i) {
         const auto& row = load.rows[i];
@@ -7033,6 +7048,7 @@ void MapEditor::showModelLoad() {
             QString::number(row.unresolved)};
         for (int j = 0; j < cells.size(); ++j)
             table->setItem(i, j, new QTableWidgetItem(cells[j]));
+        table->item(i, 0)->setToolTip(row.path);
     }
     layout->addWidget(table);
     auto* note = new QLabel(uiText("按草稿中点实体引用的 MDL 和当前 body 统计。全图达到 %1 个三角形时提示复查。"

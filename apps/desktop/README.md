@@ -142,3 +142,9 @@ GPU 每帧照常做深度测试。`editor_render.cpp` 在提交绘制后判断 C
 在 F2 切换语言后，用 F1 对照[使用手册](../../docs/manual/getting-started.md)。草稿复核表用「已删除」描述结果，按钮用「删除」执行操作。底图菜单的侧视 XZ、前视 YZ 应与视口标题一致。贴图面板中的两种 NULL 操作分别作用于点击面和同一固体的其他面。
 
 修改文字时同步检查 `resources/i18n` 里的占位符、快捷键和文件筛选器。运行 `EditorLayoutTest.Language*` 和 `EditorLayers.*` 检查词典、手册及底图菜单。
+
+### 三语排版回归
+
+用 `gams_ui_tests --gtest_filter=LocalizedLayout.*` 打开合成房间，逐页测量中英俄界面的按钮、表头、控件交叠和设置页滚动范围。也检查 F1 手册的章节切换、F9 两种模式以及在 F2 从中文切换到俄文的结果。默认使用隔离的测试设置。
+
+在 Windows 上分别设置 `QT_SCALE_FACTOR` 为 `1`、`1.25` 和 `1.5`。如需复查截图，将 `GAMS_LAYOUT_AUDIT` 指向已创建的空目录并设置 `GAMS_LAYOUT_CAPTURE=1`。窗口或选项卡状态的记录可重复，不能把记录行数当作独立窗口数量。极窄屏幕上的工具页允许滚动，优先保留完整按钮文字。

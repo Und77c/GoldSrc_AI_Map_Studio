@@ -31,6 +31,7 @@ EntityBrowser::EntityBrowser(QWidget* parent) : QDialog(parent) {
     properties.setSelectionBehavior(QAbstractItemView::SelectRows);
     properties.setSelectionMode(QAbstractItemView::SingleSelection);
     properties.horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    properties.horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
     pane->addWidget(&properties, 2);
     pane->addWidget(new QLabel(uiText("所选字段的引用关系"), details));
     links.setObjectName("entityLinks");

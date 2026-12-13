@@ -111,6 +111,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     const auto dialogTitle = history ? uiText("将历史设置用于下一次 F9") : uiText("运行地图 (Run Map)");
     setWindowTitle(dialogTitle);
     auto* layout = new QVBoxLayout(this);
+    layout->setSpacing(4);
     auto* pages = new QStackedWidget;
     auto* normal = new QWidget;
     auto* stages = new QGridLayout(normal);
@@ -217,13 +218,16 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     for (int stage = 0; stage < modes.size(); ++stage) {
         auto* extra = new QLineEdit(savedArguments.value(stageNames[stage]).toString());
         extra->setObjectName("stageArguments" + stageNames[stage]);
-        extra->setPlaceholderText(uiText("例如 -verbose，含空格的值用双引号括起"));
+        extra->setPlaceholderText("-verbose");
+        extra->setToolTip(uiText("例如 -verbose，含空格的值用双引号括起"));
         arguments->addWidget(extra);
         argumentFields << extra;
         auto* field = new QLineEdit(savedOutputs.value(stageNames[stage]).toString());
         field->setObjectName("expectedOutput" + stageNames[stage]);
-        field->setPlaceholderText(stage == int(Stage::CSG) ? uiText("例如 level.p0，留空跳过检查")
-                                                          : uiText("例如 level.bsp，留空跳过检查"));
+        field->setPlaceholderText(stage == int(Stage::CSG) ? "level.p0" : "level.bsp");
+        field->setMinimumWidth(field->fontMetrics().horizontalAdvance("level.bsp") + 16);
+        field->setToolTip(stage == int(Stage::CSG) ? uiText("例如 level.p0，留空跳过检查")
+                                                  : uiText("例如 level.bsp，留空跳过检查"));
         auto* checkPage = new QWidget;
         auto* checkLayout = new QHBoxLayout(checkPage);
         checkLayout->setContentsMargins(0, 0, 0, 0);

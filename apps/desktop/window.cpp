@@ -34,6 +34,7 @@
 #include <QRegularExpression>
 #include <QSplitter>
 #include <QScreen>
+#include <QScrollArea>
 #include <QStatusBar>
 #include <QStyleHints>
 #include <QTemporaryDir>
@@ -153,8 +154,14 @@ void Window::addToolWindow(QWidget* content, const QString& title) {
     dialog->setWindowTitle(title);
     auto* layout = new QVBoxLayout(dialog);
     layout->setContentsMargins(0, 0, 0, 0);
-    layout->addWidget(content);
-    dialog->resize(QSize(960, 680).boundedTo(screen()->availableGeometry().size()));
+    // On small screens even wrapped action rows can exceed the work area.
+    auto* scroll = new QScrollArea(dialog);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setWidgetResizable(true);
+    scroll->setWidget(content);
+    content->setAutoFillBackground(false);
+    layout->addWidget(scroll);
+    dialog->resize(QSize(960, 680).boundedTo(screen()->availableGeometry().size() - QSize(24, 56)));
 }
 void Window::showToolWindow(QWidget* content) {
     auto* dialog = content->window();
@@ -352,14 +359,17 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     auto* previewGroup = new QGroupBox(uiText("三维预览"));
     auto* previewLayout = new QVBoxLayout(previewGroup);
     iv->addWidget(previewGroup);
-    auto* previewRow = new QHBoxLayout;
+    auto* previewRow = new QGridLayout;
     previewLayout->addLayout(previewRow);
     auto* showViewer = new QPushButton(uiText("打开或重载三维预览"), inspector);
     auto* reconnect = new QPushButton(uiText("重新连接预览器"), inspector);
     auto* closePreview = new QPushButton(uiText("关闭预览场景"), inspector);
     auto* chooseWads = new QPushButton(uiText("选择预览用 WAD…"), inspector);
-    for (auto* button : {showViewer, chooseWads, reconnect, closePreview}) previewRow->addWidget(button);
-    previewRow->addStretch();
+    previewRow->addWidget(showViewer, 0, 0);
+    previewRow->addWidget(chooseWads, 0, 1);
+    previewRow->addWidget(reconnect, 1, 0);
+    previewRow->addWidget(closePreview, 1, 1);
+    previewRow->setColumnStretch(2, 1);
     showViewer->setObjectName("open3DPreview");
     closePreview->setObjectName("close3DPreview");
     previewStatus.setObjectName("previewStatus");
@@ -489,13 +499,14 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     historyCommands->addWidget(&compareTextures);
     connect(&compareTextures, &QPushButton::clicked, this, &Window::compareHistoryTextures);
     historyCommands->addStretch();
-    historyCommands->addWidget(&reuseQuality);
+    auto* rebuildRow = new QHBoxLayout;
+    rebuildRow->addWidget(&reuseQuality);
     restoreSettings.setObjectName("restoreBuildSettings");
-    historyCommands->addWidget(&restoreSettings);
+    rebuildRow->addWidget(&restoreSettings);
     connect(&restoreSettings, &QPushButton::clicked, this, [this] { restoreHistorySettings(false); });
     rerunHistory.setObjectName("rerunHistoricalBuild");
     rerunHistory.setToolTip(uiText("用这条记录的编译设置、地图和配套资源快照立即重跑。"));
-    historyCommands->addWidget(&rerunHistory);
+    rebuildRow->addWidget(&rerunHistory);
     connect(&rerunHistory, &QPushButton::clicked, this, [this] { restoreHistorySettings(true); });
     auto copyDirectory = [this]() -> QString {
         const auto selected = history.selectedItems();
@@ -513,6 +524,8 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     });
     historyLayout->addLayout(filesRow);
     historyLayout->addLayout(historyCommands);
+    rebuildRow->addStretch();
+    historyLayout->addLayout(rebuildRow);
     historyLogs.setObjectName("viewStageLogs");
     connect(&historyLogs, &QPushButton::clicked, this, &Window::showStageLogs);
     historyAssets->setObjectName("inspectBuildAssets");

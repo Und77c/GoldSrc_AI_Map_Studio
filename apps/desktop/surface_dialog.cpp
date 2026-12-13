@@ -51,12 +51,15 @@ FaceMapping sampleMapping(MapFace face, QVector3D normal) {
     mapping.axes = textureVectors(face, normal);
     return mapping;
 }
-QPushButton* panelButton(const QString& text) {
-    auto* button = new QPushButton(text);
-    button->setMinimumWidth(button->fontMetrics().horizontalAdvance(text) + 12);
-    button->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
-    return button;
-}
+class PanelButton final : public QPushButton {
+  public:
+    explicit PanelButton(const QString& text) : QPushButton(text) {
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    }
+    QSize minimumSizeHint() const override {
+        return {fontMetrics().size(Qt::TextShowMnemonic, text()).width() + 16, sizeHint().height()};
+    }
+};
 class TextureNameList final : public QStringListModel {
   public:
     explicit TextureNameList(EditorMaterials& source) : materials(source) {}
@@ -394,13 +397,13 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
     faceAlign.setToolTip(uiText("面对齐"));
     connect(&worldAlign, &QCheckBox::clicked, this, [this] { orient(false, false); refreshAlignment(); });
     connect(&faceAlign, &QCheckBox::clicked, this, [this] { orient(true, false); refreshAlignment(); });
-    auto* reset = panelButton(uiText("重置"));
+    auto* reset = new PanelButton(uiText("重置"));
     form.addWidget(reset, 2, 4);
     connect(reset, &QPushButton::clicked, this, [this] { orient(false, true); });
     for (int degrees : {45, 60, 90}) {
-        auto* rotate = panelButton(QString::number(degrees));
+        auto* rotate = new PanelButton(QString::number(degrees));
         rotate->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        rotate->setFixedWidth(rotate->minimumWidth());
+        rotate->setFixedWidth(rotate->minimumSizeHint().width());
         rotate->setToolTip(uiText("旋转 +%1°").arg(degrees));
         angles.addWidget(rotate);
         connect(rotate, &QPushButton::clicked, this, [this, degrees] {
@@ -416,7 +419,7 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
                          TextureJustify::Top, TextureJustify::Bottom, TextureJustify::Center};
     const std::array<int, 6> rows{0, 1, 1, 0, 2, 1}, cols{0, 0, 2, 1, 1, 1};
     for (int i = 0; i < edges.size(); ++i) {
-        auto* edge = panelButton(edges[i]);
+        auto* edge = new PanelButton(edges[i]);
         edge->setToolTip(edgeNames[i]);
         edge->setAccessibleName(edgeNames[i]);
         alignment.addWidget(edge, rows[i], cols[i]);

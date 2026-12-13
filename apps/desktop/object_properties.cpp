@@ -942,7 +942,7 @@ void Window::showMapProperties(int id) {
                                                      : QString("%1 (%2)").arg(label).arg(mask);
             check->setAccessibleName(description);
             check->setToolTip(description);
-            check->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            check->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
             check->setMinimumHeight(18);
             check->setProperty("mask", mask);
             const int row = i < 24 ? i % 8 : 8 + (i - 24) / 3;

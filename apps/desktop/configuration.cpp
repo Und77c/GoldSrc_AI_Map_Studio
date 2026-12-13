@@ -8,6 +8,7 @@
 #include <QApplication>
 #include <QDialogButtonBox>
 #include <QScreen>
+#include <QTabBar>
 #include <QFileDialog>
 #include <QGridLayout>
 #include <QGroupBox>
@@ -486,7 +487,6 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     dialog.setStyleSheet(
         "QGroupBox { border: 1px solid palette(midlight); margin-top: 0.6em; padding-top: 0.4em; }"
         "QGroupBox::title { subcontrol-origin: margin; left: 7px; padding: 0 3px; }");
-    dialog.resize(QSize(500,640).boundedTo(screen()->availableGeometry().size()-QSize(24,64)));
     auto* outer = new QVBoxLayout(&dialog);
     auto* pages = new QTabWidget;
     PreferenceEdits edits{settings, {}};
@@ -509,6 +509,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* appearance = row(appearanceGroup, uiText("主题"));
     auto* themeChoice = new QComboBox;
     themeChoice->setObjectName(themeSetting);
+    themeChoice->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     for (const auto& theme : themes)
         themeChoice->addItem(uiText(theme.label), QString::fromLatin1(theme.key));
     themeChoice->setCurrentIndex(qMax(0, themeChoice->findData(settings.value(themeSetting).toString())));
@@ -1084,6 +1085,24 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     for (auto* button : buttons->buttons())
         button->setMinimumWidth(73);
     buttons->button(QDialogButtonBox::Ok)->setDefault(true);
+    // QScrollArea intentionally hides its content's minimum width from the tab book.
+    // Allow for both frames and vertical scroll bars on the nested game pages.
+    const auto fitPages = [&dialog, pages, sections] {
+        const int gutter = dialog.style()->pixelMetric(QStyle::PM_ScrollBarExtent) + 24;
+        int width = qMax(500, pages->tabBar()->sizeHint().width() + 32);
+        for (auto* book : {pages, sections}) {
+            const int margins = 28 + (book == pages ? gutter : 2 * gutter + 24);
+            for (int i = 0; i < book->count(); ++i) {
+                auto* scroll = qobject_cast<QScrollArea*>(book->widget(i));
+                if (scroll) width = qMax(width, scroll->widget()->minimumSizeHint().width() + margins);
+            }
+        }
+        const auto available = dialog.screen()->availableGeometry().size() - QSize(24, 64);
+        dialog.resize(QSize(width, 640).expandedTo(dialog.size()).boundedTo(available));
+    };
+    dialog.resize(500, 640);
+    fitPages();
+    connect(language, &QComboBox::currentIndexChanged, &dialog, fitPages, Qt::QueuedConnection);
     auto apply = [&] {
         QVariantMap walkKeys{{"_version", WalkControls::bindingVersion}};
         QSet<int> usedKeys;
