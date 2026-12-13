@@ -37,6 +37,15 @@ python services/updates/share_dotnet.py build_release/update-beta7/GAMS-0.1.0-be
 
 ### 现有发布流程
 
+Windows x64 和 x86（32 位）**0.1.0-beta.17** 共用发布序号 **17**。两个便携包均在 [GitHub Release](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.17) 发布，独立签名清单保持原状。下载对应平台的 ZIP，完整解压到新目录后运行 `gams.exe`。
+
+| 便携包 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 79,253,497 | `5636bf1506f69b8b39a4590b33a18e1c2a2a163f68b76ff48b86a52f9f1d8e66` |
+| Windows x86 | 99,158,764 | `664d458767ff6382f6f70d48425490a4fcd1dd13e885876c8adf9ff8142ee954` |
+
+两版均验证启动、合成 RMF 导入、MCP 标准输入输出和本机 HTTP 调用。用随包工具编译合成房间，x64 的 SDHLT、HLTools 和 x86 的 SDHLT 均完成 CSG、BSP、VIS、RAD。与各自上一版相比，编译器工具组的 27 个和 18 个文件分别逐字节相同。使用 beta.16 安装脚本升级 x64 临时副本，432 个文件核验通过，额外放入的合成 MAP 保持原样。x86 在 WoW64 下验证，未在原生 32 位 Windows 上测试。
+
 Windows x64 **0.1.0-beta.16** 使用软件发布序号 **16**。在「帮助 → 检查更新…」获取新版，或从 [GitHub Release](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.16) 下载便携包。Windows x86 仍使用 beta.13。
 
 | 便携包 | 字节数 | SHA-256 |
