@@ -134,6 +134,10 @@ bool overlaps(const QList<BrushPolygon>& faces, QVector3D center) {
 } // namespace
 
 PlayerClearance checkPlayerClearance(const MapDocument& map) {
+    return probePlayerClearance(map, {});
+}
+
+PlayerClearance probePlayerClearance(const MapDocument& map, const QList<QVector3D>& candidates) {
     PlayerClearance report;
     QList<Entity> entities;
     QHash<QByteArrayView, int> targets;
@@ -184,6 +188,17 @@ PlayerClearance checkPlayerClearance(const MapDocument& map) {
             site.state = ClearanceState::InvalidOrigin;
         report.sites.append(site);
     }
+    // Probe hypothetical spawns in the same collision pass. Keep the public site list map-only.
+    const auto actual = report.sites.size();
+    if (map.region() == MapRegion::Known) {
+        for (const auto& point : candidates) {
+            if (!std::isfinite(point.lengthSquared()) || std::abs(point.x()) > 65535 ||
+                std::abs(point.y()) > 65535 || std::abs(point.z()) > 65535) continue;
+            PlayerSite probe;
+            probe.origin = point;
+            report.sites.append(probe);
+        }
+    }
     QList<int> order;
     for (int i = 0; i < report.sites.size(); ++i)
         if (report.sites[i].state == ClearanceState::Clear)
@@ -226,6 +241,14 @@ PlayerClearance checkPlayerClearance(const MapDocument& map) {
             }
         }
     }
+    if (!report.skippedBrushes) {
+        for (auto i = actual; i < report.sites.size(); ++i)
+            if (report.sites.at(i).state == ClearanceState::Clear) {
+                report.suggestedSpawn = report.sites.at(i).origin;
+                break;
+            }
+    }
+    report.sites.resize(actual);
     return report;
 }
 } // namespace gams

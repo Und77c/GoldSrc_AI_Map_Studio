@@ -156,6 +156,7 @@ bool fitsStaticPass(const StaticBrushKey& key) {
 } // namespace
 struct WalkGpu::State {
     std::unique_ptr<BrushBackend> backend;
+    QList<float> overlayDepth;
     bool vulkan{};
 #ifdef GAMS_VIEWPORT_LAB
     QOpenGLContext context;
@@ -258,6 +259,7 @@ struct WalkGpu::State {
         if (!entry.id) {
             const auto rgba = image.convertToFormat(QImage::Format_RGBA8888);
             entry = {colorTexture(rgba), rgba.sizeInBytes()};
+            if (backend && entry.id) entry.bytes += backend->mipBytes(entry.id);
             if (!entry.id) ready = false;
             cacheBytes += entry.bytes;
         }
@@ -289,6 +291,8 @@ struct WalkGpu::State {
         for (const auto& draw : models.draws)
             for (int i = draw.firstBatch; i < draw.endBatch; ++i)
                 active.insert(models.batches[i].diffuse);
+        for (const auto& overlay : models.overlays)
+            active.insert(overlay.batch.diffuse);
 
         // Cached batches contain texture IDs. Rebuild them after any eviction.
         clearGeometry();
@@ -403,6 +407,7 @@ bool WalkGpu::hasWindowTarget() const {
 }
 QString WalkGpu::device() const { return state->device; }
 bool WalkGpu::isVulkan() const { return state->vulkan; }
+QList<float>& WalkGpu::overlayDepth() { return state->overlayDepth; }
 BrushTextureStats WalkGpu::textureStats() const {
     return state->backend ? state->backend->textureStats() : BrushTextureStats{};
 }
@@ -425,6 +430,7 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     s.models.batches.resize(s.residentBatches);
     s.models.vertices.resize(s.residentVertices);
     s.models.draws.clear();
+    s.models.overlays.clear();
     s.modelBatches.clear();
     s.vertices.clear();
     s.batches.clear();
@@ -579,7 +585,7 @@ bool WalkGpu::configureSky(const EditorCamera& camera, QSize pixels) {
     return s.nativeSky;
 }
 void WalkGpu::face(const QList<WalkViewVertex>& poly, FaceKey key, const QImage* image, QRgb flat, float shade,
-                   const WalkLightmap* lighting, bool selected, bool sky) {
+                   const WalkLightmap* lighting, bool selected, bool sky, QRect blendBounds, int alpha) {
     auto& s = *state;
     unsigned diffuse = s.white, light = s.white;
     if (image && image->isNull())
@@ -603,13 +609,16 @@ void WalkGpu::face(const QList<WalkViewVertex>& poly, FaceKey key, const QImage*
         light = entry.id;
         shade = 1;
     }
-    const int start = int(s.vertices.size());
+    const bool overlay = !blendBounds.isEmpty();
+    auto& vertices = overlay ? s.models.vertices : s.vertices;
+    const int start = int(vertices.size());
     const float offset = s.filter ? .5f : 0.f;
     auto append = [&](const WalkViewVertex& p) {
-        s.vertices.push_back(
+        vertices.push_back(
             {p.view.x(), p.view.y(), p.view.z(), image ? float(p.uv.x() + offset) / image->width() : 0,
              image ? float(p.uv.y() + offset) / image->height() : 0,
-             lighting ? float((p.plane.x() - lighting->u0) * lighting->us + .5) / lighting->width : 0,
+             lighting ? float((p.plane.x() - lighting->u0) * lighting->us + .5) / lighting->width :
+                        (overlay ? float(alpha) : 0.f),
              lighting ? float((p.plane.y() - lighting->v0) * lighting->vs + .5) / lighting->height : 0,
              qRed(flat) * shade / 255.f, qGreen(flat) * shade / 255.f, qBlue(flat) * shade / 255.f,
              selected ? 2.f / 3.f : 0.f, float(p.plane.x()), float(p.plane.y()), float(p.uv.x()), float(p.uv.y())});
@@ -619,7 +628,11 @@ void WalkGpu::face(const QList<WalkViewVertex>& poly, FaceKey key, const QImage*
         append(poly[i - 1]);
         append(poly[i]);
     }
-    const int count = int(s.vertices.size()) - start;
+    const int count = int(vertices.size()) - start;
+    if (overlay) {
+        s.models.overlays.push_back({{diffuse, 0, start, count}, blendBounds});
+        return;
+    }
     if (!s.batches.empty() && s.batches.back().diffuse == diffuse && s.batches.back().light == light && s.batches.back().sky == sky)
         s.batches.back().count += count;
     else
@@ -708,13 +721,20 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
     frame.draws.push_back({view * model.transform, picking, selected ? 2.f/3.f : 0.f, first, end});
     s.modelFarClip = camera.farClip;
 }
-bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds, bool keepOnGpu) {
+bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds, bool keepOnGpu,
+                      const BrushScene* stationarySelection) {
     auto& s = *state;
     if (s.backend) {
         const auto& batches = s.pass == BrushPass::Reuse ? s.staticBatches : s.batches;
-        s.ready = s.ready && s.backend->render(s.vertices, batches, s.pass, s.models, s.modelFarClip, image, depth, pointIds);
+        // Keep the original batches and their texture IDs together. Reuse still
+        // goes through prepareStaticBrushes and its full material/scene key.
+        const bool preserve = s.vulkan && stationarySelection && s.pass == BrushPass::Stream &&
+            s.staticBytes && s.staticKey && s.staticKey->brushes.isSharedWith(stationarySelection->brushes) &&
+            s.vertices.size() <= staticBufferLimit / sizeof(Vertex);
+        const auto mode = preserve ? BrushPass::StreamSelection : s.pass;
+        s.ready = s.ready && s.backend->render(s.vertices, batches, mode, s.models, s.modelFarClip, image, depth, pointIds);
         if (s.ready) s.models.uploadedVertices = s.residentVertices;
-        s.finishUpload(s.ready ? qsizetype(s.vertices.size() * sizeof(Vertex)) : 0);
+        if (!preserve || !s.ready) s.finishUpload(s.ready ? qsizetype(s.vertices.size() * sizeof(Vertex)) : 0);
         return s.ready;
     }
 #ifdef GAMS_VIEWPORT_LAB

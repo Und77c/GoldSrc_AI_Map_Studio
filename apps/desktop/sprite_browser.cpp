@@ -87,7 +87,7 @@ QWidget* createSpriteFilePreview(spr::Sprite sprite, QWidget* parent) {
     return canvas;
 }
 
-SpriteBrowser::SpriteBrowser(QWidget* parent) : QWidget(parent) {
+SpriteBrowser::SpriteBrowser(QWidget* parent, const QString& directory) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     auto* bar = new QHBoxLayout;
     layout->addLayout(bar);
@@ -137,8 +137,8 @@ SpriteBrowser::SpriteBrowser(QWidget* parent) : QWidget(parent) {
     layout->addWidget(status);
     play->setEnabled(false);
     slider->setEnabled(false);
-    connect(open, &QPushButton::clicked, this, [this] {
-        auto path = QFileDialog::getOpenFileName(this, uiText("打开精灵"), {}, uiText("GoldSrc 精灵 (*.spr)"));
+    connect(open, &QPushButton::clicked, this, [this, directory] {
+        auto path = QFileDialog::getOpenFileName(this, uiText("打开精灵"), directory, uiText("GoldSrc 精灵 (*.spr)"));
         if (!path.isEmpty())
             openSprite(path);
     });

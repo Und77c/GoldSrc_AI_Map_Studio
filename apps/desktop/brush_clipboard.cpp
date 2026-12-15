@@ -44,14 +44,22 @@ Result<BrushClipboard> BrushClipboard::capture(const MapDraft& d, const BrushKey
     return read(world + "}\n" + entities);
 }
 Result<BrushClipboard> BrushClipboard::read(const QByteArray& bytes, std::stop_token stop) {
+    return readFragment(bytes, stop, false);
+}
+Result<BrushClipboard> BrushClipboard::readAssembly(const QByteArray& bytes) {
+    return readFragment(bytes, {}, true);
+}
+Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std::stop_token stop, bool assembly) {
     auto doc = MapDocument::parse(bytes);
     if (!doc || doc.value().region() != MapRegion::Known || doc.value().entities().isEmpty())
         return invalid(uiText("剪贴板中的固体选区无法读取。"));
     BrushClipboard clip(doc.value());
+    clip.assembly_ = assembly;
     QVector3D low, high;
     for (int row = 0; row < clip.source.entities().size(); ++row) {
         const auto& e = clip.source.entities()[row];
         int classes = 0;
+        std::optional<QVector3D> point;
         for (const auto& pair : e.pairs) {
             const auto key = clip.source.view(pair.key);
             if (key == "classname") {
@@ -60,14 +68,25 @@ Result<BrushClipboard> BrushClipboard::read(const QByteArray& bytes, std::stop_t
                     (value.compare("worldspawn", Qt::CaseInsensitive) == 0) != (row == 0))
                     return invalid(uiText("剪贴板实体的类别无效。"));
                 ++classes;
+            } else if (assembly && key == "model" && clip.source.view(pair.value).startsWith('*')) {
+                return invalid(uiText("剪贴板实体的类别无效。"));
             } else if (row > 0 && key == "origin") {
                 auto checked = movedOrigin(clip.source.view(pair.value), {});
                 if (!checked)
                     return checked.error();
+                if (assembly && e.brushes.isEmpty()) {
+                    auto v = parseMapVector(clip.source.view(pair.value));
+                    if (!v || point) return invalid(uiText("点实体需要唯一的有效 origin。"));
+                    point = QVector3D(v.value()[0], v.value()[1], v.value()[2]);
+                }
             }
         }
-        if (classes != 1 || (row > 0 && e.brushes.isEmpty()))
+        if (classes != 1 || (!assembly && row > 0 && e.brushes.isEmpty()))
             return invalid(uiText("剪贴板只支持地图固体和固体实体。"));
+        if (assembly && row > 0 && e.brushes.isEmpty()) {
+            if (!point) return invalid(uiText("点实体需要唯一的有效 origin。"));
+            clip.points.append(*point);
+        }
         for (const auto& b : e.brushes) {
             if (stop.stop_requested())
                 return Error{"shape.cancelled", {}, {}};
@@ -87,8 +106,14 @@ Result<BrushClipboard> BrushClipboard::read(const QByteArray& bytes, std::stop_t
             clip.stamps.append(stamp.value());
         }
     }
-    if (clip.stamps.isEmpty())
+    if (clip.stamps.isEmpty() && clip.points.isEmpty())
         return invalid(uiText("剪贴板中没有固体。"));
+    if (clip.stamps.isEmpty()) low = high = clip.points.first();
+    for (auto p : std::as_const(clip.points))
+        for (int axis = 0; axis < 3; ++axis) {
+            low[axis] = std::min(low[axis], p[axis]);
+            high[axis] = std::max(high[axis], p[axis]);
+        }
     clip.anchor = (low + high) * 0.5f;
     return clip;
 }
@@ -220,8 +245,10 @@ Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeri
         for (int row = 0; row < source.entities().size(); ++row) {
             int id = row ? d.entityIdAt(firstNewRow + copy * perCopy + row - 1) : world;
             int count = int(source.entities()[row].brushes.size());
-            if (row && !count)
+            if (row && !count) {
                 selected.lastPoint = id;
+                selected.points.insert(id);
+            }
             for (int i = 0; i < count; ++i)
                 selected.brushes.insert({id, row ? i : firstBrush + copy * count + i});
         }

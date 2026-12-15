@@ -27,6 +27,14 @@ TEST(EntityLink, GeneratesUnusedNameAndRestoresBothFieldsWithOneUndo) {
     const auto nameId = d.pairId(link.door, 1), targetId = d.pairId(link.source, 2);
     const auto before = d.document().originalBytes();
     const auto rev = d.revision();
+    const auto proposed = link.plan(d, rev);
+    ASSERT_TRUE(proposed);
+    EXPECT_EQ(proposed.value().name, "door_4");
+    ASSERT_EQ(proposed.value().changes.size(), 2);
+    EXPECT_EQ(proposed.value().changes.at(0).pairId, nameId);
+    EXPECT_EQ(proposed.value().changes.at(1).pairId, targetId);
+    EXPECT_EQ(d.document().originalBytes(), before);
+    EXPECT_EQ(d.revision(), rev);
     auto made = link.apply(d, rev);
     ASSERT_TRUE(made) << made.error().message.toStdString();
     EXPECT_EQ(made.value(), "door_4");
@@ -35,6 +43,10 @@ TEST(EntityLink, GeneratesUnusedNameAndRestoresBothFieldsWithOneUndo) {
     EXPECT_EQ(nameId, d.pairId(link.door, 1));
     EXPECT_EQ(targetId, d.pairId(link.source, 2));
     EXPECT_EQ(d.revision(), rev + 1);
+    EXPECT_FALSE(link.plan(d, rev));
+    const auto unchanged = link.plan(d, d.revision());
+    ASSERT_TRUE(unchanged);
+    EXPECT_TRUE(unchanged.value().changes.isEmpty());
     EXPECT_FALSE(link.apply(d, rev));
     ASSERT_TRUE(link.apply(d, d.revision()));
     EXPECT_EQ(d.revision(), rev + 1);

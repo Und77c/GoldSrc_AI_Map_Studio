@@ -1,4 +1,7 @@
 #include "ui_language.h"
+#ifdef GAMS_GEMINI_ASSISTANT
+#include "gemini_settings.h"
+#endif
 #include "user_preferences.h"
 #include "window.h"
 #include "map_editor.h"
@@ -610,9 +613,9 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* walkSpeed = new QComboBox;
     walkSpeed->setObjectName("walkMaxSpeed");
     walkSpeed->setAccessibleName(uiText("行走预览最大速度"));
-    for (int speed : WalkControls::speeds) walkSpeed->addItem(QString::number(speed), speed);
-    walkSpeed->setCurrentIndex(walkSpeed->findData(bindings.maxSpeed));
     speedRow->addWidget(walkSpeed);
+    auto* walkGameLabel = new QLabel;
+    speedRow->addWidget(walkGameLabel);
     speedRow->addStretch();
     auto* airRow = row(walking, uiText("空中加速"));
     auto* airAcceleration = new QComboBox;
@@ -813,6 +816,27 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         field->setObjectName(QString("profile_") + key);
         directoriesByKey.insert(key, field);
     }
+    // Keep unapplied selections when switching games in this dialog.
+    QMap<WalkGame, int> pendingSpeeds;
+    auto walkGame = bindings.game;
+    auto refreshWalkSpeed = [&] {
+        const auto next = WalkControls::gameFor(profile->currentText(), directoriesByKey.value("modDir")->text());
+        if (walkSpeed->count() && next == walkGame) return;
+        walkGame = next;
+        const QSignalBlocker block(walkSpeed);
+        walkSpeed->clear();
+        const bool hl = walkGame == WalkGame::HalfLife;
+        walkGameLabel->setText(hl ? "Half-Life" : "CS 1.6");
+        for (int speed : WalkControls::speedChoices(walkGame)) walkSpeed->addItem(QString::number(speed), speed);
+        const int speed = pendingSpeeds.value(walkGame, WalkControls::savedSpeed(settings, walkGame));
+        walkSpeed->setCurrentIndex(walkSpeed->findData(speed));
+    };
+    refreshWalkSpeed();
+    connect(walkSpeed, &QComboBox::currentIndexChanged, &dialog, [&] {
+        pendingSpeeds.insert(walkGame, walkSpeed->currentData().toInt());
+    });
+    connect(profile, &QComboBox::currentTextChanged, &dialog, refreshWalkSpeed);
+    connect(directoriesByKey.value("modDir"), &QLineEdit::textChanged, &dialog, refreshWalkSpeed);
     auto* modelDirectories = new QLabel;
     modelDirectories->setObjectName("detectedModelDirectories");
     modelDirectories->setTextFormat(Qt::PlainText);
@@ -1068,6 +1092,13 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     propGroup->addWidget(propStatus);
     propPage->addStretch();
 
+#ifdef GAMS_GEMINI_ASSISTANT
+    auto* aiPage = tab(*pages, uiText("AI 接口"));
+    const int aiIndex = pages->count() - 1;
+    auto* gemini = new GeminiSettings;
+    aiPage->addWidget(gemini);
+    aiPage->addStretch();
+#endif
     int initialTab = compilerPage ? 3 : userPreferences::index("editor/configuration/tab", pages->count(), 0);
     if (toolPage == "playtest") initialTab = 3;
     if (toolPage == "Map2Prop") initialTab = propTab;
@@ -1104,6 +1135,12 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     fitPages();
     connect(language, &QComboBox::currentIndexChanged, &dialog, fitPages, Qt::QueuedConnection);
     auto apply = [&] {
+#ifdef GAMS_GEMINI_ASSISTANT
+        if (!gemini->ready()) {
+            pages->setCurrentIndex(aiIndex);
+            return false;
+        }
+#endif
         QVariantMap walkKeys{{"_version", WalkControls::bindingVersion}};
         QSet<int> usedKeys;
         for (int i = 0; i < WalkControls::Count; ++i) {
@@ -1199,7 +1236,8 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         if (fov->value() != settings.value("editor/camera/fov", 73).toInt()) settings.setValue("editor/camera/fov", fov->value());
         settings.setValue("editor/navigation/invertY", invert->isChecked());
         settings.setValue("editor/navigation/walkKeys", walkKeys);
-        settings.setValue(WalkControls::speedSetting, walkSpeed->currentData());
+        for (const auto& [gameMode, speed] : pendingSpeeds.asKeyValueRange())
+            settings.setValue(WalkControls::speedKey(gameMode), speed);
         settings.setValue(WalkControls::airAccelerationSetting, airAcceleration->currentData());
         settings.setValue("editor/defaultPointClass", point->currentText());
         settings.setValue("editor/defaultBrushClass", brush->currentText());
@@ -1214,8 +1252,10 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             return false;
         }();
         showModelDirectories();
-        if (rootsChanged || gameChanged)
-            refreshEditorRoots();
+        if (rootsChanged || gameChanged) {
+            for (auto* document : mapWindows())
+                document->refreshEditorRoots();
+        }
         if (rootsChanged || wasPacked != settings.value("editor/textures/pak").toBool() ||
             previousResources.value("wads").toStringList() != nextResources.value("wads").toStringList()) {
             syncEditorWads(true);
@@ -1246,6 +1286,9 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             settings.setValue(themeSetting, themeChoice->currentData());
             applyAppearance();
         }
+#ifdef GAMS_GEMINI_ASSISTANT
+        gemini->apply();
+#endif
         return true;
     };
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, &dialog, apply);

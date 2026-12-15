@@ -13,6 +13,65 @@
 #endif
 namespace gams {
 namespace {
+TEST(VulkanFiltering, DistantCheckerStaysStableWithoutBlurringCloseTexelsOrFillingHoles) {
+    WalkGpu gpu(BrushApi::Vulkan);
+    const QSize size(64, 64);
+    QImage image(size, QImage::Format_RGB32), tile(size, QImage::Format_RGBA8888);
+    for (int y = 0; y < size.height(); ++y)
+        for (int x = 0; x < size.width(); ++x)
+            tile.setPixelColor(x, y, (x + y) % 2 ? Qt::white : Qt::black);
+    QList<float> depth(64 * 64);
+    auto draw = [&](bool filter, double scale, double shift, double top = 0.) {
+        if (!gpu.begin(size, .5f, filter, true)) return false;
+        const double end = 64 * scale;
+        const QList<WalkViewVertex> quad{{{-32,32,32}, {shift,top}}, {{32,32,32}, {end+shift,top}},
+                                          {{32,-32,32}, {end+shift,end+top}}, {{-32,-32,32}, {shift,end+top}}};
+        gpu.face(quad, {0,0,0}, &tile, 0, 1, nullptr, false);
+        return gpu.resolve(image, depth);
+    };
+    ASSERT_TRUE(draw(true, 4, 0));
+    const auto uploads = gpu.textureStats().uploads;
+    const int first = qRed(image.pixel(32,32));
+    ASSERT_TRUE(draw(true, 4, 1));
+    const int second = qRed(image.pixel(32,32));
+    EXPECT_NEAR(first, 127.5, 1);
+    EXPECT_NEAR(second, 127.5, 1);
+    EXPECT_EQ(gpu.textureStats().uploads, uploads);
+    ASSERT_TRUE(draw(true, .25, -.125, -.125));
+    EXPECT_EQ(image.pixel(32,32), qRgb(0,0,0));
+    EXPECT_EQ(image.pixel(36,32), qRgb(255,255,255));
+    ASSERT_TRUE(draw(false, 4, 0));
+    EXPECT_EQ(image.pixel(32,32), qRgb(0,0,0));
+    ASSERT_TRUE(draw(false, 4, 1));
+    EXPECT_EQ(image.pixel(32,32), qRgb(255,255,255));
+    tile.setPixelColor(2, 2, Qt::transparent);
+    ASSERT_TRUE(draw(true, 4, 0));
+    EXPECT_EQ(image.pixel(32,32), qRgb(28,34,41));
+    EXPECT_EQ(depth[32*64+32], 0);
+}
+
+TEST(VulkanReadback, OverlayFrameOwnsReadbackWithoutWritingThroughOldImage) {
+    const QSize size(129, 85);
+    QList<QRgb> previous(size.width() * size.height(), qRgb(1,2,3));
+    QImage frame(reinterpret_cast<uchar*>(previous.data()), size.width(), size.height(), QImage::Format_RGB32);
+    QList<float> depth(previous.size());
+    {
+        WalkGpu gpu(BrushApi::Vulkan);
+        ASSERT_TRUE(gpu.begin(size, .5f, false, false));
+        gpu.face({{{-2,-2,8}}, {{2,-2,8}}, {{0,2,8}}}, {0,0,0}, nullptr, qRgb(0,0,0), 1, nullptr, false);
+        ASSERT_TRUE(gpu.resolve(frame, depth));
+        EXPECT_EQ(previous.first(), qRgb(1,2,3));
+        EXPECT_EQ(previous[42*129+64], qRgb(1,2,3));
+    }
+    EXPECT_EQ(frame.pixel(64,42), qRgb(0,0,0));
+    EXPECT_EQ(frame.pixel(128,84), qRgb(28,34,41));
+    EXPECT_FLOAT_EQ(depth[42*129+64], 1.f/8);
+    EXPECT_EQ(depth.last(), 0);
+    auto overlay = frame;
+    overlay.setPixel(64,42, qRgb(1,2,3));
+    EXPECT_EQ(frame.pixel(64,42), qRgb(0,0,0));
+}
+
 TEST(VulkanReadback, OpaqueFramesSkipUnusedPlanesAndRestoreThemForOverlays) {
     const auto map = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
     ASSERT_TRUE(map);
@@ -39,14 +98,18 @@ TEST(VulkanReadback, OpaqueFramesSkipUnusedPlanesAndRestoreThemForOverlays) {
     EXPECT_NE(visible, room);
     EXPECT_EQ(ids.pixel(105,66), 8u);
     EXPECT_EQ(gpu.lastReadbackBytes(), 2 * plane);
+    ASSERT_EQ(gpu.overlayDepth().size(), size.width() * size.height());
+    const auto* storage = gpu.overlayDepth().constData();
     scene.points.first().position.setX(200);
     EXPECT_EQ(draw(), room);
+    EXPECT_EQ(gpu.overlayDepth().constData(), storage);
     EXPECT_EQ(ids.pixel(105,66), 0u);
     scene.points.first().position.setX(-60);
     ids.fill(0xffffffffu);
     EXPECT_EQ(draw(), room);
     EXPECT_EQ(ids.pixel(105,66), 0u);
     EXPECT_EQ(gpu.lastReadbackBytes(), plane);
+    EXPECT_EQ(gpu.overlayDepth().capacity(), 0);
     camera.targetLinks = {{{160,20,60},{160,-20,60}}};
     EXPECT_EQ(draw(), room);
     EXPECT_EQ(gpu.lastReadbackBytes(), 2 * plane);
@@ -59,6 +122,28 @@ TEST(VulkanReadback, OpaqueFramesSkipUnusedPlanesAndRestoreThemForOverlays) {
     EXPECT_EQ(gpu.lastReadbackBytes(), plane);
     camera.farClip = 0;
     EXPECT_EQ(draw(), room);
+}
+
+TEST(VulkanFiltering, CountOnlyGeneratedLevelsAndReleaseBeforeFirstDraw) {
+    auto backend = makeVulkanBrushBackend();
+    ASSERT_TRUE(backend->begin({32,32}, .5f, true, true, 0, false));
+    const auto initial = backend->textureStats();
+    QImage tile(12, 6, QImage::Format_RGBA8888);
+    tile.fill(Qt::red);
+    const auto solid = backend->colorTexture(tile);
+    ASSERT_NE(solid, 0u);
+    EXPECT_EQ(backend->mipBytes(solid), 0);
+    tile.setPixelColor(11,5, Qt::blue);
+    const auto opaque = backend->colorTexture(tile);
+    ASSERT_NE(opaque, 0u);
+    EXPECT_EQ(backend->mipBytes(opaque), 4 * (6*3 + 3*1 + 1*1));
+    tile.setPixelColor(11,5, Qt::transparent);
+    const auto masked = backend->colorTexture(tile);
+    ASSERT_NE(masked, 0u);
+    EXPECT_EQ(backend->mipBytes(masked), 0);
+    for (auto id : {opaque, solid, masked}) backend->releaseTexture(id);
+    EXPECT_EQ(backend->textureStats().live, initial.live);
+    EXPECT_EQ(backend->textureStats().pending, initial.pending);
 }
 
 TEST(VulkanReadback, RetainedFrameSurvivesResizeRendererDestructionAndEditsToCopy) {
@@ -120,6 +205,42 @@ TEST(VulkanReadback, DISABLED_FixedRoomTiming) {
                   << " sha256=" << hash.toHex().constData() << std::endl;
         if (mode) EXPECT_EQ(ids.pixel(640,360), mode == 2 ? 8u : 0u);
     }
+}
+
+TEST(VulkanLifetime, StationaryBrushSelectionPreservesStaticPassUntilSceneChanges) {
+    const auto doc = MapDocument::read(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/room.map"));
+    ASSERT_TRUE(doc);
+    auto scene = BrushScene::build(MapDraft(doc.value()));
+    scene.points.clear();
+    ASSERT_FALSE(scene.brushes.isEmpty());
+    const auto first = scene.brushes.constFirst().index;
+    WalkGpu gpu(BrushApi::Vulkan), streamed(BrushApi::Vulkan);
+    EditorCamera camera{{1,2,55}, 0,-3};
+    const QSize size(209,131);
+    QHash<QString,QImage> textures;
+    auto draw = [&](WalkGpu& renderer, bool picked) {
+        camera.cacheStaticBrushes = &renderer == &gpu;
+        return renderMapGpu(renderer,scene,camera,size,textures,picked ? 0 : -1,picked ? first : -1,
+                            picked ? BrushKeys{{0,first}} : BrushKeys{}, {},RenderStyle::Flat,true);
+    };
+    const auto original = draw(gpu,false);
+    ASSERT_FALSE(original.isNull());
+    const auto bytes = gpu.staticBufferBytes();
+    ASSERT_GT(bytes,0);
+    for (int n = 0; n < 4; ++n) {
+        EXPECT_EQ(draw(gpu,true),draw(streamed,true));
+        EXPECT_EQ(gpu.staticBufferBytes(),bytes);
+        ASSERT_TRUE(gpu.begin(size,camera.focalRatio,false,true));
+        EXPECT_EQ(gpu.prepareStaticBrushes(scene,camera,textures,RenderStyle::Flat,0), WalkGpu::BrushPass::Reuse);
+        QImage image(size,QImage::Format_RGB32);
+        QList<float> depth;
+        ASSERT_TRUE(gpu.resolve(image,depth));
+        EXPECT_EQ(draw(gpu,false),original);
+    }
+    draw(gpu,true);
+    scene.brushes.removeLast();
+    ASSERT_TRUE(gpu.begin(size,camera.focalRatio,false,true));
+    EXPECT_NE(gpu.prepareStaticBrushes(scene,camera,textures,RenderStyle::Flat,0), WalkGpu::BrushPass::Reuse);
 }
 
 TEST(VulkanLifetime, DropPendingTexturesAndUploadEachSurvivingTextureOnce) {
@@ -765,6 +886,8 @@ TEST_P(BrushRendererTest, ToolFacesBlendBackToFrontAndRemainPickable) {
                 if (hardware && frame.isNull() && !cache && !transparent) GTEST_SKIP() << "GPU unavailable";
                 ASSERT_FALSE(frame.isNull());
                 EXPECT_EQ(frame.pixel(pixel), transparent ? qRgb(128,63,63) : qRgb(255,0,0));
+                if (hardware && gpu.isVulkan() && transparent)
+                    EXPECT_EQ(gpu.lastReadbackBytes(), frame.sizeInBytes());
             }
         }
     }
@@ -775,6 +898,115 @@ TEST_P(BrushRendererTest, ToolFacesBlendBackToFrontAndRemainPickable) {
     auto filtered = renderMap(scene, camera, size, textures, -1,-1, ClipGroup | TriggerGroup, {},{}, style,false);
     EXPECT_EQ(filtered.pixel(pixel), qRgb(0,255,0));
 }
+TEST(VulkanToolTransparency, KeepsBackgroundHolesDepthAndPointIdsWhenSwitchingViews) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({32,-48,-48}, {34,48,48}, "CLIP"));
+    auto scene = BrushScene::build(draft);
+    scene.points = {{31, {52,0,0}, "info_target"}};
+    QImage tile(8,8,QImage::Format_ARGB32);
+    tile.fill(Qt::red);
+    QHash<QString,QImage> textures{{"CLIP",tile}};
+    EditorCamera camera{{0,0,0}, 0, 0};
+    camera.transparentToolTextures = camera.cacheStaticBrushes = true;
+    QImage ids;
+    camera.pointIds = &ids;
+    WalkGpu gpu(BrushApi::Vulkan);
+    for (bool filter : {false, true}) {
+        camera.filter = filter;
+        for (auto size : {QSize(211,133), QSize(320,180), QSize(211,133)}) {
+            const QPoint at(size.width()/2, size.height()/2);
+            for (int mode : {0,1,2,3,0}) {
+                scene.points[0].position.setX(mode == 1 ? 14 : 52);
+                textures["CLIP"].fill(mode == 2 ? Qt::transparent : Qt::red);
+                const int hidden = mode == 3 ? ClipGroup : 0;
+                const auto cpu = renderMap(scene,camera,size,textures,-1,-1,hidden,{},{},RenderStyle::Textured,false);
+                const auto expectedId = ids.pixel(at);
+                const auto frame = renderMapGpu(gpu,scene,camera,size,textures,-1,-1,{},{},RenderStyle::Textured,false,hidden);
+                ASSERT_FALSE(frame.isNull());
+                EXPECT_EQ(frame.pixel(at), cpu.pixel(at));
+                EXPECT_EQ(frame.pixel(3,5), cpu.pixel(3,5));
+                EXPECT_EQ(ids.pixel(at), expectedId);
+                EXPECT_EQ(ids.pixel(at), mode ? 32u : 0u);
+                EXPECT_EQ(ids.pixel(3,5), 0u);
+                if (!mode) EXPECT_TRUE(gpu.overlayDepth().isEmpty());
+            }
+        }
+    }
+}
+
+TEST(VulkanToolTransparency, DisjointFacesWithMixedOpacityKeepPointOrderAndSelection) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({48,-36,-12}, {50,-8,12}, "HINT"));
+    ASSERT_TRUE(draft.addBox({48,8,-12}, {50,36,12}, "CLIP"));
+    ASSERT_TRUE(draft.addBox({72,-90,-64}, {74,90,64}, "WALL"));
+    auto scene = BrushScene::build(draft);
+    scene.brushes[0].renderMode = 2;
+    scene.brushes[0].renderAmount = 90;
+    QImage tile(8,8,QImage::Format_ARGB32);
+    QHash<QString,QImage> textures;
+    for (const auto& name : {"CLIP","HINT","WALL"}) {
+        tile.fill(name[0] == 'C' ? Qt::red : name[0] == 'H' ? Qt::blue : Qt::green);
+        textures.insert(name,tile);
+    }
+    EditorCamera camera{{0,0,0},0,0};
+    camera.transparentToolTextures = camera.cacheStaticBrushes = camera.entityOpacity = true;
+    const QSize size(320,180);
+    QImage ids;
+    camera.pointIds = &ids;
+    WalkGpu gpu(BrushApi::Vulkan);
+    for (int alpha : {255,90,255}) {
+        for (int x : {24,60}) {
+            scene.points = {{31, {float(x), x * .375f, 0}, "info_target", 2, alpha}};
+            const auto reference = renderMap(scene,camera,size,textures,31,-1,0,{},{},RenderStyle::Textured,true);
+            const auto refIds = ids;
+            const auto frame = renderMapGpu(gpu,scene,camera,size,textures,31,-1,{},{},RenderStyle::Textured,true);
+            ASSERT_FALSE(frame.isNull());
+            for (QPoint at : {QPoint(78,90), QPoint(160,90), QPoint(241,90), QPoint(54,80), QPoint(102,90)}) {
+                EXPECT_EQ(frame.pixel(at),reference.pixel(at));
+                EXPECT_EQ(ids.pixel(at),refIds.pixel(at));
+            }
+            if (alpha == 255) EXPECT_TRUE(gpu.overlayDepth().isEmpty());
+        }
+    }
+}
+
+TEST(VulkanToolTransparency, SpriteBetweenLayersKeepsItsHolesAndMovingItOffscreenRestoresColorOnly) {
+    auto map = MapDocument::parse("{\"classname\" \"worldspawn\"}\n"
+                                  "{\"classname\" \"env_sprite\" \"origin\" \"100 0 0\" \"model\" \"beacon.spr\"}");
+    ASSERT_TRUE(map);
+    MapDraft draft(map.value(), QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/check.map"));
+    ASSERT_TRUE(draft.addBox({140,-180,-150},{142,180,150},"CLIP"));
+    ASSERT_TRUE(draft.addBox({60,-90,-80},{62,90,80},"HINT"));
+    auto scene = BrushScene::build(draft);
+    MapModels models;
+    models.refresh(draft,scene.points);
+    ASSERT_EQ(scene.points.size(),1);
+    ASSERT_TRUE(models.sprite(scene.points.front().entity));
+    QImage ids, tile(8,8,QImage::Format_ARGB32);
+    tile.fill(Qt::blue);
+    QHash<QString,QImage> textures{{"CLIP",tile}};
+    tile.fill(Qt::red);
+    textures.insert("HINT",tile);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.transparentToolTextures = camera.cacheStaticBrushes = true;
+    camera.models = &models;
+    camera.pointIds = &ids;
+    WalkGpu gpu(BrushApi::Vulkan);
+    const QSize size(320,240);
+    for (int y : {0,500,0}) {
+        scene.points[0].position.setY(y);
+        for (int hidden : {0,int(HintGroup)}) {
+            const auto cpu = renderMap(scene,camera,size,textures,-1,-1,hidden,{},{},RenderStyle::Textured,false);
+            const auto expectedIds = ids;
+            const auto frame = renderMapGpu(gpu,scene,camera,size,textures,-1,-1,{},{},RenderStyle::Textured,false,hidden);
+            ASSERT_FALSE(frame.isNull());
+            EXPECT_EQ(frame,cpu);
+            EXPECT_EQ(ids,expectedIds);
+            EXPECT_EQ(gpu.lastReadbackBytes(), (y ? 1 : 2) * frame.sizeInBytes());
+        }
+    }
+}
+
 TEST(SoftwareOverlay, WrappedMaskedToolTextureMatchesGenericSampler) {
     auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
     ASSERT_TRUE(parsed);

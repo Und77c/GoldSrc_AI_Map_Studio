@@ -15,7 +15,7 @@ QWidget* createSpriteFilePreview(spr::Sprite sprite, QWidget* parent);
 class SpriteCanvas;
 class SpriteBrowser final : public QWidget {
   public:
-    explicit SpriteBrowser(QWidget* parent = nullptr);
+    explicit SpriteBrowser(QWidget* parent = nullptr, const QString& directory = {});
     bool openSprite(const QString& path, const QString& expectedHash = {});
 
   private:

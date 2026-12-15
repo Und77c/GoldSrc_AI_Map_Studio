@@ -87,34 +87,49 @@ class Waveform final : public QWidget {
     int frames{};
     QVector<int> peaks;
 };
-SoundBrowser::SoundBrowser(QWidget* parent) : QWidget(parent) {
+SoundBrowser::SoundBrowser(QWidget* parent, const std::optional<QString>& treeDirectory) : QWidget(parent) {
     auto* root = new QHBoxLayout(this);
     auto* panes = new QSplitter;
     root->addWidget(panes);
-    auto* left = new QWidget;
-    auto* sidebar = new QVBoxLayout(left);
     auto* open = new QPushButton(uiText("打开 WAV…"));
     open->setObjectName("soundOpen");
-    sidebar->addWidget(open);
-    auto* filter = new QLineEdit;
-    filter->setPlaceholderText(uiText("筛选同目录 WAV"));
-    sidebar->addWidget(filter);
-    files = new QFileSystemModel(this);
-    files->setFilter(QDir::Files | QDir::NoDotAndDotDot);
-    files->setNameFilterDisables(false);
-    files->setNameFilters({"*.wav"});
-    list = new QListView;
-    list->setModel(files);
-    list->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    list->setUniformItemSizes(true);
-    sidebar->addWidget(list);
-    panes->addWidget(left);
     auto* right = new QWidget;
     auto* layout = new QVBoxLayout(right);
+    if (treeDirectory) {
+        directory = *treeDirectory;
+        layout->addWidget(open, 0, Qt::AlignLeft);
+    } else {
+        auto* left = new QWidget;
+        auto* sidebar = new QVBoxLayout(left);
+        sidebar->addWidget(open);
+        auto* filter = new QLineEdit;
+        filter->setPlaceholderText(uiText("筛选同目录 WAV"));
+        sidebar->addWidget(filter);
+        files = new QFileSystemModel(this);
+        files->setFilter(QDir::Files | QDir::NoDotAndDotDot);
+        files->setNameFilterDisables(false);
+        files->setNameFilters({"*.wav"});
+        list = new QListView;
+        list->setModel(files);
+        list->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        list->setUniformItemSizes(true);
+        sidebar->addWidget(list);
+        panes->addWidget(left);
+        connect(filter, &QLineEdit::textChanged, this,
+                [this](const QString& s) { files->setNameFilters({"*" + s + "*.wav"}); });
+        connect(list, &QListView::activated, this, [this](const QModelIndex& ix) {
+            if (files->isDir(ix))
+                showDirectory(files->filePath(ix));
+            else
+                openSound(files->filePath(ix));
+        });
+    }
     panes->addWidget(right);
     panes->setChildrenCollapsible(false);
-    panes->setStretchFactor(1, 1);
-    panes->setSizes({220, 700});
+    if (list) {
+        panes->setStretchFactor(1, 1);
+        panes->setSizes({220, 700});
+    }
     title = new QLabel(uiText("声音浏览器"));
     title->setObjectName("soundTitle");
     title->setTextFormat(Qt::PlainText);
@@ -192,19 +207,11 @@ SoundBrowser::SoundBrowser(QWidget* parent) : QWidget(parent) {
     status->setWordWrap(true);
     status->setTextInteractionFlags(Qt::TextSelectableByMouse);
     layout->addWidget(status);
-    connect(filter, &QLineEdit::textChanged, this,
-            [this](const QString& s) { files->setNameFilters({"*" + s + "*.wav"}); });
     connect(open, &QPushButton::clicked, this, [this] {
         const auto path = QFileDialog::getOpenFileName(this, uiText("打开 WAV…"),
                                                       source.isEmpty() ? directory : source, "WAV (*.wav)");
         if (!path.isEmpty())
             openSound(path);
-    });
-    connect(list, &QListView::activated, this, [this](const QModelIndex& ix) {
-        if (files->isDir(ix))
-            showDirectory(files->filePath(ix));
-        else
-            openSound(files->filePath(ix));
     });
     connect(save, &QPushButton::clicked, this, [this] {
         const QFileInfo info(source);
@@ -335,7 +342,7 @@ void SoundBrowser::showDirectory(const QString& path) {
         window()->setWindowTitle(uiText("声音浏览器") + " · " + QDir::toNativeSeparators(path));
     }
     directory = path;
-    list->setRootIndex(files->setRootPath(path));
+    if (list) list->setRootIndex(files->setRootPath(path));
 }
 void SoundBrowser::hideEvent(QHideEvent* event) {
     stop();
@@ -355,7 +362,7 @@ bool SoundBrowser::openSound(const QString& path, const QString& expectedHash) {
         showDirectory(folder);
     sound = result.value();
     source = QFileInfo(path).absoluteFilePath();
-    list->setCurrentIndex(files->index(source));
+    if (list) list->setCurrentIndex(files->index(source));
     if (useSound)
         useSound->setEnabled(true);
     title->setText(QFileInfo(source).fileName());

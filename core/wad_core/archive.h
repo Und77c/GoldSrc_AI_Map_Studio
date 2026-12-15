@@ -26,7 +26,16 @@ Result<QList<Entry>> directory(QByteArrayView bytes);
 // Encode one editor image as a portable WAD3 with four mip levels and a shared palette.
 QSize imageTextureSize(QSize source);
 bool validImageTextureName(const QString& name);
-Result<QByteArray> fromImage(const QImage& image, const QString& name);
+struct WaterFog {
+    QRgb color{qRgb(48, 96, 112)};
+    quint8 density{32};
+};
+struct ImageTextureReport {
+    QImage preview;
+    bool reduced{};
+};
+Result<QByteArray> fromImage(const QImage& image, const QString& name, WaterFog fog = {},
+                             ImageTextureReport* report = nullptr);
 
 class Archive {
   public:

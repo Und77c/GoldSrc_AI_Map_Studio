@@ -8,6 +8,7 @@ namespace gams::assets {
 struct File {
     QString path, logical, type, hash, issue;
     qint64 bytes{};
+    bool metadataOnly() const { return hash.isEmpty() && issue.isEmpty(); }
 };
 struct Candidate {
     int file = -1, member = -1;
@@ -25,6 +26,8 @@ struct Index {
     QList<Reference> references;
     int uses{}, selectedFiles{}, uniqueContents{}, unresolved{};
     qint64 selectedBytes{}, contentBytes{};
+    int deferredFiles{};
+    bool inventoryOnly{};
     QJsonObject json() const;
 };
 Result<Index> scan(const Project& project, const std::optional<MapDocument>& draft = {}, QString buildId = {},

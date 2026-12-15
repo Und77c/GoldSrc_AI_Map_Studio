@@ -21,6 +21,7 @@ class AssetManager final : public QWidget {
     std::function<std::optional<MapDocument>(const QString&)> currentDraft;
     std::function<FgdCatalog()> currentFgd;
     std::function<bool(const QString&, const QString&, int, const QString&)> openFile;
+    std::function<bool(const QString&)> revealFile;
     std::function<void(const QString&)> place;
     std::function<void(const Project&)> rootsChanged;
     static QStringList configuredRoots(const Project&);
@@ -32,6 +33,9 @@ class AssetManager final : public QWidget {
   private:
     void selected();
     void openSelected();
+    QString selectedPath() const;
+    void revealSelected();
+    void applyFilter();
     QString logicalForPlacement() const;
     Project project;
     QString buildId;
@@ -43,7 +47,7 @@ class AssetManager final : public QWidget {
     QComboBox *mode, *candidates;
     QLineEdit* search;
     QTableView* table;
-    QPushButton *open, *placeButton, *scan, *exportButton;
+    QPushButton *open, *placeButton, *scan, *exportButton, *reveal, *copyPath;
     QLabel* status;
     QPlainTextEdit* detail;
 };

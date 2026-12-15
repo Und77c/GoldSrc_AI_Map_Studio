@@ -1,5 +1,1150 @@
 # 开发日志 · GAMS
 
+## 2026-12-15 · Windows 0.1.0-beta.19 发布验证
+
+按用户确认的发布范围，构建 Windows x64 与 x86 便携版，发布序号 19。GitHub 提供两版，自动更新服务分发相同的 x64 ZIP。[下载、校验值和升级说明](../../services/updates/README.md#现有发布流程)
+
+- 使用 MSVC 2022、Qt 6 和 Ninja，在 `build_qa/asset-path-x64` 与 `build_qa/assistant-m30-x86` 中执行 `ninja gams gams_mcp gams_update_tests gams_ui_tests`。Release 关闭视口对照和可选模型接口，3D 视口及 F5 使用 Vulkan。
+- 在 `build_release/publish-beta19` 核对 ZIP 完整性、程序架构、版本、五语手册和编译工具。两版均通过隔离启动、合成 RMF 导入、MCP 初始化。x64 另用 `tests/integration/shared_dotnet_package.py` 验证共享运行库和导入结果。
+- 运行 `gams_update_tests.exe`，两版各通过 13 项。运行 `gams_ui_tests.exe` 的发布回归子集，覆盖 F1 参数对照、资源浏览、实体仓库、沿笔画续建和 Vulkan 等。x64 通过 241 项，x86 通过 240 项。两版均未启用默认禁用的固定房间计时基准。
+- 用两个旧版本自带的安装脚本分别在隔离目录升级，升级后 471 个文件与新包逐一相同，附加的合成地图未变。
+
+**验证范围**　在 Windows x64 上测试两个便携包，x86 使用 WoW64。x64 通过 254 项，x86 通过 253 项，均无失败。x86 未检测到支持 Vulkan 光线查询的设备，跳过 1 项。两版均通过万块固体拖动和自动分段测试。已在隔离副本验证从 x64 beta.17 和 beta.18 原地升级。未测试原生 32 位 Windows、真实地图和游戏运行。
+
+## 2026-12-15 · 万块山体的控制点拖动
+
+**实测问题**　[原测试](../../build_qa/asset-path-x64/large-red.xml)的 36 段折线需要 9,216 个端面采样单元，拖动时每帧仍要构造 36,872 个面和 37,136 条边。另一组 36 段界面测试中，移动处理用时中位数为 10.87 ms，顶视图重绘间隔为 45.60 ms。
+
+**调整**　[地形预览](../../apps/desktop/stroke_extension.cpp)按原始端面数量乘采样段数判断，超过 2,048 时简化临时显示。每个控制点都保留，起笔接缝及当前控制点附近使用密集采样。其他区间根据中心线的高度选择原有截面，山坡细节会暂时减少。每个截面仍检查折叠和范围。两控制点间的侧边线性插值，预览按整个区间检查交叉。松手后后台仍使用完整采样，按实际生成数量自动分段。36 段几何测试的无选点预览降至 4,952 个面。
+
+**测量方法**　Windows x64、MSVC 2022 Release、Qt 6，主视口日志为 Vulkan · NVIDIA GeForce RTX 5070。[合成用例](../../build_qa/asset-path-x64/stroke-large.cpp)在同一 1920 × 1040 窗口、128 块源山体、视点与缩放下，对同一控制点往返拖动 3 轮。每版每组 51 次移动、48 个相邻顶视图 Paint 开始间隔、12 次控制点单击和 3 次松手。表中每格为中位数 / P95，单位为毫秒。[优化前](../../build_qa/asset-path-x64/large-before.xml) · [优化后](../../build_qa/asset-path-x64/large-tuned.xml)
+
+| 新固体与拖动位置 | 原重绘间隔 | 新重绘间隔 | 原单击处理 | 新单击处理 |
+| --- | --- | --- | --- | --- |
+| 12,267 块，首个弯角 | 33.12 / 37.21 | 15.31 / 16.49 | 0.007 / 0.058 | 0.007 / 0.050 |
+| 12,270 块，末个弯角 | 31.60 / 34.00 | 14.63 / 15.53 | 0.007 / 0.043 | 0.009 / 0.047 |
+| 18,390 块，首个弯角 | 45.60 / 48.54 | 16.09 / 17.17 | 0.008 / 0.045 | 0.010 / 0.050 |
+
+**验证**　三组生成片段的 SHA-256 分别与原结果相同，均通过撤销和重做。12,267 块样例的[拖动顶视图](../../build_qa/asset-path-x64/large-visual-after/drag-top.png)和[拖动三维视图](../../build_qa/asset-path-x64/large-visual-after/drag-camera.png)显示简化轮廓。松手校验后的[顶视图](../../build_qa/asset-path-x64/large-visual-after/final-top.png)和[三维视图](../../build_qa/asset-path-x64/large-visual-after/final-camera.png)两张 PNG 分别与原版逐字节一致。18,390 块样例的松手事件处理用时中位数为 3.19 ms，后台完整校验至预览就绪约 1.15 秒，含事件循环及测试轮询。
+
+**范围**　在 `build_qa/asset-path-x64` 执行 `ninja -j 4 gams_ui_tests gams`。用 `gams_ui_tests.exe --gtest_filter=MapEditor.StrokeExtensionLargeDrag*:MapEditor.StrokeExtensionDragsOver*` 复测大规模拖动。[桌面回归记录](../../build_qa/asset-path-x64/large-regression.xml)覆盖撤销、取消、相交检测、自动分段和控制点编辑。未测万块已有选区、真实地图、显示器实际呈现帧率或游戏内表现。未打包。
+
+## 2026-12-15 · 沿笔画续建自动分段
+
+**复现**　[修复前两项测试失败](../../build_qa/asset-path-x64/stroke-split-red.xml)。8 个平齐端面沿直线续建 256 步可生成 2,048 块，再增一步就无法预览。山体的截面估算值即使小于 2,048，切分折面后也可能在完整生成时超限。
+
+**处理**　[沿笔画续建](../../apps/desktop/stroke_extension.cpp)按同一条路径同时推进所有端面，以每排实际生成的固体数分段。每段最多 2,048 块，折面切成的两个三角柱始终留在一起。相邻段共用截面顶点和累计采样距离。自交检查覆盖整条路径，分块包围盒先排除远处的笔画。每段独立解析和网格化，最后跨段检查 SOLIDHINT 接缝。整份草稿仍受 [MAP 容量和语法节点限制](../../core/map_core/source.h)约束。
+
+[后台任务](../../apps/desktop/map_editor.cpp)允许中途取消。预览显示段数和新固体总数，确认时只向原实体提交一次。任一段失败、预览取消或草稿过期时不会写入部分结果。
+
+**实测**　在 `build_qa/asset-path-x64` 运行 `ninja -j 5 gams_ui_tests gams gams_tests`。MSVC 2022、Qt 6、Windows x64 Release 下 [51 项桌面回归](../../build_qa/asset-path-x64/stroke-split-final.xml)和 [9 项 MAP 文档测试](../../build_qa/asset-path-x64/stroke-split-core.xml)全部通过。用 `gams_ui_tests.exe --gtest_filter=MapEditor.StrokeExtensionAutoSplits*` 复测自动分段。2,048 块保持一段，2,056 块分为 2,048 和 8 块。合成直线山体生成 10,240 块，分为 5 段。验证了段与段的边界、跨段贴图、取消、撤销和重做。
+
+**视口复测**　Vulkan · NVIDIA GeForce RTX 5070，使用同一座 128 块合成山体和 1920 × 1040 窗口。[原压力测试](../../build_qa/asset-path-x64/stroke-async-second.xml)中被拒绝的三条折线均已成功构建。[六组压力测试](../../build_qa/asset-path-x64/stroke-split-stress.xml)用 `stroke-split.exe --gtest_filter=Series/StrokeStress.*` 运行，每组 5 次拖动，100 个顶视图重绘间隔，5 次松手。下表均为毫秒，重绘及松手列给出中位数 / P95。就绪时间包含事件循环和测试轮询等待。
+
+| 新固体 | 段数 | 顶视图重绘间隔 | 松手事件处理 | 松手至预览就绪中位数 |
+| --- | --- | --- | --- | --- |
+| 2,144 | 2 | 18.67 / 19.75 | 2.54 / 2.73 | 139.71 |
+| 2,609 | 2 | 23.71 / 24.86 | 4.14 / 4.54 | 166.26 |
+| 3,008 | 2 | 24.40 / 25.62 | 3.19 / 3.51 | 189.44 |
+
+**未验证**　10,240 块样例只测了几何和草稿操作。未测该规模的交互帧率、真实地图、实际编译器容量和游戏内表现。只构建测试版，未打包。
+
+## 2026-12-15 · 复杂路径的沿笔画续建
+
+**问题与处理**　拖动时会重复采样未变的山体，松手时界面还要等待完整 MAP 生成、解析和边线去重。[截面缓存](../../apps/desktop/stroke_drag.h)只保留上一份截面，按草稿版本、选区、端面、位置和朝向复用。山体还要匹配累计路径长度，避免调整前段后错误复用下游高度。[高度采样](../../apps/desktop/stroke_extension.cpp)先排除采样线范围外的固体。密集预览批量画线，二维暂用细线，[三维投影](../../apps/desktop/editor_render.cpp)对完全位于近远裁剪面之间的多边形省去裁剪。
+
+[编辑器](../../apps/desktop/map_editor.cpp)以端面数乘采样段数作为工作量估计，达到 96 时在草稿副本上异步执行完整验证和边线去重。等待期间可继续拖动，按 Enter 或右键可登记确认。新拖动、撤销和 Esc 会作废旧请求。回到界面线程后检查请求、文档、版本、选区和路径，只有有效结果允许提交。全路径折返、相交与单次 2,048 块上限保留。
+
+**压力测试实测**　Windows x64、MSVC 2022 Release、Qt 6、Vulkan · NVIDIA GeForce RTX 5070。使用 1920 × 1040 窗口和同一座 128 块合成山体，固定视点，每条路径拖动第一个弯角 5 轮，每轮 21 次移动。记录 100 个顶视图相邻 Paint 事件开始间隔、5 个松手事件处理耗时。每格单位为毫秒，给出中位数 / P95。[优化前](../../build_qa/asset-path-x64/stroke-stress-final.xml) · [优化后](../../build_qa/asset-path-x64/stroke-async-second.xml)
+
+| 新固体 | 拖动间隔原值 | 拖动间隔现值 | 松手处理原值 | 松手处理现值 | 松手到检测到检查结束的中位数 |
+| --- | --- | --- | --- | --- | --- |
+| 725 | 12.44 / 14.19 | 11.83 / 12.78 | 44.07 / 48.59 | 1.72 / 1.93 | 56.55 |
+| 1,178 | 14.65 / 15.36 | 13.73 / 15.02 | 70.22 / 70.68 | 2.07 / 2.16 | 79.37 |
+| 1,691 | 18.05 / 19.10 | 16.95 / 18.47 | 100.19 / 102.66 | 2.50 / 3.02 | 104.95 |
+
+最后一列包含事件循环和测试轮询的等待。另三条超限路径均提示分段绘制，确认后新增固体数为零。最长路径的拖动间隔仍有 24.46 ms，中位数较原先 26.84 ms 缩短。拖动前段会改变后续采样距离，可复用的截面较少。
+
+**回归实测**　在 `build_qa/asset-path-x64` 运行 `ninja -j 4 gams_ui_tests gams`，以 `gams_ui_tests.exe --gtest_filter=MapEditor.StrokeExtension*:StrokeExtensionPreview.*:MapEditor.AssistantStroke*` 复测主要功能。[相关回归共 48 项通过](../../build_qa/asset-path-x64/stroke-check3.xml)，包含缓存与全量预览逐面逐边对比、近远裁剪、阻塞后台线程时取消和重拖、撤销及右键确认。独立 [6 组压力测试](../../build_qa/asset-path-x64/stroke-async.cpp) 以 `stroke-async.exe --gtest_filter=Series/StrokeStress.*` 运行。[413 块样例基线](../../build_qa/asset-path-x64/stroke-qa-before.xml)与回归各测 12 次控制点单击，中位数均为 0.006 ms，P95 从 0.032 ms 到 0.024 ms。40 次重绘间隔中位数从 10.14 ms 到 9.67 ms，P95 从 10.43 ms 到 10.06 ms。[完整顶视图](../../build_qa/asset-path-x64/stroke-async-visual/extension-final-top.png)和[完整三维视图](../../build_qa/asset-path-x64/stroke-async-visual/extension-final-camera.png)的 PNG 哈希分别与原记录相同。
+
+**未验证**　未测实际显示器呈现间隔、真实地图和游戏内表现。只构建测试版，未打包。
+
+## 2026-12-15 · 沿笔画续建的拖动预览
+
+**实测问题**　[旧版同场景记录](../../build_qa/asset-path-x64/drag-baseline.xml)中，连续拖动控制点时，每次鼠标移动都会生成 MAP 笔刷文本、重新解析、构造网格并去重所有边。移动处理占用了约 26 毫秒，顶视图连续两次重绘开始之间的间隔中位数超过 43 毫秒。
+
+**处理**　[拖动预览](../../apps/desktop/stroke_drag.h)与[最终生成](../../apps/desktop/stroke_extension.cpp)共用端面、路径校验、截面和高度采样。拖动期间只连接截面，省略中间端盖并减少横向线条，保留沿路径的采样点。[视口](../../apps/desktop/map_editor.cpp)移动时清除上次可提交的数据，松手后按最后位置执行完整生成与校验。一笔拖动仍只占一个撤销步骤。
+
+**对比方法**　MSVC 2022、Qt 6、Windows x64，主视口记录为 Vulkan · NVIDIA GeForce RTX 5070。用 [MapEditor.StrokeExtensionTurnsCameraWithDensePreviewBeforeCommit](../../tests/integration/map_editor.cpp) 在相同 1920 × 1040 窗口、视点和 128 块合成山体上，对同一弯角往复移动 41 次。每次发送鼠标移动后处理事件，记录移动事件的同步处理用时和顶视图相邻 Paint 事件开始的间隔。拖动撤销后再确认，前后都生成 413 块固体。
+
+| 测量项 | 样本数（每版） | 优化前中位数 | 优化后中位数 | 优化前 P95 | 优化后 P95 |
+| --- | --- | --- | --- | --- | --- |
+| 移动事件处理 | 41 | 25.599 ms | 0.610 ms | 26.461 ms | 0.745 ms |
+| 顶视图重绘间隔 | 40 | 43.381 ms | 9.956 ms | 44.458 ms | 10.518 ms |
+
+**回归**　`cmake --build build_qa/asset-path-x64 --target gams gams_ui_tests`。[45 项通过](../../build_qa/asset-path-x64/drag-final.xml)，覆盖山体和方块的预览与最终包围盒、折返、最后落点、无效释放、Esc、撤销、岩壁模拟编译和语言资源。用 `gams_ui_tests.exe --gtest_filter=MapEditor.StrokeExtension*:StrokeExtensionPreview.*` 可复测主要场景。对照[拖动时的顶视图](../../build_qa/asset-path-x64/extension-drag-top.png)、[松手后的顶视图](../../build_qa/asset-path-x64/extension-final-top.png)、[拖动时的三维视图](../../build_qa/asset-path-x64/extension-drag-camera.png)和[松手后的三维视图](../../build_qa/asset-path-x64/extension-final-camera.png)，弯道走向和山峰轮廓相符。
+
+**未验证**　拖动时的表面用于观察形状，最终分片、材质与碰撞仍以完整生成后的结果为准。未测真实地图、显示器实际呈现间隔和端到端延迟。未启动游戏或打包。
+
+## 2026-12-15 · 沿笔画续建的起笔、弯角编辑与撤销
+
+**合成复现**　[旧版测试](../../build_qa/asset-path-x64/stroke-before.xml)中，起笔沿端面偏了 7 像素再向外画，首段没有向外分量，无法续建。拖出折返后按 Ctrl+Z 会清空整条预览。双击路径的第一次单击会开始新笔画。三项新增用例均复现。
+
+**改动**　[顶视图与预览记录](../../apps/desktop/map_editor.cpp)在首次松手且原路径失败时，尝试略过起点 8 像素内连续的中间点，保留首尾，并交给原有端面和几何检查。拖点时不做这项修正。双击虚线加点，Delete 删点，红线表示无法生成。预览期间 Ctrl+Z / Ctrl+Y 只切换笔画状态，拖动整次记一步。生成后仍整段撤销。单击选点只更新高亮，同一位置的释放事件跳过重复生成。[操作手册](../manual/objects.md#沿笔画续建) · [合成弯角截图](../../build_qa/asset-path-x64/extension-bend.png)
+
+**实测**　MSVC 2022、Qt 6、Windows x64，`cmake --build build_qa/asset-path-x64 --target gams gams_ui_tests`。[43 项回归通过](../../build_qa/asset-path-x64/stroke-regression.xml)，覆盖五项新用例、山体、岩壁、普通固体、撤销、预览修复、模拟编译、手册和翻译。主视口记录为 Vulkan · NVIDIA GeForce RTX 5070。核心操作可用 `gams_ui_tests.exe --gtest_filter=StrokeExtensionPreview.*:MapEditor.StrokeExtension*:MapEditor.AssistantStroke*` 复测。
+
+**选点耗时**　[测试](../../tests/integration/map_editor.cpp)中的 `MapEditor.StrokeExtensionTurnsCameraWithDensePreviewBeforeCommit` 使用相同的 128 块合成山体、同一路径和视点，前后均生成 413 块。各交替点击首尾控制点 12 次，计时范围为同步派发鼠标按下、释放到处理返回。中位数从 24.959 ms 降至 0.006 ms，P95 从 25.814 ms 降至 0.024 ms（12 次的最近秩为最大值）。[优化后数据](../../build_qa/asset-path-x64/stroke-after.xml)。这项计时不含异步重绘，未测端到端显示延迟、持续拖动帧率或真实地图。Qt 部署工具提示缺少内置翻译目录索引，GAMS 自有语言资源测试通过。未启动游戏或打包。
+
+**教程与项目证据**　本机目录检索后，按 `reading.json` 中的 URL 和 SHA-256（`c071c04035d84f8cc07e8d521f8a3e33293a66b56d0d6ab767fea47d0835e59a`）核对 [TWHL《Advanced Terrain Creation》](https://twhl.info/wiki/page/Tutorial:_Advanced_Terrain_Creation) 的 Triangular Prisms 段落。文章讲解分块地形和贴图接缝。本轮保留原几何与贴图算法，起笔容差和预览历史依据本项目的合成操作验证。
+
+## 2026-12-15 · F1 编译器手册与 F9 参数核对
+
+[中文手册](../manual/compiler.md)按编译入口、阶段组合、选项、出错后的处理和历史操作整理。更新[工具配置说明](../compiler/configuration.md)，区分 Valve SDK 的四个程序与统一命令行 HLTools。中、英、俄、日、韩手册均增加参数对照表，使用[参数选择器](../../apps/desktop/compiler_parameters.cpp)及本地翻译中的用途说明。每份表有 144 个不同的参数名、150 行说明。按工具组和阶段分别统计，SDHLT 有 171 项，HLTools 有 110 项，其中包括只供查看的项目。
+
+**实测**　MSVC 2022、Qt 6、Windows x64，使用 `cmake --build build_qa/asset-path-x64 --target gams gams_ui_tests gams_tests` 构建测试版。[新增测试](../../tests/integration/editor_layout.cpp)在旧手册中未找到对照表。首轮界面回归发现「运行地图」的第一个搜索结果落在表格，已将首次操作说明放在表格前，保留原断言。另测搜索 `-aorays` 能选中并显示 RAD 参数行。
+
+- [界面回归 30 项通过](../../build_qa/asset-path-x64/compiler-manual-final.xml)。覆盖五语参数与各阶段下拉列表逐项比对、手册搜索、切换语言、F9 设置、模拟编译、历史和单独重算光照。
+- [合成回归 34 项通过](../../build_qa/asset-path-x64/compiler-manual-core.xml)。覆盖 MAP 预检、前置文件、参数复用、输出检查、阶段副本与快照重跑。两份 XML 列出了本轮执行的测试名称。
+
+**未验证**　未逐项运行第三方编译器参数，未测试真实地图和游戏。未下载或替换编译器，未打包。
+
+## 2026-12-15 · 地图标签、计数与重复打开
+
+[主窗口](../../apps/desktop/map_workspace.cpp)在菜单下方显示地图数量和标签。计数包含未命名草稿，同一地图的多个视角只算一张。当前标签加粗并带下划线，未保存时加星号，同名文件补充能区分它们的目录。点数量按钮可按完整路径切换。关闭标签沿用原有的保存确认。详见[窗口操作](../manual/views.md)。
+
+从[打开地图](../../apps/desktop/editor_window.cpp)或[打开工程](../../apps/desktop/window.cpp)再次选中同一文件时，切回原窗口并保留草稿和撤销记录。单独打开的 MAP 可以接入对应工程。如果另一个工程也指向这张图，保留当前工程设置并提示。去重范围为同一主窗口。
+
+**实测**　[新增测试在改动前未找到标签栏](../../build_qa/asset-path-x64/map-tabs-before.xml)。使用 MSVC 2022、Qt 6 和 Windows 原生窗口构建 x64 测试版。[35 项合成回归通过](../../build_qa/asset-path-x64/map-tabs-final.xml)，覆盖同名不同目录、重复打开地图和工程、取消关闭、撤销、保存副本、最小化恢复、关闭最后一张图及模拟 F9。可用 `gams_ui_tests.exe --gtest_filter=EditorLayoutTest.MapTabs*:EditorLayoutTest.MultiSelectOpens*:EditorLayoutTest.NewMapKeeps*` 复测主要操作。[测试截图](../../build_qa/asset-path-x64/map-tabs.png)显示主视口使用 Vulkan 和 NVIDIA GeForce RTX 5070。
+
+原控制台隔离测试在地图导入测试之后执行时，首次绘制的设备信息可能写在测试标记之后。[旧构建](../../build_qa/texture-import-x64/tabs-recheck-old.log)连续三轮复现。让[测试](../../tests/integration/editor_layout.cpp)先等窗口显示再写入标记，保留原断言。`--gtest_filter=MapImport.*:EditorLayoutTest.ToolWindowsBelong* --gtest_repeat=3` [三轮均通过](../../build_qa/asset-path-x64/tabs-recheck-fixed.log)。
+
+**未验证**　未使用真实地图、真实编译器或游戏，未测试跨进程行为。仅构建测试版，未打包。
+
+## 2026-12-15 · 资源管理器按路径定位与大目录浏览
+
+保留原工作区及图片导入改动。[资源管理器](../../apps/desktop/asset_manager.cpp)可粘贴路径选中已索引的文件，也能复制候选路径、双击路径列或用「定位文件」在 Windows 中选中对应文件。WAD 目录项定位到外层包。[资源浏览器](../../apps/desktop/resource_browser.cpp)打开文件后同步目录树和完整路径。[操作手册](../manual/materials.md#定位资源文件)
+
+**实测**　在 [AssetIndex 合成测试](../../tests/unit/assets_spr.cpp)中放入一个 2 GiB 加 1 字节的 WAV 占位文件和一个实际引用的 SPR。[原扫描器](../../build_qa/asset-path-x64/before.xml)返回 `Asset scan exceeds 2 GiB`，资源列表为空。[修改后](../../core/assets/index.cpp)保留两个文件，SPR 具有完整 SHA256，WAV 仅保留路径和大小。引用本身超限时只展示文件列表，历史快照继续严格校验。另用两个同名 SPR 验证了含中文、空格和逗号的路径，读取 Windows 文件资源管理器的[实际选中项](../../build_qa/asset-path-x64/reveal-result.txt)确认是第二个目录中的文件。
+
+MSVC 2022、Qt 6、x64 测试版通过 [20 项单元测试](../../build_qa/asset-path-x64/index.xml)和 [18 项原生窗口集成测试](../../build_qa/asset-path-x64/assets.xml)。其中 10 项在 [offscreen 环境](../../build_qa/asset-path-x64/offscreen.xml)复测，包含剪贴板内容检查。界面截图见[路径筛选](../../build_qa/asset-path-x64/selection.png)和[大目录](../../build_qa/asset-path-x64/large.png)。
+
+```powershell
+cmake --build build_qa/asset-path-x64 --target gams_tests gams_ui_tests gams
+build_qa/asset-path-x64/gams_tests.exe --gtest_filter=AssetIndex.*:Sprite.*:Wad.*
+build_qa/asset-path-x64/gams_ui_tests.exe --gtest_filter=AssetBrowser.*:ResourceBrowser.*:InspectorDesktop.*:WadBrowser.*:EditorMaterials.*Image*:MapEditor.ImportsPngJpegAndBmpIntoAnUntitledDraft
+```
+
+**未验证**　未扫描用户的真实游戏目录，未测量大型实际资源库的耗时，未启动游戏或打包。
+
+## 2026-12-15 · 从图片添加水纹理和透明纹理
+
+沿用 `03bf5ef` 上已有的工作区改动。[添加图片窗口](../../apps/desktop/editor_window.cpp)提供自动、普通、水和透明四种选择，显示原图、输出尺寸、减色提示和实际编码预览。水下雾色默认 `#306070`，浓度 32，可自行调整。透明纹理可在缩放前去掉纯蓝底。缩放后全部透明或没有镂空的图片不能按透明纹理添加。[操作说明](../manual/materials.md#添加自定义图片)
+
+**教程依据**　按 catalog 和 reading 索引核对 THE303 的[透明纹理](https://www.the303.org/tutorials/gold_texture_p2.htm)与[水纹理](https://www.the303.org/tutorials/gold_texture_p6.htm)本机正文，SHA-256 前缀分别为 `51ce33168dbf` 和 `e438f1248c0e`。前者说明二值镂空和调色板末项，后者说明水纹理的前缀和索引 3、4 的用途。128 × 128 无缝平铺是建议尺寸。原图像素上限和 16–512 的边长范围沿用本项目导入规则。
+
+**实测**　在独立目录 `build_qa/texture-import-x64` 使用 MSVC 2022、Qt 6 和 CMake 构建 x64 测试版。以下两组 GoogleTest 分别通过 [10 项](../../build_qa/texture-import-x64/wad.xml)和 [23 项](../../build_qa/texture-import-x64/native.xml)。界面组在 Windows 和 [offscreen](../../build_qa/texture-import-x64/materials.xml) 各跑一次。检查合成图片的四级 mip 避开水雾索引、雾色与浓度回读、Alpha 127 和 128、减色预览、纯蓝底切换、重名及超限输入。原生窗口截图见[水纹理](../../build_qa/texture-import-x64/water.png)和[透明纹理](../../build_qa/texture-import-x64/masked.png)。
+
+```powershell
+cmake --build build_qa/texture-import-x64 --target gams_tests gams_ui_tests gams
+build_qa/texture-import-x64/gams_tests.exe --gtest_filter=Wad.*
+build_qa/texture-import-x64/gams_ui_tests.exe --gtest_filter=EditorMaterials.*:WadBrowser.*:MapEditor.ImportsPngJpegAndBmpIntoAnUntitledDraft
+```
+
+**未验证**　未使用真实地图或启动游戏，未验证游戏中水波、雾效和性能。未打包。
+
+## 2026-12-15 · 实体仓库与 KZ 计时器
+
+从 `03bf5ef` 和已有的 80 个修改文件、127 项未跟踪记录开始，未暂存改动。本轮涉及的原有文件副本放在 `build_qa/assistant-m32-x64/warehouse-before`。新增[仓库](../../apps/desktop/entity_library.cpp)、[对话框](../../apps/desktop/entity_library_dialog.cpp)、[数字生成器](../../apps/desktop/entity_kit_assets.cpp)及[合成测试](../../tests/integration/entity_library.cpp)。[用法](../manual/objects.md#实体仓库)。
+
+**教程依据**　按 `resources/tutorials/catalog.json` 检索主题，用 `reading.json` 的 URL、SHA256 和本机缓存核对原文。参考 [Creating Entities](https://documentation.help/Valve-Hammer-Editor-3.4/Creating_Entities.htm) 的点实体与固体实体放置方式、[Doors](https://twhl.info/wiki/page/Tutorial:_Doors) 的触发名称与等待、[Multi_manager](https://twhl.info/wiki/page/Tutorial:_Multi_manager) 的相对延迟和输出数量、[Multisource](https://twhl.info/wiki/page/Tutorial:_Multisource) 的开关条件，以及 THE303 的 [WAD](https://www.the303.org/tutorials/gold_texture_p1.htm) 和 [SPR](https://www.the303.org/tutorials/gold_sprite.htm) 教程。另对照 Valve SDK 的[计数与设值](https://github.com/ValveSoftware/halflife/blob/master/dlls/maprules.cpp)、[继电器与目标切换](https://github.com/ValveSoftware/halflife/blob/master/dlls/triggers.cpp)、[切换墙](https://github.com/ValveSoftware/halflife/blob/master/dlls/bmodels.cpp)和[精灵显隐](https://github.com/ValveSoftware/halflife/blob/master/dlls/effects.cpp)核对模拟中的事件含义。
+
+**地图实测**　只读筛选用户指定的 `F:\maps` 根目录 BSP 实体段，用 bspguy 的 `get_entities` 分页核对。以下为文件 SHA256 前 12 位。未载入实图进行编辑或运行。
+
+| 样本 | 读到的实体与属性 |
+| --- | --- |
+| 5oXen_minipit.bsp · f995fa41fc89 | 42 个 func_wall_toggle，五位分别为 6、10、6、10、10 个显示实体 |
+| 5oXen_hb_tsl.bsp · c728d8dbd142 | 42 个 env_sprite。与上一张图一样有 57 个 game_counter、5 个 game_counter_set、102 个 trigger_relay 和 4 个 trigger_changetarget |
+| 5oXen_down.bsp · ef0871ee3e8e | 使用 func_train 和 path_corner。另有五组 trigger_multiple 与 func_door，门的 dmg 为 -10000、lip 为 -32、wait 为 0.1 |
+
+**实现取舍**　按最新需求同时提供整套和组件。重新生成五位计时、进位与清零接线，另加清零按钮，不复制实图贴图、SPR、实体原文和地图固体。开始先切断旧循环，0.12 秒后发出第一拍，之后按 0.1 秒触发；进位后延迟 0.04 秒重置这一位的计数器。停止切断待触发的启动与循环。每套共 245 个实体。数字采用自绘七段字形，资源由用户选择目录导出。自定义模式使用外部文件名，预览仍为默认示意图。
+
+**验证**　在 MSVC 2022 x64 下执行 `cmake --build build_qa/assistant-m32-x64 --target gams gams_ui_tests -j 10`。GoogleTest 覆盖 `EntityLibrary.*`、`ShapeLibrary.*`、`BrushClipboard.*`、`SpecialPaste.*`、`EntityLink.*`、`MapAssistant.*`、`VulkanReadback.*`、`EditorLayoutTest.Language*`、`LocalizedLayout.DesktopDialogsAndToolPages` 和混合编号组选区。首轮语言检查发现新增的「保存当前选区…」键重复，去重后复测。Windows 平台通过 63 项，另用 `QT_QPA_PLATFORM=offscreen` 通过 2 项隔离剪贴板测试，默认禁用的 Vulkan 性能计时未启用。`ctest -R "^desktop_start$" --output-on-failure` 通过。数字 WAD 与 SPR 解码像素相同。测试覆盖两种 MAP 格式平移后的纹理对齐、切换显示、进位到一分钟、停止、重新开始、清零、存取混合组合和单次撤销。截图和默认资源在 `build_qa/assistant-m32-x64/offline-qa`。
+
+**未验证**　未对实图编译、启动游戏或 HLDS。合成事件队列没有模拟服务器帧延迟、多人同时按键和回合重启，实际计时精度、游戏内显示与加血受具体游戏影响。Qt 部署工具仍提示系统翻译目录缺少 `catalogs.json`，应用内语言表测试通过。只构建测试版，未打包。
+
+## 2026-12-15 · 顶部工具栏的地图助手入口
+
+在 `03bf5ef` 和已有工作区上增量修改，保留 80 个跟踪文件的改动和 127 项未跟踪记录。[主窗口](../../apps/desktop/editor_window.cpp)在「地图编辑器」图标右侧增加蓝色问号气泡，与「帮助 → 地图助手」共用当前窗口的 `openQuestions` 动作和语言表。[使用方法](../../apps/desktop/README.md#地图助手)。
+
+**实测**　[工具栏测试](../../tests/integration/editor_layout.cpp)先复现缺少图标，加入后验证图标在工具栏末尾且图像独立。1920 × 1040 测试窗口中关闭侧栏再点击可恢复，重复点击仍只有一个面板。截图位于 `build_qa/assistant-m32-x64/offline-qa/assistant-toolbar.png`。窄窗口沿用 Qt 的工具栏折叠行为。
+
+**验证**　在 MSVC 2022 x64 环境运行 `cmake --build build_qa/assistant-m32-x64 --target gams gams_ui_tests -j 10`。在该目录执行 `gams_ui_tests.exe --gtest_filter=EditorLayoutTest.MapAssistantIconReopensTheCurrentDockAtEndOfToolbar:EditorLayoutTest.MapToolPictogramsRemainDistinctAtToolbarSize:EditorLayoutTest.ClassicCommandBarChangesPixelsVisibilityAndExports:MapAssistant.*:Desktop.ToolsMenuOpensIndependentReusableWindows:LocalizedLayout.DesktopDialogsAndToolPages:VulkanReadback.*`，23 项通过，另有 1 项视口计时测试默认禁用。`ctest -R "^desktop_start$" --output-on-failure` 通过。Qt 部署工具仍提示缺少系统翻译索引，内置中文提示已核对。只使用合成数据和 Vulkan 主视口，未打包。
+
+## 2026-12-15 · 固体结构和编译问题分步修复
+
+基线为 `03bf5ef` 及工作区已有的 80 个改动文件和 126 项未跟踪记录。相关文件副本在 `build_qa/assistant-m32-x64/structure-before`。新增 [assistant_structure.cpp](../../apps/desktop/assistant_structure.cpp)。[操作示例](../../apps/desktop/README.md#修复固体和编译错误)。
+
+**教程依据**　检索 [catalog.json](../../resources/tutorials/catalog.json) 的 convex、errors、compile、leak，用 [reading.json](../../resources/tutorials/reading.json) 对应 URL 校验本机正文 SHA-256 后阅读。[Why brushes can't be concave](https://twhl.info/wiki/page/Explanation:_Why_brushes_can't_be_concave) 和 [Common Half-Life mapping problems](https://thederevtso.github.io/zhlt.info.mirror-unofficial/common-mapping-problems.html) 用于核对凸体、共面和无效平面。[Compiling Introduced](https://twhl.info/wiki/page/Tutorial:_Compiling_Introduced) 说明编译阶段，[How to fix those leaks](https://twhl.info/wiki/page/Tutorial:_How_to_fix_those_leaks) 区分点文件起点与外壳缺口。正文哈希前缀依次为 `71272c907001`、`fdf335155987`、`fe489086c360`、`523027b12e67`。[离线复现](../../services/tutorials/README.md#本机原文与离线复现)。
+
+**项目证据**　原来的固体和编译清单只刷新报告。三项新增测试因找不到定位按钮失败，见 `offline-structure-red.txt`。现在用报告条目对应的源编号、坐标或日志行定位。可绘制的固体在二维视图描边，无法绘制时可对照源文本行。输入后先对单块临时文本做预检，小固体按三轴缩放估算体积。保存后再用 `checkBrushInput` 读取原实体中的实际固体。用相邻固体记录的有序摘要防止删除后误认同号固体。切分、合并或同一实体中的其他固体改变时，可能需要重新选择。助手不会替用户编辑或启动编译。
+
+**编译核对**　[BuildEvidence](../../apps/desktop/build_evidence.cpp) 按报告顺序保留前三条诊断的位置，另外保留全部警告的类别。另一次完整编译要匹配当前文档、版本和输入哈希。用模拟工具实际走 F9 时，重复面修复后仍有独立的出生点警告，最初要求零警告使该步骤无法完成，见 `offline-structure-full.txt`。调整为成功且原类别未再出现，保留其他警告。相同类别即使藏在第四条仍不能通过，同类但位于别处的警告也会保守地阻止通过。未知诊断按规则 ID 判断。没有坐标或编号时只提示日志，未推断需要删除的对象。
+
+**合成实测**　在 MSVC 2022 x64 环境运行 `cmake --build build_qa/assistant-m32-x64 --target gams gams_ui_tests gams_tests -j 10`。C++20、Qt 6、Release、Vulkan 主视口，模型和对照后端开关均关闭。在构建目录用项目配套模拟编译器执行下表测试，测试进程不设置 `GAMS_TEST_UNIFIED_HLTOOLS_DIR` 和 `GAMS_EDITOR_QA_ROOT`。结果见 `offline-structure-{unit,regression}.xml`、`offline-structure-start.txt` 和 `offline-qa/fix-{brush,brush-save,size,build,leak}.png`。Qt 部署工具仍报告缺少系统翻译索引，内置多语种界面测试通过。未运行真实地图、外部 GoldSrc 编译器、游戏、HLDS 或性能测试，未打包。
+
+| 命令 | 实测 |
+| --- | --- |
+| `gams_tests.exe --gtest_filter=MapDiagnostics.*:Inspector*.*:TutorialReading.*:Guidance*.*:SelectedBrush.*:PlayerClearance.*:TerrainSeam.*:CompilerBuild.LeakFindingPointsToHoleInsteadOfEntityOrigin:*.ClassifiesOnlyRecognizedRulesOrCompilerHeadings` | 57 项通过 |
+| `gams_ui_tests.exe --gtest_filter=StructureRepair.*:MapEditor.F9AssistantGuidesDuplicateFacesThroughMockRebuild:ProblemLocation.*:EditorLayoutTest.PastedCoordinateSuggestsBrushesWithoutSelectingOrChangingCompileInput:EditorLayoutTest.DoubleClickBuildErrorLocatesUnrenderableSourceAndUndoRestoresExactBytes:EditorLayoutTest.GoToSourceBrushByNumberAndClearSelection:CompileOptions.*:MapEditor.F9DuplicatePlaneDoubleClick*:MapEditor.F9OppositePlaneDoubleClick*:MapEditor.F9InvalidTextureAxisDoubleClick*:MapAssistant.*:AssistantEvidence.*:AssistantQuestions.*:AssistantFollowUp.*:LessonFocus.*:TutorPanelChecks.*:VulkanReadback.*:LocalizedLayout.DesktopDialogsAndToolPages:PointPicking.*` | 135 项通过，另有一项视口计时测试默认禁用 |
+| `ctest -R "^desktop_start$" --output-on-failure` | 启动通过 |
+
+其中 [StructureRepair](../../tests/integration/assistant_questions.cpp) 验证重复面、取消、重新编号、尺寸、撤销重做、F9 设置和过期、局部、派生、超时等不完整结果。[F9AssistantGuidesDuplicateFacesThroughMockRebuild](../../tests/integration/map_editor.cpp) 从合成副本实际走通 F9 预检失败、定位冲突面、移除高亮的重复行、保存和再次 F9，最后复查仍显示独立的 `map.player_spawn` 警告。
+
+## 2026-12-15 · 地图助手高亮与逐步核对
+
+基于 `03bf5ef` 的现有工作区。开发前有 80 个已修改的跟踪文件和 126 项未跟踪记录，相关文件副本在 `build_qa/assistant-m32-x64/focus-before`。先用合成草稿复现未选中目标时仍可点「下一步」，见 `offline-focus-red.txt`。使用方法见[跟着助手修复问题](../../apps/desktop/README.md#跟着助手修复问题)。
+
+**操作与证据**　[编辑器](../../apps/desktop/map_editor.cpp)将原有定位、属性窗口、点实体工具和本图的顶视图接入[修复步骤](../../apps/desktop/assistant_repair.cpp)。复用 LessonFocus 指示按钮。按报告的实体 ID 和原始键名定位[属性表](../../apps/desktop/object_properties.cpp)中的值，智能标签和语言不影响定位。输入框、添加、属性值与确定按钮使用不截获鼠标的边框。输入停顿后预检，名称匹配复用本次窗口的接收方索引。位置和字段检查使用临时草稿。只有原草稿版本变化后复核通过，才显示「复查」。操作中止、选错、改错、撤销、关闭助手或切换文档时更新或清除提示。脱离编辑器的说明面板仍可翻页。
+
+**合成实测**　[集成测试](../../tests/integration/assistant_questions.cpp)在 Qt 属性窗口实际输入并点击。取消后草稿未变，保存负延迟时保留修改步骤，改成 `0.5` 后进入复查，撤销与重做同步回退和恢复。另测改错属性、重名、大小写不同、动态名、补加缺失的 `origin`、放灯与放出生点、隐藏与恢复蓝框。出生点站立空间只作估算。静态名称匹配不代表游戏效果，固体、绑定和编译记录等需人工核对的项目保持「待验证」。未测试真实地图、真实编译、游戏、x86 或性能变化。未打包。
+
+**复现与验收**　在 MSVC 2022 x64 开发环境运行 `cmake --build build_qa/assistant-m32-x64 --target gams gams_ui_tests gams_tests -j 10`。沿用 C++20、Qt 6、Release 和 Vulkan 主视口，本地模型、Gemini 与视口对照开关均关闭。以下命令在该构建目录运行。日志与截图见 `offline-focus-*.txt`、`offline-focus-*.xml`、`offline-qa/fix-{open,field,confirm,verified}.png`。部署工具仍提示缺少 `.deps/translations/catalogs.json`，内置界面语言测试通过，系统对话框翻译未验证。
+
+| 命令 | 实测结果 |
+| --- | --- |
+| `gams_tests.exe --gtest_filter=MapDiagnostics.*:Inspector*.*:TutorialReading.*:Guidance*.*:SelectedBrush.*:PlayerClearance.*:TerrainSeam.*` | 56 项通过 |
+| `gams_ui_tests.exe --gtest_filter=MapAssistant.*:Assistant*.*:BeginnerGuide.*:FirstMap*.*:Interior*.*:LessonFocus.*:Door*.*:EntityGuide.*:TutorPanel*.*:WorkshopLessons.*:VulkanReadback.*:LocalizedLayout.DesktopDialogsAndToolPages:PointPicking.*:*.ObjectPropert*:*.FgdProperties*:*.BrowseButtonsFillIndividualResourceProperties:*.SoundBrowserStagesOnlyTheChosenSoundProperty:*.OpeningPlayerProperties*:*.ExternalClosePromptsAboveProperties*:InspectorDesktop.*` | 262 项通过，3 项可选性能测试跳过，另有 1 项计时测试默认禁用 |
+| `gams_ui_tests.exe --gtest_filter=MapAssistant.*:AssistantEvidence.M23*:AssistantEvidence.M26*:AssistantEvidence.M24*:AssistantQuestions.M26*:AssistantQuestions.LocalizedExamplesResolveInAllFiveLanguages:*.ObjectPropert*:*.FgdProperties*:*.ExternalClosePromptsAboveProperties*:TutorPanelChecks.*:VulkanReadback.*:LocalizedLayout.DesktopDialogsAndToolPages` | 完善错误提示及接收方索引后复测 47 项全部通过，不重复计数 |
+| `ctest -R "^desktop_start$" --output-on-failure` | 启动测试通过 |
+
+## 2026-12-15 · 地图助手分步修复指导
+
+基于 `03bf5ef` 和现有工作区，保留 80 个跟踪文件的改动及 125 项未跟踪记录。新增 [assistant_repair.cpp](../../apps/desktop/assistant_repair.cpp)。开发前的相关文件副本在 `build_qa/assistant-m32-x64/steps-before`。
+
+**教程经验**　按 [制图目录](../../resources/tutorials/catalog.json) 检索，用 URL 查询 [正文索引](../../resources/tutorials/reading.json)，校验本机原文 SHA-256 后阅读相关段落。[Creating Entities](https://documentation.help/Valve-Hammer-Editor-3.4/Creating_Entities.htm) 说明选中对象后用 Alt+Enter 查看属性。[Doors](https://twhl.info/wiki/page/Tutorial:_Doors)、[Multi_manager](https://twhl.info/wiki/page/Tutorial:_Multi_manager) 和 [Multisource](https://twhl.info/wiki/page/Tutorial:_Multisource) 分别用于解释目标名、定时输出和联锁输入。[Why brushes can't be concave](https://twhl.info/wiki/page/Explanation:_Why_brushes_can't_be_concave) 与 [How to fix those leaks](https://twhl.info/wiki/page/Tutorial:_How_to_fix_those_leaks) 用于核对凸固体和点文件提示。[离线复现方法](../../services/tutorials/README.md#本机原文与离线复现)。
+
+**项目证据**　[原有报告](../../apps/desktop/assistant_diagnosis.cpp)只有定位与复查。新增测试在没有「教我修复」链接时失败。现按生成报告的规则和实体 ID 绑定步骤，保留原有排序，避免从地图字符串推断指令。选区变化时保留步骤，草稿变化时撤下旧证据。按原实体核对延迟、计数、静态目标和解锁名，重名、动态目标、跳过的几何与编译记录不能据此判定修复成功。落点净空只作估算。[面板使用范围](../../apps/desktop/README.md#跟着助手修复问题)。
+
+**合成验证**　[GoogleTest](../../tests/integration/assistant_questions.cpp) 模拟点击、改选、编辑、撤销、删除、换图和漫游。延迟从负数改为 0.5 后通过，另一条缺失目标仍在报告中。增加三条优先级更高的计数错误后，原先缺失的目标仍显示「仍需修改」。补上唯一同名接收方后仅确认静态名称匹配。另测五语界面、固体选区与模拟编译记录。主程序及测试用 MSVC 2022 x64 Release、Qt 6、C++20，Vulkan 主视口，模型与对照构建开关均关闭。
+
+在 MSVC 开发环境执行 `cmake --build build_qa/assistant-m32-x64 --target gams gams_ui_tests gams_tests -j 10`。在该目录运行下表命令，结果见 `offline-steps-*.xml` 和 `offline-qa/repair-panel.png`。Qt 部署工具仍提示本机缺少 `.deps/translations/catalogs.json`。助手使用内置语言表，五语步骤切换实测通过。未覆盖系统对话框翻译、真实地图、真实编译、游戏效果、x86 或性能变化。未打包。
+
+| 命令 | 实测 |
+| --- | --- |
+| `gams_tests.exe --gtest_filter=MapDiagnostics.*:Inspector*.*:TutorialReading.*:Guidance*.*:SelectedBrush.*:PlayerClearance.*:TerrainSeam.*` | 56 项通过 |
+| `gams_ui_tests.exe --gtest_filter=MapAssistant.*:Assistant*.*:BeginnerGuide.*:FirstMap*.*:Interior*.*:LessonFocus.*:Door*.*:EntityGuide.*:TutorPanel*.*:WorkshopLessons.*:VulkanReadback.*:LocalizedLayout.DesktopDialogsAndToolPages:PointPicking.*` | 246 项通过，3 项可选性能测试跳过，另有 1 项计时测试默认禁用 |
+| `gams_ui_tests.exe --gtest_filter=MapAssistant.*:AssistantEvidence.M23*:AssistantEvidence.M26*:AssistantEvidence.M24*:AssistantQuestions.M26*:AssistantQuestions.LocalizedExamplesResolveInAllFiveLanguages` | 补充未知编译消息的第二步、收窄凹形提示后复测 29 项通过，未重复计数 |
+| `ctest -R ^desktop_start$ --output-on-failure` | 通过 |
+
+## 2026-12-15 · 离线地图助手的定位和复查
+
+在 `03bf5ef` 及原工作区改动上继续，保留 80 个已修改的跟踪文件和 125 项未跟踪记录，暂存区为空。仅构建 x64 测试版，两个模型开关与视口对照构建均关闭。
+
+- **复现**　[本机按钮](../../apps/desktop/map_assistant.cpp)清除了上一次检查范围，显示新结果时没有记住新范围。单选中继、排查、修改延迟、改选另一个实体再复查，原来未连接的 `old_gate` 消失。另一项合成整图测试中优先显示的是实体 #2 的延迟错误，但没有定位入口。两项新测试在修复前均失败。
+- **处理**　复用 `remember` 和已有复查命令，按钮标明实体编号、整张地图或上次编译。选区切换不替换复查对象，复查按当前版本重算。[诊断](../../apps/desktop/assistant_diagnosis.cpp)把实体 ID 随问题一同排序，只为展开的实体问题提供定位。点击时先同步文档与版本，再核对本次报告和问题编号。实体字段按纯文本展示。只有点链接才调用 `MapEditor::locateEntity`，会显示并选中目标，能取得位置时居中视图。站立空间仍是估算。
+
+- **实测**　MSVC 2022、Qt 6、Ninja、C++20。执行 `cmake --build build_qa/assistant-m32-x64 --target gams gams_ui_tests gams_tests -j 10`，再在该目录执行下列合成回归。测试记录和截图见该目录下的 `offline-*.xml` 和 `offline-qa/offline-report.png`。未使用真实地图、游戏或模型服务，未测 x86、性能变化和全项目回归，未打包。
+
+| 验证命令 | 结果 |
+| --- | --- |
+| `gams_tests.exe --gtest_filter=MapDiagnostics.*:Inspector*.*:TutorialReading.*:Guidance*.*:SelectedBrush.*:PlayerClearance.*:TerrainSeam.*` | 56 项通过 |
+| `gams_ui_tests.exe --gtest_filter=MapAssistant.*:Assistant*.*:BeginnerGuide.*:FirstMap*.*:Interior*.*:LessonFocus.*:Door*.*:EntityGuide.*:TutorPanel*.*:WorkshopLessons.*:VulkanReadback.*:LocalizedLayout.DesktopDialogsAndToolPages:PointPicking.*` | 241 项通过，3 项可选性能测试跳过，另有 1 项默认禁用的计时测试未运行 |
+| `gams_ui_tests.exe --gtest_filter=MapAssistant.*:AssistantEvidence.M26*` | 加强鼠标点击、编译消息和落点断言后，12 项复测通过，不重复计数。覆盖五语界面、切换实体和文档、撤销、过期链接与 F5 漫游状态 |
+| `ctest -R ^desktop_start$ --output-on-failure` | 测试版启动通过 |
+
+## 2026-12-15 · F2 的 Google Gemini 接口
+
+按用户要求，把先前的一次性转接验证接入专用 QA 构建。默认 P1 构建保持两个模型开关关闭。沿用原工作区，未改写地图、启动游戏或打包。
+
+- [配置页](../../apps/desktop/gemini_settings.cpp)只保留进程内的密钥。初次启用和换密钥须先点「测试连接」，用固定题和一条示例验证回复格式。测试成功后点「应用」或「确定」，所有地图窗口显示 AI 标签，新窗口沿用本次会话。取消编辑不替换已生效的配置。关闭时取消请求，清除输入和会话配置。
+- [请求预览](../../apps/desktop/tutor_preview.cpp)显示固定 Google HTTPS 地址和模型，密钥只用于鉴权请求头。Google 与本机模型的发送条件分别校验，拒绝地址类型与密钥不匹配、请求正文带密钥、重定向和不符合协议的回复。云端解释沿用一次一确认，不自动附加地图值。
+- [合成验证](../../tests/integration/assistant_questions.cpp)覆盖密钥遮蔽、拒绝未验证设置、无效权限和配额、编辑期间迟到的回复、取消预览、响应校验与多窗口关闭。仅使用替身网络及虚构密钥。此前经临时转接取得过 Google 回复，本次没有使用聊天中的密钥，直接通过 Qt 连接真实服务仍未验证。
+- 使用 MSVC 2022、Qt 6、C++20，在 `build_qa/map-assistant-x64` 配置 `-DGAMS_GEMINI_ASSISTANT=ON -DGAMS_LOCAL_TUTOR_MODEL=OFF`，构建 `gams` 与 `gams_ui_tests`。运行 `gams_ui_tests.exe --gtest_filter=undefined`。共 140 项，137 项通过，3 项需单独启用的性能测试跳过。 另将两个开关同时打开，仅构建测试目标，用 `--gtest_filter=GeminiSettings.*:Desktop.ConfigurationPagesAndApplyCancel:AssistantQuestions.Preview*:AssistantQuestions.RightSide*:MapAssistant.*:AssistantModel.*:AssistantQuestions.FakeModel*:EditorLayoutTest.Language*:LocalizedLayout.*` 交叉验证，20 项通过。
+
+## 2026-12-15 · 地图助手与可选对话
+
+在 `03bf5ef` 和已有工作区改动上开发，沿用右侧停靠栏与帮助菜单。默认按选区显示「当前选择」「地图检查」「学习中心」，一次展示一项本机结果。关闭后可从「帮助 → 地图助手」恢复。首次引导与进行中的跟练保留原有入口。
+
+- `MapEditor::setupQuestions` 传递当前版本的实体和固体编号。两个世界固体的所属实体相同，切换时仍需刷新尺寸、纹理和检查结果。单块尺寸来自面平面重建的轴对齐包围盒。预检上限及省略条件见[桌面说明](../../apps/desktop/README.md#地图助手)。
+- [选项面板](../../apps/desktop/map_assistant.cpp)直接调用所选实体、触发链、故障、固体、全图和上次编译的只读检查。工具教学与课程复用已有菜单。点击选区不触发全图检查。
+- `AssistantQuestions::setApiState` 控制第二个标签、输入区与进一步分析入口。仅独立适配器构建提供手动启用。启用时不探测网络。请求预览仅允许已有协议中的教学资料和用户核对的问题。禁用后清理本次配置与输入。原先依赖对话记录的回归用例在模拟启用状态下检查历史，另测默认无输入框、切换固体、清除结果、实体专题及模拟连接失败。
+- 构建使用 MSVC 2022、Qt 6、Ninja 和 `build_qa/map-assistant-x64`。独立适配器测试目标使用 `-DGAMS_LOCAL_TUTOR_MODEL=ON` 和模拟网络。运行 `gams_ui_tests.exe --gtest_filter=AssistantModel.*:MapAssistant.*:AssistantQuestions.M29*:AssistantQuestions.M28*:AssistantGoals.M32*:AssistantGoals.AuditIdentical*:AssistantQuestions.Preview*:AssistantQuestions.RightSide*:AssistantQuestions.SelectedPractice*`，22 项通过。配置、交接、取消预览、关闭一共 0 次提交，预览未出现合成实体的私有目标名。其他传输用例使用模拟回复。
+- 恢复 `-DGAMS_LOCAL_TUTOR_MODEL=OFF`，执行 `cmake --build build_qa/map-assistant-x64 --target gams gams_ui_tests -j 8` 和 `gams_ui_tests.exe --gtest_filter=MapAssistant.*:Assistant*.*:BeginnerGuide.*:FirstMap*.*:Interior*.*:LessonFocus.*:DoorGuidance.*:EntityGuide.*:TutorPanel.*`。共 206 项，203 项通过，3 项需显式开启的性能测试跳过。另测 `LocalizedLayout.DesktopDialogsAndToolPages` 发现俄语「排查故障」需要 151 像素，按钮宽度 148 像素。将译文改为「Диагностика」，布局、五语示例和助手界面共 6 项复测通过。 截图显示主视口为 Vulkan，设备为 NVIDIA GeForce RTX 5070。未测真实 API、云端密钥、真实地图或性能变化。未打包。
+
+## 2026-12-15 · 特殊纹理半透明加速
+
+基线为 `03bf5ef` 加本轮开始时的工作区，保留前一轮 Vulkan 过滤、读回和 F5 改动。仅用独立 x64 测试版与合成场景，未打包。
+
+原先 [rasterizeMap](../../apps/desktop/editor_render.cpp) 把所有半透明辅助面留给 CPU。开启过滤且三个 CLIP 面覆盖整个 720p 视口时，单帧中位耗时为 67.18 毫秒。先扩充 [GoogleTest](../../tests/integration/walk_gpu.cpp)，复现仅有透明面仍传回整张深度图，以及选中标记时仍分配 CPU 深度数组的情况。
+
+[Vulkan](../../apps/desktop/brush_vulkan.cpp) 现在在显卡上分批合成，复用当前尺寸的一张背景纹理，只复制当前批次所需区域。保留透明面顺序、孔洞、点选与深度。GPU 和 CPU 混画时以首个需要 CPU 绘制的点实体为界。上述场景降至 0.935 毫秒。640×360 合成窗口重绘间隔中位数从 4.508 降至 0.684 毫秒，点选目标一致，截图有 3 个边缘像素不同。详见[测试条件、结果和限制](../qa/vulkan-tools-2026-12-15.md)。
+
+## 2026-12-15 · Vulkan 远处纹理、叠加绘制和 F5 提示
+
+基线为 `03bf5ef` 加已有工作区改动。保留选区缓存、诊断和其他未提交工作。只编译 x64 测试版，使用合成数据，未打包。
+
+- [纹理与读回](../../apps/desktop/brush_vulkan.cpp) 开启过滤时，原来远处黑白格平移一个纹素会从黑跳到白。首次上传时为不透明的非纯色贴图生成多级缩小图后，两次均接近中灰。保留近处细节和透明孔洞，额外像素计入 [WalkGpu](../../apps/desktop/walk_gpu.cpp) 的纹理预算。
+- [叠加绘制](../../apps/desktop/editor_render.cpp) 原来每帧分配深度数组并逐像素复制整张颜色图。改为同尺寸复用深度数组、原地恢复背景，由 QImage 接管颜色数据。在 RTX 5070 上，720p 合成房间带标记组单帧中位耗时从 3.754 降到 2.839 毫秒，P95 从 4.142 降到 3.106 毫秒。默认设置下原生小窗口重绘与点选中位数基本不变。
+- [F5 提示](../../apps/desktop/map_editor.cpp) 在 320 像素宽视口把「空存点」截成「空…」，旧构建可复现。操作反馈出现时按宽度精简旁边的快捷键和槽号，补测 260 像素宽视口下的提示及帧率位置。
+
+见[合成回归、计时与限制](../qa/vulkan-display-2026-12-15.md)。未测真实地图或其他显卡。
+
+## 2026-12-15 · M32 复杂制图目标和多轮修改
+
+基线为 `03bf5ef` 的当前工作区，暂存区为空，已有 77 个跟踪文件改动和 118 项未跟踪记录。保留已有改动，状态、差异和相关源码副本保存在 `build_qa/assistant-m32-x64`。
+
+**复现**　[目标问答](../../apps/desktop/assistant_goals.cpp) 每次进入 `handleGoal` 都先清除待确认计划，追加需求时不能沿用前文。原解析也无法把单独的出生点短句并入带门的多阶段任务。[新对话测试](../../tests/integration/assistant_goals.cpp) 基线通过 14/40，首轮 39/40，允许同一轮移除灯和关联的亮度检查后通过 40/40。
+
+**实现**　[面板](../../apps/desktop/assistant_questions.cpp) 在有预览时先判断是否修改计划。按阶段名或最新预览的编号编辑副本，核对依赖、编译顺序和阶段数量。整次调整可核对后才更新预览。修改失败时收起开始按钮，允许恢复上一版。切换文档和清空对话时一并清除恢复记录。支持的对象仍由现有课程核对，没有新增编辑操作或模型调用。
+
+**实测**　MSVC 2022 x64 Release，70 项相关单元测试、207 项界面与集成测试通过，包括 6 项 M32 专项和 Vulkan 读回。启动检查退出码 0。仅测合成数据，未测真人、实际地图、x86 或性能变化。未打包。[教程依据、错题和复测方法](../qa/assistant-m32.md)
+
+## 2026-12-15 · M31 中文助手改口与连续追问
+
+从 `03bf5ef` 的工作区继续，开始时暂存区为空，已有 77 个跟踪文件改动和 115 项未跟踪记录。保留已有改动。基线状态、原差异、有关源码副本与测试日志在 `build_qa/assistant-m31-x64`。
+
+**复现**　[面板测试](../../tests/integration/assistant_acceptance.cpp) 增加编译记录读取计数。原有两组题通过 120/120，新调试题通过 15/60。用户说「别看上次编译结果，只查整图」时，原助手按编译关键词读取了记录。整组有 9 次非预期读取。合成草稿同时含有断链和编译错误时，按编号追问也未能保持用户指定的范围。
+
+**修改**　[中文对话](../../apps/desktop/assistant_dialogue.cpp) 分别识别两个短句中的拒绝和请求。相互矛盾时先确认范围，明确取消时清除旧检查话题。整图检查排除编译记录时，只在本次上下文副本里移除编译证据。[追问逻辑](../../apps/desktop/assistant_follow_up.cpp) 保留这个选择，让澄清、按编号提问和复查使用同一范围。补充「整张图里有多少实体」的概况问法。
+
+**实测**　x64 Release 测试版调试题和留出题各通过 60/60，M30 原题通过 120/120。四组均无非预期编译记录读取。相关单元测试 70 项、界面与集成测试 201 项通过，含 Vulkan 读回测试。独立启动检查退出码 0。仅用合成数据，未调用模型，未打包。真人效果、性能变化和 x86 未验证。[题目、结果与复测命令](../qa/assistant-m31.md)
+
+## 2026-12-15 · 选中山体后替换内部纹理
+
+**复现**　在两座合成山体中只点一座，从聊天输入框提交「把内部纹理替换成null」。旧版退回「批量替换墙面纹理」手册，未显示内部面数量。先在 [界面测试](../../tests/integration/interior_texture.cpp) 验证 168 面和 NULL 两个断言无法满足，记录见 `build_qa/assistant-basics-x64/interior-red.log`。
+
+**教程依据**　从本地目录检索贴图与可见性主题，通过阅读清单的 URL 和 SHA-256 核对缓存。TWHL 的 [Advanced Terrain Creation](https://twhl.info/wiki/page/Tutorial:_Advanced_Terrain_Creation) 第 499 行讨论地形背面和 SOLIDHINT。[Hint Brushes](https://twhl.info/wiki/page/Tutorial:_Hint_Brushes) 第 11 至 15 行介绍 HINT 面与 SKIP 的配合，[How to fix those leaks](https://twhl.info/wiki/page/Tutorial:_How_to_fix_those_leaks) 第 125 行提醒两者可能引发泄漏。界面据此区分用途。面数和覆盖判断来自本项目的合成数据。
+
+**实现**　[InteriorTexture](../../apps/desktop/interior_texture.cpp) 优先处理中文内部面指令。单独点中带山体标记的未编组固体时，沿同一实体内双向完全贴合的面扩选，显示范围。手动多选只处理所选固体。先用 `jointCoversFace` 检查单个相邻固体，再用凸固体的边界逐片扣除被多个邻块覆盖的部分。共面距离容差为 0.001 单位，多个邻块联合判断最多处理 64 个候选、128 个剩余片段。预览使用青色虚线，核对文档、版本、工具、选区和可见性后用一次 `paintFaces` 提交纹理名。演示使用临时练习图，选区所含固体作为世界几何复制，未选择时用内置山体。
+
+**实测**　已编组与未编组山体均选中 64 块、320 面，168 面改为 NULL，另 152 面和旁边一座山体未改。逐面比对顶点与贴图轴，撤销后草稿原文一致。三个合成墙块紧贴时识别 5 面，在两块小墙之间留 2 单位缝隙后只替换 2 面，大墙保留 6 面原纹理。另测五种目标纹理、雕刻门洞、CLIP、不同实体、歧义和否定问题、取消、过期预览、独立演示和撤销。
+
+**验证范围**　MSVC 2022 x64 测试版，Vulkan 主视口。首次合成界面回归 299 项通过。增加未编组山体扩选后，运行 `gams_ui_tests.exe --gtest_filter=InteriorTextureTest.*:InteriorSelection.*:SurfaceProperties.*:BrushSelection.*:CarveReviewTest.*:AssistantQuestions.*:BeginnerGuide.Mountain*`，74 项通过，含 10 项内部纹理测试。相关单元测试 70 项通过，`gams.exe --smoke-test` 返回 0。各轮有重叠，详见测试目录的 `interior-regression.log`、`interior-final.log` 和 `interior-unit.log`。未验证真实地图、BSP 编译、游戏效果或 x86，未打包。
+
+## 2026-12-15 · 斜切与不规则雕刻修复
+
+**复现**　在合成 func_wall 上用楔形刀具斜切，另切一块八边形固体。旧版能提示 0.124996 和 0.0628342 单位的短边，但两个用例都无法生成修复预览。先在 [CarveReviewTest](../../tests/integration/carve_review.cpp) 复现，记录见测试目录的 `complex-red.log`。
+
+**教程依据**　按本地教程目录和阅读清单核对缓存哈希。TWHL 的 [Why brushes can't be concave](https://twhl.info/wiki/page/Explanation:_Why_brushes_can't_be_concave) 说明用多个平面围成凸固体的约束，ZHLT 的 [Common Half-Life mapping problems & compile errors](https://thederevtso.github.io/zhlt.info.mirror-unofficial/common-mapping-problems.html) 说明同一固体中共面定义的风险。下面的调整量、搜索范围与实测数据来自项目实现及合成测试。
+
+**实现**　[BrushReshape](../../apps/desktop/brush_reshape.cpp) 保留本次雕刻前的固体边界、刀具切面和输出编号范围。[助手](../../apps/desktop/carve_review.cpp) 收到「自动修复雕刻」后，从当前问题起最多查 8 处。优先调整同一原固体内两块碎片的共同分界，检查切口边界和总体积。若找不到方案，只尝试将当前碎片的新切面向切口内平移 0.125 至 1 单位，预览会提示切口变窄。检查原始斜面边界、顶点移动范围、附近固体和点实体。在草稿副本中重新解析并检查几何与贴图轴，预览通过后点「应用修复」才写入。每次应用可单独撤销。
+
+**实测**　斜切样例平移新切面 0.5 单位，最短边从 0.125 增至 0.8321。岩石刀具使用种子 37，切出 17 块，其中 4 块需复核。此次只重划第 8 和第 7 块的分界，第 8 块最短边从 0.4241 增至 6.291。其余 15 块原文逐字节一致，总体积差在 1e-7 以内。14,430 个采样位置的覆盖层数均未改变，撤销后恢复原文。另覆盖八边形、球体、圆柱、点实体阻挡、取消和失效预览。
+
+**验证范围**　在 `build_qa/assistant-basics-x64` 构建测试版。Vulkan 主视口下运行 `gams_ui_tests.exe --gtest_filter=CarveReviewTest.*`，11 项通过。包含这 11 项的合成界面回归 273 项通过，相关单元测试 70 项通过，筛选条件和结果见 `complex-regression.log` 与 `complex-unit.log`。`gams.exe --smoke-test` 返回 0。复杂修复依赖本次雕刻记录，跳过分组、超过 32 个面的碎片和无法验证的方案。未验证真实地图、BSP 编译或 x86，未打包。
+
+## 2026-12-15 · 雕刻碎片自动检查与加厚预览
+
+**复现**　在合成草稿中分别切割普通墙和 func_wall，留下 16 × 1 × 32、0.0625 × 1 × 32、0.0625 × 1 × 128、0.0625 × 1 × 256 四种长方体。旧版助手按体积识别了两块体积为 2 的小笔刷，遗漏体积为 8 和 16 的四块极薄碎片。原始结果在 `build_qa/assistant-basics-x64/carve-probe.txt`。新增检查前先用同一组样例验证「极薄」断言失败。
+
+**判断依据**　下节 ZHLT 教程涉及平面错误。厚度、短边、小面和体积判据来自本项目的 [雕刻分块算法](../../apps/desktop/brush_reshape.cpp) 和合成样例。它们用于提醒复核，不能预测某次编译的结果。
+
+**实现**　[CarveReview](../../apps/desktop/carve_review.cpp) 与雕刻算法共用 `measureCarve`。按面法线计算每个面的最大内侧距离，再取最小值作为厚度。厚度小于 0.31 且最小面面积小于 0.4 时沿用原有极薄风险标记。同时提示厚度或边长小于 0.5、面积小于 0.25 的情况。普通手动检查也使用相同测量。雕刻结束时，按最终替换集合和累计字节偏移定位实际写入的所有新固体，跳过被删除的刀具、移除的实体和未命中的邻块。仅在有风险时自动打开中文助手，按风险分组，选中并放大当前碎片。
+
+**修复边界**　预览只移动未分组矩形薄片的一侧新切面，原外侧面保持不动，厚度增加至 1。显示切口缩小量。用完整场景检查加厚部分与其他固体包围盒及点实体原点，拒绝越过原墙边界、可能碰撞、未完整绘制、复杂斜切和不确定的方向。通过草稿副本试提交，再检查输出笔刷。实际应用需要点「应用修复」并再次核对文档、版本、工具和选区。每次一对一替换，其他待检查块的编号保持不变。撤销和其他编辑使原记录失效。
+
+**界面测试**　[CarveReviewTest](../../tests/integration/carve_review.cpp) 使用编辑器雕刻动作，覆盖实体薄片、刀具在前导致编号变化、跨多个目标、未切到的相邻旧墙、正常门洞、取消、失效预览、相邻块和点实体阻挡、两次应用及分步撤销。首次测试发现焦点在助手输入框时 Esc 只切换焦点，已补充输入框与修复面板的取消处理。可运行 `gams_ui_tests.exe --gtest_filter=CarveReviewTest.*:BrushCarve.*-BrushCarve.Compiled*:BrushCarve.PrecisionOnly*` 单独复测。
+
+**实测**　x64 Release、MSVC 2022、Qt 6，主视口显示 Vulkan。最终构建重跑原 8 组样例，助手对 6 组极薄碎片均发出提示，2 组正常墙均未报警。「笔画错误」和「笔刷错误」两种问法结果一致。记录见 `build_qa/assistant-basics-x64/review-answer.txt`，其中 `checkBrushInput` 仅统计通用检查，下一行显示叠加雕刻测量后的实际回答。268 项界面、70 项单元测试全部通过，独立启动退出码 0。记录见同目录的 `carve-regression.log`、`carve-unit.log`、`smoke.log`。
+
+**未验证**　未使用真实地图、GoldSrc 编译器或游戏，未评测大型连续雕刻的耗时与内存，未打包。加厚检查不覆盖点实体模型的实际外形、通行空间或实体的运行时运动范围。
+
+## 2026-12-15 · 助手检查所选笔刷和修正笔画预览
+
+**复现**　在合成草稿中选中方块，从外面向端面反向画线。旧版助手没能报告方向或修正预览，按 Enter 后草稿版本仍为 1。失败记录在 `build_qa/assistant-basics-x64/stroke-red.log`。
+
+**教程与项目证据**　按本机 catalog 和 reading 核对 [ZHLT · Common Half-Life mapping problems & compile errors](https://thederevtso.github.io/zhlt.info.mirror-unofficial/common-mapping-problems.html)，本地正文 SHA-256 为 `fdf33515598788fda29073afe822c39c3f3a6ca882b71939e8d10cb01a2289f1`。第 47 至 67 行解释面定义点重合、共面等几何问题。实际诊断由 [MAP 输入检查](../../services/compiler/map_diagnostics.cpp) 的平面、贴图轴和体积计算提供。路径方向与线宽候选通过本项目的续建、手绘几何函数验证。
+
+**实现**　[中文助手](../../apps/desktop/assistant_questions.cpp) 新增「检查笔画错误」和「修复笔画预览」。[编辑器检查](../../apps/desktop/assistant_stroke.cpp) 核对草稿标识、版本、选区与当前预览。无笔画时按源编号检查选中固体，点实体转入实体诊断。未完成拖动、跨实体续建、闭环续建和无法验证的修正均不提交。检查只读。明确请求修正时只更新预览，保留 Enter 提交和 Esc 取消。
+
+**合成样例**　[界面用例](../../tests/integration/map_editor.cpp) 分别在 worldspawn 和 func_wall 画反续建路径，检查问句和否定句不更改草稿，修正后按 Enter 只向原归属追加一块，撤销恢复原始字节。另测 96 单位宽的 U 形山体笔画缩窄后取消、空选区、light 和跨实体选区。[单元用例](../../tests/unit/player_clearance.cpp) 对照正常方块、重复面、缺面、退化面和源编号。可用 `gams_ui_tests.exe --gtest_filter=MapEditor.AssistantStroke*` 与 `gams_tests.exe --gtest_filter=SelectedBrush.*:MapDiagnostics.*` 复测。
+
+**回归**　MSVC 2022、Qt 6、x64 Release 测试版，主视口 Vulkan。238 项界面、70 项单元全部通过，独立启动检查退出码 0。日志位于 `build_qa/assistant-basics-x64` 下的 `stroke-regression.log`、`stroke-unit.log` 和 `smoke.log`。
+
+**未验证**　没有使用真实地图、外部模型、GoldSrc 编译器或游戏。尚未逐一验证所有交叉、折返、连续重合点及大型选区组合。已有固体的面只检查和提示，助手不会自动删面。未打包。
+
+## 2026-12-15 · 在练习副本连接横纵山体
+
+**复现**　中文助手输入「将一个横向山体跟纵向山体连接起来」，旧版留在原窗口，没有连接段。先用 [BeginnerGuide.Mountain 系列](../../tests/integration/first_map.cpp) 复现问答缺少端面说明和未打开副本，记录在 `build_qa/assistant-basics-x64/mountain-red.log`。
+
+**教程依据**　按 catalog 和 reading 索引核对本地 [TWHL · Why brushes can't be concave](https://twhl.info/wiki/page/Explanation:_Why_brushes_can't_be_concave)，SHA-256 为 `71272c9070012bb28b0357c11aa16ec57f5376247122a6d32326140ddb871783`。文章说明平面围成的单个固体应当是凸体。下面的端面识别、三角划分和验证方法来自项目实现与合成样例。
+
+**实现**　[助手](../../apps/desktop/assistant_questions.cpp) 区分执行、询问和紧跟问题的「演示一下」。[山体连接](../../apps/desktop/mountain_join.cpp) 优先读取选中的世界山体，否则按 X 或 Y 方向的空隙拆分两座山。没有山体且未选择固体时使用内置示例。检查矩形占地、底高、方向和连续端面，在局部坐标中处理镜像和轴互换。保留原端面轮廓，将转角拆成三角柱，逐块重新解析 MAP 平面并核对六个顶点，允许误差 0.03 单位。
+
+**隔离**　只复制两座山体到临时练习文档，改用内置砖纹和条纹。相机朝向与顶视图对齐。演示复用编辑器选择、预览、确认及草稿撤销。每次推进检查文档标识、版本、选区和预览，生成时校验源固体摘要。暂停切图或取消预览不会向原图提交编辑。
+
+**合成地图实测**　两座山分别占用 (-320, -48, 0) 至 (-64, 48, 128) 和 (0, 0, 0) 至 (96, 256, 128)，均为 8 段，种子 37、73。原句经输入框回车后，128 个固体先显示预览，然后增加 13 个三角柱。逐一核对 8 个接缝面，每个都有唯一的反向匹配面，四个顶点吻合。一次撤销恢复副本原始字节，源图的版本和字节不变。另测分组点选、不同段数和高度、8 种轴向与镜像组合、单组选取、漏选、平行山体、暂停、切图、取消和否定问法。
+
+**回归**　MSVC 2022、Qt 6、x64 Release。主视口消息显示 Vulkan。沿用下文 `build_qa/assistant-basics-x64` 的助手回归命令，单元筛选追加 `TerrainSeam.*`。助手界面 226 项、单元 56 项、曲线和地形 7 项全部通过。独立运行 `gams.exe --smoke-test` 退出码 0。日志为 `mountain-regression.log`、`mountain-unit.log`、`mountain-terrain.log` 和 `smoke.log`。在该目录可单独复测。
+
+```powershell
+.\gams_ui_tests.exe '--gtest_filter=BeginnerGuide.Mountain*'
+.\gams_ui_tests.exe '--gtest_filter=SelectionCurve.*:*.StrokeExtension*Mountain*:*.StrokeExtensionSplitsFoldedTerrain*:*.RandomMountains*:*.TerrainDrawing*'
+```
+
+**边界**　练习副本不包含周围物体，不检查原图建筑碰撞。暂不支持无标记的手工山、斜向地形、相交山体或不同底高。未验证真实地图、BSP 编译、游戏和 x86，未打包。
+
+## 2026-12-15 · 助手在练习副本实操
+
+中文助手新增[单项演示和连续演示](../../apps/desktop/README.md#在练习图看实际演示)。只在新建的内置练习副本启动。窗口回调核对文档标识、版本和当前窗口，[ToolPractice](../../apps/desktop/tool_practice.cpp) 再比对内置 MAP 字节。输入来自固定动作表，问题文本不作为可执行命令。黄色指针使用视图局部坐标，定时向练习视图发送 Qt 鼠标和确认键事件。沿用现有工具、草稿提交和撤销流程。仅接受演示事件期间对应工具的成功回调。演示进度与手动跟练分开，不累计个人操作次数。
+
+暂停或切走会停下计时器，未完成的拖动从头重放，已提交编辑保留。演示过程中草稿版本意外变化、操作无法确认或缺少练习资源时停止。查看其他地图不会把事件转发过去。
+
+**实测**　x64 Release、MSVC 2022、Qt 6、Vulkan，使用内置合成练习图。新增 [BeginnerGuide.LiveDemo 系列](../../tests/integration/first_map.cpp)。画方块测试先复现缺少入口，再验证预览暂停、生成第二个固体、撤销还原。移动测试中断拖动并切图，恢复后验证方块实际右移。连续演示 11 项，检查草稿版本、材质、灯、贴花和两个路径点，检查个人操作计数为零。本轮 222 项界面、53 项单元全部通过，独立启动退出码 0。沿用下节的构建目录和回归命令，日志为 `demo-regression.log`、`demo-unit.log` 和 `smoke.log`。
+
+**未验证**　未逐项单独验证所有独立入口、其他 FGD、x86 和真人学习效果。未使用真实地图、外部模型、编译器或游戏，未打包。
+
+## 2026-12-15 · 基础操作问答和分步演示
+
+在工作区已有的新手引导上增加 [88 项操作](../../apps/desktop/basic_operations.cpp)。中文「基础操作」菜单与文字问答共用操作表。按完整名称、别名和常见语序查找，支持「方块怎么画」和「怎么画方块」。多修饰键的查询先合并加号两边的空格，例如 Ctrl + Alt + L。编译结果、字段和跟练命令仍使用原有判断。
+
+只从最近一条操作回答取标题和步骤号。翻页只重绘问答并提示对应工具，不触发工具动作。工具栏的快捷键从 QAction 读取。蓝框透传鼠标，5 秒后移除，换题、清空、隐藏或离开文档时提前撤下。为保持快捷提问首层的七项上限，把字段来源移到「检查问题」。[使用说明](../../apps/desktop/README.md#基础操作问答)
+
+**实测**　同一批 56 个中文固定问法，改动前 5 个、改动后 56 个返回包含预期操作提示且带出处的答案。断言只查关键词、出处非空和未回退到异步搜索。面板测试逐项触发全部 88 个入口，翻至末步、查看全部步骤，检查 11 个工具的标记、改键、工具选择与草稿版本。另测反向语序、跟练插问、编译记录与换图。相关用例见 [问答测试](../../tests/integration/assistant_questions.cpp) 和 [菜单测试](../../tests/integration/first_map.cpp)。
+
+本机 MSVC 2022、Qt 6、x64 Release 测试目录 `build_qa/assistant-basics-x64`。使用合成数据，模型关闭。界面 219/219、单元 53/53，通过独立启动检查。以下命令从项目根目录运行，Qt bin 已加入 PATH。
+
+```powershell
+$b = 'build_qa/assistant-basics-x64'
+$env:GAMS_ASSISTANT_QA = (Resolve-Path $b).Path
+& "$b/gams_ui_tests.exe" '--gtest_filter=Assistant*.*:BeginnerGuide.*:FirstMap*.*:WorkshopLessons.*:DoorLesson.*:DoorGuidance*.*:LessonFocus.*:TutorPanel*.*:EntityGuide.*:EntityLink.*-AssistantAcceptance.VulkanComparison:AssistantAcceptance.CardPaintAndMemory:AssistantAcceptance.CoachTurnTiming'
+& "$b/gams_tests.exe" '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& "$b/gams.exe" --smoke-test
+```
+
+**未验证**　陌生问法的命中率、真人独立完成率、性能变化、x86 和真实地图。没有调用外部模型、启动游戏或打包。
+
+## 2026-12-15 · 工具跟练的拖动反馈和暂停恢复
+
+`ToolPractice` 在操作视图标明左键、右键、组合键和拖动方向。拖到终点时用绿色和「松开左键」同时反馈，移开则恢复蓝色。不在拖动中接受 Enter。到达终点和松手检查使用同一个距离判断，过关仍以编辑器返回的实际结果为准。换纹理时按当前列表的有效材质定位条纹缩略图，选到原纹理会保留提示。放灯误拖在提交前取消。路径已有起点时只提醒点终点。
+
+关闭助手或点「暂停跟练」后，`AssistantQuestions` 恢复对话，把原来的引导按钮改成「继续跟练」。恢复时重新计算标记并把焦点还给操作视图。仅在同一打开的练习文档内保留状态，暂停期间发生草稿版本变化会结束旧课程。没有持久化用户地图或练习进度。
+
+扩展 `BeginnerGuide` 的实操测试，覆盖拖入和移出目标、拖动中提前确认、取消、精确选材、错点路径、放灯误拖、暂停再确认裁切、关闭助手再打开以及暂停期间修改草稿。
+
+实测在 `build_qa/assistant-beginner-x64` 用 MSVC 2022 构建测试版，16 组 193 项相关 GoogleTest 通过。筛选条件及结果见该目录的 `coach-regression.log`，`coach/tools-release.png` 可核对绿色松手提示及 Vulkan 设备信息。`gams.exe --smoke-test` 返回 0。仅验证合成练习，未测试真实地图或打包。
+
+## 2026-12-15 · 11 个制图工具逐项跟练
+
+新手引导新增「跟练 11 个工具」，原来的六步房间练习保留为「第一张地图」。入口将内置的单方块样例 `tool-practice.map` 和 `workshop.wad` 复制到独立临时目录。跟练逻辑只挂在练习文档上，不调用 AI，不编译地图。结束后可继续操作练习图，重新进入时从第一项开始。
+
+`ToolPractice` 按实际工具动作定位按钮。透明标记跟随控件和顶视图投影，按需要显示圆圈、拖动起终点、Shift 或 Enter。工具、视图、按键或位置不符合要求时给出对应提示。拖动偏离终点时在应用几何前取消手势。切回原文档时隐藏标记，关闭助手时解除跟练。
+
+`MapEditor` 复用已有操作的成功结果推进课程。缩放、选中、取样和相机由视图的实际变化或命中判断。顶点、裁切、换面、贴花、方块、实体、路径由编辑结果判断。切换工具、取消或单独预览均不加进度。练习仅验证放置贴花标记，未验证游戏里的贴花资源和显示效果。
+
+合成回归见 `tests/integration/first_map.cpp` 中的 `BeginnerGuide.ElevenToolsRequireRealResultsAndCorrectMistakes` 和 `BeginnerGuide.PracticeMarkersStayInTheirDocumentAndCloseWithTheAssistant`。前者跟随画面标记操作，覆盖错键、错视图、拖偏、同纹理、取消、缺少路径终点、原图版本不变和完成退出。后者覆盖切换文档和提前关闭。设置 `GAMS_BEGINNER_QA` 为测试构建目录内的截图目录即可留存关键画面。
+
+本轮使用 MSVC 2022 在 `build_qa/assistant-beginner-x64` 构建 `gams` 与 `gams_ui_tests`。新手引导、房间练习、助手、相关编辑操作和语言资源等 16 组 193 项测试通过，筛选条件和结果见该构建目录的 `tools-regression.log`。截图状态栏显示 Vulkan。`gams.exe --smoke-test` 返回 0。仅使用合成数据，未运行游戏或打包。
+
+## 2026-12-15 · 简化助手对话和新手工具教学
+
+保留现有跟练、问答和检查入口。首次进入只显示练习与跳过，普通空白对话的常驻按钮从 9 个减为 3 个，分别是「新手引导」「更多」「发送」。选课和低频操作折叠到「更多」，需要选择对象或确认计划时再显示对应操作。新手跟练保留进度和当前动作，收起完整清单。
+
+左侧 11 个工具的说明由编辑器提供，助手直接读取工具栏图标、名称、当前快捷键和用法。移开鼠标恢复跟练目标，悬停不产生对话记录。按工具名和快捷键提问使用同一套本机说明。「这个工具怎么用」优先解释课程目标，「当前工具怎么用」读取实际选中的工具。中文、英语、俄语、日语和韩语资源已更新。
+
+在 `build_qa/assistant-beginner-x64` 中构建 x64 测试版。实测 `gams.exe --smoke-test` 退出码为 0。运行 `gams_ui_tests.exe --gtest_filter=BeginnerGuide.*:FirstMap*.*:LessonFocus.*:WorkshopLessons.*:DoorLesson.*:DoorGuidance*.*:AssistantQuestions.*:AssistantFollowUp.*:AssistantGoals.*:AssistantEvidence.*:TutorPanel*.*`，14 组 182 项全部通过。用合成草稿检查浮动提示、工具切换、快捷键重映射、输入保留、暂停恢复和跟练进度。中文界面截图保存在测试目录的 `beginner` 中，消息栏确认使用 Vulkan。未测试真人上手速度、所有语言的视觉布局或真实游戏，未打包。
+
+## 2026-12-15 · 首次启动的新手引导
+
+在 `03bf5ef` 及工作区已有助手代码上接入「第一张地图」。普通启动等待保存的布局恢复后显示欢迎卡，显示一次记入 `assistant/beginnerGuideShown`。跳过后可从帮助菜单重开。只有主动开始才新开内置练习副本，单独使用六步课程，原窗口的多阶段任务不带入。未接入推理服务。
+
+操作提示复用 DoorLesson 和 LessonFocus。蓝框跟随实际控件，顶视图显示编号拖动范围和建议放置位置。厚度框在布局更新后滚到可见区域，F9 入口复用原命令，避免在窄窗口被工具栏收起。已补中、英、俄、日、韩界面文本。
+
+教程依据与实测分开记录。通过 `catalog.json` 的 leak 条目和 `reading.json` 核对 [TWHL · How to fix those leaks](https://twhl.info/wiki/page/Tutorial:_How_to_fix_those_leaks) 的本地正文，SHA-256 为 `523027b12e67b791777eb2143e3b5c31a5c15e66f21856f433a7c4755bd3b4cc`。第 21、79 行解释了房间缺口和实体原点在外部的风险。256 × 256、绘制厚度 160 和墙厚 16 来自现有练习示例。界面只根据草稿推进，不能由此判定无泄漏。
+
+验证目录为 `build_qa/assistant-beginner-x64`，MSVC 2022、Qt 6、Release、Vulkan。此前测试窗口仍在运行，保留原进程和程序文件。用 `cmake --build build_qa/assistant-beginner-x64 --target gams gams_ui_tests` 构建。复测命令如下，在测试目录运行。
+
+```powershell
+.\gams.exe --smoke-test
+.\gams_ui_tests.exe '--gtest_filter=BeginnerGuide.*:FirstMap*.*:LessonFocus.*:WorkshopLessons.*:DoorLesson.*:DoorGuidance*.*:AssistantQuestions.*:AssistantFollowUp.*:AssistantGoals.*:AssistantEvidence.*'
+```
+
+实测启动冒烟退出码 0，12 组 172 项回归全部通过。在 1110 × 730 中文界面核对各步截图，消息栏报告 Vulkan 和 NVIDIA GeForce RTX 5070。首次引导测试使用独立设置和合成练习图，覆盖首开、跳过、再次启动、帮助重开、隐藏工具栏恢复、暂停继续、画房间、纹理、出生点、灯和亮度，最后检查入口绑定的 F9 命令。设置 `GAMS_BEGINNER_QA` 为可写测试目录可保留各步截图。未运行实际地图编译、游戏或真人新手试用，未打包。
+
+## 2026-12-14 · M30 第二轮错题和 Vulkan 点选优化
+
+从 `03bf5ef` 的首轮工作区继续，开始时有 65 个跟踪文件改动、101 项未跟踪记录，暂存区为空。对照程序、原始差异和复测记录在 `build_qa/assistant-m30-x64/pass2`。只构建 x64、x86 测试版，使用合成数据，未打包。
+
+先补测试复现放灯、澄清、信号来源和日常问题误匹配。调整跟练意图、口语问法和教程检索后，两套原题从 58/60 和 56/60 提到各 60/60。新增组合任务、否定说法和游戏菜单等边界用例。原题已用于调试，真人教学效果仍待验证。
+
+复现了只读点选复制共享固体列表、取消选择后静态顶点重新上传。改用只读遍历和有大小上限的 Vulkan 选区缓冲，保留原有的场景和材质核对。x64 六组开关对照中，开启跟练的点选含重绘 P95 从 11.3479 降至 9.1855 毫秒，六组极差从 1.7650 降至 0.2091 毫秒。新版 P95 增幅均低于 5%，中位数仍有两组超过建议线。选区、草稿和四视图画面一致。
+
+两个架构各通过单元 58 项、专项 7 项、界面 242 项、选区 20 项和卡片 2 项。Vulkan 与点选测试 x64 通过 22 项，x86 通过 21 项，因光线查询设备不可用跳过 1 项。启动检查通过。详见[第二轮实测和复核方法](../qa/assistant-m30.md)。
+
+## 2026-12-14 · M30 本机助手综合验收与优化
+
+从 `03bf5ef` 的 M29 工作区继续。开始时暂存区为空，已有 65 个跟踪文件改动、98 项未跟踪记录。保留原工作区，状态、原始差异、未跟踪文件摘要及改动前 x64 测试程序在 `build_qa/assistant-m30-x64`。x86 独立构建，仅生成测试版，未打包。
+
+先用合成草稿复现两组对话错误。5 句拒绝查询的话触发了 4 次编译记录读取，部分信号方向和纠正问句没有按指定方向返回实体。调整完整问句识别后拒绝查询读取 0 次，正常提问仍能查询。另测浮动面板连续换选 100 次，只有对象标签改变时，正文绘制次数从 10 降为 0。保留变更提示及刷新标签的测试。
+
+调试题 x64 从改动前 51/60 提高到 58/60，另留的 60 道题两架构各答对 56 道。两套均核对最后一条界面回答或实际派发的课程。每种架构通过相关单元 57 项、专项 6 项、重点界面 148 项、扩展界面 240 项，分组重叠。跨进程复测和启动检查通过。只在合成练习中验证了连接、撤销、恢复和提示同步。用户确认尚无首次使用者记录，真人教学效果待验证。[测量结果、错例与复测方法](../qa/assistant-m30.md)
+
+两架构卡片绘制最高 P95 为 16.4173 毫秒。x64 Vulkan · RTX 5070 对照中，点选含重绘 P95 开关差异首批为 +5.01%，交换版本顺序追加三组为 +4.25%，六组合并为 +4.60%。六组中有三组超过 5% 建议线，画面摘要和选区一致，未确认稳定提速。
+
+## 2026-12-14 · M29 主动教学与智能陪练
+
+从 `03bf5ef` 和 M28 工作区继续。暂存区为空，已有 65 个跟踪文件改动、96 项未跟踪记录。状态、原始差异、未跟踪文件摘要与 M28 包摘要保存在 `build_qa/assistant-m29-x64`，x86 独立构建。用户已要求以后先测试，明确提出「更新版本」时再打包。已写入 AGENTS.md。M29 仅生成本机测试版，未生成发布包或 QA 压缩包，M28 三个包的 SHA-256 复查一致。
+
+在自动指导中加入 `Coaching` 和 [陪练面板](../../apps/desktop/assistant_coach.cpp)。沿用既有重复操作与本次提示节奏，提炼为一个当前可做的动作。只在点击后请求标记。收起按问题去重，暂停按本课生效。修正反馈要求同一房间、同一对象、同一主题的相邻版本检查明确通过。未新增学习记忆字段。
+
+接入前两种架构各 3 个新界面测试未通过。首轮通过后根据截图改进坐标提示，补充越界轴切换和出生点竖直偏移测试。最终每个架构各通过相关单元 57 项、M29 专项界面 4 项、重点界面 143 项、扩展界面 235 项，各组有重叠。原有 614 条、M27 的 72 条固定样例及 M28 跨进程测试通过。出生点、亮度和贴图各预热 5 次再测 100 次，面板离屏绘制 P95 为 2.2565 至 4.5677 毫秒。[实测与复测命令](../qa/assistant-m29.md)
+
+两个测试版独立启动退出码均为 0。x64 Vulkan · RTX 5070 的画面摘要和点选序列一致。M29 启用跟练后点选含重绘 P95 从 10.737 升至 11.277 毫秒，增加 5.03%，略高于 5% 建议值。仅测合成场景，未验证真实用户体验或版本间性能收益。
+
+## 2026-12-14 · M28 学习记忆与个性化复习
+
+从 `03bf5ef` 和 M27 工作区继续。暂存区为空，已有 65 个跟踪文件改动、95 项未跟踪记录。状态、原始差异、未跟踪文件及 M27 交付摘要保存在 `build_qa/assistant-m28-x64`，x86 独立构建。M27 三个包的 SHA-256 复查一致。
+
+新增 `LearningRecord`，十个主题固定编码。右侧助手提供查看、主动开启、复习错题、保留和确认清除。只在当前用户的本机设置中保存 12 字节记录。曾通过的实操、卡点和自测结果分开保留。跟练检查和当前草稿进度不受历史成绩影响。关闭时继续沿用本次练习记录。
+
+原有助手库在两个架构的首批 5 项新增界面测试上均未通过。接入后 x64 重点测试首次通过 138/139。发现确认清除后当前窗口的旧练习总结仍显示待复习数，现按回答类型移除摘要、自测和总结，保留其他问答。最终 x64 和 x86 各通过 54 项相关单元、139 项重点界面、231 项扩展界面测试，集合有重叠。既有 614 条和 M27 的 72 条中文样例均通过。使用临时 INI 配置，每种架构分别启动四个进程，顺序验证保存、重答、清除和关闭状态。两个便携包通过隔离启动检查。[验证范围与复测](../qa/assistant-m28.md)
+
+Vulkan · RTX 5070 的画面摘要与点选结果一致。M28 默认关闭学习记忆，开启跟练后点选含重绘 P95 合并增幅 3.88%，其中两组高于 5% 建议值。未验证开启学习记忆时的写入延迟或版本性能收益。仅使用合成数据。
+
+| 包 | SHA-256 |
+| --- | --- |
+| GAMS-M28-x64.zip | `f5dba28cfc77cc12e0688be32b7c52dae6bc6718a9cf2b53f2c31376a1cfa986` |
+| GAMS-M28-x86.zip | `11c6e9e02997c20c6e18585017893a4af2212810c137be0d106b063472c6a7ef` |
+| GAMS-M28-QA.zip | `204c1b7e31bbf51aa358fdde301e625662bda11940950a6bb04cc02c16b41282` |
+
+## 2026-12-14 · M27 中文口语与连续追问
+
+从 `03bf5ef` 和 M26 工作区继续。暂存区为空，已有 65 个跟踪文件改动、93 项未跟踪记录。状态、原始差异、未跟踪文件和 M26 包摘要保存在 `build_qa/assistant-m27-x64`。x86 使用独立目录。M26 三个包复核 SHA-256 一致。
+
+新增 `assistant_dialogue.cpp`。完整中文问句按意图复用地图概况、触发链、故障诊断及已有 F9 记录。范围不清时提供三个按钮。前一个实体与当前单选不同时提供两个候选，按对象编号、类型和文档核对。诊断列表里能按编号追问一项，草稿或相关记录变化后须复查。识别不改写输入、草稿或选区，不调用 AI。
+
+两种架构在原有程序上均复现首批三组测试的缺口。新增 72 句固定样例接入前符合预期 8 句，接入后 72 句。首次 x64 重点测试误把同一条链的第二跳当成无关结果，补入独立分支后分别核对。最终 x64 和 x86 各通过相关单元 51 项、重点界面 133 项、扩展界面 225 项，原有固定样例各 614/614。集合有重叠。两个便携包均通过隔离启动检查。[范围、实测与复现](../qa/assistant-m27.md)
+
+实测 Vulkan · RTX 5070 画面摘要与选区一致。M27 开启跟练后，点选含重绘的 P95 从 10.9338 增至 11.2244 毫秒，增幅 2.66%。未验证版本间性能收益。仅使用合成数据。
+
+| 包 | SHA-256 |
+| --- | --- |
+| GAMS-M27-x64.zip | `6d9378b5b31aec227603746b3521278d8f62e38c01969b0eca6fc40892befd90` |
+| GAMS-M27-x86.zip | `13fb14f88e80ec4173728261a1a2f2201ced6e3bbb0af0e2eb8d9302428b4a49` |
+| GAMS-M27-QA.zip | `81fd3ba2c648f002cae8b2535ae4c8a02a541fadfd8599f4031cf45f1c23f0c9` |
+
+## 2026-12-14 · M26 深度故障诊断与原因排查
+
+从 `03bf5ef` 和 M25 工作区继续。暂存区为空，65 个跟踪文件已改动，另有 91 个未跟踪文件。状态、原始差异、未跟踪文件和 M25 包摘要保存在 `build_qa/assistant-m26-x64`。x86 使用独立目录。M25 三个包的 SHA-256 复查一致。
+
+新增 `assistant_diagnosis.cpp`。单选排查沿 M25 追踪到的对象和信号查找问题。整图排查使用 M24 实体索引和经过版本核对的 F9 证据。候选按类别稳定排序，只保留前三条证据和对应建议。复查重新读取当前草稿并保留原对象或整图范围。诊断不写入草稿，不启动编译，不调用 AI。
+
+旧实现上 x64 首批 6 项、x86 扩展后 8 项新测试都复现了缺口。接入后首轮 x64 重点测试为 127/129。两项新测试按「复查刚才的问题」截取最后一条回答，提示文字也引用了同一句话，截取位置越过了证据。改为读取最后一段「本机检查」，保留原断言，两项均通过。见 QA 包 first-focused.xml 和最终 focused.xml。[设计边界、实测与复现](../qa/assistant-m26.md)
+
+两个架构各通过 51 项相关单元、129 项重点界面和 221 项扩展界面测试，集合重叠，中文固定样本各 614/614。1000 个实体各测 100 次，回答中位数分别为 2.26045 和 2.74875 毫秒，不含几何检测和界面绘制。Vulkan 对照的画面和点选结果一致。M26 开启跟练后点选含重绘 P95 增幅 5.09%，略超 5% 建议值。未验证性能收益。两个便携包隔离启动退出码均为 0。
+
+| 包 | SHA-256 |
+| --- | --- |
+| GAMS-M26-x64.zip | `a32bd29ebe1f595a739570099e9edda9432df4175958582ca5bad5c1f5c1d23d` |
+| GAMS-M26-x86.zip | `fd6e5846f015c468b8de4c3a0e86aeb6d94f928c0ae554673fdcebb6864d505f` |
+| GAMS-M26-QA.zip | `31eea3efe069861801ddb2a99f917497273e7fc3aec9b1b244e84774a35d8bfd` |
+
+## 2026-12-14 · M25 复杂实体逻辑与触发链分析
+
+从 `03bf5ef` 和 M24 工作区继续。暂存区为空，65 个跟踪文件有改动，另有 88 个未跟踪文件。状态、原差异、未跟踪文件和 M24 交付包摘要保存在 `build_qa/assistant-m25-x64`。两个架构使用独立构建目录。原三个 M24 包摘要复查一致。
+
+把 M24 检查使用的节点、引用与索引声明移到桌面端私有头文件 `map_overview_p.h`。新增 `trigger_chain.cpp`，按用户指明的方向追踪信号。分开记录当前路径和已经展开的节点，区分回路和多支路汇合。定时输出沿用项目的键名与 16 项限制，单独核对解锁条件，按发送实体去重。复查沿用原来的对象编号和方向，按当前版本重算。
+
+两套构建各在原实现上复现 7 项失败。最终各通过 51 项相关单元、121 项重点界面和 213 项扩展界面测试，集合有重叠。既有中文问法各 614/614。1000 个实体的合成草稿各测 100 次，x64 和 x86 的回答中位数分别为 1.6447 和 1.8664 毫秒，不含绘制。两套便携包隔离启动退出码均为 0。未使用真实地图、游戏、HLDS 或实际 GoldSrc 编译器，未调用 AI。[来源、界面说明和验收记录](../qa/assistant-m25.md)
+
+Vulkan x64 性能组 2/2，六组画面和点选编号一致。M25 开启跟练后，点选含重绘中位数与 P95 分别增加 3.43% 和 3.49%。第三组的 P95 增幅为 6.45%，超过 5% 建议值。未证实性能收益。
+
+| 包 | SHA-256 |
+| --- | --- |
+| GAMS-M25-x64.zip | `f6efdc79ab4ce6791853d510c2919b8b33733adf3b7aebcd8d5cd0aa59d0d210` |
+| GAMS-M25-x86.zip | `6504e0ffbae2cd9b7e086b1cdb2d3261efb9fcc5678ed523b478e4491741dc48` |
+| GAMS-M25-QA.zip | `d9036abd8d74578723510823baa0272f6f7d2ba0fe76d9c6137a2de3e3ddce45` |
+
+## 2026-12-14 · M24 地图综合检查与实体诊断
+
+以 `03bf5ef` 和现有 M23 工作区为起点。暂存区为空，65 个跟踪文件已有改动，另有 86 个未跟踪文件。状态、原差异和未跟踪文件摘要保存在 `build_qa/assistant-m24-x64`。两个架构均使用独立构建目录。
+
+新增桌面端 `map_overview.cpp`。在提问时读取草稿，按实体编号说明目标引用、重复字段及可能受阻的站立位置。门向前查找触发来源，按钮向后查找接收对象。解锁条件单独标明，避免把同名或经过中继的关系当成直连成功。复查沿用话题标识，重新读取当前草稿。检查截图时发现定时器输出重复显示了名字，已在 x86 增加失败用例，再将实际延迟与用于匹配的名字分开。
+
+x64、x86 各通过 51 项相关单元、114 项重点和 206 项扩展界面测试，集合重叠。中文固定样本各 614/614。533 个实体的合成场景各测 100 次，整图回答中位数为 0.7621 和 0.9623 毫秒，此项不含几何检查和绘制。两个便携包隔离启动退出码均为 0。[教程、范围与验收记录](../qa/assistant-m24.md)
+
+Vulkan x64 性能组 2/2。M24 开启跟练后，点选含重绘中位数和 P95 增幅分别为 2.74% 和 4.00%。单独点选事件中位数增加 0.03765 毫秒（7.62%），超过建议值。未验证性能收益。没有使用真实地图、实际 GoldSrc 编译器、游戏或 HLDS。
+
+| 包 | SHA-256 |
+| --- | --- |
+| GAMS-M24-x64.zip | `5066ca51e0b09eb2cf968d4ccaef8f2b6a7b7751ed20290c8b40fd891c3053cf` |
+| GAMS-M24-x86.zip | `9c29ce8ea8d731a9d4a395817f2d92b3566afa8d9847578bc9eb75f8d7201736` |
+| GAMS-M24-QA.zip | `7cca307b44f62ca5af06b2416dfdbb0cfb78e19ba407819788dd8299edec08ab` |
+
+## 2026-12-14 · M23 教学知识覆盖与专业诊断增强
+
+从 `03bf5ef` 和 M22 工作区继续。暂存区为空，修改前 64 个已跟踪文件有差异，另有 91 个未跟踪文件。状态、差异和摘要保存在 `build_qa/assistant-m23-x64`。x86 同样单独构建。未改动历史构建或真实地图。
+
+原先具体术语可能被当作上次编译查询，两个按钮的联锁请求会收到单按钮任务预览。x64 先用测试复现。现在可在六组菜单中直接选取已有的 33 篇教程。专业问题通过 `services/tutorials/troubleshooting.cpp` 区分术语、教学主题与 F9 规则。`BuildEvidence` 在截取最多三条报告时同步分类，问答核对输入和状态，给同类问题合并说明，同时保留全部对应编号。只读规则不参与编译成败或课程评分。没有引入模型或 AI 调用。
+
+两端首轮扩展回归发现天空盒查询绕过后台检索，撤掉该快捷匹配并保留原测试。详情、来源和复测脚本见 [M23 验收](../qa/assistant-m23.md)。便携包复用本地 beta.18 模板，两个架构的编译工具文件与各自模板一致，隔离启动退出码均为 0。
+
+最终 x64、x86 各通过 51 项相关单元、108 项聚焦和 200 项扩展界面测试，集合有重叠。两端既有中文问法均为 614/614。x64 性能组 2/2。实测 Vulkan 开启跟练后，点选含重绘的中位数和 P95 增幅在 M22 为 2.92% 和 4.33%，M23 为 2.60% 和 2.91%。M23 单独点选事件中位数增加 6.39%（0.0311 毫秒），超过 5% 建议。分组波动大，未证实 M23 有性能收益。测试仅使用合成场景，未运行游戏、HLDS 或实际 GoldSrc 编译器。
+
+| 包 | ZIP 字节 | SHA-256 |
+| --- | ---: | --- |
+| GAMS-M23-x64.zip | 80,004,648 | `c915046f93ec872fd16d38f7b9febed0a50db75a6f519529595807ee48350d23` |
+| GAMS-M23-x86.zip | 99,881,938 | `039e0d4d6673e809c6317dc029793b0a4a37e0173b2feacec6def345d8666369` |
+| GAMS-M23-QA.zip | 5,384,736 | `d50312bb504d86dc4975c6c686fa187db5068dffaeb73841c9a6128d297ffd36` |
+
+## 2026-12-14 · M22 复杂操作理解与多步骤纠错
+
+从 `03bf5ef` 和 M21 工作区继续，保存 64 项未暂存差异、90 个未跟踪文件的状态与摘要，暂存区为空。使用独立 `build_qa/assistant-m22-x64` 和 `build_qa/assistant-m22-x86`。M21 的两个便携包和 QA 包摘要未变。
+
+旧版房间复查只返回第一处问题。进入编译阶段后，即使先前灯光证据已失效，问「我卡住了」仍会提示 F9。`StageProof::collect` 逐步核对房间、单独灯光、贴图及连接证据，分别记录问题和依赖关系。`QuestionContext::reviewPlan` 只在跟练面板显示首项，按需提供「修正顺序」。重读当前版本，撤销或重做后重新判断。没有自动切课、改图或执行编译。
+
+双架构先用旧实现跑首批 5 项新增界面测试，均未通过。最终新增 6 项通过。每套通过 49 项相关单元、102 项聚焦和 194 项扩展 UI，集合重叠。x64 性能组通过 2 项。本轮复测 M21 和 M22，开启跟练后点选含重绘的中位数增幅分别为 +3.14% 和 +3.35%，P95 增幅分别为 +5.29% 和 +4.45%。M22 合并样本的六项增幅均在建议的 5% 以内，但第一和第三组点选含重绘的 P95 增幅分别为 7.92% 和 5.65%，超过建议值。分组波动、使用示例和边界见 [M22 验收](../qa/assistant-m22.md)。
+
+交付在 `build_release/assistant-m22`，两个便携包解压后隔离启动均返回 0。
+
+| 文件 | 解压字节 | SHA-256 |
+| --- | ---: | --- |
+| GAMS-M22-x64.zip | 187,036,210 | `d3bca337cd269cf21eb1a48e0acf829b059e9cc29fb4ba93d9032b3a31014417` |
+| GAMS-M22-x86.zip | 229,260,853 | `095580a40f298ba11b9b7312b3ac07e1ff8769e820f501ce4b9027a2c58431b6` |
+
+## 2026-12-14 · M21 主动观察与个性化教学
+
+基线为 `03bf5ef` 和 M20 工作区的 64 项未暂存差异、89 个未跟踪文件，暂存区为空。保存状态、差异及原文件摘要。使用独立 `build_qa/assistant-m21-x64` 和 `build_qa/assistant-m21-x86`。M20 的三个交付包已复核摘要，保持原样。
+
+`FirstMapProgress::check` 在原有房间检查中返回刚刚通过的同一个对象。`Session::confirmPlacement` 核对相邻版本、练习项、编号和字段摘要。只有用户实际修正，才更新这项练习的自动提示节奏。常规为 45 秒内两次，提前为一次，减少为三次。详细和简短模式仍由用户选择。入口「提示节奏」按需解释，沿用同一面板。没有新定时器、额外地图遍历、自动编辑或学习档案落盘。
+
+在两个架构先用旧实现跑新增 4 项界面测试，均未通过。M21 新增的 4 项单元和 4 项界面测试均通过。两端分别通过 49 项相关单元、96 项聚焦、188 项扩展 UI。集合有重叠。x64 性能组通过 2 项。本轮复测 M20 和 M21，开启跟练后点选含重绘的中位数增幅分别为 +2.78% 和 +2.85%，P95 增幅分别为 +3.03% 和 +4.84%。本次合并样本的六个增幅都在建议的 5% 以内。分组看，第一和第三组点选含重绘 P95 增幅分别达到 7.05% 和 7.63%，超过建议值。复测方法见 [M21 验收报告](../qa/assistant-m21.md)。
+
+两个便携包在 `build_release/assistant-m21`，解压后隔离启动均返回 0。
+
+| 文件 | 解压字节 | SHA-256 |
+| --- | ---: | --- |
+| GAMS-M21-x64.zip | 187,017,986 | `5c2d1b412f8de46d4fb4b36db9ee05223df55018d9c3158234089f20d5f589c3` |
+| GAMS-M21-x86.zip | 229,241,093 | `424291e038ccbe13ff04f8cc792fa3ec2cd3b0adf05c377f4688b7f8eee54487` |
+
+## 2026-12-14 · M20 自然语言理解与连续对话
+
+沿用 M19 的 `03bf5ef` 工作区，开始时有 64 项未暂存差异、87 个未跟踪文件，暂存区为空。保存状态、差异和文件摘要。在独立 `build_qa/assistant-m20-x64` 与 `build_qa/assistant-m20-x86` 编译。M19 两套便携包及 QA 包的哈希保持不变。
+
+两种架构先运行 5 项新增测试，旧版均失败。新增 54 条固定对话中各通过 8 条。实测「我想看看这盏灯的亮度」进入任务预览，「那亮度呢」转去搜索教程。`AssistantQuestions::fieldDialogue` 在任务解析前处理整句字段问法。`clarify` 给出两个编号和三种操作。点击时先同步上下文，重读当前草稿。对比复用现有字段显示，保持原始值和选区。`followUp` 增加口语复查和后续步骤。补充四种界面译文、字段边界与否定问句测试。
+
+两端新增对话均为 54/54。各自通过 45 项相关单元、92 项聚焦和 184 项扩展 UI。集合重叠，不合并计数。x64 性能组 2 项通过。本轮复测 M19 和 M20，开启跟练后点选含重绘的中位数增幅分别为 +2.36% 和 +2.97%，P95 增幅分别为 +2.28% 和 +3.52%。本次合并样本的六项变化均未超出建议的 5%，但第三组点选含重绘的中位数和 P95 增幅分别为 5.25% 和 5.85%。结果只代表合成场景。复现、计时和未覆盖内容见 [M20 验收报告](../qa/assistant-m20.md)。
+
+交付在 `build_release/assistant-m20`，两个便携包均通过解压与独立启动检查。
+
+| 文件 | 解压字节 | SHA-256 |
+| --- | ---: | --- |
+| GAMS-M20-x64.zip | 186,995,225 | `09358e096c348c48619209838f1dc78f3a1f8b8f0dd43479be1b6e1f0c442eda` |
+| GAMS-M20-x86.zip | 229,220,380 | `4a23cafb25428536aaa43d9ece055d52020ff72f95c3b87ea16f7e6be208256f` |
+
+## 2026-12-14 · M19 助手审核与性能优化
+
+基线为 `03bf5ef` 和全部 M18 工作区改动。记录了 64 项未暂存差异、86 个未跟踪文件和空暂存差异，按文件保留原始摘要，并核对 M18 两个便携包和 QA 包的 SHA-256。两个架构都先用未修复的实现运行新增合成用例，复现 2 项会话判断和 6 项界面失败。
+
+本轮审查助手的操作识别、课程路由、复习入口、练习进度与文字刷新。重新配对途中选择无关实体会断开连续尝试。只改数字写法不会触发分步纠错，原始字段照常保留。查看复习内容会使旧计划失效。过关条件或总步数变化后清除过期总结。连续输入相同命令时重新执行判断，完整答复仍相同才复用当前显示。首次修改误将同一对对象的选区刷新判为中断，由原有单元用例检出并已更正。
+
+连续询问同一份练习总结时，300 次请求引起的正文变化从 300 次降至 0 次。同步处理的中位耗时从 3.25350 毫秒降至 0.01340 毫秒，P95 从 3.60930 毫秒降至 0.02420 毫秒。该测试单独计时助手面板，不包含显示器输出。本轮复测 M18 和 M19，开启跟练后点选含重绘的中位数增幅分别为 +2.76% 和 +2.46%，P95 增幅分别为 +2.77% 和 +3.52%。本次合并样本的六个增幅都在建议的 5% 以内。Vulkan 对照覆盖整个跟练开关，不能直接归因于本轮改动。
+
+x64 和 x86 各通过 45 项单元测试及 178 项界面测试，另跑的 86 项重点测试包含在界面测试中。每套回归 488 条已有问法、72 组双轮对话。构建使用 `build_qa/assistant-m19-x64` 和 `build_qa/assistant-m19-x86`。`build_release/assistant-m19` 中两套便携包的隔离启动退出码均为 0。复现数据和未测范围见 [M19 验收](../qa/assistant-m19.md)。
+
+| 便携包 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M19-x64.zip | 186,980,085 | `df31bce4ceb648e9c9634d4ad61ed3f015a7ccb5da41912074dd0e6179762701` |
+| GAMS-M19-x86.zip | 229,207,288 | `d09701697cc90643ac0575dbe0aafe2df0342cc25bd1f7677705286c8c9da59d` |
+
+## 2026-12-14 · M18 连续教学与自主复习
+
+沿用 `03bf5ef` 和 M17 工作区，开始时 64 项未暂存修改、83 个未跟踪文件，无暂存差异。构建使用 `build_qa/assistant-m18-x64` 和 `build_qa/assistant-m18-x86`。保留所有原文件和改动，复核 M17 两套便携包与 QA 包 SHA-256。
+
+在两个架构的 M17 实现上，三个新增用例都复现了缺少练习总结、下一课建议和自测入口的问题。`DoorLesson::cue` 在已有证据达到重复纠错条件时产生主题编号，`ReviewBook` 分开记录历史卡点和每个主题最近一次答题结果。`AssistantQuestions` 在本次跟练中提供「练习总结」「推荐下一课」「开始自测」。推荐读取当下课程的完成条件和前序复查结果。先前答对或仅有按钮连线都不会放行后续阶段。复习不会改变选区、草稿或课程，不写入持久档案，不调用 AI。
+
+x64 和 x86 各通过 43 项相关单元测试和 172 项界面测试，另跑的 80 项重点测试包含在界面测试中。每套回归 488 条已有问法与 72 组双轮对话。本轮复测 M17 和 M18，开启跟练后点选含重绘的中位数增幅分别为 +2.60% 和 +3.39%，P95 增幅分别为 +3.29% 和 +5.12%。M18 点选含重绘的 P95 增加 0.5436 毫秒，略超 5% 建议值。此对照测量按钮跟练开关，未单独测量自测答题速度或学习效果。
+
+`build_release/assistant-m18` 包含便携包、解压目录及 `GAMS-M18-QA.zip`。两套隔离启动退出码均为 0。复测方法和限制见 [M18 验收](../qa/assistant-m18.md)。
+
+| 便携包 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M18-x64.zip | 186,976,501 | `adacb958d6986984a4c24a5460c04c99be126816773563d51e980cdc7e2e2e8f` |
+| GAMS-M18-x86.zip | 229,203,704 | `70acbf73a68fbf49d095463af95c80447e8878921b8ae84a84c51b49ef2f4cfb` |
+
+## 2026-12-14 · M17 教学诊断与个性化指导
+
+以 `03bf5ef` 的 M16 工作区为基线，开始时 64 项未暂存修改、82 个未跟踪文件，无暂存差异。保留全部已有改动，独立使用 `build_qa/assistant-m17-x64` 和 `build_qa/assistant-m17-x86`。前后校验 M16 两套便携包和 QA 包的 SHA-256。
+
+旧版已经能指出选错或重复操作。两套架构都在新用例中复现三项缺口，分别为重复贴图和多次修改出生点后缺少分步说明，以及无法手选指导方式。`Session` 在最近 20 条事件中按操作、对象、结果和错误码计数，另为当前房间问题保留一份摘要。`DoorLesson` 核对当前证据，`AssistantQuestions` 在右侧原提示内展开。时间窗为 45 秒。仅本次跟练保留讲解方式，暂停或漫游时不展开。没有引入模型、调用 AI 或替用户改图。
+
+首轮新增用例发现房间课的详细模式重用了原有尺寸说明，被去重后没有新内容。已补上选方块、拖矩形和确认预览的顺序。简短模式下主动查看进度仍显示完整清单。x64 和 x86 各通过 41 项相关单元测试、166 项界面测试，其中 74 项重点测试另跑一次。每套通过 488 条已有问法和 72 组双轮对话。本轮复测 M16 和 M17，开启跟练后点选含重绘的中位数增幅分别为 +2.46% 和 +2.78%，P95 增幅分别为 +4.21% 和 +4.22%。M17 的点选事件中位数增加了 0.0336 毫秒（+6.56%），超过 5% 建议值。该性能对照只测按钮跟练开关。真人学习效果未验证。
+
+`build_release/assistant-m17` 包含便携包、解压目录和 `GAMS-M17-QA.zip`。两包隔离启动退出码均为 0。步骤与边界见 [M17 验收](../qa/assistant-m17.md)。
+
+| 便携包 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M17-x64.zip | 186,949,170 | `b731da90320135966b13b65ad951af84bfb15aa0f3da6e0914ba7eda3a3c1069` |
+| GAMS-M17-x86.zip | 229,174,837 | `133ee102f4ddcd96cbf00785e987835c7408b86b5c2e41281b336be4f4d43a52` |
+
+## 2026-12-14 · M16 跨阶段复查与任务修正
+
+沿用 `03bf5ef` 及 M15 工作区。开始时 64 项未暂存修改、81 个未跟踪文件，无暂存差异。保留原有文件和改动，复核 M15 两套便携包和 QA 包的 SHA-256。独立使用 `build_qa/assistant-m16-x64` 和 `build_qa/assistant-m16-x86`。
+
+M15 在 `MapEditor::beginChatLesson` 切换课程时重置了上一课的临时证据，`canStartNextStage` 只看当前课。两个架构均用合成输入复现四个遗漏。最初一项测试读取了旧版本中不存在的按钮，已修正测试并重跑旧版。`DoorLesson` 现在按课程保存当前窗口的对象编号、房间范围、固体几何及纹理名，按草稿版本复查并缓存结果。遇到失效条件时先指出最早的阶段，停止提供下一阶段入口。「复查前面步骤」列出全部前序结果。「回去修正」由用户触发，恢复对应清单，随后仍逐段核对。静态直连不能证明门会移动。没有自动撤销、改图、调用 AI 或引入大模型。
+
+x64 和 x86 各通过 39 项相关单元测试、161 项界面测试，包含另跑的 69 项重点测试。每套通过 488 条旧问法和 72 组双轮对话。本轮复测 M15 和 M16，开启跟练后点选含重绘的中位数增幅分别为 +2.23% 和 +2.32%，P95 增幅分别为 +2.18% 和 +1.10%。本次合并样本的六个增幅都在建议的 5% 以内。该专项测量按钮跟练，未单独测量大型草稿的跨阶段复查成本。
+
+`build_release/assistant-m16` 包含两套便携包、解压目录和 `GAMS-M16-QA.zip`。两包隔离启动退出码均为 0。复测步骤及边界见 [M16 验收](../qa/assistant-m16.md)。
+
+| 便携包 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M16-x64.zip | 186,930,654 | `ed45cc0844be21b6af41c9985f290a6e71588a7373f48c54303348b5133008b9` |
+| GAMS-M16-x86.zip | 229,155,809 | `5d065c2fee24f0541cf33b2c20f831a7db29ae27f30044b763cbb4a4d7a80b03` |
+
+## 2026-12-14 · M15 分阶段任务与跟练性能
+
+从 `03bf5ef` 和 M14 工作区继续。开始时 64 项未暂存修改和 79 个未跟踪文件，无暂存改动。保留已有文件与改动，复核两套 M14 便携包和 QA 包的 SHA-256。单独使用 `build_qa/assistant-m15-x64` 和 `build_qa/assistant-m15-x86`。
+
+在修改前用新增 GoogleTest 复现四项问题。连续更新 12 次跟练提示时，`AssistantQuestions::sync` 通过 `clear` 和 `render` 重建了 12 次标题。现在只在同一类简短提示中替换正文，标题重写降为 0 次。保留旧对话清除规则，详细帮助按需生成。连续换选时按 40 毫秒间隔合并浮动助手标签和正文的重复绘制，首次点选不等待，最后一次提示可能稍后显示。首轮发现先画方块再建房间被合并，已修正并补测反向顺序。本轮复测 M14 和 M15，开启跟练后点选含重绘的中位数增幅分别为 +6.86% 和 +2.43%，P95 增幅分别为 +4.91% 和 +4.31%。本次合并样本的六个增幅都在建议的 5% 以内。
+
+`assistant_goals.cpp` 把可识别的连续操作拆成最多五段，限制长度便于核对预览。`MapEditor` 按文档维护当前阶段和后续课程。点击下一阶段前复查当前草稿和课程进度。`DoorLesson` 将静态直连与用户在 F5 中确认门移动分开。后续阶段不会追踪先前对象。没有增加模型、AI 调用或自动编辑。
+
+x64、x86 各通过 39 项相关单元测试和 156 项界面测试，包含另行复跑的 64 项重点测试。每套通过 48 条新增问法、440 条既有问法和 72 组双轮对话。两套便携包通过隔离启动测试。解压目录、便携包和 `GAMS-M15-QA.zip` 在 `build_release/assistant-m15`。详见 [M15 验收](../qa/assistant-m15.md)。
+
+| 便携包 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M15-x64.zip | 186,901,380 | `5ea8bce173fcc99193528732befd98b7504642349cf02f45585374eea36382d3` |
+| GAMS-M15-x86.zip | 229,126,023 | `a9d44eff1ba7c61a84582dd322038bcedf8f73607991508f9722120e1d673d9b` |
+
+## 2026-12-14 · M14 制图意图理解与任务引导
+
+基于 `03bf5ef` 和 M13 工作区，开始时 64 项未暂存修改、75 个未跟踪文件，无暂存改动。保留原有文件与 M13 交付物，复核 M13 两个便携包和 QA 包的 SHA-256。
+
+新增 `assistant_goals.cpp`。本机规则把常见中文制图要求转为任务预览，经用户确认才开始跟练。已有课程负责单项任务。「第一张地图」按任务选取六步中的所需步骤，检查和提示沿用当前草稿证据。新练习窗口只继承任务范围。保留原六步课、选中对象的完整检查及 M13 追问。没有新增模型、AI 调用、自动改图或自动编译。
+
+在首轮截图中发现「查看计划」重复显示同一份预览。合并重复预览并加入断言，补测不支持的房间附加要求和否定用语。两套架构各通过 39 项相关单元测试、149 项界面测试，包含单独复跑的 57 项重点测试。新增 120 条任务问法，回归 320 条既有问法和 72 组双轮对话。x64 在 RTX 5070 上完成两项专项，另复跑两组 Vulkan 对照。三组合计每种状态 900 次点选，含重绘的中位数由 9.50 增至 10.22 毫秒（+7.55%），P95 由 10.83 增至 11.50 毫秒（+6.24%）。两项都超过路线图建议的 5%。
+
+独立构建目录为 `build_qa/assistant-m14-x64` 和 `build_qa/assistant-m14-x86`。`build_release/assistant-m14` 中有两套便携包、解压目录和 `GAMS-M14-QA.zip`。两包隔离启动退出码均为 0。测试范围、复测命令和未验证项见 [M14 验收](../qa/assistant-m14.md)。
+
+| 便携包 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M14-x64.zip | 186,881,896 | `afca154509cde41e98e2723444c182930707c2dfb3b32a5aece2f0dd75d152ec` |
+| GAMS-M14-x86.zip | 229,107,051 | `0376e9c03fcb5a0044f4e80af9cc35fe4d4d5bf5be5385da51d87608d3567f70` |
+
+## 2026-12-14 · M13 上下文记忆与连续追问
+
+基于 `03bf5ef` 和 M12 的工作区继续开发。开始时 64 项未暂存修改、71 个未跟踪文件，无暂存改动。已保留原有文件。复核 M12 两套便携包和 QA 包 SHA-256，均与上轮记录一致。
+
+新增 `assistant_follow_up.cpp` 和对话测试。回答附带话题类型，对话栏仅为复查保留短期对象标识、字段、房间与版本等线索。旧回答仍在选区或草稿变化时清除。明确指代原对象时，用当前草稿和稳定编号重查。身份、课程或版本不再匹配时给出澄清或失效说明。超过八次修订未复查时忘记旧话题，此界限由本版选定。新增五语言「复查刚才的问题」快捷入口和中文短句识别。没有添加模型调用、持久记忆或自动改图。
+
+首轮构建启动后才加入新源文件，重新生成 CMake 构建规则后链接成功。首轮对话回归发现换选后「它现在怎么样了」误入教程搜索。扩展状态问句的时间词识别，补测旧问题解决后转向下一盏灯。两套架构各通过 39 项单元测试、142 项界面测试，含另行复测的 50 项重点测试。原有 320 条中文问法和新增 72 组双轮对话均通过。x64 在 RTX 5070 上完成两项 Vulkan 和界面专项。点选含重绘中位数从 9.59 变为 10.02 毫秒（+4.45%），P95 从 10.94 变为 11.26 毫秒（+2.91%）。
+
+独立构建目录为 `build_qa/assistant-m13-x64` 和 `build_qa/assistant-m13-x86`。`build_release/assistant-m13` 中有两套便携包、解压目录和 `GAMS-M13-QA.zip`。两包隔离启动退出码均为 0。范围、复测步骤和未验证项见 [M13 验收](../qa/assistant-m13.md)。
+
+| 便携包 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M13-x64.zip | 186,847,535 | `1d02319d45860734bd104245c21f51989633f59128c50363b0df246bec3bfee5` |
+| GAMS-M13-x86.zip | 229,070,642 | `d4676052465d6b07d118cd9a7e1c2944637e338eec5a43a2800f0c15f882c2cd` |
+
+## 2026-12-14 · M12 判断准确性与误判修复
+
+延续 M11 工作区，起点为 `03bf5ef`。基线有 60 项未暂存修改和 69 个未跟踪文件，无暂存改动。保留原有文件、M11 包和早期 M1/M2 使用的 `assistant-m12` 目录。本轮分别在 `build_qa/assistant-m12-x64` 和 `build_qa/assistant-m12-x86` 构建。
+
+- `BuildEvidence` 记录完整、局部和仅更新实体三种请求范围。问答与课程均处理成功状态附带错误的情况。只将当前完整草稿的四阶段无警告成功计作完成。
+- `probePlayerClearance` 将候选坐标加入静态碰撞检查，随后移除假想实体。初次编译暴露 QtConcurrent 对原单参数函数类型的依赖，故保留原函数签名，增加带候选点的独立入口。
+- `FirstMapProgress` 每版记录出生点、室内灯及亮度问题。单选和本步唯一变化的对象优先，支持手动轮看和返回。面板和问答复用同版本的判断。方块、房间、贴图课按局部几何和目标材质重查。删除无关固体导致索引变化时，可找回唯一匹配组。
+- 新增 140 条中文问法与四套译文。无需大模型，不调用 AI。提示只读，不自动修改地图或触发编译。
+
+**实测**　两个架构各通过 39 项单元、128 项界面测试和 320 条中文问法。36 项重点复测通过。x64 两项专项通过。RTX 5070 Vulkan 开启按钮跟练后，点选含重绘中位数从 9.58 增至 10.20 毫秒（+6.49%），超过 5% 建议值。P95 从 10.99 增至 11.36 毫秒（+3.28%）。详见 [M12 验收与未验证项](../qa/assistant-m12.md)。
+
+**本机交付**　`build_release/assistant-m12-guidance` 内有以下便携包、对应解压目录及 `GAMS-M12-QA.zip`。两个架构的隔离启动退出码均为 0。
+
+| 便携包 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M12-x64.zip | 186,826,840 | `949675f1f99df9a823257900303c67a9bf8a0f3a5c4de33f4b253b9637f83a13` |
+| GAMS-M12-x86.zip | 229,049,435 | `3fb22f56f52a9bfe0acde5b9bdbbb3116ffb5c5c9afbb0e03c14836550987be0` |
+
+## 2026-12-14 · M11 跟练位置指引
+
+在 `03bf5ef` 及 M10 工作区继续开发。检查 Git 状态和差异时有 60 项未暂存修改、68 个未跟踪文件，无暂存改动。原路线图没有预定 M11 主题，本轮延续 M10 的位置提示。M10 两个便携包与 QA 包保留，便携包摘要与原记录一致。
+
+跟练中点「我卡住了」或输入「指给我看」，当前窗口的二维顶视图会标出需要检查的点实体、阻挡固体或刚贴图的面。标记按文档和版本核对，复用顶视图绘制循环，并将目标纳入底图缓存判断。对照截图后给点实体标签留出间距，并让画面外的箭头避开左上角视图菜单。手动提示可用「收起标记」关闭。未新增自动编辑、模型调用或地图写入。
+
+**实测**　双架构各通过 34 项单元、121 项界面测试和 180 条中文问法。x64 两项专项通过。RTX 5070 Vulkan 开启按钮跟练后，点选含重绘中位数从 9.41 增至 10.21 毫秒，P95 从 10.40 增至 11.55 毫秒，增幅超过路线图建议值。未单独测量二维标记的耗时。
+
+**本机交付**　独立构建目录为 `build_qa/assistant-m11-x64` 和 `build_qa/assistant-m11-x86`。两个便携包及 `GAMS-M11-QA.zip` 位于 `build_release/assistant-m11`。复测步骤、合成数据及限制见 [M11 验收](../qa/assistant-m11.md)。
+
+| 文件 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M11-x64.zip | 186,796,951 | `8a55725605740698be628db5233549118c3e0e9963702df00343e6181f6ed777` |
+| GAMS-M11-x86.zip | 229,021,594 | `228ed597dea7e4bb0a3b14d7a045073a2b094980a6ab119d20553dbae20d8c7f` |
+
+## 2026-12-14 · M10 主动纠错与操作理解
+
+在 `03bf5ef` 和已有 M9 工作区继续开发。基线有 60 项未暂存修改、67 个未跟踪文件，无暂存改动。保留 M9 构建和交付目录，复核两份 M9 ZIP 的 SHA-256 与原记录一致。
+
+`guidance::Session` 在 20 条窗口事件内识别相隔至多 45 秒的重复预览取消、创建失败、选反和同面贴图。编辑器在三维右键返回后传递结果及面编号。跟练结合当前草稿、实际连接状态及课程进度更新提示，复用原面板和暂停控制。第一张地图把站立空间检查的行号换成当前草稿实体 ID，指出阻挡固体，区分边界、坐标异常和灯光字段问题。新增四种译文。没有添加模型请求、自动改图入口或体积上限。
+
+**实测**　独立目录 `build_qa/assistant-m10-x64`、`build_qa/assistant-m10-x86` 各通过 34 项单元和 117 项界面测试。各 180 条中文问法均符合预期。x64 两项专项通过。开启跟练时，Vulkan 点选含重绘中位数从 9.48 增至 10.10 毫秒，P95 从 10.55 增至 11.66 毫秒。首轮测试修正、复测命令、原有禁用项和未验证范围见 [M10 验收](../qa/assistant-m10.md)。
+
+**本机交付**　`build_release/assistant-m10` 下两份 ZIP 通过完整性、解压、架构、工具文件比对和隔离启动自检。`GAMS-M10-QA.zip` 保存测试结果、截图、打包和复测脚本。未对外发布。
+
+| 文件 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M10-x64.zip | 186,786,699 | `00d66a401f464a4118af5b2697bc90bb0c5861f396f32db510242ec2afa12c6b` |
+| GAMS-M10-x86.zip | 229,009,806 | `522c77ea3d8c049e2533e18f5b06e314c9e2bba7518b136b77fcf6e89b7780c5` |
+
+## 2026-12-14 · M9 第一张地图
+
+在 `03bf5ef` 及已有 M1～M8、资源浏览器等工作区改动上继续开发。取消 x64 解压后 200 MB 的交付限制，继续统计实际大小。保持轻量构建。第九课用同一窗口的墙面坐标、纹理、出生点站立空间、灯和 F9 记录决定下一步。撤销后回退，重做后恢复，窗口间隔离。补测发现删除墙体时未解释回退原因，已增加提示并验证。实现、教程依据、测试边界和复测方法见 [M9 记录](../qa/assistant-m9.md)。
+
+**实测**　x64、x86 各通过 32 项单元和 113 项界面集成测试，原有 FixedRoomTiming 禁用项未运行。x64 另通过两项专项。Vulkan 按钮跟练对照中，点选含重绘中位数增加 0.67 毫秒。只使用合成数据与模拟报告，未测新课大型地图性能、实际游戏及真实编译效果。对应架构的构建目录为 `build_qa/assistant-m9-x64` 和 `build_qa/assistant-m9-x86`。
+
+```powershell
+$b = (Resolve-Path 'build_qa/assistant-m9-x64').Path
+$env:GAMS_ASSISTANT_QA = $b
+$env:GAMS_GUIDE_CAPTURE = $b
+& "$b/gams_tests.exe" '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& "$b/gams_ui_tests.exe" '--gtest_filter=FirstMapLessons.*:FirstMapExercise.*:WorkshopLessons.*:BrushReshape.HollowDialogCanCancelAndRejectThicknessThenWalkInside:MapEditor.WorkbenchGripsPrimitivesPathsPaintAndDecals:AssistantAcceptance.M7ChineseRouting:AssistantAcceptance.SameDraftAndUndoWithOrWithoutCoach:AssistantAcceptance.LocalChineseRouting:AssistantAcceptance.FreshChineseRouting:AssistantEvidence.*:EditorLayoutTest.MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow:EditorLayoutTest.Language*:LessonFocus.*:DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*:EditorLayoutTest.NormalCloseRestoresLastLayoutAndPreservesExplicitDefault:EditorLayoutTest.DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor:EditorLayoutTest.IndependentWindowsAndPanelPositionsSurviveRestart:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.FullscreenShortcutFollowsLoadedAndResetLayout'
+```
+
+**本机交付**　`build_release/assistant-m9` 内两份便携包通过 ZIP 完整性、实际解压与启动自检。`GAMS-M9-QA.zip` 保存复核材料。
+
+| 文件 | 解压字节 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M9-x64.zip | 186,761,610 | `71d2540e759dc2223e67c780c6043443d64bf94226d7add8c711654b3a07cd45` |
+| GAMS-M9-x86.zip | 228,983,181 | `736ad7e9a8bf7ca1ca1088c7de97ae08e9c32ecebcb80a6f3fd7f137adabadf3` |
+
+## 2026-12-14 · M8 房间、贴图、亮度与编译排错
+
+基于 `03bf5ef` 与已有 M1～M7 和资源浏览器工作区。保留原四课编号，新增四节本机课程。新增「新开本课练习图」在单独文档跟练。编辑器仅在掏空或右键贴图提交成功后传递结果，课程记录内容摘要。核对灯光只读当前选中实体的坐标和 _light。编译课读取同一文档和版本的 F9 状态，按报告规则识别泄漏，不执行日志内容。未改动编译器、运行真实游戏、打开真实地图或调用 AI。依据、限制与复现方法见 [M8 报告](../qa/assistant-m8.md)。
+
+**实测**　独立目录 `build_qa/assistant-m8-x64`、`build_qa/assistant-m8-x86`，Qt 6 Widgets、C++20、MSVC 2022、Ninja Release，GAMS_LOCAL_TUTOR_MODEL 与 GAMS_VIEWPORT_LAB 均关闭。补测暴露并修复换纹理口语识别及取消选择后亮度仍显示完成的问题。每版通过 32 项相关单元和 108 项界面集成测试。x64 另通过 2 项专项测量。原有禁用项 FixedRoomTiming 未运行。实际 Vulkan 设备为 NVIDIA GeForce RTX 5070。固定场景开关跟练对照中，计入重绘的点选中位数多 0.83 毫秒。编译排错使用模拟报告，真实光照、游戏和真人试用未验证。以下命令在对应架构的构建环境运行。
+
+```powershell
+$b = (Resolve-Path 'build_qa/assistant-m8-x64').Path
+$env:GAMS_ASSISTANT_QA = $b
+& "$b/gams_tests.exe" '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& "$b/gams_ui_tests.exe" '--gtest_filter= WorkshopLessons.*:BrushReshape.HollowDialogCanCancelAndRejectThicknessThenWalkInside:MapEditor.WorkbenchGripsPrimitivesPathsPaintAndDecals:AssistantAcceptance.M7ChineseRouting:AssistantAcceptance.SameDraftAndUndoWithOrWithoutCoach:AssistantAcceptance.LocalChineseRouting:AssistantAcceptance.FreshChineseRouting:AssistantEvidence.*:EditorLayoutTest.MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow:EditorLayoutTest.Language*:LessonFocus.*:DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*:EditorLayoutTest.NormalCloseRestoresLastLayoutAndPreservesExplicitDefault:EditorLayoutTest.DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor:EditorLayoutTest.IndependentWindowsAndPanelPositionsSurviveRestart:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.FullscreenShortcutFollowsLoadedAndResetLayout'
+```
+
+**本机交付**　`build_release/assistant-m8` 内两份试用包已完成 ZIP 校验、解压和启动自检。另存 `GAMS-M8-QA.zip` 供复核。
+
+| 文件 | 解压字节数 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M8-x64.zip | 186,731,547 | `91927235b62837b9e796e0786a8f0d95e63eea12ee9b0c5fdba927f57423a641` |
+| GAMS-M8-x86.zip | 228,954,654 | `17b1df0bca9a3e21aa8b2a542a6f47c0cd173d871808703d72e73afba2b3d814` |
+
+## 2026-12-14 · M7 本机操作纠错与主动提示
+
+沿用 `03bf5ef` 和当前工作区，保留原有资源浏览器等修改。重跑未通过的 `AssistantQuestions.CoachCorrectsSoloDoorWithoutClearingAValidButton`，复现 4 条失败断言。排查确认普通单击门板后编辑器仍可记住按钮，且共用视图区不能按首个顶视图确定所属文档。修复后提示保留第 3 步和 Ctrl+K，在未修改的内置练习场标出记住的按钮。清除选择后重新取证，暂停清除高亮。助手从当前文档窗口跟随清空选区快捷键。未改动地图选择和连接的实现。
+
+**中文问答**　支持句尾的教学请求、带方向的追问与近期编译问题。补充纠错或取消语气的课程切换保护。M6 的两组各 60 题通过。M7 新题首测 59/60，因“三种”匹配无关教程。先以 `TutorialReading.QuantitiesAloneAreNotMappingTopics` 复现，再过滤数量词，保留有主题的查询。三组回归均通过。新增四种界面译文。
+
+**构建与测试**　M6 旧目录的资源浏览器对象文件与当前构造函数不一致，改用全新的 `build_qa/assistant-m7-x64` 和 `build_qa/assistant-m7-x86`。使用 MSVC 2022、C++20、Ninja、Qt 6、Release，关闭模型与对照视口。布局测试原来只数独立对话框，资源浏览器合并后为 12 个。测试改为同时检查独立窗口下限、四页可见资源浏览器和工具页总数。x64 与 x86 各通过 32 项相关单元和 101 项界面集成测试，关键纠错测试每版额外连跑 5 次全部通过，原有禁用的 FixedRoomTiming 未计入。x64 另通过 2 项专项测试。Vulkan 实测最高卡片 P95 为 12.66 毫秒，计入重绘后点选中位数增加 0.63 毫秒（6.49%）。具体分项与未验证范围见[M7 验收](../qa/assistant-m7.md)。以下命令在配置好对应架构 Qt 的构建环境中复测。
+
+```powershell
+$b = (Resolve-Path 'build_qa/assistant-m7-x64').Path
+$env:GAMS_ASSISTANT_QA = $b
+& "$b/gams_tests.exe" '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& "$b/gams_ui_tests.exe" '--gtest_filter= AssistantAcceptance.M7ChineseRouting:AssistantAcceptance.SameDraftAndUndoWithOrWithoutCoach:AssistantAcceptance.LocalChineseRouting:AssistantAcceptance.FreshChineseRouting:AssistantEvidence.*:EditorLayoutTest.MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow:EditorLayoutTest.Language*:LessonFocus.*:DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*:EditorLayoutTest.NormalCloseRestoresLastLayoutAndPreservesExplicitDefault:EditorLayoutTest.DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor:EditorLayoutTest.IndependentWindowsAndPanelPositionsSurviveRestart:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.FullscreenShortcutFollowsLoadedAndResetLayout'
+& "$b/gams_ui_tests.exe" '--gtest_filter=AssistantQuestions.CoachCorrects*' '--gtest_repeat=5'
+```
+
+**本机交付**　复用本机 beta.18 的运行库、工具集和许可，更新程序、手册和试用说明。两包均在 `build_release/assistant-m7` 解压并通过启动自检。另存 `GAMS-M7-QA.zip`。未对外发布，未使用真实地图、启动游戏或调用模型。真人跟练和独立 32 位系统未验证。
+
+| 文件 | 解压字节数 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M7-x64.zip | 186,685,649 | `23beda97251d2d4e1980b2d5313a811294a09e902b264b78cee43e3d3c803010` |
+| GAMS-M7-x86.zip | 228,909,268 | `92399f5fbf25823557bf621e840c8e654d2989d1c021b93f251859c011f9b996` |
+
+## 2026-12-14 · 统一资源浏览器并跟随游戏目录
+
+基于 `03bf5ef` 和工作区已有改动，将模型、精灵、声音、天空盒并入「工具 → 资源与预览 → 资源浏览器」。保留独立 WAD 浏览器、工程资源管理器和属性选择器。资源管理器打开 MDL、SPR、WAV 时沿用原有哈希校验并切到对应页签。
+
+`ResourceBrowser::setRoots` 优先使用已应用的 Mod 目录，接着按游戏配置解析主目录和执行文件旁的游戏子目录。工程资源根及已检测到的模型目录可从下拉框切换。浏览器内选择文件夹仅对当前窗口生效。F2 应用游戏路径或配置后同步工作区的地图窗口。换目录保留页签，清空旧选择与预览。文件树和天空盒在显示对应页签时才开始读取目录。
+
+**实测**　MSVC 2022、Qt 6、Ninja Release x64，独立目录 `build_qa/resource-browser`。25 项 GoogleTest 通过。两套合成目录覆盖主目录识别、相对 Mod 路径、已打开窗口更新、取消未应用的输入、多地图同步、目录缺失、四类预览及回切。核对四个页签截图，回归属性选用、资源管理器、WAD、声音与音域预览。主视口日志为 Vulkan · NVIDIA GeForce RTX 5070。未验证真实游戏目录、超大资源库或 x86。未启动游戏或 HLDS。
+
+```powershell
+$b = 'build_qa/resource-browser'
+cmake --build $b --target gams_ui_tests gams -j 10
+$env:QT_QPA_PLATFORM = 'windows'
+$env:GAMS_RESOURCE_SCREENSHOTS = (Resolve-Path $b).Path
+& "$b/gams_ui_tests.exe" '--gtest_filter=ResourceBrowser.*:AssetBrowser.*:SoundBrowser.*:MdlBrowser.*:Desktop.ToolsMenuOpensIndependentReusableWindows:Desktop.DetectedSteamModelDirectoryFollowsProfileWithoutSavingPaths:Desktop.SwitchProfileLoadsItsToolsAndOnlyCommitsOnApply:EditorLayoutTest.SoundBrowserStagesOnlyTheChosenSoundProperty:EditorLayoutTest.SkyBrowserChecksFacesBeforeStagingWorldName:EditorLayoutTest.SoundRangeFollowsSelectionInAllFourViews:SoundRangeTest.*:WadBrowser.*:EditorLayoutTest.EditingAndBrowserPreferencesRestoreWithoutEditingTheNewMap:EditorLayoutTest.ToolWindowsBelongToTheMapThatOpenedThem:InspectorDesktop.AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity'
+```
+
+## 2026-12-14 · 选中声源时预览覆盖范围
+
+在 `03bf5ef` 和已有工作区改动上增加只读视图辅助线。「视图」菜单和工具栏共用一个默认开启的开关。选中可见声源时，三张正交图显示等比例圆，Vulkan 三维画面上叠加线框球和相机距离。拖动时跟随选区位移。全图播放只给提示，`env_sound` 单独展示房间音效半径。F5 不绘制这些辅助线。
+
+**依据与估算**　通过 `catalog.json` 和 `reading.json` 定位 [TWHL 的 ambient_generic 教程](https://twhl.info/wiki/page/Tutorial:_ambient_generic)，本机原文 SHA-256 为 `27e61d3f7a7cf6d398d14d7f82c60b8e0991a9ccc093db66de3466b7c54cca97`。第 29 行解释全图播放和三档半径。标志优先级与缺省中档按 [Valve SDK 的 CAmbientGeneric::Spawn](https://github.com/ValveSoftware/halflife/blob/master/dlls/sound.cpp#L158-L177)，小、中、大三档采用 [AlliedModders 的 CS 参考值](https://wiki.alliedmods.net/CAmbientGeneric_(CS))，最大音量下约 800、1250、2000 个地图单位。没有测量实际听感、墙体遮挡或模组自定义衰减。
+
+**实测**　独立目录 `build_qa/sound-range/verified`，MSVC 2022、Qt 6、Ninja Release x64。合成地图包含一面隔墙、两个环境声源及一个房间音效区。核对四视图截图、切换与关闭预览、草稿版本不变、三档优先级、全图标识、范围边界、无效半径和二维缩放。三维日志确认 Vulkan · NVIDIA GeForce RTX 5070。以下 13 项测试通过。未启动游戏或 HLDS，未读写真实地图。
+
+```powershell
+$b = 'build_qa/sound-range/verified'
+cmake --build $b --target gams_ui_tests gams -j 6
+$env:QT_QPA_PLATFORM = 'windows'
+& "$b/gams_ui_tests.exe" '--gtest_filter=SoundRangeTest.*:SoundBrowser.*:EditorLayoutTest.Sound*:EditorLayoutTest.TargetLinkToggleDrawsGreenInAllFourViews:EditorLayoutTest.MapToolPictogramsRemainDistinctAtToolbarSize:EditorLayoutTest.ClassicCommandBarChangesPixelsVisibilityAndExports:EditorLayoutTest.OrthographicEntityColorsAndNames:EditorLayoutTest.SelectedFgdDoorShowsDirectionUntilItsFgdIsRemoved:EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings'
+```
+
+## 2026-12-14 · M6 本机分步教学候选版验收
+
+在 `03bf5ef` 和已有 M1～M5 工作区上继续。保留原改动，使用独立 `build_qa/assistant-m6-x64`、`build_qa/assistant-m6-x86`，MSVC 2022、Qt 6、C++20、Ninja Release。关闭 `GAMS_LOCAL_TUTOR_MODEL` 与 `GAMS_VIEWPORT_LAB`。仅合成数据，未运行真实 AI、游戏、HLDS 或改动真实地图。详见[实测、方法和限制](../qa/assistant-m6.md)及[新手试用表](../qa/assistant-first-run.md)。
+
+**变更**　补充教学意图的礼貌用语、常见错字、门板与按钮课程澄清、诊断和步骤追问。合并一次透视点选产生的多次跟练刷新，隐藏的教学窗口跳过排版，仅选区标签变化时保留跟练阅读位置。新增开关对照、中文分流、卡片重绘、内存和 Vulkan 采样。原题从 41/60 到 60/60，未用于调试的第二组首测 54/60。原题与新题的 SHA-256 依次为 `3a420d3dd8086a682abb5fe593bfb3007185b8ad0ab4d77b24901822b7fda4fb` 和 `05c172fe163579e9f35fb6e0821f7f9add25f9f02d0d59007a4bd4b57f5dec14`。
+
+**验证**　两版各通过 31 项单元测试与 98 项界面测试。x64 另通过两项专项测量。提示 P95 最高 12.77 毫秒。开启跟练时点选事件处理中位数由优化前 1.0769 降至 0.4626 毫秒。计入下一次重绘的中位数比关闭时多 7.61%，P95 多 10.14%。首次使用者成功率、真实模型、32 位操作系统均未验证。以下命令用于已配置的对应架构开发环境，切换架构时更换目录和 Qt 路径。
+
+```powershell
+$b = (Resolve-Path 'build_qa/assistant-m6-x64').Path
+cmake --build $b --target gams gams_ui_tests gams_tests -j 5
+$env:GAMS_ASSISTANT_QA = $b
+$env:GAMS_GUIDE_CAPTURE = $b
+& "$b/gams_tests.exe" '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& "$b/gams_ui_tests.exe" '--gtest_filter= AssistantAcceptance.SameDraftAndUndoWithOrWithoutCoach:AssistantAcceptance.LocalChineseRouting:AssistantAcceptance.FreshChineseRouting:AssistantEvidence.*:EditorLayoutTest.MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow:EditorLayoutTest.Language*:LessonFocus.*:DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*:EditorLayoutTest.NormalCloseRestoresLastLayoutAndPreservesExplicitDefault:EditorLayoutTest.DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor:EditorLayoutTest.IndependentWindowsAndPanelPositionsSurviveRestart:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.FullscreenShortcutFollowsLoadedAndResetLayout'
+```
+
+**本机交付**　`build_release/assistant-m6` 的两份试用包均解压并通过启动自检。另存 `GAMS-M6-QA.zip`，包含两版 GoogleTest XML、中文题组与错题、x64 初测与最终采样和统计脚本。未对外发布。
+
+| 文件 | 解压字节数 | ZIP SHA-256 |
+| --- | ---: | --- |
+| GAMS-M6-x64.zip | 186,637,220 | `097318e1d74786bc855bc0482ede4028ef6ea0c334116730c6dd51bfe341a64d` |
+| GAMS-M6-x86.zip | 228,862,887 | `d15c08ffd0458653c45077d96d00e7ec97d96971d4cc34286a034a2e2265ba36` |
+
+## 2026-12-14 · M5 离线资料预览与模型接口模拟验证
+
+沿用 `03bf5ef`、工作区已有的 M1～M4 以及原有可选适配器。P1 不调用真实 AI。将[请求格式与验证](../../apps/desktop/tutor_request.cpp)、[预览](../../apps/desktop/tutor_preview.cpp)和[可选传输](../../apps/desktop/tutor_model.cpp)分开编译。默认离线包可查看编号资料和实际编码的示例请求，修改本次问题，选择是否附上内置课程名和进度。预览不附加原始草稿、选择编号、日志和对话历史。只有 QA 构建启用传输模块，本轮所有提交测试均注入内存中的 FakeNetwork。
+
+**教学体验**　输入「帮我做个门」先在两节课间澄清，用户点击后才切换。输入「换个说法」「说简单点」可继续问刚才的字段或当前跟练步骤。「接下来怎么做」「点哪里」复用本机提示。字段示例优先解释 speed、target 和 targetname，课件来自现有手册和教学材料。新增五种界面的按钮与提示文案。[使用说明](../../apps/desktop/README.md#m5-资料与请求预览)
+
+**模拟验证**　沿用本机回环地址和一次确认机制。增加请求编号、课程候选范围、意图和引用校验。收到建议后只展示可在「选课」中找到的标题。模拟用例核对预览与实际提交字节相同，检查拒绝、连接失败、取消、超时、重定向、畸形回复、越权动作、旧编号、课程变化和草稿变化。45 秒超时检查定时器配置并在测试中缩短触发时间。未使用真实模型，未提交真实用户问题。
+
+**实测**　独立目录 `build_qa/assistant-m5`，MSVC 2022、C++20、Qt 6、Ninja、x64 Release，`GAMS_VIEWPORT_LAB=OFF`。先启用可选适配器，17 项问答与模拟接口测试通过，另将 4 项接口用例重复 5 轮，全部通过。随后关闭适配器重建，31 项单元与 95 项界面集成测试通过。两种构建有重叠用例，分别统计。Vulkan 识别 NVIDIA GeForce RTX 5070，原有禁用项 FixedRoomTiming 不计入。以下命令在已有配置的 MSVC 构建环境中复测。
+
+```powershell
+$b = 'build_qa/assistant-m5'
+$env:PATH = (Resolve-Path '.deps/bin').Path + ';' + $env:PATH
+$env:QT_PLUGIN_PATH = (Resolve-Path '.deps/plugins').Path
+cmake -S . -B $b -DGAMS_LOCAL_TUTOR_MODEL=ON -DGAMS_VIEWPORT_LAB=OFF
+cmake --build $b --target gams_ui_tests -j 7
+& "$b/gams_ui_tests.exe" '--gtest_filter=AssistantModel.*:AssistantQuestions.*'
+& "$b/gams_ui_tests.exe" '--gtest_filter=AssistantModel.*:AssistantQuestions.FakeModel*' --gtest_repeat=5
+cmake -S . -B $b -DGAMS_LOCAL_TUTOR_MODEL=OFF
+cmake --build $b --target gams gams_ui_tests gams_tests -j 7
+& "$b/gams_tests.exe" '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& "$b/gams_ui_tests.exe" '--gtest_filter=AssistantEvidence.*:EditorLayoutTest.MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow:EditorLayoutTest.Language*:LessonFocus.*:DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*:EditorLayoutTest.NormalCloseRestoresLastLayoutAndPreservesExplicitDefault:EditorLayoutTest.DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor:EditorLayoutTest.IndependentWindowsAndPanelPositionsSurviveRestart:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.FullscreenShortcutFollowsLoadedAndResetLayout'
+```
+
+**交付**　检查 Ninja 构建清单和 `lib.exe /LIST gams_ui.lib`，保留请求与预览对象，排除 tutor_model.cpp.obj。试用包 `build_release/assistant-m5/GAMS-M5-x64.zip` 复用已校验的 beta.18 便携依赖与许可，编译工具目录 27 个文件逐字节一致。ZIP 为 79,793,729 字节，SHA-256 为 `dc8fa0a1144b4f28efed83b3e26999fc94f1ae08cb129a4b42f7b78983935e07`。解压 456 个文件共 186,634,170 字节，比 M4 多 29,621 字节，低于 200,000,000 字节上限。隔离 Qt 路径后 `gams.exe --smoke-test` 退出码为 0。
+
+**未验证**　真实模型服务兼容性、开放式中文意图识别、解释质量、x86 和性能对照尚未测试。输入筛查只能识别部分敏感文本格式。仅使用合成数据和模拟编译器，未打开实际地图或启动游戏，未对外发布。
+
+## 2026-12-14 · M4 离线问答、字段来源与编译摘要
+
+在 `03bf5ef` 和工作区 M1～M3 基础上扩展[桌面助手](../../apps/desktop/README.md#智能问答)。右侧「快捷提问」可解释所选对象、追问单个字段的来源、检查选区和查看上次 F9。新增手册标题检索及常用问法，教程与本机检查分开呈现。问答不推进课程，不改图，不主动执行编译。
+
+**依据和边界**　按教程目录检索 door、entities 和 errors，用 reading.json 的 URL 和 SHA-256 校验本机缓存。[TWHL Doors](https://twhl.info/wiki/page/Tutorial:_Doors) 第 31、33 行介绍按钮目标和门名，[Creating Entities](https://documentation.help/Valve-Hammer-Editor-3.4/Creating_Entities.htm) 第 27、39 行介绍实体类型和属性，[ZHLT 常见编译错误](https://thederevtso.github.io/zhlt.info.mirror-unofficial/common-mapping-problems.html) 第 3、13～21 行列举常见编译问题和泄漏。Doors 的目录摘要哈希与本机正文索引哈希不同，核对原文使用与 reading.json 一致的 edbb935e4d43…，未替换资料。以上仅作教学参考。实际判断来自选区编号、草稿版本、原始字段、当前 FGD 定义类和 Inspector 已有索引。静态连接不能证明运行效果。
+
+**诊断范围**　此前读取通用报告，其他检查可覆盖上次 F9。现在 [BuildEvidence](../../apps/desktop/build_evidence.cpp) 按窗口保存一份 F9 输入标识和任务结果。校验文档、版本和地图哈希，派生输入另行标明，错误优先显示，保留首项已有建议。不读取旧报告文件。合成用例验证两个窗口的编译结果互不混用，构建编号来自模拟编译输出目录。另以构造报告覆盖错误、取消、旧记录及仅编译可见对象等分支。草稿未填、空串、显式 0、继承字段和无 FGD 状态均有单独断言。
+
+**实测**　MSVC 2022 x64、C++20、Qt 6、Ninja、Release，`GAMS_LOCAL_TUTOR_MODEL=OFF`、`GAMS_VIEWPORT_LAB=OFF`。选定的 31 项单元和 93 项界面集成测试全部通过。另将 4 项 AssistantEvidence 测试重复 5 轮，均通过。Vulkan 识别 NVIDIA GeForce RTX 5070。原有禁用项 FixedRoomTiming 未计入。
+
+```powershell
+cmake --build build_qa/assistant-m4 --target gams gams_ui_tests gams_tests -j 7
+$env:PATH = (Resolve-Path '.deps/bin').Path + ';' + $env:PATH
+$env:QT_PLUGIN_PATH = (Resolve-Path '.deps/plugins').Path
+& .\build_qa\assistant-m4\gams_tests.exe '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& .\build_qa\assistant-m4\gams_ui_tests.exe '--gtest_filter=AssistantEvidence.*' --gtest_repeat=5
+& .\build_qa\assistant-m4\gams_ui_tests.exe '--gtest_filter=AssistantEvidence.*:EditorLayoutTest.MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow:EditorLayoutTest.Language*:LessonFocus.*:DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*:EditorLayoutTest.NormalCloseRestoresLastLayoutAndPreservesExplicitDefault:EditorLayoutTest.DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor:EditorLayoutTest.IndependentWindowsAndPanelPositionsSurviveRestart:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.FullscreenShortcutFollowsLoadedAndResetLayout'
+```
+
+**交付**　`build_release/assistant-m4/GAMS-M4-x64.zip` 沿用已校验的 beta.18 便携包依赖和许可，27 个编译工具文件逐字节一致。ZIP 为 79,779,297 字节，SHA-256 为 `a8bdc232931c2a9638d6f15c3a1e33c342fee673f3401632af6de2c936a1b31b`。实测解压 456 个文件共 186,604,549 字节，比 M3 多 38,666 字节，低于十进制 200 MB。解压目录隔离 Qt 路径运行 `gams.exe --smoke-test` 返回 0。
+
+**未验证**　未运行真实地图、外部 GoldSrc 编译器、游戏或模型。未测 x86、帧率变化或开放式问答准确率。仅本地试用，未对外发布。
+
+## 2026-12-14 · M3 制图跟练、定位与暂停恢复
+
+沿用工作区的 M1 / M2 和 beta.18 基线。新增[课程清单](../../resources/guidance/courses.json)和 [LessonFocus](../../apps/desktop/lesson_focus.cpp)。助手可左右停靠和浮动，从画方块、绑定滑动门到按钮连接逐课跟练，另保留点光源课。只有草稿检查通过才开放下一课。点「我卡住了」后提示跟随实际操作和改键，控件边框可穿透点击。切图暂停原课，回到原图可继续。详见[跟练说明](../../apps/desktop/README.md#互动跟练)。
+
+**依据**　检索本地教程目录的 door、entities，按 reading.json 的网址和 SHA-256 核对缓存原文。[TWHL Doors](https://twhl.info/wiki/page/Tutorial:_Doors) 第 13、31、33 行讲门与按钮的命名和指向，[Hammer Creating Entities](https://documentation.help/Valve-Hammer-Editor-3.4/Creating_Entities.htm) 第 9、13、29～41 行讲固体实体的创建。实际提示依据 GAMS 当前命令、草稿和角色编号。合成练习中顶视图沿用原投影，先圈按钮，再圈门板。普通草稿只圈已确认的对象。静态连接和 F5 试门反馈分开记录。
+
+**复现与修复**　新增用例 `LessonFocus.DockMovesKeepsDraftInputAndAdvancesOnlyAfterRealEdits` 复现跟练中将面板移到左侧后关闭窗口时崩溃（0xc0000005）。隐藏窗口时 `MapEditor::hideEvent` 触发 `DoorLesson::suspend`，暂停信号让 `AssistantQuestions::sync` 读取已经析构的草稿。隐藏时用 `QSignalBlocker` 阻止这次回调，继续时重新核对草稿。
+
+**实测**　独立目录 `build_qa/assistant-m3`，MSVC 2022 x64、C++20、Qt 6、Ninja、Release，`GAMS_LOCAL_TUTOR_MODEL=OFF`、`GAMS_VIEWPORT_LAB=OFF`。31 项单元测试和 83 项界面集成测试通过。另将 5 项跟练用例连续跑 5 轮，全部通过。Vulkan 实测设备为 NVIDIA GeForce RTX 5070。原有禁用项 FixedRoomTiming 未计入。
+
+```powershell
+cmake --build build_qa/assistant-m3 --target gams gams_ui_tests gams_tests -j 7
+$env:PATH = (Resolve-Path '.deps/bin').Path + ';' + $env:PATH
+$env:QT_PLUGIN_PATH = (Resolve-Path '.deps/plugins').Path
+& .\build_qa\assistant-m3\gams_tests.exe '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& .\build_qa\assistant-m3\gams_ui_tests.exe '--gtest_filter=LessonFocus.*:AssistantQuestions.InlinePractice*' --gtest_repeat=5
+& .\build_qa\assistant-m3\gams_ui_tests.exe '--gtest_filter=LessonFocus.*:DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*:EditorLayoutTest.NormalCloseRestoresLastLayoutAndPreservesExplicitDefault:EditorLayoutTest.DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor:EditorLayoutTest.IndependentWindowsAndPanelPositionsSurviveRestart:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.FullscreenShortcutFollowsLoadedAndResetLayout'
+```
+
+**便携包**　`build_release/assistant-m3/GAMS-M3-x64.zip` 为本地试用包。沿用已校验的 beta.18 x64 依赖，工具集 27 个文件逐字节一致。ZIP 共 79,762,372 字节，SHA-256 为 `4ccfc3d9c22532f8653d09ee644af196fdff76ab0c36cb2c51fd70124695d802`。解压到空目录后 456 个文件合计 186,565,883 字节，较 M1 / M2 增加 37,926 字节，低于 200,000,000 字节。清除 Qt 路径依赖后，解压目录的 `gams.exe --smoke-test` 退出码为 0。
+
+**未验证**　仅使用合成数据，未调用模型、打开真实地图或启动游戏。没有测试 x86、其他显卡和帧率变化。试用包未对外发布。
+
+## 2026-12-14 · M1 / M2 本机操作识别和按钮连接跟练
+
+基于 `03bf5ef` 及工作区已有的右侧问答、互动跟练、练习图和连接预览。新增 [gams_guidance](../../services/guidance/README.md)，按文档和窗口记录最近 20 条操作，核对草稿版本、绑定、选取顺序、命令和撤销重做结果。原有操作统计保留。轻量构建关闭模型适配器。现有的[教学方案](../roadmap/assistant-v1.md)包含后续阶段，本次先实现本地识别和跟练。
+
+**复现与修复**　同一合成练习中，旧界面在反向选择时仅提示清空，撤销连接时未说明对象仍在。新增两条断言在改动前失败。现在按用户分次选择的顺序纠错，用连接计划与当前字段复核结果。框选不推断先后，取消选择不撤销进度。测试还发现迟到的连接结果可能被记在撤销之后，现已拒绝这种结果。
+
+**实测**　独立目录 `build_qa/assistant-m12`，MSVC 2022 x64、Qt 6、Ninja、Release，`GAMS_LOCAL_TUTOR_MODEL=OFF`、`GAMS_VIEWPORT_LAB=OFF`。下列合成回归 31 + 72 项通过。Vulkan 识别 NVIDIA GeForce RTX 5070。原有 FixedRoomTiming 用例禁用，未计入通过数。
+
+```powershell
+cmake --build build_qa/assistant-m12 --target gams gams_tests gams_ui_tests -j 6
+$env:PATH = (Resolve-Path '.deps/bin').Path + ';' + $env:PATH
+$env:QT_PLUGIN_PATH = (Resolve-Path '.deps/plugins').Path
+& .\build_qa\assistant-m12\gams_tests.exe '--gtest_filter=Guidance*.*:AiBroker.*:Inspector.*:InspectorTools.*:Explanation.*:TutorialReading.*'
+& .\build_qa\assistant-m12\gams_ui_tests.exe '--gtest_filter=DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*'
+```
+
+**便携包**　沿用已校验的 beta.18 x64 ZIP 中的运行库、许可与工具，打入新构建的主程序、MCP、对应手册和试用说明。工具目录 27 个文件逐字节一致。原包解压 185,822,725 字节，本轮 456 个文件共 186,527,957 字节，低于 200,000,000 字节上限。差值包含工作区其他尚未发布的功能。ZIP 为 79,749,625 字节，SHA-256 为 `7f8b447a060c6c0d03443eb80618bda5eca68c6f1ecec37ef499ccc974ee90cd`。解压后隔离 Qt 环境运行 `gams.exe --smoke-test` 退出码 0。
+
+**未验证**　未测 x86、真实地图、游戏运行、模型问答和性能收益。未对外发布。试用程序保留 beta.18 的版本号。
+
+## 2026-12-14 · 编辑器右侧 AI 助手对话
+
+将智能问答从独立窗口移入每个地图窗口右侧的 `QDockWidget`，在布局初始化前加入。对象属性和纹理仍在原来的工作区内。底部输入框接受回车，问题与回答从上往下排列，可以回看最近八轮。选中实体时使用已有百科介绍，跟练时同步任务和暂停状态。普通问答只读取本机资料，模型补充仍需预览和单次确认。
+
+**检查中发现**　在合成练习场里，选中按钮后追问「target 是什么意思？」会收到类名不受支持的提示。原因是 FGD 的 Target 基类被当作实体。问答现在只把可放置的 FGD 类作为实体候选。用带 Target 基类的最小 FGD 和练习场分别检查追问能否给出字段含义和草稿原值。另将问答的强制刷新移到 FGD 更新处，避免打开百科就清空对话。
+
+**实测**　Windows x64、MSVC 2022、Qt 6 Widgets、Release。合成工作区在 1440×900 和 1110×730 下显示右侧对话和对象属性，回车、发送、关闭再打开、连续追问、切图清空、暂停和结束跟练均通过。练习场选中按钮后，追问 target 显示草稿未填写及字段含义，修订号未改变。共 16 组 78 项通过，原有 FixedRoomTiming 用例禁用。Vulkan 设备为 NVIDIA GeForce RTX 5070。启动烟测退出码 0。Qt 部署工具仍提示缺少 .deps/translations/catalogs.json，应用内五种语言用例通过。
+
+```powershell
+cmake --build build_qa/entity-guide --config Release --target gams_ui_tests gams --parallel 3
+$env:GAMS_GUIDE_CAPTURE = "$pwd\build_qa\entity-guide"
+build_qa/entity-guide/Release/gams_ui_tests.exe --gtest_filter=DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*:EditorLayoutTest.NormalCloseRestoresLastLayoutAndPreservesExplicitDefault:EditorLayoutTest.DefaultToolbarsMeetAtTheLeftEdgeOfTheEditor:EditorLayoutTest.IndependentWindowsAndPanelPositionsSurviveRestart:EditorLayoutTest.DockShortcutsAndMessages:EditorLayoutTest.NavigationAndToolsWorkInMapViewsAndLeaveTextInputAlone:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.FullscreenShortcutFollowsLoadedAndResetLayout
+build_qa/entity-guide/Release/gams.exe --smoke-test
+```
+
+**未验证**　模型适配器仅使用模拟回复，未调用真实模型。未加载真实地图、启动游戏或发布到 GitHub。没有估算性能收益。
+
+## 2026-12-14 · 第五阶段带我排查与连接预览
+
+在「检查按钮与门」和「智能问答」的门诊断中增加「带我排查」。仅当静态检查已匹配且关联对象唯一时，才填入另一端。相似名字仍须自己选择。互动跟练的指定模式按文档与实体 ID 保留两端，定位前检查版本和漫游状态。当前选区不对应指定的两个对象时，不提示连接其他对象。暂停、换图和撤销绑定时不使用旧的定位结果。
+
+**教程与实际检查**　从 catalog.json 的 door 条目读取 [TWHL Doors](https://twhl.info/wiki/page/Tutorial:_Doors) 的 URL，按 reading.json 的 SHA-256 校验本机原文，阅读按钮目标与门名段落。教程说明二者的关系。实际值来自当前草稿，使用 GAMS 手册中的 Ctrl+K 和 Alt+Enter。提取只读 `DoorConnection::plan`，复用编辑器的命名、字段 ID 和冲突判断。跟练只显示计划，用户在编辑器操作时重新计算。预览不表示写入或运动已成功。
+
+**实测**　Windows x64、MSVC 2022、Qt 6 Widgets、Release。合成草稿预占 door_1、door_2、door_3 后，预览和原有命令都选择 door_4，字段 ID 保留。另用合成练习场点选两端并按 Ctrl+K，得到 door_1，修订号只增加一次。最初脚本误以为撤销后仍有有序选区。核对既有撤销行为后，脚本检查两个指定 ID 保留、连接命令不可用、进度回到 2/4、重做恢复 4/4。最后 15 组 69 项通过，包含 8 项新增排查测试。Vulkan 识别 NVIDIA GeForce RTX 5070，原有 FixedRoomTiming 计时用例禁用。启动烟测退出码 0。
+
+```powershell
+cmake --build build_qa/entity-guide --config Release --target gams_ui_tests gams --parallel 3
+build_qa/entity-guide/Release/gams_ui_tests.exe --gtest_filter=DoorGuidance*.*:TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*
+build_qa/entity-guide/Release/gams.exe --smoke-test
+```
+
+**未验证**　仅覆盖按钮直连滑动门的指定教学。未使用真实地图、模型、游戏或 HLDS，未测 x86 和大型草稿性能，无性能估算。Qt 部署仍报告缺少 `.deps/translations/catalogs.json`。项目五语言预览测试和四份翻译表的新增键、占位符检查通过。
+
+## 2026-12-14 · 第四阶段制图助手与问题定位
+
+新增按需打开的 `TutorPanel`。每个编辑器在自己的视口布局内停靠，允许浮动。将实体百科、互动跟练、智能问答和检查集中到一个入口。读取草稿时只按用户点击执行检查，定位前再次核对文档、版本、漫游状态、实体 ID 和选区范围。定位使用原有的显示、选择与居中操作。关闭或切图清空面板。问答里的检查入口保留未变更上下文的对话。
+
+**检查依据**　从 catalog.json 检索 `door` 和 `entities`，按 reading.json 中的 URL 和 SHA-256 校验本机正文。阅读 TWHL [Doors](https://twhl.info/wiki/page/Tutorial:_Doors) 中按钮目标与门名的段落，以及 Hammer [Creating Entities](https://documentation.help/Valve-Hammer-Editor-3.4/Creating_Entities.htm) 中点实体与固体实体的区别。这些资料提供教学背景。当前连接的判断以草稿的字段原值、固体归属和唯一性为准。
+
+`tutor_checks.cpp` 供整图检查与问答共用。一次索引收集所有目标名、有效按钮和滑动门。只有按原文精确匹配才计入直连。大小写或首尾空格不同的名字只在候选门唯一时提示定位。选区检查沿用 Inspector，按字段、静态引用与资源索引显示结果。没有索引、旧版本或历史构建都不能证明文件缺失。整图检查与选区检查的范围各自标明，未读取新资源文件。
+
+**实测**　MSVC 2022、Windows x64 Release、Qt 6 Widgets，独立工作区 `build_qa/entity-guide`。合成回归 13 组共 61 项通过，其中制图助手新增 9 项。覆盖重名、重复键、近似名字、选区范围、资源记录、修改后拒绝旧定位、真实控件定位两端、撤销重做、切图收起浮动面板、五语言与文本转义。Vulkan 识别为 NVIDIA GeForce RTX 5070。原有 FixedRoomTiming 用例禁用。启动烟测退出码 0。
+
+```powershell
+cmake --build build_qa/entity-guide --config Release --target gams_ui_tests gams --parallel 3
+build_qa/entity-guide/Release/gams_ui_tests.exe --gtest_filter=TutorPanel*.*:InspectorDesktop.*:AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*
+build_qa/entity-guide/Release/gams.exe --smoke-test
+```
+
+**未验证**　未运行真实模型、真实地图、游戏或 HLDS。未测 x86、新手试用与大型草稿性能，无性能估算。Qt 部署工具仍报告缺少自带翻译目录文件，项目的四份翻译表通过解析、重复键与新增占位符检查。
+
+## 2026-12-14 · 第三阶段智能问答本地试用
+
+`AssistantQuestions` 从帮助、单实体右键菜单、百科和跟练进入。每次提问在主线程读取当前文档、草稿版本、选区、FGD、跟练提示或当前报告中的编译问题。仅在查询直连门时遍历目标名。其他制图主题将问题和语言的副本交给后台教程检索。切换地图、重置对话或上下文改变后，原来的请求失效。最多保留八轮，不写入项目或用户设置。
+
+`tutorial_answer.cpp` 区分本机证据和教学说明。参考 TWHL 的 [Doors](https://twhl.info/wiki/page/Tutorial:_Doors)、[The Complete Guide to Lighting](https://twhl.info/wiki/page/Tutorial:_The_Complete_Guide_to_Lighting) 和 Hammer 的 [Creating Entities](https://documentation.help/Valve-Hammer-Editor-3.4/Creating_Entities.htm)。在 catalog.json 按主题查 URL，用 reading.json 指定的 SHA-256 核对本机原文，阅读按钮目标、点光源与实体分类段落。教程中的 hall_door 是示例。合成草稿独立核对目标名大小写、重复键、重名和固体，按钮与门匹配只建议再进 F5 验证。
+
+默认 P1 构建不编入模型适配器。独立 QA 构建可开启 `GAMS_LOCAL_TUTOR_MODEL`。适配器只在用户确认预览后向固定回环地址发送本次问题与编号教材，45 秒超时。取消、响应超限、重定向、未知引用或多余操作字段均不替换本机回答。回复按纯文本显示，没有编辑器命令通道。自动化测试通过模拟 QNetworkReply 返回数据，未向实际推理服务发请求。
+
+**实测**　Windows x64、MSVC 2022 Release、Qt 6 Widgets。关闭模型开关时先通过 5 项问答测试。开启后补测五语言示例和切换地图，在 10 组中通过 50 项，含 9 项问答用例及原有百科、跟练、实体连接、F5、布局和视口回归。Vulkan 识别为 NVIDIA GeForce RTX 5070。原有 FixedRoomTiming 禁用。烟测退出码 0。以下命令在已配置依赖的构建目录上复测。
+
+```powershell
+cmake -S . -B build_qa/entity-guide -DGAMS_LOCAL_TUTOR_MODEL=ON
+cmake --build build_qa/entity-guide --config Release --target gams_ui_tests gams --parallel 3
+build_qa/entity-guide/Release/gams_ui_tests.exe --gtest_filter=AssistantQuestions.*:DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*
+build_qa/entity-guide/Release/gams.exe --smoke-test
+```
+
+**未验证**　未运行真实模型、游戏、HLDS 或真实地图，未评估模型回答质量、x86 或性能收益。部署工具仍提示缺少 Qt 自带的翻译目录文件 `.deps/translations/catalogs.json`，应用自带的五语言问答示例已单独验证。本轮没有估算数据。
+
+## 2026-12-14 · 第二阶段补全基础课与 F5 跟练
+
+从「帮助 → 互动跟练」或实体百科切换四节离线课。完成方块和绑定后可以直接继续下一课。创建方块只在原有创建命令成功并确认新增一块方块后记录草稿摘要，取消虚线预览不算完成。新草稿、切课、选择不支持的形状、撤销和重做均按当前文档复核。点光源检查类、固体归属和唯一的三维有限坐标值。辅助提示按课程步骤解释操作，相关控件可见时就地提示。
+
+新增独立合成练习场 `resources/tutorials/door-walk.map`，含地面、门洞、条纹按钮、未连接的滑动门和出生点。保留原来的两块固体练习图。F5 提示读取 WalkControls 的使用键。离开时只记录用户选择的观察结果。更换文档、按钮、门或草稿版本后旧结果失效。课程不写入草稿、不代按按键、不调用模型。
+
+**资料与验证**　按目录 URL 查 `reading.json`，用 SHA-256 匹配本机正文。阅读 [Creating Entities](https://documentation.help/Valve-Hammer-Editor-3.4/Creating_Entities.htm) 中的点实体与固体实体说明、[Doors](https://twhl.info/wiki/page/Tutorial:_Doors) 中的按钮触发段落和 [The Complete Guide to Lighting](https://twhl.info/wiki/page/Tutorial:_The_Complete_Guide_to_Lighting) 第 1.1 节。课程操作按 GAMS 当前手册与编辑器动作核实。教程建议、草稿中的属性、用户的 F5 观察各自独立。
+
+**实测**　MSVC 2022 x64 Release、Qt 6 Widgets、Windows 原生窗口，Vulkan 识别为 NVIDIA GeForce RTX 5070。练习场测试在顶视图点选、Ctrl 加选并用 Ctrl+K 连接，用自定义 F 键试门，检查开门前后画面。另在同一合成草稿的 WalkEntities 中验证，门洞中心起初被挡，触发后推进 24 次、每次 0.05 秒，门洞中心可以通行。F5 前后草稿原文和版本不变。两种用户反馈分支均经测试，撤销后不沿用旧报告。
+
+```powershell
+cmake --build build_qa/entity-guide --config Release --target gams_ui_tests gams --parallel 3
+$env:QT_QPA_PLATFORM = 'windows'
+build_qa/entity-guide/Release/gams_ui_tests.exe --gtest_filter=DoorLesson.*:WalkEntities.ButtonMovesBothPanelsAndTheirCollisionWithoutEditing:WalkEntities.WallShieldsButtonAndUnlinkedButtonDoesNotOpenDoor:WalkEntities.F5RotatingDoorOpensWithEOrTouchAndWalksThroughWithoutBuild:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*
+build_qa/entity-guide/Release/gams.exe --smoke-test
+```
+
+41 项通过，其中跟练 6 项。原有计时用例默认禁用，烟测退出码 0。项目语言资源包含全部新增提示，Qt 部署工具仍提示其自带翻译目录缺少 catalogs.json。
+
+**范围限制**　本轮未测试真实地图、地图编译、游戏、服务器或灯光烘焙，未估算性能收益。方块课严格核对创建成功后的草稿摘要，后续其他修改也可能让该课要求重新确认。练习场是编辑器漫游样例，不是可发布的完整地图。
+
+## 2026-12-14 · 第二阶段第一课，按钮控制滑动门
+
+从实体百科和帮助菜单打开 `DoorLesson`。以用户点选的实体 ID 记录按钮与门，按当前文档和版本复核类型、固体、选区方向、可用命令及目标名。手动绑定、撤销与重做后重新判断。目标唯一性按草稿版本与名称缓存。切换地图隐藏旧课程。练习副本用内置 `button-door.map` 和项目原有合成 `workshop.wad`，单独打开，保留原作品和新建工程使用的空白模板。
+
+**依据**　按 `catalog.json` 的 door 条目找到 [TWHL Doors](https://twhl.info/wiki/page/Tutorial:_Doors)，经 `reading.json` 验证本机正文 SHA-256 为 `edbb935e4d434eb20f17848fdb154d464d55963975ef0d996ecfac77824d3279`。阅读 “Opening doors with a button” 段，采用按钮目标指向门名的做法。选择、清空、绑定与连接快捷键以 GAMS 手册及 MapEditor 实现为准。静态验收按草稿实际字段与 DoorConnection 的精确名称规则进行，无模型调用。
+
+**实测**　独立 `build_qa/entity-guide`，Windows x64、MSVC 2022 Release、Qt 6 Widgets。多文档测试限定在练习窗口的顶视图，修正了误点旧窗口的问题。反序多选时再次单击可能保留多选，提示先按 Ctrl+Q。验证 Ctrl+T、Ctrl+K、旧目标替换提示、重复字段、重名、空白名称、暂停与预览取消、五语言提示、撤销重做和原文档不变。合成样例得到 `target = door_1` 和 `targetname = door_1`。以下 36 项通过，含 4 项跟练用例。原有一个计时用例禁用。Vulkan 识别为 NVIDIA GeForce RTX 5070。烟测退出码 0。
+
+```powershell
+cmake --build build_qa/entity-guide --config Release --target gams_ui_tests gams --parallel 3
+$env:QT_QPA_PLATFORM = 'windows'
+build_qa/entity-guide/Release/gams_ui_tests.exe --gtest_filter=DoorLesson.*:EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*
+build_qa/entity-guide/Release/gams.exe --smoke-test
+```
+
+**未验证**　未用真实地图，未启动游戏、服务器或编译练习图。4/4 仅确认直接连接。未验证开门运动或估算性能收益。部署工具报告本机 Qt 缺少 `.deps/translations/catalogs.json`，Qt 自带翻译未打包。课程使用 GAMS 自己的语言资源。
+
+## 2026-12-14 · 本地试用的离线实体百科
+
+基于 `03bf5ef` 及未提交的工作区改动。在帮助菜单、当前选择和实体右键菜单加入只读百科。窗口显示时从同一文档的选区提取原始字段和固体数，切换地图隐藏旧窗口。例子按实体类绑定内置目录中的 10 篇教程，覆盖 11 个类。其余类显示当前 FGD 能提供的定义。无模型调用、无地图写入、无外部发布。
+
+教程依据为 TWHL 的 Doors、Ladder Tutorial、Multi_manager、Multisource、The Complete Guide to Lighting、ambient_generic，以及 The303 的 Creating Scrolling Textures、Creating Skies、GoldSrc Sprite Tutorial 和 GoldSrc func_vehicle。按目录 URL 查 reading.json，核对本机正文 SHA-256 并阅读相关段落。GAMS 快捷键按对象手册和编辑器代码核对。运行时只展示目录中的本地化摘要与出处。教程示例不参与草稿判定。
+
+**实测**　独立目录 `build_qa/entity-guide`，MSVC 2022 x64 Release、Qt 6 Widgets、Windows 原生窗口。新增用例暴露了未收录类搜索无结果时仍显示旧字段的问题。修复后以下 32 项合成测试全部通过，含 5 项百科测试，另有一个原有计时用例默认禁用。Vulkan 回归识别到 NVIDIA GeForce RTX 5070。主程序启动烟测退出码为 0。
+
+```powershell
+cmake --build build_qa/entity-guide --config Release --target gams_ui_tests gams --parallel 3
+$env:QT_QPA_PLATFORM = 'windows'
+build_qa/entity-guide/Release/gams_ui_tests.exe --gtest_filter=EntityGuide.*:EntityLink.*:StudioDesktop.*:LocalizedLayout.*:VulkanReadback.*:VulkanLifetime.*:PointPicking.*
+build_qa/entity-guide/Release/gams.exe --smoke-test
+```
+
+**未验证**　未在真实地图、游戏或服务器运行。五种语言均检查了教程内容是否载入，未逐条审校各游戏 FGD 翻译。未测性能收益。交互课程进度、自由问答仍属后续计划。
+
+## 2026-12-14 · 系统信息、手动诊断和异常退出报告
+
+在 `03bf5ef` 和原工作区改动上，新增本地系统信息、只读 JSON 预览、复制与导出，保留 GitHub 和邮件模板。Windows 主程序以独占标记区分多实例，正常退出删除标记，异常时尽量写入异常码。下次启动仅提示，不上传。勾选后附带当前硬件，无法据此还原崩溃前的设备状态。帮助菜单、弹窗和手册同步五种语言。
+
+用户选择中国大陆后才可发送到 [HTTPS 收件箱](../../services/feedback/README.md)。其他地区打开 GitHub 草稿。确认选择采用用户声明，不查询地理位置。保留约 30 天、最多 10000 条。独立 nginx 站点、动态用户和 SQLite 私有目录部署在 114.55.10.104，保持原 HTTP 更新站点。部署前后 `latest.json` 的 SHA-256 同为 `cfbc6fa55253cc45bac134ec5a07708ae3a1e359a09d70631086840c66438115`。
+
+**实测**　Windows x64、MSVC 2022 Release、Qt 6.8.1，使用 `build_qa/editor`。命令在已配置 Qt 和 CMake 的环境运行。
+
+```powershell
+cmake --build build_qa/editor --config Release --target gams gams_ui_tests gams_update_tests --parallel 6
+build_qa/editor/Release/gams_ui_tests.exe '--gtest_filter=Diagnostics.*:EditorHelp.Feedback*:EditorLayoutTest.LanguageResourcesHaveMatching*:VulkanReadback.*:VulkanLifetime.*:EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings'
+build_qa/editor/Release/gams_update_tests.exe
+ctest --test-dir build_qa/editor -C Release -R '^(feedback_receiver|desktop_start)$' --output-on-failure
+```
+
+界面、语言、主视口 Vulkan 和报告 13 项通过，原有固定房间计时用例仍禁用。更新 13 项通过。两项 CTest 通过，包含 3 项 Python 回环测试和桌面启动。Windows 原生截图核对系统信息与退出提示。Qt 部署工具提示缺少自身翻译资源，应用内五份词典键与占位符检查通过。
+
+**联网实测**　只使用合成字段。拒收无地区标记的请求。系统代理下连接被关闭，显式选择直连后 Qt Schannel 成功。带虚构设备的请求收到 201。独立 QA 进程模拟异常回调并中断，重启后通过对话框直连提交，不含设备字段。逐条核对两条记录后已清理。GitHub 草稿在本地拦截，核对地址与正文，没有公开发布。
+
+**限制**　未验证 x86、全部代理和浏览器、真实驱动崩溃或强制断电，未对公网服务压测。异常处理器无法覆盖启动标记之前或未传递到处理器的异常。未发布新版客户端或改动签名更新清单。未启动游戏或 HLDS。
+
 ## 2026-12-13 · beta.18 三语窗口排版与便携包
 
 以 `be96975` 为基线，在 `build_qa/trilang` 和 `build_release/publish-beta18` 使用 MSVC 2022 Release 构建。两种架构的主视口均使用 Vulkan。用合成房间检查了编辑器、独立工具窗口、设置页、F1 手册、F9 普通和专家模式、属性与检查对话框。窗口过窄时，工具页保留滚动条，手册改用章节列表。二维视图先为所选实体预留名称位置，再排其他名称。四个候选位置均被占用时，暂时不绘制该名称。
@@ -20,9 +1165,43 @@
 
 **未验证**　未逐窗检查不同字体和显示缩放下的排版，未打开真实地图或启动游戏。未重新发布便携包。
 
+## 2026-12-13 · F5 按钮直接显示 CS 或 Half-Life
+
+工具栏在「行走预览 F5」和「结束行走 F5」后显示当前移动规则。应用游戏配置或切换界面语言时同步更新按钮，悬停仍可查看速度上限。
+
+**实测**　[5 项合成测试](../../build_qa/editor/f5-button.xml)及 `desktop_start` 通过。在 1240 × 800 的测试窗口中核对 Half-Life 标签可见且按钮宽度足够，验证 CS 与 Half-Life 来回切换、进入和退出行走、界面语言切换、速度读数和 Vulkan 回读。未逐一验证其他窗口尺寸和系统缩放比例。
+
+## 2026-12-13 · F5 随游戏配置选择移动规则
+
+CS 系列沿用 CS 1.6 的移动、速度档位和旧设置。其他游戏默认使用 Half-Life。F2 分别保存两套速度，F5 按钮悬停显示当前规则和速度。切换到另一套规则时结束正在进行的试走，下次 F5 按新规则进入。
+
+Half-Life 的站立视角、蹲伏过渡和高速起跳限制参考 [Valve 的共享移动代码](https://github.com/ValveSoftware/halflife/blob/master/pm_shared/pm_shared.c)，慢走参考 [客户端输入](https://github.com/ValveSoftware/halflife/blob/master/cl_dll/input.cpp)。先将每轴 400 乘以 0.3，再限制合成速度。预览默认上限选用 320 u/s，另提供 270 u/s，取值参考 [Half-Life Featureful SDK 速度说明](https://freeslave.github.io/halflife-featureful/docs/entity-guide/player/#maximum-speed)。预览不读取服务器设置。
+
+**实测**　修复前在临时配置把 CS 设成 230，Half-Life、Sven Co-op 和自定义模组都读到 230。修复后默认读到 320，切回 CS 仍为 230。合成地板上 Half-Life 直行慢走为 120 u/s，站立眼高相对身体中心为 28 u，连续两跳起跳垂直速度相同。CS 旧轨迹回放 1,900 帧，最大位置和速度误差分别为 0.000122 u、0.000137 u/s。
+
+MSVC 2022 Release 构建。运行 `gams_ui_tests.exe --gtest_filter=EditorWalkControls.*:WalkEntities.*:EditorLayoutTest.*Walk*:EditorLayoutTest.*Wheel*:VulkanReadback.*:VulkanLifetime.*`，[88 项合成回归](../../build_qa/editor/f5-profiles.xml)通过。补充飞行切换和读点断言后重测通过。`ctest --test-dir build_qa/editor -C Release -R ^desktop_start$` 通过。
+
+**环境差异**　[额外配置测试](../../build_qa/editor/f5-profiles-ui.xml)中，`Desktop.ConfigurationPagesAndApplyCancel` 在带编译器 FGD 的目录中读到 14 个点实体，测试预期 2 个。将改动前的同日测试程序放到同一目录也得到 [14 个](../../build_qa/f5-profile-probe/before.xml)。新版在仅有测试用 FGD 的[隔离目录](../../build_qa/f5-profile-probe/isolated.xml)通过。保留原断言。
+
+**未验证**　没有运行游戏或 HLDS，未对照 Half-Life 引擎逐帧轨迹、真实地图及模组自定义移动规则。
+
+## 2026-12-13 · 内置 AI 助手第一版方案
+
+新增[分步教学开发方案](../roadmap/assistant-v1.md)，整理选区、草稿版本、实体绑定和连接的检查方法。核对 TWHL《Doors》本机原文、GAMS 手册及编辑器代码。只更新文档，未接入模型或修改编辑器。
+
+**实测**　已有 `build_qa/editor/Release` 中 28 项基础测试与 2 项合成实体连接测试通过。测试命令见方案末节。课程交互、模型准确率、Vulkan 视口影响及新手完成时间均待验证。
+
+## 2026-12-13 · beta.17 自动更新
+
+GitHub 发布后，将同一份 x64 包推送到自动更新服务器。公网清单签名验证通过，软件序号由 16 变为 17，编译器条目保持不变。
+
+**实测**　在隔离配置下按 beta.13 至 beta.16 的发布序号分别构建更新模块，这四版和 beta.17 的更新界面、清单解析与安装脚本源码相同。直连时四版均自动提示新版，手动检查也通过。beta.16 模块从公网下载并校验 ZIP，显示重启安装按钮。用四个标签中的原版安装脚本将这份 ZIP 分别装到对应的旧版便携副本中。升级前后启动自检通过，逐份核对 432 个包内文件和额外的合成 MAP，内容全部一致。beta.17 手动检查显示已是当前版本。x86 beta.13 提示手动下载，没有提供 x64 安装按钮。
+
+**限制**　本机启用系统代理时，默认网络设置下出现间歇性检查超时和下载失败，未确定原因。检测与安装分段验证，未在日常安装中操作重启。测试记录在 `build_qa/auto-beta17`。
+
 ## 2026-12-13 · Windows x64 和 x86 beta.17
 
-基于 `fed3a46`，发布序号从 16 调至 17。更新中文发行说明和中、英、俄文下载入口。沿用 GitHub 版本标签 `v0.1.0-beta.17`，两个便携包使用同一份代码和更新日志。独立的签名更新服务器未变更。[包大小和 SHA-256](../../services/updates/README.md#现有发布流程)
+基于 `fed3a46`，发布序号从 16 调至 17。更新中文发行说明和中、英、俄文下载入口。沿用 GitHub 版本标签 `v0.1.0-beta.17`，两个便携包使用同一份代码和更新日志。GitHub 发布时尚未更新独立的签名服务器，后续推送见上节。[包大小和 SHA-256](../../services/updates/README.md#现有发布流程)
 
 **构建**　MSVC 2022 Release，x64 使用 `build_release`，x86 使用 `build_release/publish-beta17-dec13/x86-build`。x86 首次复用 beta.13 构建目录时出现旧版 `MapEditor::setSelection` 链接错误，改用全新构建目录后通过。两版均使用正式 Vulkan 视口。以各自上一版的 ZIP 为依赖来源，核对摘要后保留原有工具组。x64 沿用 beta.16 的 SDHLT 和 HLTools，x86 沿用 beta.13 的 SDHLT。未下载或替换编译器。
 
@@ -323,6 +1502,12 @@
 **扩展实测**　SDHLT 运行 423 个合成凹槽，覆盖圆柱、圆锥、球体、岩石、不同边数、轴向和小数坐标。修复前 9 个 CSG 失败，414 个编译完成。修复后 423 个均完成 CSG 和 BSP。按成品地板面顶点 Y 值分段，在各段中间沿 X 统计覆盖区间的空隙。大于 1 单位的样例由 13 个降为 0，最宽采样缺口由 30.567 降至 0.847。修复后仍有 19 个样例的采样缺口超过 0.01 单位，26 个样例出现 Illegal Brush 警告，6 个出现 Ambiguous leafnode content 警告。此检查只覆盖采样位置，无法证明任意地图无缝。
 
 **未验证**　未取得反馈者的 MAP，未测试 J.A.C.K.、Hammer 或游戏运行效果。未修改编译器。复现输入和输出位于 `build_qa/carve-1213/repro`，投影图与日志在 `build_qa/carve-1213`。本地构建未发布。
+
+## 2026-12-12 · 沿笔画续建操作动画
+
+基于 beta.16，在独立的 QA 工作区通过 Qt 鼠标和键盘事件操作合成山体，记录框选、滚动「当前选择」面板、点击按钮、从外侧端面画开放路径、拖动白点和回车生成。首尾用 Vulkan 渲染同一次生成的三维几何，青色和橙色用来区分原山体与新增段。实际编辑器的选中颜色见操作画面。视频配有本机合成的普通话旁白、操作字幕与鼠标提示。
+
+**实测**　预览和调整期间草稿内容不变。按 Enter 后固体由 64 个增至 272 个，撤销后原始字节一致。未使用真实地图或启动游戏。[MP4](../media/overview/stroke-extension.mp4) 全片解码通过，1920 × 1080、30 帧/秒、1335 帧，时长 44.5 秒。[GIF](../media/overview/stroke-extension.gif) 为无声加速版，768 × 432，171 帧。未改动客户端。
 
 ## 2026-12-12 · Windows x64 beta.16
 

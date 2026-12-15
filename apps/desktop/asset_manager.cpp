@@ -3,6 +3,9 @@
 #include "asset_manager.h"
 #include "user_preferences.h"
 #include <QAbstractTableModel>
+#include <QApplication>
+#include <QClipboard>
+#include <QDesktopServices>
 #include <QComboBox>
 #include <QDir>
 #include <QDragEnterEvent>
@@ -24,8 +27,30 @@
 #include <QTableView>
 #include <QVBoxLayout>
 #include <QtConcurrent>
+#include <algorithm>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <shlobj.h>
+#endif
 namespace gams {
 namespace {
+bool showInFolder(const QString& path) {
+#ifdef Q_OS_WIN
+    const auto native = QDir::toNativeSeparators(path).toStdWString();
+    const auto init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(init)) return false;
+    PIDLIST_ABSOLUTE item = nullptr;
+    auto result = SHParseDisplayName(native.c_str(), nullptr, &item, 0, nullptr);
+    if (SUCCEEDED(result)) {
+        result = SHOpenFolderAndSelectItems(item, 0, nullptr, 0);
+        CoTaskMemFree(item);
+    }
+    CoUninitialize();
+    return SUCCEEDED(result);
+#else
+    return QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(path).absolutePath()));
+#endif
+}
 const QString mime = "application/x-gams-indexed-model";
 class DropButton final : public QPushButton {
   public:
@@ -99,6 +124,8 @@ class AssetTable final : public QAbstractTableModel {
             .value(s);
     }
     QVariant data(const QModelIndex& idx, int role) const override {
+        if (idx.isValid() && inventory && role == Qt::ToolTipRole)
+            return QDir::toNativeSeparators(indexData.files[idx.row()].path);
         if (!idx.isValid() || (role != Qt::DisplayRole && role != Qt::UserRole))
             return {};
         if (inventory) {
@@ -111,6 +138,7 @@ class AssetTable final : public QAbstractTableModel {
             case 2:
                 return f.bytes;
             case 3:
+                if (f.metadataOnly()) return role == Qt::DisplayRole ? uiText("仅路径") : QString("Metadata");
                 return f.issue.isEmpty() ? (role == Qt::DisplayRole ? uiText("已索引") : QString("Indexed")) : f.issue;
             default:
                 return f.path;
@@ -178,6 +206,7 @@ class AssetFilter final : public QSortFilterProxyModel {
     }
 };
 AssetManager::AssetManager(QWidget* parent) : QWidget(parent) {
+    revealFile = showInFolder;
     auto* layout = new QVBoxLayout(this);
     auto* bar = new QHBoxLayout;
     layout->addLayout(bar);
@@ -192,7 +221,7 @@ AssetManager::AssetManager(QWidget* parent) : QWidget(parent) {
     mode->setObjectName("assetMode");
     search = new QLineEdit;
     search->setObjectName("assetFilter");
-    search->setPlaceholderText(uiText("按资源名称、阶段或状态筛选"));
+    search->setPlaceholderText(uiText("按名称、阶段或状态筛选，或粘贴文件路径定位"));
     search->setClearButtonEnabled(true);
     for (auto* w : {folder, addRoot, roots, scan})
         bar->addWidget(w);
@@ -227,6 +256,7 @@ AssetManager::AssetManager(QWidget* parent) : QWidget(parent) {
     table->verticalHeader()->hide();
     table->setAlternatingRowColors(true);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->setTextElideMode(Qt::ElideMiddle);
     for (int i : {1, 2, 3})
         table->horizontalHeader()->setSectionResizeMode(i, QHeaderView::ResizeToContents);
     // The last column can also contain long paths. Fit its title without sizing to every path.
@@ -252,6 +282,18 @@ AssetManager::AssetManager(QWidget* parent) : QWidget(parent) {
     layout->addWidget(candidates);
     layout->addLayout(tools);
     connect(candidates, &QComboBox::currentTextChanged, candidates, &QWidget::setToolTip);
+    reveal = new QPushButton(uiText("定位文件"));
+    reveal->setObjectName("assetReveal");
+    reveal->setToolTip(uiText("打开所在文件夹并选中文件"));
+    copyPath = new QPushButton(uiText("复制路径"));
+    copyPath->setObjectName("assetCopyPath");
+    tools->addWidget(reveal);
+    tools->addWidget(copyPath);
+    connect(reveal, &QPushButton::clicked, this, &AssetManager::revealSelected);
+    connect(copyPath, &QPushButton::clicked, this, [this] {
+        const auto path = selectedPath();
+        if (!path.isEmpty()) QApplication::clipboard()->setText(QDir::toNativeSeparators(path));
+    });
     tools->addStretch();
     open = new QPushButton(uiText("在浏览器中打开"));
     open->setObjectName("assetOpen");
@@ -338,19 +380,45 @@ AssetManager::AssetManager(QWidget* parent) : QWidget(parent) {
     });
     connect(mode, &QComboBox::currentIndexChanged, this, [this](int i) {
         model->setMode(i == 1);
+        table->horizontalHeader()->setSectionResizeMode(4, i == 1 ? QHeaderView::Stretch : QHeaderView::ResizeToContents);
         table->setCurrentIndex(proxy->index(0, 0));
         selected();
     });
     userPreferences::remember(*mode, "browser/assets/mode", true);
-    connect(search, &QLineEdit::textChanged, this, [this](const QString& q) {
-        proxy->setFilterFixedString(q);
-        if (!table->currentIndex().isValid())
-            table->setCurrentIndex(proxy->index(0, 0));
-        selected();
-    });
+    connect(search, &QLineEdit::textChanged, this, &AssetManager::applyFilter);
     connect(table->selectionModel(), &QItemSelectionModel::currentRowChanged, this, [this] { selected(); });
     connect(open, &QPushButton::clicked, this, &AssetManager::openSelected);
-    connect(table, &QTableView::doubleClicked, this, [this] { openSelected(); });
+    connect(table, &QTableView::doubleClicked, this, [this](const QModelIndex& cell) {
+        if (model->inventory && cell.column() == 4) revealSelected();
+        else openSelected();
+    });
+    selected();
+}
+void AssetManager::applyFilter() {
+    auto query = search->text().trimmed();
+    if (query.size() >= 2 && query.startsWith('"') && query.endsWith('"'))
+        query = query.mid(1, query.size() - 2);
+    if (query.startsWith("file:", Qt::CaseInsensitive)) query = QUrl(query).toLocalFile();
+    query.replace('\\', '/');
+    if (query.contains('/')) query = QDir::cleanPath(query);
+    const bool absolute = QDir::isAbsolutePath(query);
+    if (absolute || (!model->inventory && query.contains('/') &&
+        std::any_of(model->indexData.files.cbegin(), model->indexData.files.cend(),
+                    [&](const auto& f) { return f.logical.compare(query, Qt::CaseInsensitive) == 0; })))
+        mode->setCurrentIndex(1);
+    proxy->setFilterFixedString(query);
+    auto target = proxy->index(0, 0);
+    if (model->inventory && !query.isEmpty()) {
+        const int column = absolute ? 4 : 0;
+        for (int i = 0; i < proxy->rowCount(); ++i) {
+            if (proxy->index(i, column).data().toString().compare(query, Qt::CaseInsensitive) == 0) {
+                target = proxy->index(i, 0);
+                break;
+            }
+        }
+    }
+    table->setCurrentIndex(target);
+    if (target.isValid()) table->scrollTo(target, QAbstractItemView::EnsureVisible);
     selected();
 }
 QStringList AssetManager::configuredRoots(const Project& p) {
@@ -418,25 +486,30 @@ void AssetManager::refresh() {
         }
         model->replace(result.value());
         const auto& s = model->indexData;
-        status->setText(
+        auto summary = s.inventoryOnly ? uiText("引用校验超过 2 GiB，仅显示文件列表。请缩小搜索目录后刷新。") :
             uiText("%1 处引用 · 命中 %2 个文件（%3 字节） · 去重后 %4 份内容（%5 字节） · %6 处未解析")
                 .arg(s.uses)
                 .arg(s.selectedFiles)
                 .arg(s.selectedBytes)
                 .arg(s.uniqueContents)
                 .arg(s.contentBytes)
-                .arg(s.unresolved) +
+                .arg(s.unresolved);
+        if (!s.inventoryOnly && s.references.isEmpty())
+            summary = uiText("共 %1 个文件 · %2 个搜索目录").arg(s.files.size()).arg(s.roots.size());
+        if (s.deferredFiles && !s.inventoryOnly)
+            summary += "\n" + uiText("受 2 GiB 校验上限限制，%1 个文件仅记录路径和大小，打开时再读取。").arg(s.deferredFiles);
+        status->setText(summary +
             (s.warnings.isEmpty() ? QString() : "\n" + s.warnings.mid(0, 3).join("\n")));
         status->setToolTip("MAP " + s.mapHash + "\nBSP " + s.bspHash + "\n" + s.roots.join("\n") + "\n" +
                            s.warnings.join("\n"));
+        mode->setEnabled(!s.inventoryOnly);
         if (s.references.isEmpty() && !s.files.isEmpty())
             mode->setCurrentIndex(1);
-        exportButton->setEnabled(true);
-        table->setCurrentIndex(proxy->index(0, 0));
-        selected();
+        exportButton->setEnabled(!s.inventoryOnly);
+        applyFilter();
     });
     auto searchProject = project;
-    if (buildId.isEmpty()) {
+    if (buildId.isEmpty() && (!project.map.isEmpty() || !project.bsp.isEmpty())) {
         const QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
         searchProject.assetRoots = gameSearchRoots(prefs.value("editor/game/resources").toMap(),
                                                    searchProject.assetRoots, searchProject.root);
@@ -470,7 +543,9 @@ void AssetManager::selected() {
         const auto& f = idx.files[c.file];
         candidates->addItem(f.path + (c.member < 0 ? QString() : QString(" · #%1").arg(c.member)),
                             QVariantList{c.file, c.member});
-        text << f.path + " · SHA256 " + c.hash;
+        text << f.path;
+        if (!c.hash.isEmpty()) text << "SHA256 " + c.hash;
+        if (f.metadataOnly()) text << uiText("仅路径");
         if (!c.problem.isEmpty())
             text << c.problem;
     };
@@ -487,10 +562,26 @@ void AssetManager::selected() {
     }
     detail->setPlainText(text.join('\n'));
     const auto current = candidates->currentData().toList();
+    reveal->setEnabled(!current.isEmpty());
+    copyPath->setEnabled(!current.isEmpty());
     const auto type = current.isEmpty() ? QString() : idx.files[current.first().toInt()].type;
     open->setEnabled(type == "MDL" || type == "SPR" || type == "WAD" || type == "WAV");
     placeButton->setText(type == "WAD" ? uiText("加入地图纹理包") : type == "WAV" ? uiText("放置环境声音…") : uiText("放入地图草稿…"));
     placeButton->setEnabled(!logicalForPlacement().isEmpty());
+}
+QString AssetManager::selectedPath() const {
+    const auto ids = candidates->currentData().toList();
+    if (ids.isEmpty()) return {};
+    return model->indexData.files.at(ids.first().toInt()).path;
+}
+void AssetManager::revealSelected() {
+    const auto path = selectedPath();
+    if (path.isEmpty()) return;
+    if (!QFileInfo(path).isFile()) {
+        status->setText(uiText("文件已移动或删除，请刷新索引。"));
+        return;
+    }
+    if (!revealFile || !revealFile(path)) status->setText(uiText("无法定位文件，请复制路径后重试。"));
 }
 void AssetManager::openSelected() {
     if (candidates->currentIndex() < 0 || !openFile)

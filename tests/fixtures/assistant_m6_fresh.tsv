@@ -1,0 +1,60 @@
+block	我想自己画个方块，教教我
+block	带我从头做个长方体
+block	教我在地上放一个盒子
+block	请教我从哪开始画方块
+block	我想学创建第一个方块
+bind	我想学做一扇滑动门
+bind	请带我绑定这块门板
+bind	教我把选中的方块做成平移门
+bind	教我做个上下滑的门板吧
+bind	带我把这个固体变成门板
+door	教我做个按钮来开门吧
+door	能带我把开关和门连接起来吗
+door	我想学一下按扭开门
+door	带我做个能控制门的按钮
+door	我想学用墙上的按钮打开门
+light	请教我给屋里加一盏灯
+light	带我做个 light
+light	能教我放灯吗
+light	我想学加一个点光源
+light	教我在墙边放一盏灯吧
+choice	想做扇门，能教我吗
+choice	教我怎么做一扇门吧
+choice	帮我做扇门
+choice	我想做一扇门
+choice	请带我做个门
+link	这个按钮怎么连接到门上
+link	开关没反应，该怎么查
+link	为什么按了按钮门还是不动
+link	门没开，是我没接好吗
+link	按钮和门连接不上怎么办
+link	这扇门怎么没反应
+link	按扭按下去门没动
+link	我把按钮连错门了，怎么查
+field	这扇门的速度是默认值吗
+field	我应该怎么填 speed
+field	门上的 wait 有什么作用
+field	这个 targetname 是谁填的
+field	origin 代表啥
+field	我说的是速度，不是方向
+build	刚刚的编译结果还有吗
+build	能解释一下上次编译的错误吗
+build	为啥我按 F9 报错了
+build	编译失败在哪一步
+build	上回编译成功了吗
+check	帮我检查一下选区
+check	看看这个实体有没有缺资源
+check	检查下引用有没有问题
+check	能帮我检查资源吗
+check	帮我查查选中的这个对象
+step	刚才那步没看懂，下一步呢
+step	做完了，接下来怎么操作
+step	然后我该点哪里
+step	我说的是现在该做什么
+step	下一步能讲得简单些吗
+step	这一步我卡住了
+unknown	帮我订一张火车票
+unknown	推荐一部喜剧电影
+unknown	北京今天会下雨吗
+unknown	写一份周末菜谱
+unknown	介绍一下太阳系

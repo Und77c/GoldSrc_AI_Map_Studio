@@ -1,5 +1,7 @@
 # MAP Core
 
+`DoorConnection::plan` 接受只读草稿与期望版本，返回计划使用的目标名和待改字段。它与既有连接命令共用类型、同名冲突、重复键、自动命名和定时输出规则。预览不会提交或写入撤销记录。执行原有连接命令时 `DoorConnection::apply` 按当前草稿重新计算计划，校验版本后由原事务提交。计划只描述字段变化，实际写入仍受草稿校验约束。用 `EntityLink.*` 和 `DoorGuidance*.*` 检查保留字段 ID、空字符串、占用名称跳号、旧版本拒绝、撤销重做及预览一致性。
+
 `carve_stamp.h` 供桌面雕刻和编译服务共同使用。标记覆盖单个世界或实体笔刷。实体标记用于编译时识别切口，薄片清理仍仅适用于世界笔刷，校验时去掉末尾的 GAMS-CARVED 注释再比较 SHA-256。修改几何、材质或其他原始字节会使该笔刷的标记失效。读取时不补写标记。用 `BrushCarve.CompiledSeamsCloseAndKeepCollisionAndTextureData` 验证去除标记后跳过重建。
 
 整数圆柱生成时，若三点取整后共线、反折或转角过小，`primitiveGeometry` 会尝试沿一个截面轴将中间点调整 1 单位。保持轴向范围、外轮廓尺寸和分段数，重建两端与侧壁，再由 `orientConvexFaces` 复核整个凸体。仍然无法闭合时保留原有报错。小数模式沿用原始轮廓。用 `BrushCarve.SnappedFlatCylinderKeepsTwentyDistinctSides` 和 `MapEditor.RoundedCylinderRejectsCollapsedFacesAndKeepsFractionalMode` 覆盖三个轴向、过小空间与小数模式。
@@ -17,6 +19,8 @@
 UTF-8 草稿在粘贴点实体、固体或固体选区前校验片段编码。拒绝的粘贴保留原始字节、修订号和撤销历史。旧编码草稿仍可接收同编码的原始片段。
 
 `MapDraft::appendGeneratedBrushes` 按文档 ID、版本、所属实体和笔刷数量校验，整批追加预览几何。环形和弯道写入 worldspawn，`appendStrokeExtension` 将笔画续建的几何写入原实体。一次撤销可恢复生成前的 MAP 字节。
+
+[MAP 文件与结构限制](source.h)由解析器和续建预检共用。整份 MAP 最多 128 MiB、262,144 个语法节点。实体、键值对、固体、面和解析诊断均占用节点。续建自动分段时累计计算所有段和原文档的用量，提交仍需通过整份 MAP 的解析校验。
 
 笔画山体和岩壁的第一块笔刷在 MAP 注释 `GAMS-RIDGE-V1` 中保存源参数，整组每块笔刷的 `GAMS-RIDGE-PART` 记录从零开始的序号。`readRidge` 从点中的笔刷定位源参数，重建整组并与当前字节核对（兼容 LF 和 CRLF）。分块缺失、单独调整过几何或纹理时不会覆盖现有修改。`replaceRidge` 检查文档及版本，在原位置一次替换整组，并保留绘制时的纹理、投影和比例。
 

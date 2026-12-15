@@ -1,4 +1,5 @@
 #include "core/map_core/document.h"
+#include "core/map_core/source.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QTemporaryDir>
@@ -196,7 +197,9 @@ TEST(MapDocument, MissingFileAndOversizedStructureAreErrors) {
     auto missing = MapDocument::read(dir.filePath("absent.map"));
     ASSERT_FALSE(missing);
     EXPECT_EQ(missing.error().code, "source.read");
-    const auto many = QByteArray("{}").repeated(262145);
+    EXPECT_EQ(maxMapNodes,262144);
+    const auto many = QByteArray("{}").repeated(maxMapNodes+1);
+    EXPECT_TRUE(MapDocument::parse(QByteArrayView(many).chopped(2)));
     auto limit = MapDocument::parse(many);
     ASSERT_FALSE(limit);
     EXPECT_EQ(limit.error().code, "map.budget");

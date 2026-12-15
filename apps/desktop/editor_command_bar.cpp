@@ -107,6 +107,15 @@ QIcon toolIcon(const QString& id) {
             p.drawRoundedRect(QRectF(2,-3.5,9,7), 3, 3);
             p.drawLine(-4,0,4,0);
         }
+    } else if (id == "barSoundRange") {
+        shape(mint);
+        p.drawPolygon(QPolygonF{{2,9},{6,9},{11,5},{11,19},{6,15},{2,15}});
+        p.setBrush(Qt::NoBrush);
+        for (const auto color : {ink, mint}) {
+            pen(color, color == ink ? 4 : 2);
+            for (int r : {6, 11})
+                p.drawArc(QRect(10-r,12-r,2*r,2*r), -44*16, 88*16);
+        }
     } else if (id == "barModels") {
         shape(mint);
         p.drawPolygon(QPolygonF{{2,7},{12,2},{22,7},{12,13}});
@@ -521,6 +530,7 @@ void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build
     toggle("barOpacity", uiText("按实体的 rendermode 和 renderamt 显示透明度"), {}, entityOpacity,
            "editor/bar/opacity", repaint);
     toggle("barLinks", uiText("显示实体目标连线"), {}, drawLinks, "editor/bar/links", refresh);
+    toggle("barSoundRange", uiText("音域预览（选中声源时显示）"), {}, showSoundRange, "editor/bar/soundRange", repaint);
     toggle("barModels", uiText("二维视图显示模型"), {}, gridModels, "editor/grid/models", repaint);
     toggle("barSky", uiText("在 SKY 表面预览动态天空"), {}, dynamicSky, "editor/bar/sky", rendering);
     toggle("barAnimation", uiText("播放动画纹理和实体透明度特效"), {}, textureAnimation,

@@ -30,7 +30,8 @@ Press **V** to switch between walking and free flight. In flight, WASD moves rel
 | Task | How |
 | --- | --- |
 | Restore the map window | Click Restore at the right end of the menu bar to put all four views in one window. Drag its title bar to move it or its border to resize it. Double-click the title bar to maximize it. After minimizing the view, use Window → Maximize / Restore Map Window to show it again. |
-| Open several maps | Press Ctrl+O and select multiple files. Each map opens in its own child window inside the same application window. Use Window → Open maps to switch. F9 opens the build dialog for the draft in that window. |
+| Open several maps | Ctrl+O accepts multiple files. The Maps count includes untitled drafts. Click a tab to switch or Maps to see all paths. F9 builds the current draft. |
+| Identify a map | Tabs show folder names when filenames match. Hover for the full path. Reopening a file returns to its window. An asterisk marks unsaved changes. Click × to close that map. |
 | Enlarge one view | Click it and press Shift+Z. Press again to restore. Drag splitters to resize views. Ctrl+4 makes all four equal. |
 | Add a view | New Window uses the current projection. New Independent View lets you choose one. The windows show the same map and can be tiled, cascaded or closed individually. |
 | Switch windows | Ctrl+Tab moves forward and Ctrl+Shift+Tab moves back. Switch to Window also lists open views by name. |

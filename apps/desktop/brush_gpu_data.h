@@ -1,5 +1,6 @@
 #pragma once
 #include <QMatrix4x4>
+#include <QRect>
 #include <QVector4D>
 #include <vector>
 namespace gams {
@@ -22,6 +23,12 @@ struct ModelGpuFrame {
     std::vector<BrushGpuVertex> vertices;
     std::vector<BrushGpuBatch> batches;
     std::vector<ModelGpuDraw> draws;
+    // Transient, view-space faces after the resident model prefix, in blend order.
+    struct Overlay {
+        BrushGpuBatch batch;
+        QRect bounds;
+    };
+    std::vector<Overlay> overlays;
     size_t uploadedVertices{}; // Unchanged prefix from the last successful submission.
 };
 }

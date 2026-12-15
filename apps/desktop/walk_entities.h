@@ -8,7 +8,7 @@ namespace gams {
 // One F5 session owns its moving geometry. The draft and its editor scene stay at rest.
 class WalkEntities {
   public:
-    WalkEntities(const MapDraft&, const BrushScene&, const QString& radPath = {});
+    WalkEntities(const MapDraft&, const BrushScene&, const QString& radPath = {}, WalkGame game = WalkGame::CounterStrike);
     WalkLighting& lighting() { return *lights; }
     const BrushScene& scene() const { return solids; }
     struct JumpMeasurement {
@@ -20,14 +20,14 @@ class WalkEntities {
     const std::optional<JumpMeasurement>& lastJump() const { return jumpMeasurement; }
     const WalkerState& walker() const { return player; }
     void resetWalker(bool crouched) {
-        player = {};
+        player = WalkerState{player.game};
         player.hull.crouched = crouched;
-        if (crouched) player.viewOffset = 12;
+        if (crouched) player.viewOffset = WalkerState::crouchViewOffset;
         jumpMeasurement.reset();
     }
     bool use(QVector3D eye, QString* feedback = nullptr);
     bool advance(QVector3D& eye, QVector3D& velocity, QVector3D direction, bool jump, float dt,
-                 bool slow = false, int maxSpeed = BrushScene::defaultWalkSpeed,
+                 bool slow = false, int maxSpeed = 0,
                  int airAcceleration = BrushScene::defaultAirAcceleration, bool wantCrouch = false);
 
   private:

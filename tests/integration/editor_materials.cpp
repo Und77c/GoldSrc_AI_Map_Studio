@@ -634,6 +634,7 @@ TEST(EditorMaterials, BrowserConvertsImageToSelectedWadWithoutCreatingBrushes) {
                 EXPECT_TRUE(dialog->findChild<QLabel*>("textureImportStatus")->text().contains("3200"));
                 input->setText(path);
                 EXPECT_EQ(dialog->findChild<QLineEdit*>("textureImageName")->text(),"{SAMPLE");
+                EXPECT_EQ(dialog->findChild<QLabel*>("textureImageVerdict")->text(),"可添加，会自动转换");
                 const auto size=dialog->findChild<QLabel*>("textureConversionSize")->text();
                 EXPECT_TRUE(size.contains("803 × 300") && size.contains("512 × 192"));
                 ASSERT_TRUE(ok->isEnabled());
@@ -661,6 +662,98 @@ TEST(EditorMaterials, BrowserConvertsImageToSelectedWadWithoutCreatingBrushes) {
     EXPECT_EQ(pixels.value().pixelColor(500,8).alpha(),0);
     EXPECT_TRUE(draft->undo());
     EXPECT_EQ(draft->document().originalBytes(),previous);
+}
+TEST(EditorMaterials, ImageImportChecksTypeAndRoundTripsWaterAndBlueKey) {
+    QTemporaryDir dir;
+    QImage image(128, 128, QImage::Format_ARGB32);
+    image.fill(qRgb(0, 0, 255));
+    const auto blue = dir.filePath("blue.png");
+    ASSERT_TRUE(image.save(blue));
+    for (int y = 0; y < 128; ++y)
+        for (int x = 64; x < 128; ++x) image.setPixel(x, y, qRgb(10, 50, 80));
+    const auto path = dir.filePath("pool.bmp");
+    ASSERT_TRUE(image.save(path));
+    const auto lake = dir.filePath("!water1234567890.png");
+    ASSERT_TRUE(image.save(lake));
+    Window window;
+    auto* action = window.findChild<QAction*>("importImageTexture");
+    ASSERT_TRUE(action);
+    for (bool water : {true, false}) {
+        QTimer::singleShot(0, &window, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            const auto close = qScopeGuard([&]{ if (dialog->isVisible()) dialog->reject(); });
+            auto* input = dialog->findChild<QLineEdit*>("textureImagePath");
+            auto* name = dialog->findChild<QLineEdit*>("textureImageName");
+            auto* type = dialog->findChild<QComboBox*>("textureImageType");
+            auto* key = dialog->findChild<QCheckBox*>("textureBlueKey");
+            auto* fog = dialog->findChild<QSpinBox*>("textureFogDensity");
+            auto* verdict = dialog->findChild<QLabel*>("textureImageVerdict");
+            auto* ok = dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+            ASSERT_TRUE(input && name && type && key && fog && verdict && ok);
+            input->setText(lake);
+            EXPECT_TRUE(fog->isVisible());
+            EXPECT_EQ(name->text(), "!WATER123456789");
+            EXPECT_TRUE(ok->isEnabled());
+            input->setText(path);
+            EXPECT_FALSE(fog->isVisible());
+            EXPECT_EQ(verdict->text(), "规格符合");
+            EXPECT_FALSE(dialog->findChild<QLabel*>("textureImagePreview")->pixmap().isNull());
+            EXPECT_EQ(name->text(), "POOL");
+            type->setCurrentIndex(3);
+            EXPECT_EQ(name->text(), "{POOL");
+            EXPECT_TRUE(key->isVisible());
+            EXPECT_FALSE(ok->isEnabled());
+            EXPECT_EQ(verdict->text(), "规格不符合");
+            key->setChecked(true);
+            EXPECT_TRUE(ok->isEnabled());
+            type->setCurrentIndex(1);
+            EXPECT_EQ(name->text(), "POOL");
+            EXPECT_EQ(verdict->text(), "规格符合");
+            type->setCurrentIndex(3);
+            input->setText(blue);
+            EXPECT_FALSE(ok->isEnabled());
+            EXPECT_TRUE(dialog->findChild<QLabel*>("textureImportStatus")->text().contains("整张图"));
+            input->setText(path);
+            name->setText("123456789012345");
+            EXPECT_FALSE(ok->isEnabled());
+            name->setText("LAKE");
+            if (!water) {
+                type->setCurrentIndex(2);
+                EXPECT_FALSE(ok->isEnabled());
+                EXPECT_TRUE(dialog->findChild<QLabel*>("textureImportStatus")->text().contains("同名"));
+                type->setCurrentIndex(3);
+            }
+            if (water) {
+                type->setCurrentIndex(2);
+                EXPECT_EQ(name->text(), "!LAKE");
+                EXPECT_TRUE(fog->isVisible());
+                EXPECT_FALSE(key->isVisible());
+                fog->setValue(101);
+            } else {
+                EXPECT_FALSE(fog->isVisible());
+                EXPECT_EQ(verdict->text(), "可添加，会自动转换");
+            }
+            ASSERT_TRUE(ok->isEnabled());
+            const auto shots = qEnvironmentVariable("GAMS_TEXTURE_QA");
+            if (!shots.isEmpty()) {
+                QApplication::processEvents();
+                EXPECT_TRUE(dialog->grab().save(QDir(shots).filePath(water ? "water.png" : "masked.png")));
+            }
+            ok->click();
+        });
+        action->trigger();
+        const QString label = water ? "!LAKE" : "{LAKE";
+        const auto output = dir.filePath("gams_textures/gams_" + label + ".wad");
+        const auto archive = wad::Archive::open(output);
+        ASSERT_TRUE(archive) << output.toStdString();
+        EXPECT_EQ(archive.value().entries().first().name, label);
+        const auto pixels = archive.value().image(0, 0);
+        ASSERT_TRUE(pixels);
+        EXPECT_EQ(pixels.value().pixelColor(0, 0).alpha(), water ? 255 : 0);
+        EXPECT_EQ(pixels.value().pixelColor(127, 0), QColor(10, 50, 80));
+        if (water) EXPECT_EQ(qRed(pixels.value().color(4)), 101);
+    }
 }
 TEST(EditorMaterials, MissingMapTexturesUseFourSquaresUntilTheirWadIsLoaded) {
     const QString room = QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/");

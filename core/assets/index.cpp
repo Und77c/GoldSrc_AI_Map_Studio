@@ -14,6 +14,7 @@
 #include <QJsonArray>
 #include <QRegularExpression>
 #include <QSet>
+#include <utility>
 namespace gams::assets {
 namespace {
 QString normalized(QString s) { return QDir::cleanPath(s.replace('\\', '/')).toCaseFolded(); }
@@ -69,6 +70,7 @@ Result<QStringList> resolveSky(const QString& name, const QStringList& roots) {
         return Error{"asset.sky", "无效或不支持的天空 TGA 贴图：" + QFileInfo(box.invalid.first()).fileName(), box.invalid.first()};
     return box.paths;
 }
+struct HashBudgetExceeded {};
 struct Builder {
     const FgdCatalog& fgd;
     explicit Builder(const FgdCatalog& catalog) : fgd(catalog) {}
@@ -91,13 +93,21 @@ struct Builder {
             return byPath[full];
         if (out.files.size() >= 50000)
             throw QString("Asset file limit exceeded");
-        File asset{full, name, kind(name), {}, {}, info.size()};
-        QFile f(full);
-        if (!info.isFile() || !f.open(QIODevice::ReadOnly))
+        int id = int(out.files.size());
+        byPath[full] = id;
+        out.files.append({full, name, kind(name), {}, {}, info.size()});
+        return id;
+    }
+    void fingerprint(int id) {
+        auto& asset = out.files[id];
+        if (!asset.metadataOnly()) return;
+        if (asset.bytes > budget) throw HashBudgetExceeded{};
+        QFile f(asset.path);
+        if (!QFileInfo(asset.path).isFile() || !f.open(QIODevice::ReadOnly))
             asset.issue = "Unreadable file";
+        else if (f.size() != asset.bytes)
+            asset.issue = "File changed or read failed";
         else {
-            if (asset.bytes > budget)
-                throw QString("Asset scan exceeds 2 GiB");
             budget -= asset.bytes;
             QCryptographicHash hash(QCryptographicHash::Sha256);
             if (hash.addData(&f) && f.pos() == asset.bytes && f.size() == asset.bytes)
@@ -105,10 +115,6 @@ struct Builder {
             else
                 asset.issue = "File changed or read failed";
         }
-        int id = int(out.files.size());
-        byPath[full] = id;
-        out.files << asset;
-        return id;
     }
     void listRoots(const Project& p) {
         QStringList dirs = p.assetRoots.isEmpty() ? QStringList{p.root} : p.assetRoots;
@@ -150,6 +156,7 @@ struct Builder {
         }
     }
     Candidate candidate(int id) {
+        fingerprint(id);
         const auto& f = out.files[id];
         return {id, -1, f.hash, f.issue};
     }
@@ -186,6 +193,7 @@ struct Builder {
         if (wads.contains(id))
             return;
         wads << id;
+        fingerprint(id);
         auto& f = out.files[id];
         auto a = wad::Archive::open(f.path);
         if (!a) {
@@ -203,7 +211,7 @@ struct Builder {
             if (e.rangeValid) {
                 budget -= e.diskSize;
                 if (budget < 0)
-                    throw QString("WAD member hash budget exceeded");
+                    throw HashBudgetExceeded{};
             }
             textures[normalized(e.name)].append(
                 {id, i, QString::fromLatin1(a.value().entryHash(i)), e.problem});
@@ -405,6 +413,20 @@ struct Builder {
                 slot(s, QString("texture slot %1 (unused)").arg(s));
     }
     Index finish() {
+        // All referenced candidates have been checked. Do not read gigabytes of unrelated
+        // files just to populate the browser if the rest cannot fit in the scan budget.
+        qint64 remaining = budget;
+        for (const auto& file : std::as_const(out.files)) {
+            if (!file.metadataOnly()) continue;
+            ++out.deferredFiles;
+            if (remaining >= 0) remaining -= file.bytes;
+        }
+        if (remaining >= 0) {
+            for (int i = 0; i < out.files.size(); ++i) fingerprint(i);
+            out.deferredFiles = 0;
+        } else if (!out.buildId.isEmpty()) {
+            throw HashBudgetExceeded{};
+        }
         QSet<int> ids;
         QSet<QString> hashes;
         for (const auto& r : out.references) {
@@ -612,8 +634,8 @@ QList<Error> checkEntityResources(const MapDocument& map, const QStringList& roo
 }
 Result<Index> scan(const Project& p, const std::optional<MapDocument>& doc, QString buildId,
                    const FgdCatalog& fgd) {
+    Builder b(fgd);
     try {
-        Builder b(fgd);
         b.out.mapPath = p.map;
         b.out.bspPath = p.bsp;
         b.out.buildId = std::move(buildId);
@@ -636,6 +658,18 @@ Result<Index> scan(const Project& p, const std::optional<MapDocument>& doc, QStr
                 b.out.warnings << p.bsp + " · " + r.error().message;
         }
         return b.finish();
+    } catch (const HashBudgetExceeded&) {
+        if (!b.out.buildId.isEmpty())
+            return Error{"asset.index", "Asset scan exceeds 2 GiB", p.root};
+        // A partial dependency graph must never be mistaken for verified MAP evidence.
+        Index inventory;
+        inventory.inventoryOnly = true;
+        inventory.roots = std::move(b.out.roots);
+        inventory.files = std::move(b.out.files);
+        inventory.warnings = std::move(b.out.warnings);
+        for (const auto& file : std::as_const(inventory.files))
+            if (file.metadataOnly()) ++inventory.deferredFiles;
+        return inventory;
     } catch (const QString& msg) {
         return Error{"asset.index", msg, p.root};
     }
@@ -647,6 +681,7 @@ QJsonObject Index::json() const {
                                 {"name", f.logical},
                                 {"type", f.type},
                                 {"sha256", f.hash},
+                                {"metadata_only", f.metadataOnly()},
                                 {"bytes", f.bytes},
                                 {"issue", f.issue}});
     for (auto& r : references) {
@@ -670,6 +705,8 @@ QJsonObject Index::json() const {
             {"bsp", bspPath},
             {"bsp_sha256", bspHash},
             {"build_id", buildId},
+            {"deferred_files", deferredFiles},
+            {"inventory_only", inventoryOnly},
             {"files", disk},
             {"references", refs},
             {"reference_count", uses},

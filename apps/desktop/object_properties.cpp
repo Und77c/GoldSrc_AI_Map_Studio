@@ -1,6 +1,8 @@
 #include "ui_language.h"
+#include "assistant_questions.h"
 #include "game_fgd_profiles.h"
 #include "map_editor.h"
+#include "door_lesson.h"
 #include "resource_file_dialog.h"
 #include "sky_browser.h"
 #include "sound_browser.h"
@@ -16,6 +18,7 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPointer>
 #include <QProxyStyle>
 #include <QScreen>
 #include <QScrollArea>
@@ -853,6 +856,21 @@ void Window::showMapProperties(int id) {
     });
     completeFields();
     refreshLabels();
+    if (auto* lesson = static_cast<DoorLesson*>(editor->findChild<QDialog*>("doorLesson"));
+        lesson && lesson->guidingBeginner()) {
+        const auto* room = lesson->roomProgress();
+        const auto* issue = room ? room->current() : nullptr;
+        if (issue && issue->id == id) {
+            const bool brightness = issue->step == FirstMapProgress::Brightness;
+            const int row = rowFor(brightness ? "_light" : "origin");
+            if (row >= 0) {
+                table.setCurrentCell(row, 1);
+                table.scrollToItem(table.item(row, 1));
+                message.setText(brightness ? uiText("本课用红、绿、蓝、亮度四个数，例如 255 240 200 150。")
+                                           : lesson->helpText());
+            }
+        }
+    }
     actions.addWidget(&schema, 1);
     actions.addWidget(&add);
     actions.addWidget(&remove);
@@ -986,6 +1004,10 @@ void Window::showMapProperties(int id) {
     });
     message.setWordWrap(true);
     layout.addWidget(&message);
+    QLabel fixTip;
+    fixTip.setObjectName("fixPropertyTip");
+    fixTip.hide();
+    layout.addWidget(&fixTip);
     QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons.button(QDialogButtonBox::Ok)->setText(uiText("确定"));
     buttons.button(QDialogButtonBox::Ok)->setDefault(true);
@@ -1035,11 +1057,15 @@ void Window::showMapProperties(int id) {
             editor->setEntityHidden(id, !visible.isChecked());
         dialog.accept();
     });
+    QPointer<AssistantQuestions> assistant = static_cast<AssistantQuestions*>(findChild<QDockWidget*>("assistantQuestions"));
+    if (assistant)
+        assistant->guideProperties(id, table, schema, add, *buttons.button(QDialogButtonBox::Ok), fixTip);
     const int extraRows = qBound(0, table.rowCount() - 5, 10);
     const QSize preferred(560, 390 + extraRows * table.verticalHeader()->defaultSectionSize());
     dialog.resize(preferred.boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
     dialog.exec();
     bindings.reset();
+    if (assistant && !fixTip.isHidden()) assistant->sync();
 }
 
 } // namespace gams

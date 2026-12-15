@@ -230,7 +230,7 @@ QWidget* createModelFilePreview(mdl::Model snapshot, QWidget* parent) {
     return view;
 }
 
-ModelBrowser::ModelBrowser(QWidget* parent) : QWidget(parent) {
+ModelBrowser::ModelBrowser(QWidget* parent, const QString& directory) : QWidget(parent) {
     auto layout = new QVBoxLayout(this);
     auto top = new QHBoxLayout;
     layout->addLayout(top);
@@ -328,9 +328,9 @@ ModelBrowser::ModelBrowser(QWidget* parent) : QWidget(parent) {
         if (!openModel(current.dir().filePath(siblings->itemText(n))))
             siblings->setCurrentText(current.fileName());
     });
-    connect(open, &QPushButton::clicked, this, [this] {
+    connect(open, &QPushButton::clicked, this, [this, directory] {
         auto p =
-            QFileDialog::getOpenFileName(this, uiText("打开 GoldSrc 模型"), {}, uiText("GoldSrc 模型 (*.mdl);;所有文件 (*)"));
+            QFileDialog::getOpenFileName(this, uiText("打开 GoldSrc 模型"), directory, uiText("GoldSrc 模型 (*.mdl);;所有文件 (*)"));
         if (!p.isEmpty())
             openModel(p);
     });

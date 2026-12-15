@@ -141,12 +141,24 @@ TEST(LocalizedLayout, DesktopDialogsAndToolPages) {
             checkPage(window, code + "-mode" + QString::number(index));
         }
         tool->setCurrentIndex(0);
+        const auto dialogs = window.findChildren<QDialog*>(Qt::FindDirectChildrenOnly);
+        EXPECT_GE(dialogs.size(), 12);
         int n = 0;
-        for (auto* dialog : window.findChildren<QDialog*>(Qt::FindDirectChildrenOnly)) {
+        bool checkedResources = false;
+        for (auto* dialog : dialogs) {
             dialog->show();
             checkTabs(*dialog, code + "-tool" + QString::number(++n));
+            // Model, sprite, sound and sky previews now share one dialog. Count the
+            // pages visited by checkTabs in place of their single container.
+            if (auto* tabs = dialog->findChild<QTabWidget*>("resourceTabs")) {
+                ASSERT_TRUE(tabs->isVisible());
+                ASSERT_EQ(tabs->count(), 4);
+                n += tabs->count() - 1;
+                checkedResources = true;
+            }
             dialog->hide();
         }
+        EXPECT_TRUE(checkedResources);
         EXPECT_GE(n, 14);
         for (auto* id : {"openReferenceManual", "openMcpService"}) {
             auto* action = window.findChild<QAction*>(id);

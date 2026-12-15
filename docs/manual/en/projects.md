@@ -16,7 +16,7 @@
 - Compiler Detection lists the tools found for the selected family and directory. Run the detection after changing a program path.
 - Project Explorer shows files. Entity Studio shows map entities and their properties.
 - Under Build and Inspection, choose Build Workbench to select inputs, Build Log to watch output, Build History for previous runs, BSP Inspector to read a compiled map, or QA Report to inspect diagnostics.
-- Under Assets and Preview, choose Asset Manager or a dedicated model, WAD, sprite or sound browser. See [Textures and assets](materials.md).
+- Under Assets and Preview, choose Asset Manager, Resource Browser or WAD Browser. Resource Browser groups models, sprites, sounds and skyboxes. See [Textures and assets](materials.md).
 
 Tools open in separate windows alongside the map. Choose the same tool to bring it forward, or press F2 in its window to close it and return to the map.
 
@@ -29,3 +29,5 @@ Extensions → MCP server lets you start the local service or copy the stdio con
 Help → GAMS Reference Manual (F1) reopens the last chapter you read during this session. Operation Statistics lists successful local operations such as creating paths, placing decals and exporting MAP copies.
 
 Choose The303 or TWHL from Help to open the site in your default browser.
+
+Help → System information shows local hardware. Use Help → Feedback → Diagnostic feedback or the unexpected exit dialog to review, copy or export a report. Device details are opt-in. Mainland China reports are sent manually and kept for about 30 days. Other regions open a GitHub draft. Its URL enters browser history and posted issues are public. Omit private details. Closing the window does not submit anything.

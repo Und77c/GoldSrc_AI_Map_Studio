@@ -17,9 +17,15 @@ struct ManagerOutput {
 inline constexpr int maxManagerOutputs = 16;
 QList<ManagerOutput> managerOutputs(const MapDraft&, int manager);
 
+struct ConnectionPlan {
+    QString name;
+    QList<PairEdit> changes;
+};
 struct DoorConnection {
     int source, door; // Stable IDs in selection order, including point controllers.
     bool validFor(const MapDraft&) const;
+    Result<ConnectionPlan> plan(const MapDraft&, quint64 expectedRevision,
+                                std::optional<QString> managerDelay = {}) const;
     Result<QString> apply(MapDraft&, quint64 expectedRevision, std::optional<QString> managerDelay = {}) const;
 };
 } // namespace gams

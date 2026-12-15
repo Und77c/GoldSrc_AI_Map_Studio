@@ -1,0 +1,60 @@
+faults	别看上次编译，只查选中的
+faults	先别查整张地图，就看这个实体
+faults	不用看全图，检查一下当前选中
+faults	我问的不是整图，是选中的
+faults	只检查所选，别查整图
+faults	就查这个实体，不用看 F9 日志
+faults	不要分析触发链，只看选中实体
+faults	选中的就行，别查全图
+mapFaults	别查这个实体，查整图
+mapFaults	不是选中的，是全图
+mapFaults	别看上次编译结果，只查整图
+mapFaults	请检查整张地图，不看 F9
+mapFaults	不用分析下游，给全图做个体检
+mapFaults	我想查全图，不是所选
+mapFaults	先别查触发链，改查整图
+mapFaults	只看这张地图，别看编译日志
+inputs	别查下游，只看上游
+inputs	不要分析下游，看看谁触发它
+inputs	上游就行，不用查下游
+inputs	我说的不是下由，是上游
+inputs	不看上次编译，查它的上游
+inputs	只看谁控制它，别查下游
+outputs	不用看上游，查下游
+outputs	别查上游，我想看它触发谁
+outputs	不是上游，改成下游
+outputs	只看下游，别看上次编译日志
+outputs	只查它的下游，不查上游
+outputs	我问的不是上由，我想查下游
+chain	别看 F9，只看触发链
+chain	不用看整图，查一下上下游
+chain	我想看触发关系，别查全图
+chain	不是编译结果，是触发链
+build	不要查全图，只查上次编译
+build	别看选中的，看上一次 F9 的结果
+build	只查上次编译日志，别查整张地图
+build	我说的不是上游，是上次编译的警告
+build	不是这个实体，我想看刚才的编译记录
+build	不用分析触发链，改看最近一次编译结果
+decline	上次编译先别查
+decline	上回 F9 的结果不用看了
+decline	请先别检查整张地图
+decline	先别查这个实体
+decline	别看上次的编译日志，也别查全图
+decline	不查上游，也不查下游
+decline	不要看上次编译，也不要查选中的
+decline	不用看上次编译，先别查这个实体
+decline	选中的先不看
+decline	不用再查上次编译了
+scope	不要查全图，只查全图
+scope	别看上次编译，只看上次 F9
+scope	别查上游，只查上游
+scope	只看下游，不要看下游
+build	上次编译怎么没通过
+build	F9 没报错吗
+inputs	它的信号从哪儿来呀
+outputs	这个按钮会触发谁
+chain	帮我理理这条触发链
+overview	整张图里有多少实体
+scope	能不能帮我查一下呀
+unknown	这道甜品怎么做

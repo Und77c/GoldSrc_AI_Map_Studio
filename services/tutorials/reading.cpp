@@ -17,6 +17,10 @@ QJsonObject resource(const QString& path) {
     if (!file.open(QIODevice::ReadOnly)) return {};
     return QJsonDocument::fromJson(file.readAll()).object();
 }
+const QJsonObject& readingIndex() {
+    static const auto data = resource(":/tutorials/reading.json");
+    return data;
+}
 QString fold(const QString& value) {
     return value.normalized(QString::NormalizationForm_KC).toCaseFolded().simplified();
 }
@@ -33,7 +37,12 @@ QSet<QString> words(const QString& text) {
         const auto token = matches.next().captured();
         const auto script = token.front().script();
         if (script == QChar::Script_Han || script == QChar::Script_Hiragana || script == QChar::Script_Katakana) {
-            for (qsizetype i = 0; i + 1 < token.size(); ++i) terms.insert(token.mid(i, 2));
+            // Quantity phrases such as “三种” carry no subject evidence on their own.
+            static const QString counts = QStringLiteral("一二两三四五六七八九十几多");
+            for (qsizetype i = 0; i + 1 < token.size(); ++i) {
+                if (token.at(i + 1) == QChar(u'种') && counts.contains(token.at(i))) continue;
+                terms.insert(token.mid(i, 2));
+            }
         } else if (token.size() >= 2) {
             terms.insert(token);
         }
@@ -67,7 +76,7 @@ struct Library {
     QList<Article> docs;
     QHash<QString,int> frequency;
     Library() {
-        const auto index = resource(":/tutorials/reading.json");
+        const auto& index = readingIndex();
         QHash<QString,QJsonObject> guides;
         for (const auto entry : catalog()["articles"].toArray()) {
             const auto g = entry.toObject();
@@ -168,6 +177,10 @@ const QJsonObject& catalog() {
     return data;
 }
 
+QString sourceDigest(const QString& url) {
+    return readingIndex().value(url).toObject().value("sha256").toString();
+}
+
 bool planningQuestion(const QString& question) {
     const auto q = fold(question);
     static const QStringList intent{"制图","建图","做地图","做一张","做一个","设计","创建","新建","生成","优化","规划","制作",
@@ -178,6 +191,13 @@ bool planningQuestion(const QString& question) {
 QList<Reading> study(const QString& question, const QString& language, const QString& selectedClass) {
     const auto q = fold(question);
     if (q.isEmpty()) return {};
+    // A meal menu can match menu artwork, and a trip can trigger the generic
+    // planning fallback. Selection alone does not turn either into a map task.
+    static const QRegularExpression everyday(
+        R"(旅行|旅游|出游|行程安排|(?:早餐|午餐|晚餐|一周|下周|本周|今天|明天|每日|每周|食堂)的?菜单|菜单.{0,6}(?:吃什么|怎么安排))");
+    static const QRegularExpression mapping(
+        R"(地图|制图|建图|关卡|场景|游戏|模组|主菜单|菜单美术|菜单界面|实体|贴图|纹理|goldsrc|gams|func_|trigger_|env_)");
+    if (everyday.match(q).hasMatch() && !mapping.match(q).hasMatch()) return {};
     const auto& lib = library();
     QString subject = q;
     static const QStringList fillers{"根据教程","帮我","创建","新建","制作","设计","生成","优化","一张","一个","地图","制图方案"};

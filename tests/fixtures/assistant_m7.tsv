@@ -1,0 +1,60 @@
+block	我想画个小方块，能教我一下吗
+block	教我从网格开始画一个长方体
+block	创建个盒子，带我做吧
+block	麻烦教我做个实心的立方体
+block	我想自己做一个方块，能不能教我
+bind	滑动门的门板，能教教我吗
+bind	带我学一下平移门的绑定
+bind	我想把方块绑定成门板，教我一下吧
+bind	教我怎样把固体转成 func_door
+bind	我要做一扇滑动门，带我学
+door	我想用开关控制这道门，能教我吗
+door	按扭开门，教我一下
+door	带我一步步把门接到按钮上
+door	我想学做一套开关和门
+door	我要让按钮控制旁边那扇门，能教我吗
+light	我想在房间里放盏灯，教教我
+light	教我往顶上加个点光源
+light	放一个 light，带我做
+light	我想学创建一盏灯
+light	带我在角落放个灯
+choice	我想自己做扇门，能教我一下吗
+choice	怎么建一道门呀
+choice	我想做门，教教我
+choice	可不可以帮我画个门
+choice	做一扇门，带我学
+link	门和按钮怎么连接呀
+link	我按了开关可是门不动
+link	按了按钮后这扇门打不开
+link	为什么按扭没有反应，门没开
+link	按钮没反应，能查一下吗
+link	这个按钮能不能连接到滑动门
+link	连不上门，该看哪一项
+link	我弄错了，门没反应怎么办
+field	门的 speed 会影响什么
+field	这个门的等待时间 wait 可以改吗
+field	这里的 origin 怎么理解
+field	targetname 是这个门的名字吗
+field	帮我解释下移动速度
+field	这个 target 是指谁
+build	上回的编译通过了吗
+build	方才编译的日志还有吗
+build	这次编译完成没有
+build	刚才 F9 有错误吗
+build	最近那次编译结果怎么样
+check	查查这次选中的对象
+check	检查这个按钮的引用
+check	帮我核对一下选区
+check	资源有没有缺失，检查一下
+check	检查所选实体有没有问题
+step	然后应该选哪个
+step	接着我该点什么
+step	我现在要按哪一个键
+step	按钮已经选了，接下来点哪儿
+step	这步应该点击哪里
+step	完成上一步了，接着怎么办
+unknown	明天杭州会下雨吗
+unknown	后天北京气温多少度
+unknown	能帮我写篇游记吗
+unknown	介绍三种家常菜
+unknown	今天成都的天气怎样

@@ -14,7 +14,7 @@ QWidget* createModelFilePreview(mdl::Model snapshot, QWidget* parent);
 class ModelViewport;
 class ModelBrowser : public QWidget {
   public:
-    explicit ModelBrowser(QWidget* parent = nullptr);
+    explicit ModelBrowser(QWidget* parent = nullptr, const QString& directory = {});
     bool openModel(const QString& path,const QString& expectedHash={});
 
   private:

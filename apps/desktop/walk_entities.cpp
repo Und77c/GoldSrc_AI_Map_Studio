@@ -159,8 +159,8 @@ bool arcHitsWalker(const SceneBrush& base, QVector3D hinge, QVector3D axis, floa
 }
 } // namespace
 
-WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QString& radPath)
-    : lights(std::make_unique<WalkLighting>(d,editor,radPath)) {
+WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QString& radPath, WalkGame game)
+    : player{game}, lights(std::make_unique<WalkLighting>(d,editor,radPath)) {
     solids.points = editor.points;
     QHash<int, QList<SceneBrush>> owners;
     for (const auto& b : editor.brushes)

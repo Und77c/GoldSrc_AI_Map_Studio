@@ -172,7 +172,9 @@ void stance(const BrushScene& scene, WalkerState& s, QVector3D& origin, bool duc
         }
     }
     const float phase = s.duckMs / 400.f;
-    s.viewOffset = s.hull.crouched ? 12.f : 17.f - 23.f * phase * phase * (3 - 2 * phase);
+    const float standing = s.standingViewOffset();
+    const float drop = standing + 18.f - WalkerState::crouchViewOffset;
+    s.viewOffset = s.hull.crouched ? WalkerState::crouchViewOffset : standing - drop * phase * phase * (3 - 2 * phase);
 }
 } // namespace
 
@@ -192,18 +194,24 @@ WalkerStep BrushScene::advanceWalker(WalkerState& s, QVector3D& origin, QVector3
     QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck) const {
     dt = std::clamp(dt, 0.f, .05f);
     WalkerStep step;
-    s.staminaMs = std::max(0.f, s.staminaMs - 1000 * dt);
+    const bool halfLife = s.game == WalkGame::HalfLife;
+    if (maxSpeed <= 0) maxSpeed = halfLife ? halfLifeWalkSpeed : defaultWalkSpeed;
+    s.staminaMs = halfLife ? 0.f : std::max(0.f, s.staminaMs - 1000 * dt);
     s.grounded = categorize(*this, origin, velocity.z(), s.hull);
-    const bool cropDuck = duck || s.hull.crouched || s.duckTransition;
+    // HL's PM_Duck scales input only when already in the short hull.
+    const bool cropDuck = s.hull.crouched || (!halfLife && (duck || s.duckTransition));
     stance(*this, s, origin, duck, dt, velocity.z());
     const float recovery = 1.f - s.staminaMs * .00019f;
     velocity.setZ(velocity.z() - 400 * dt);
     if (jump && !s.jumpHeld && s.grounded) {
         step.takeoffSpeed = horizontal(velocity);
         float speed = velocity.length();
-        if (speed > 1.2f * maxSpeed) velocity *= .96f * maxSpeed / speed;
+        if (halfLife) {
+            const float limit = 1.7f * maxSpeed;
+            if (speed > limit) velocity *= (limit / speed) * .65f;
+        } else if (speed > 1.2f * maxSpeed) velocity *= .96f * maxSpeed / speed;
         velocity.setZ(std::sqrt(2.f * 800 * 45) * recovery - 400 * dt);
-        s.staminaMs = 1315.789429f;
+        if (!halfLife) s.staminaMs = 1315.789429f;
         s.grounded = false;
     }
     s.jumpHeld = jump;
@@ -219,9 +227,12 @@ WalkerStep BrushScene::advanceWalker(WalkerState& s, QVector3D& origin, QVector3
         velocity *= recovery;
     }
     direction.setZ(0);
-    float input = std::min(1.f, direction.length());
+    const float input = direction.length();
     direction.normalize();
-    float wish = input * maxSpeed * (slow ? .52f : 1.f) * (cropDuck ? .333f : 1.f);
+    // HL CL_CreateMove scales each axis before clamping the combined command.
+    float wish = halfLife ? std::min(float(maxSpeed), input * 400.f * (slow ? .3f : 1.f))
+                          : std::min(1.f, input) * maxSpeed * (slow ? .52f : 1.f);
+    if (cropDuck) wish *= .333f;
     float available = (s.grounded ? wish : std::min(wish, 30.f)) - dot(velocity, direction);
     if (available > 0)
         velocity += direction * std::min(available, (s.grounded ? 10 : airAcceleration) * wish * dt);

@@ -24,7 +24,9 @@ void main() {
     if (camera.lensFarWorld.z > 0.0 && invZ * camera.lensFarWorld.z < 1.0) discard;
     vec4 sampleColor = texture(diffuse,diffuseCoord);
     if (camera.focalGridMask.w != 0.0 && sampleColor.a < .5) discard;
-    vec3 rgb = clamp(sampleColor.rgb * color.rgb * texture(lightmap,lightCoord).rgb,0.0,1.0);
+    bool overlay = camera.tint.y > 0.0;
+    vec3 light = overlay ? vec3(1) : texture(lightmap,lightCoord).rgb;
+    vec3 rgb = clamp(sampleColor.rgb * color.rgb * light,0.0,1.0);
     rgb = mix(rgb,vec3(1,0,0),max(color.a,camera.tint.x));
     if (camera.sky.x > 0.0) {
         vec2 pixel = gl_FragCoord.xy - vec2(.5);
@@ -40,6 +42,17 @@ void main() {
         vec2 texelWidth = max(vec2(.01), max(abs(dFdx(gridCoord.zw)), abs(dFdy(gridCoord.zw))));
         if (onLine(gridCoord.z,16.0,texelWidth.x)) rgb = vec3(245,58,44)/255.0;
         if (onLine(gridCoord.w,16.0,texelWidth.y)) rgb = vec3(77,238,68)/255.0;
+    }
+    if (camera.tint.x < 0.0 && max(abs(diffuseCoord.x), abs(diffuseCoord.y)) > .92)
+        rgb = vec3(255,69,69)/255.0;
+    if (overlay) {
+        // Binding 2 holds the previous layer instead of a lightmap. Use the
+        // editor's integer division so stacked faces retain its rounding.
+        vec4 behind = texelFetch(lightmap, ivec2(gl_FragCoord.xy), 0);
+        ivec3 dst = behind.a == 0.0 ? ivec3(28,34,41) : ivec3(round(behind.rgb * 255.0));
+        ivec3 src = ivec3(round(rgb * 255.0));
+        int alpha = int(round(lightCoord.x));
+        rgb = vec3((alpha * src + (255-alpha) * dst) / 255) / 255.0;
     }
     result = vec4(rgb,1);
     entityId = camera.picking;

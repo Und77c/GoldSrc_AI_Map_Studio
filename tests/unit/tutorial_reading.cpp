@@ -1,10 +1,41 @@
 #include "services/tutorials/reading.h"
+#include "services/tutorials/troubleshooting.h"
 #include <QJsonDocument>
 #include <algorithm>
 #include <gtest/gtest.h>
 
 namespace {
 using namespace gams;
+TEST(TutorialReading, ClassifiesOnlyRecognizedRulesOrCompilerHeadings) {
+    using namespace tutorials;
+    EXPECT_EQ(findingProblem("compiler.leak", "Mixed face contents"), Problem::Leak);
+    EXPECT_EQ(findingProblem("map.possible_leak", "ERROR: LEAK in hull 0"), Problem::PossibleLeak);
+    EXPECT_EQ(findingProblem("compiler.output", "HLCSG: Error: Entity 0, Brush 12: mixed face contents Texture ROCK_X1 and SKY"), Problem::Mixed);
+    EXPECT_EQ(findingProblem("compiler.output", "Warning: === LEAK in hull 1 ==="), Problem::Leak);
+    EXPECT_EQ(findingProblem("compiler.output", "Error: Entity 10, Brush 0, Side 4: plane with no normal"), Problem::Degenerate);
+    EXPECT_EQ(findingProblem("compiler.output", "Error: MAX_MAP_PLANES"), Problem::Planes);
+    EXPECT_EQ(findingProblem("compiler.output", "Warning: file named MAX_MAP_PLANES"), Problem::Unknown);
+    EXPECT_EQ(findingProblem("compiler.output", "ERROR: MAX_MAP_PLANES_EXTRA"), Problem::Unknown);
+    EXPECT_EQ(findingProblem("unknown", "ERROR: Bad Surface Extents"), Problem::Unknown);
+    EXPECT_EQ(findingProblem("map.teleport_blocked", ""), Problem::Blocked);
+    EXPECT_EQ(findingProblem("map.teleport_target", ""), Problem::Target);
+    EXPECT_EQ(findingProblem("map.opposite_plane", ""), Problem::Coplanar);
+}
+
+TEST(TutorialReading, SpecificQuestionsHaveBoundaries) {
+    using namespace tutorials;
+    EXPECT_EQ(questionProblem("疑似漏图怎么确认"), Problem::PossibleLeak);
+    EXPECT_EQ(questionProblem("无效贴图轴怎么修"), Problem::Axes);
+    EXPECT_EQ(questionProblem("MAX_MAP_CLIPNODES2"), Problem::Unknown);
+    EXPECT_EQ(questionProblem("网上说内存泄漏"), Problem::Unknown);
+    EXPECT_TRUE(guideForQuestion("give me a hint please").isEmpty());
+    EXPECT_TRUE(guideForQuestion("为什么按钮打不开门").isEmpty());
+    EXPECT_TRUE(guideForQuestion("something_hinted").isEmpty());
+    EXPECT_EQ(guideForQuestion("HINT 和 SKIP 怎么用"), "hint");
+    EXPECT_EQ(guideForQuestion("按钮延迟触发"), "sequence");
+    EXPECT_EQ(guideForQuestion("双开关怎么做"), "interlock");
+}
+
 TEST(TutorialReading, CompoundDesignReadsBothSitesAndRetainsSpecificEvidence) {
     const auto found = tutorials::study("创建一张有按钮门和铁丝网的地图", "zh-CN");
     QSet<QString> ids;
@@ -21,6 +52,22 @@ TEST(TutorialReading, CompoundDesignReadsBothSitesAndRetainsSpecificEvidence) {
     EXPECT_TRUE(ids.contains("door"));
     EXPECT_LE(found.size(), 3);
     EXPECT_TRUE(tutorials::study("unrelated_question_xyz", "zh-CN").isEmpty());
+}
+
+TEST(TutorialReading, QuantitiesAloneAreNotMappingTopics) {
+    EXPECT_TRUE(tutorials::study("介绍三种家常菜", "zh-CN").isEmpty());
+    EXPECT_TRUE(tutorials::study("推荐几种水果", "zh-CN").isEmpty());
+    const auto results = tutorials::study("介绍三种按钮门的做法", "zh-CN");
+    EXPECT_TRUE(std::any_of(results.cbegin(), results.cend(), [](const auto& r) { return r.id == "door"; }));
+}
+
+TEST(TutorialReading, EverydayPlansDoNotRecommendMappingTutorials) {
+    for (auto q : {"帮我规划一次海岛旅行", "规划一下明天的旅游行程", "下周的菜单怎么安排", "安排一下晚餐菜单"}) {
+        EXPECT_TRUE(tutorials::study(q, "zh-CN").isEmpty()) << q;
+        EXPECT_TRUE(tutorials::study(q, "zh-CN", "func_button").isEmpty()) << q;
+    }
+    for (auto q : {"规划一张海岛旅行主题地图", "模组菜单美术怎么制作", "游戏主菜单怎么改"})
+        EXPECT_FALSE(tutorials::study(q, "zh-CN").isEmpty()) << q;
 }
 
 TEST(TutorialReading, EmptyMapPlanBeginsWithLayoutAndIncludesCompileVerification) {

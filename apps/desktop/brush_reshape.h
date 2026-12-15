@@ -5,6 +5,8 @@
 #include <QMatrix4x4>
 
 namespace gams {
+struct CarveOutput;
+struct CarveRepair;
 enum class ShellDirection { Inward, Outward };
 enum class ClipSide { Arrow, Opposite, Both };
 
@@ -34,7 +36,10 @@ class BrushReshape {
                                               std::optional<qsizetype> candidate = {}, bool solidHint = false);
     // Returns the number of affected targets. A successful carve also consumes its cutter.
     static Result<int> carve(MapDraft&, const BrushScene&, QPair<int, int> cutter, int hiddenGroups = 0,
-                             int* riskyPieces = nullptr, int* simplifiedPieces = nullptr);
+                             int* riskyPieces = nullptr, int* simplifiedPieces = nullptr,
+                             QList<CarveOutput>* output = nullptr);
+    static std::optional<CarveRepair> repairCarveShape(const MapDraft&, const BrushScene&, const SceneBrush&,
+                                                        const CarveOutput&);
     static Result<BrushReshape> cut(const MapDraft&, const SceneBrush&, QVector3D start, QVector3D end,
                                     QVector3D extrusion, ClipSide side);
     static Result<BrushReshape> hollow(const MapDraft&, const SceneBrush&, int thickness,

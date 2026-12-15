@@ -1,5 +1,6 @@
 #pragma once
 #include "brush_scene.h"
+#include <functional>
 
 namespace gams {
 enum class CurveRoute { Direct, SBend, Arc };
@@ -24,11 +25,13 @@ Result<MapDocument> appendCurveBrushes(const MapDocument&, const QByteArray& bru
 struct StrokeExtension {
     QByteArray bytes;
     QList<QList<QVector3D>> faces;
+    QList<int> batchCounts;
     int owner{}, count{};
     QUuid document;
     quint64 revision{};
 };
 Result<StrokeExtension> extendAlongStroke(const MapDraft&, const BrushScene&, const BrushKeys&,
                                           const QList<QPointF>& path, double pickDistance,
-                                          bool allowSolidHint = false, const QString& activeTexture = {});
+                                          bool allowSolidHint = false, const QString& activeTexture = {},
+                                          const std::function<bool()>& cancelled = {});
 }

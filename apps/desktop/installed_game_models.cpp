@@ -42,6 +42,12 @@ QStringList steamLibraries(const QString& steamRoot) {
 }
 }
 
+QString gameModFolder(const QString& profile) {
+    for (const auto& game : games)
+        if (profile.compare(game.profile, Qt::CaseInsensitive) == 0) return game.mod;
+    return {};
+}
+
 QString localSteamRoot() {
     if (qEnvironmentVariableIsSet("GAMS_STEAM_ROOT")) return qEnvironmentVariable("GAMS_STEAM_ROOT");
 #ifdef Q_OS_WIN

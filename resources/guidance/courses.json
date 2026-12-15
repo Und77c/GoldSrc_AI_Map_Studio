@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "courses": [
+    {"id":"door", "title":"按钮控制滑动门", "article":"door", "practice":"button-door.map", "anchors":["selectTool","topView","editorBrushClass","brushToEntity","connectEntities","walkPreviewButton"]},
+    {"id":"block", "title":"画第一个方块", "next":"bind", "anchors":["blockTool","brushPrimitive","topView"]},
+    {"id":"bind", "title":"将固体绑定为滑动门", "next":"door", "article":"entities", "practice":"button-door.map", "anchors":["selectTool","blockTool","brushPrimitive","topView","editorBrushClass","brushToEntity"]},
+    {"id":"light", "title":"放置点光源", "next":"brightness", "article":"light", "anchors":["pointTool","editorPointClass","topView"]},
+    {"id":"room", "title":"搭建空心房间", "next":"texture", "article":"leak", "anchors":["blockTool","brushPrimitive","topView","selectTool","hollowBrush"]},
+    {"id":"texture", "title":"给墙面贴图", "next":"light", "article":"wad", "practice":"door-walk.map", "anchors":["facePaintTool","activeMaterial","blockTool","topView"]},
+    {"id":"brightness", "title":"检查点光源亮度", "next":"compile", "article":"light", "practice":"door-walk.map", "anchors":["pointTool","editorPointClass","selectTool","topView"]},
+    {"id":"compile", "title":"排查编译错误", "article":"errors", "anchors":["compileEditorDraft"]},
+    {"id":"first_map", "title":"第一张地图", "practice":"first-map.map", "anchors":["blockTool","brushPrimitive","topView","selectTool","hollowBrush","primitiveThickness","lessonFitMap","dockMaterialTiles","lessonEntityProperties","cameraView","facePaintTool","activeMaterial","pointTool","editorPointClass","compileEditorDraft"]}
+  ]
+}

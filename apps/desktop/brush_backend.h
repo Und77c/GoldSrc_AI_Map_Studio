@@ -17,6 +17,7 @@ class BrushBackend {
     virtual bool setProceduralSky(QSize, float, float) { return false; }
     virtual void setWorld(const QMatrix4x4& view, float farClip) = 0;
     virtual unsigned colorTexture(const QImage& rgba) = 0;
+    virtual qsizetype mipBytes(unsigned) const { return 0; }
     virtual unsigned lightTexture(const WalkLightmap&) = 0;
     virtual void releaseTexture(unsigned id) = 0;
     virtual BrushTextureStats textureStats() const { return {}; }

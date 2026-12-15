@@ -279,7 +279,7 @@ TEST(MdlBrowser, TabOpensScrubsRendersAndRetainsLastGoodModel) {
     Window window;
     window.resize(1140, 740);
     window.show();
-    window.findChild<QAction*>("open_modelBrowser")->trigger();
+    window.findChild<QAction*>("open_resourceBrowser")->trigger();
     auto* browser = dynamic_cast<ModelBrowser*>(window.findChild<QWidget*>("modelBrowser"));
     ASSERT_NE(browser, nullptr);
     const auto original = read(fixture());

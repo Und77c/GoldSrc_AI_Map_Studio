@@ -1,0 +1,40 @@
+room+paint+spawn+lamp+brightness>bind>door>compile	帮我规划：先搭一间空心房间，给墙贴图，放个出生点，再装一盏灯并调亮度，接着做滑动门，然后用按钮打开它，最后完整编译
+room+spawn+lamp>door>compile	我想做个房间，放一个玩家起点，然后加一盏灯，再用开关开门，最后按 F9
+room+paint+spawn>door	我的目标是：先建房间，设置出生点，给墙换材质，之后让按钮控制滑动门
+room+spawn+lamp+brightness>door	我想搭个小屋，放置出生点，再放灯并调整亮度，然后让按钮开门
+block>bind>door>compile	帮我规划：画一个方块，再把它绑定为滑动门，接着让按钮控制它，最后编译
+room+spawn+lamp>door>compile	我想做个房间，然后让按钮控制滑动门，最后完整编译	再加个出生点	还要放一盏灯
+room+spawn+lamp+brightness>door	我想做个有灯的房间	补上出生点	再检查亮度	然后用按钮开门
+room+spawn>door	我想建个有出生点和灯的房间，再用按钮开门，最后编译	把灯去掉	先不编译
+room+paint+spawn>door>compile	我要做一间能出生的房间，最后完整编译	再给墙贴图	加上按钮开门
+room+lamp+brightness	我要搭个小屋	再加一盏灯	把它调亮一点
+room+lamp	我想做个明亮的房间	不要检查亮度
+room+spawn	我想做个有出生点和照明的房间	去掉灯和亮度
+room+spawn+lamp	我想做个有灯的房间，不用编译	再加上出生点和贴图	取消贴图，其他不变
+room+spawn+lamp>compile	我想做一间有灯的小屋，然后让按钮开门，最后编译	把按钮开门换成出生点
+room+spawn>door	我想做个有灯的小屋，然后让按钮开门	把灯改成出生点，其他保持不变
+room+paint+spawn+lamp>door>compile	我想做一个有灯的房间，再用按钮开门	补上贴图和出生点	最后再完整编译	查看计划
+room+paint>door	我想建一个房间，然后用按钮开门，最后编译	不要编译	再加上贴图
+block>bind>door>compile	我想画方块，然后做门板	再让按钮打开它	最后按 F9
+block>texture>light>compile	我想画方块，再放灯，最后编译	再加上贴图	把贴图放到放灯前面
+texture>light>brightness>compile	我想放灯，然后贴图	把贴图移到放灯之前	再调亮度	最后编译
+light>texture>compile	我想贴图，然后放灯，最后编译	把贴图放在放灯后面
+texture>compile	我想放灯，再贴图，最后编译	删掉放灯
+block>bind>door	我想画个方块，最后编译	把编译换成做门板	再用按钮开门
+room+spawn>door>compile	我想建一个房间	再加出生点，然后用按钮开门，最后完整编译
+room+lamp>bind>door	我要做有灯的房间，然后做门板，最后编译	去掉编译，再用按钮开门
+room+spawn+lamp+brightness	我想做个有灯的房间	再加出生点	再加出生点	调一下这盏灯的亮度
+none	我想建个房间	再加一盏灯和电梯
+none	我想做个有灯的房间	再加两盏灯
+none	我想建个房间，再做门板	然后用按钮控制旋转门
+none	我想做个房间，放个出生点，再做电梯，最后编译
+none	我想搭个房间，再用按钮打开它
+none	我想做个房间，然后放两个出生点，再用按钮开门
+none	我想建一间小屋	把它调亮一点
+none	我要画个方块，最后编译	把编译放到画方块前面
+none	我想画个方块，然后做门板，再让按钮开门	把按钮开门移到做门板之前
+none	我想画个方块，然后做门板，再让按钮开门，接着放灯，最后编译	再加贴图
+none	我想先贴图，然后放灯	再加出生点
+none	我想建房间	再加出生点，然后自动编译
+none	我想做个有灯的房间	去掉灯，再检查亮度
+none	我想贴图	去掉贴图

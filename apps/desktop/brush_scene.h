@@ -27,10 +27,14 @@ struct WalkerHull {
     float halfHeight() const { return crouched ? 18.f : 36.f; }
     QVector3D extents() const { return {16, 16, halfHeight()}; }
 };
+enum class WalkGame { CounterStrike, HalfLife };
 struct WalkerState {
+    WalkGame game{WalkGame::CounterStrike};
+    float standingViewOffset() const { return game == WalkGame::HalfLife ? 28.f : 17.f; }
+    static constexpr float crouchViewOffset = 12.f;
     WalkerHull hull;
     bool jumpHeld{}, duckHeld{}, duckTransition{}, grounded{};
-    float staminaMs{}, duckMs{}, viewOffset{17};
+    float staminaMs{}, duckMs{}, viewOffset{standingViewOffset()};
 };
 struct BrushPlane {
     QVector3D inward;
@@ -89,9 +93,10 @@ struct BrushScene {
     bool blocksCamera(QVector3D origin, WalkerHull hull = {}) const;
     std::optional<float> standingOrigin(const SceneBrush&, QVector3D position, WalkerHull hull = {}) const;
     static constexpr int defaultWalkSpeed = 250;
+    static constexpr int halfLifeWalkSpeed = 320;
     static constexpr int defaultAirAcceleration = 10;
     WalkerStep advanceWalker(WalkerState& state, QVector3D& origin, QVector3D& velocity, QVector3D direction, bool jump, float dt,
-                       bool slow = false, int maxSpeed = defaultWalkSpeed, int airAcceleration = defaultAirAcceleration,
+                       bool slow = false, int maxSpeed = 0, int airAcceleration = defaultAirAcceleration,
                        bool duck = false) const;
 };
 } // namespace gams

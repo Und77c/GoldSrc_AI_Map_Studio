@@ -138,6 +138,40 @@ TEST(Sprite, RejectsTruncatedAndInconsistentRecords) {
         EXPECT_FALSE(spr::parse(bad)) << change.first;
     }
 }
+TEST(AssetIndex, LargeInventoryKeepsPathsAndPrioritizesReferences) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    Project p;
+    p.root = tmp.path();
+    QFile large(tmp.filePath("huge.wav"));
+    ASSERT_TRUE(large.open(QIODevice::WriteOnly));
+    ASSERT_TRUE(large.resize(2LL * 1024 * 1024 * 1024 + 1));
+    large.close();
+    ASSERT_TRUE(QFile::copy(fixture("spr/beacon.spr"), tmp.filePath("beacon.spr")));
+    const auto doc = MapDocument::parse("{\n\"classname\" \"env_sprite\"\n\"model\" \"beacon.spr\"\n}\n");
+    ASSERT_TRUE(doc);
+    auto result = assets::scan(p, doc.value());
+    ASSERT_TRUE(result) << result.error().message.toStdString();
+    const auto& index = result.value();
+    EXPECT_EQ(index.files.size(), 2);
+    EXPECT_EQ(index.deferredFiles, 1);
+    EXPECT_FALSE(index.inventoryOnly);
+    const auto* sprite = ref(index, "MAP", "beacon.spr");
+    ASSERT_TRUE(sprite && !sprite->candidates.isEmpty());
+    EXPECT_EQ(sprite->status, "Resolved");
+    EXPECT_EQ(sprite->candidates.first().hash.size(), 64);
+    EXPECT_EQ(index.selectedFiles, 1);
+    EXPECT_EQ(index.json()["deferred_files"].toInt(), 1);
+    EXPECT_FALSE(assets::scan(p, doc.value(), "frozen"));
+    const auto sound = MapDocument::parse("{\n\"classname\" \"ambient_generic\"\n\"message\" \"huge.wav\"\n}\n");
+    ASSERT_TRUE(sound);
+    auto limited = assets::scan(p, sound.value());
+    ASSERT_TRUE(limited);
+    EXPECT_TRUE(limited.value().inventoryOnly);
+    EXPECT_EQ(limited.value().files.size(), 2);
+    EXPECT_TRUE(limited.value().references.isEmpty());
+    EXPECT_TRUE(limited.value().mapHash.isEmpty());
+}
 TEST(AssetIndex, MapWadPriorityLocationsAndBuildBsp) {
     auto p = Project::open(fixture("spr/project.gams"));
     ASSERT_TRUE(p);

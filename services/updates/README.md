@@ -37,6 +37,19 @@ python services/updates/share_dotnet.py build_release/update-beta7/GAMS-0.1.0-be
 
 ### 现有发布流程
 
+#### 2026-12-15 · 0.1.0-beta.19
+
+[GitHub Release](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.19) 提供两个 Windows 便携包，发布序号均为 **19**。自动更新清单只分发 x64 包。可从「帮助 → 检查更新…」下载，保存工作后选择「重启并安装更新」。x86 用户请手动下载 [32 位 ZIP](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.19/GAMS-0.1.0-beta.19-win-x86.zip)，解压到新目录后运行 `gams.exe`。
+
+| 便携包 | 字节数 | SHA-256 |
+| --- | ---: | --- |
+| Windows x64 | 80,597,894 | `18b6790676d3c5d95610ee00bf0c4f8d84e4cfd109815ebd0f7b9234d07b3458` |
+| Windows x86 | 100,464,291 | `07f8fc32134b1fedc561d27dce43669a7037ccf30ebfb01f6ada3f6d7ae104dd` |
+
+在 Windows x64 上，分别用 beta.17、beta.18 原版安装脚本更新隔离副本。更新前后均可启动，升级后 471 个文件逐一匹配，额外放入的合成地图内容不变。两种架构均沿用各自 beta.18 的编译工具，未修改编译器发布条目。
+
+#### 历史发布
+
 Windows x64 和 x86（32 位）**0.1.0-beta.18** 共用发布序号 **18**。请从 [GitHub Release](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.18) 下载对应版本，完整解压到新目录。本次未修改独立的自动更新服务器。
 
 | 便携包 | 字节数 | SHA-256 |
@@ -46,7 +59,7 @@ Windows x64 和 x86（32 位）**0.1.0-beta.18** 共用发布序号 **18**。请
 
 两版使用 MSVC 2022 Release 构建，沿用各自 beta.17 包的编译工具，逐文件核对内容。F1 内置手册和 ZIP 中的 `docs/manual` 均已更新中、英、俄三种语言。
 
-Windows x64 和 x86（32 位）**0.1.0-beta.17** 共用发布序号 **17**。两个便携包均在 [GitHub Release](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.17) 发布，独立签名清单保持原状。下载对应平台的 ZIP，完整解压到新目录后运行 `gams.exe`。
+Windows x64 和 x86（32 位）**0.1.0-beta.17** 共用发布序号 **17**。两个便携包均在 [GitHub Release](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.17) 发布。自动更新服务器已提供 x64 版。可从「帮助 → 检查更新…」下载，保存工作后选择「重启并安装更新」。x86 用户请手动下载 [32 位 ZIP](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.17/GAMS-0.1.0-beta.17-win-x86.zip)，完整解压到新目录后运行 `gams.exe`。
 
 | 便携包 | 字节数 | SHA-256 |
 | --- | ---: | --- |

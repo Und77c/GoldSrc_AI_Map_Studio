@@ -90,17 +90,21 @@ QStringList ShapeLibrary::savedNames(const QString& category) const {
 }
 
 Result<bool> ShapeLibrary::save(QString name, const MapDraft& draft, const BrushKeys& keys, const QString& category) const {
+    auto clip = BrushClipboard::capture(draft, keys);
+    if (!clip) return clip.error();
+    return saveFragment(name, clip.value(), category);
+}
+
+Result<bool> ShapeLibrary::saveFragment(QString name, const BrushClipboard& clip, const QString& category) const {
     const auto path = entryPath(name, category);
     if (!path) return path.error();
     const Error duplicate{"shape.exists", uiText("已有同名形态，请换一个名称。"), path.value()};
     if (QFileInfo::exists(path.value())) return duplicate;
-    auto clip = BrushClipboard::capture(draft, keys);
-    if (!clip) return clip.error();
     const auto folder = QFileInfo(path.value()).dir();
     if (!folder.mkpath("."))
         return Error{"shape.mkdir", uiText("无法创建对象库目录。"), folder.absolutePath()};
     QTemporaryFile file(folder.filePath(".saving-XXXXXX"));
-    const auto bytes = clip.value().bytes();
+    const auto bytes = clip.bytes();
     if (!file.open() || file.write(bytes) != bytes.size() || !file.flush())
         return Error{"shape.write", file.errorString(), path.value()};
     // Publish only the complete fragment. A concurrent save cannot replace an existing entry.

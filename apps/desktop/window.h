@@ -1,5 +1,6 @@
 #pragma once
 #include "ui_language.h"
+#include "build_evidence.h"
 #include "entity_browser.h"
 #include "entity_studio.h"
 #include "game_fgd_profiles.h"
@@ -27,6 +28,7 @@
 #include <QTreeWidget>
 namespace gams {
 class AssetManager;
+class ResourceBrowser;
 class MapEditor;
 class MapWorkspace;
 enum class CompileAction;
@@ -87,7 +89,7 @@ class Window final : public QMainWindow {
     Result<bool> addMapWad(const QString& path);
     Result<bool> addMapWads(const QStringList& paths, const QList<SurfaceEdit>& edits, bool fromPalette = false);
     QString chooseTextureImage(QWidget* parent);
-    Result<QString> storeTextureImage(const QImage& image,const QString& name,const QString& directory);
+    Result<QString> storeTextureImage(const QByteArray& bytes, const QString& name, const QString& directory);
     void syncEditorWads(bool reload=false);
     QUuid wadDocument;
     bool saveEditorCopy(bool repeat=false);
@@ -116,6 +118,8 @@ class Window final : public QMainWindow {
     Result<Window*> openInMapWindow(const std::function<Result<bool>(Window&)>& load);
     void activateMapWindow();
     void updateMapWindowTitle();
+    void populateMapMenu(QMenu* menu);
+    void bindProject(const Project& input, const QString& path);
     void newDialog();
     void applyReport(const Report&);
     void listHistory();
@@ -130,6 +134,7 @@ class Window final : public QMainWindow {
     QString logArchive, liveMapHash;
     void openBuildAssets(const QString& path);
     AssetManager* assetsPanel{};
+    ResourceBrowser* resourceBrowser{};
     QDialog* mcpDialog{};
     void setBusy(bool);
     void launch(std::function<JobView()> job);
@@ -145,6 +150,7 @@ class Window final : public QMainWindow {
     Project project;
     QString historyRoot;
     Report currentReport;
+    BuildEvidence lastEditorBuild;
     void addToolWindow(QWidget* content, const QString& title);
     static void showToolWindow(QWidget* content);
     QLineEdit previewExe;

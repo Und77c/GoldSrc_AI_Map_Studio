@@ -122,7 +122,8 @@ bool DoorConnection::validFor(const MapDraft& d) const {
         return false;
     return from.brushes.isEmpty() ? pointTriggerClasses().contains(type) : brushSources.contains(type);
 }
-Result<QString> DoorConnection::apply(MapDraft& d, quint64 expectedRevision, std::optional<QString> managerDelay) const {
+Result<ConnectionPlan> DoorConnection::plan(const MapDraft& d, quint64 expectedRevision,
+                                             std::optional<QString> managerDelay) const {
     if (expectedRevision != d.revision() || !validFor(d))
         return invalid("请按信号方向选择实体，例如按钮 → 计数器，或计数器 → 门。");
     auto input = fieldRow(d, door, "targetname");
@@ -203,9 +204,14 @@ Result<QString> DoorConnection::apply(MapDraft& d, quint64 expectedRevision, std
             return output.error();
         assign(source, output.value(), "target");
     }
-    auto result = d.apply(expectedRevision, edits);
+    return ConnectionPlan{name, std::move(edits)};
+}
+Result<QString> DoorConnection::apply(MapDraft& d, quint64 expectedRevision, std::optional<QString> managerDelay) const {
+    const auto proposed = plan(d, expectedRevision, std::move(managerDelay));
+    if (!proposed) return proposed.error();
+    auto result = d.apply(expectedRevision, proposed.value().changes);
     if (!result)
         return result.error();
-    return name;
+    return proposed.value().name;
 }
 } // namespace gams

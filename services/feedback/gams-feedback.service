@@ -1,0 +1,22 @@
+[Unit]
+Description=GAMS feedback inbox
+After=network.target
+
+[Service]
+ExecStart=/usr/bin/python3 -IB /opt/gams-feedback/receiver.py
+DynamicUser=yes
+StateDirectory=gams-feedback
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+InaccessiblePaths=-/var/lib/gams-updates -/etc/gams-feedback
+MemoryMax=96M
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

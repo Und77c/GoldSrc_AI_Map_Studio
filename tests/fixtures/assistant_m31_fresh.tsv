@@ -1,0 +1,60 @@
+faults	麻烦先别分析整图，就看选中实体吧
+faults	别查上回的编绎结果，看看所选
+faults	不用看它的下游，查一下选中的
+faults	不看触发链了，改查当前实体
+faults	只检查当前选中，不要查全图啊
+mapFaults	不用看这个实体，检查一下整张图吧
+mapFaults	请别看上次 F9 的错误，只看全图
+mapFaults	这次只查整张地图，不用看上次的编译
+mapFaults	上次编译先不看，帮我查整图
+mapFaults	不是选中实体，我问的是整图
+inputs	我想看上游，不要看下游
+inputs	先别分析下游，只查它的上由
+inputs	下游先别看，查查上游
+inputs	不是触发链，是谁给它发信号
+inputs	别看最近的编译结果，看看它听谁的
+outputs	我问的不是上游，我说的是下游啊
+outputs	查一下它触发谁，不用看上游
+outputs	不用查它的上游了，看看它控制谁
+outputs	别查刚才的编译警告，查查它的下游
+outputs	想看下由，先别分析上游
+chain	先别查整图，帮我看触发关系吧
+chain	看看它的上下游，不要分析上次编译
+chain	不用看上回编译的日志，查一下触发连
+chain	不是全图，是它的触发链呀
+build	不要查整张图，只看刚才的编绎结果
+build	别看触发链了，就看上次 F9 吧
+build	不是所选，是最近一次编译日志
+build	请只查上次编译的错误，不用查下游
+decline	最近一次编译日志暂时别看
+decline	先不用给我分析上回 F9 的报错了
+decline	不要查选中实体，也不用看上一次编译
+decline	先不看上次编译，整图也别查
+decline	暂时不想再看上次编译结果了
+decline	触发链先不用分析
+scope	别查所选，只看选中实体
+scope	我说的不是上次 F9，是上次编译
+scope	不要看全图，只查整张图
+scope	看它的上游，不看上由
+build	刚才 F9 怎么样了呀
+build	上次编译是不是没过啊
+overview	能否看看整张地图概况啊
+overview	帮我数数这张地图里有多少实体呀
+faults	那这个实体有啥毛病啊
+mapFaults	麻烦给整张地图做个体检吧
+scope	可以帮忙瞅瞅吗
+scope	请帮我瞧一下吧
+step	刚才按错键了，现在应该点哪里啊
+step	我卡住了，这一步怎么继续
+step	能再讲一下下一步吗
+step	接下来该选什么呢
+light	我想学在走廊里放盏灯
+light	带我在屋顶下装个灯
+door	能教我把按钮和门连起来吗
+bind	我想学把固体绑成滑动门
+block	教我画一个长方体吧
+choice	能不能教我做一扇门啊
+unknown	帮我做一个周末旅行计划
+unknown	怎么给阳台的花浇水
+unknown	今天广州会有大雨吗
+unknown	有没有推荐的科幻小说

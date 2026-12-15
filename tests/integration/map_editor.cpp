@@ -1,4 +1,8 @@
 #include "apps/desktop/map_editor.h"
+#include "apps/desktop/stroke_drag.h"
+#include "apps/desktop/assistant_questions.h"
+#include "apps/desktop/ui_language.h"
+#include <QTextBrowser>
 #include "apps/desktop/object_distance.h"
 #include <QLabel>
 #include <QWheelEvent>
@@ -929,6 +933,88 @@ TEST(MapEditor, LargeBrushGenerationAndConversionDispatchUiEventsBeforeCommit) {
     EXPECT_EQ(draft->document().originalBytes(), before);
 }
 
+TEST(MapEditor, StrokeExtensionProjectionKeepsVisibleFacesAndClipsBothEnds) {
+    EditorCamera camera{{0,0,0},0,0};
+    camera.focalRatio=.5f;
+    camera.farClip=8;
+    auto project=[&](float a,float b) {
+        return projectPolygon({{a,1,1},{b,1,1},{b,1,-1},{a,1,-1}},camera,{160,120});
+    };
+    const QPolygonF visible{{0,-20},{70,50},{70,70},{0,140}};
+    EXPECT_EQ(project(1,8),visible);
+    EXPECT_EQ(project(0,9),visible);
+    EXPECT_TRUE(project(-2,0).isEmpty());
+    EXPECT_TRUE(project(9,12).isEmpty());
+    camera.farClip=0;
+    EXPECT_EQ(project(1,16).at(1),QPointF(75,55));
+}
+
+TEST(MapEditor, StrokeExtensionDragMatchesFinalBoundsAndRejectsFoldbacks) {
+    for (bool terrain : {false,true}) {
+        SCOPED_TRACE(terrain);
+        MapDraft draft(MapDocument::parse(emptyMap()).value());
+        if (terrain) {
+            ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-256,-48,-16},{0,48,128},
+                                           2,16,"STONE",false,false,1.,37));
+        } else {
+            ASSERT_TRUE(draft.addBox({-256,-48,-16},{0,48,128},"STONE"));
+        }
+        const auto original=draft.document().originalBytes();
+        const auto scene=BrushScene::build(draft);
+        BrushKeys keys;
+        for (const auto& brush : scene.brushes) keys.insert({brush.entity,brush.index});
+        const QList<QPointF> path{{0,0},{80,0},{200,64},{320,75}};
+        const auto preview=previewStrokeDrag(draft,scene,keys,path,8);
+        const auto finalMesh=extendAlongStroke(draft,scene,keys,path,8);
+        ASSERT_TRUE(preview && finalMesh);
+        ASSERT_FALSE(preview.value().edges.isEmpty());
+        auto bounds=[](const QList<QList<QVector3D>>& faces) {
+            std::array<QVector3D,2> box{QVector3D(32768,32768,32768),QVector3D(-32768,-32768,-32768)};
+            for (const auto& face : faces) for (const auto& v : face) for (int axis=0;axis<3;++axis) {
+                box[0][axis]=std::min(box[0][axis],v[axis]);
+                box[1][axis]=std::max(box[1][axis],v[axis]);
+            }
+            return box;
+        };
+        const auto during=bounds(preview.value().faces), after=bounds(finalMesh.value().faces);
+        for (int end : {0,1}) EXPECT_LT((during[end]-after[end]).length(),.02f);
+        EXPECT_FALSE(previewStrokeDrag(draft,scene,keys,{{0,0},{80,0},{0,0}},8));
+        EXPECT_FALSE(previewStrokeDrag(draft,scene,keys,{{-128,0},{80,0}},8));
+        EXPECT_EQ(draft.document().originalBytes(),original);
+    }
+}
+
+TEST(MapEditor, StrokeExtensionReusesOnlyUnchangedSectionsAcrossBends) {
+    MapDraft draft(MapDocument::parse(emptyMap()).value());
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-128,-16,0},{0,16,48},2,16,"STONE",false,false,1.,37));
+    const auto scene=BrushScene::build(draft);
+    BrushKeys keys;
+    for (const auto& brush : scene.brushes) keys.insert({brush.entity,brush.index});
+    StrokeDragCache cache;
+    QList<QPointF> path{{0,0},{60,0},{140,24},{220,24},{320,16}};
+    auto compare=[&](bool expectReuse) {
+        const auto cached=previewStrokeDrag(draft,scene,keys,path,8,&cache);
+        const auto fresh=previewStrokeDrag(draft,scene,keys,path,8);
+        ASSERT_TRUE(cached && fresh);
+        EXPECT_EQ(cached.value().faces,fresh.value().faces);
+        EXPECT_EQ(cached.value().edges,fresh.value().edges);
+        EXPECT_EQ(cached.value().reusedSections>0,expectReuse);
+        EXPECT_LT(cached.value().reusedSections,cached.value().sections);
+    };
+    compare(false);
+    path.last()={350,40};
+    compare(true);
+    // An earlier turn changes the cumulative sampling distance down the straight.
+    path[1]={64,10};
+    compare(false);
+    EXPECT_FALSE(previewStrokeDrag(draft,scene,keys,{{0,0},{80,0},{0,0}},8,&cache));
+    path.last()={330,16};
+    compare(true);
+    const auto same=previewStrokeDrag(draft,scene,keys,path,8,&cache);
+    ASSERT_TRUE(same);
+    EXPECT_EQ(same.value().reusedSections,same.value().sections);
+}
+
 TEST(MapEditor, StrokeExtensionKeepsTheSelectedBrushEntityAndLeftEnd) {
     MapDraft draft(MapDocument::parse(emptyMap()).value());
     ASSERT_TRUE(draft.addBox({-40,-8,7},{40,8,31},"BRICK"));
@@ -988,6 +1074,198 @@ TEST(MapEditor, StrokeExtensionJoinsAllMountainCapsAndUndoesAsOneEdit) {
         if (std::abs(p.x())<.02) EXPECT_TRUE(std::any_of(seam.begin(),seam.end(),[&](auto q){return (p-q).length()<.02;}));
     ASSERT_TRUE(draft.undo());
     EXPECT_EQ(draft.document().originalBytes(),original);
+}
+
+TEST(MapEditor, StrokeExtensionAutoSplitsAt2048AndChecksAcrossTheJoin) {
+    MapDraft draft(MapDocument::parse(emptyMap()).value());
+    const int owner=draft.entityIdAt(0);
+    BrushKeys keys;
+    for (int i=0;i<8;++i) {
+        const double y=8.*i-32;
+        ASSERT_TRUE(draft.addBox({-32,y,0},{0,y+8,32},"STONE"));
+        keys.insert({owner,i});
+    }
+    const auto initial=BrushScene::build(draft);
+    const auto& faces=initial.brushes.first().faces;
+    for (int i=0;i<faces.size();++i)
+        if (faces[i].inward.x()<-.999f) ASSERT_TRUE(draft.paintFace(owner,0,i,"SOLIDHINT"));
+    const auto before=draft.document().originalBytes();
+    const auto scene=BrushScene::build(draft);
+    QList<QPointF> path;
+    for (int i=0;i<=256;++i) path.append({i*16.,0});
+    const auto exact=extendAlongStroke(draft,scene,keys,path,8,true);
+    ASSERT_TRUE(exact) << exact.error().message.toStdString();
+    ASSERT_EQ(exact.value().count,2048);
+    EXPECT_EQ(exact.value().batchCounts,QList<int>{2048});
+    EXPECT_EQ(exact.value().bytes.count(" SOLIDHINT "),255);
+    path.append({4112,0});
+    const auto drag=previewStrokeDrag(draft,scene,keys,path,8);
+    EXPECT_TRUE(drag);
+    const auto next=extendAlongStroke(draft,scene,keys,path,8,true);
+    ASSERT_TRUE(next) << next.error().message.toStdString();
+    const auto& ext=next.value();
+    EXPECT_EQ(ext.count,2056);
+    EXPECT_EQ(ext.batchCounts,(QList<int>{2048,8}));
+    EXPECT_EQ(ext.bytes.count(" SOLIDHINT "),256);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+    ASSERT_TRUE(draft.appendStrokeExtension(ext.document,ext.revision,owner,ext.bytes,ext.count));
+    const auto built=BrushScene::build(draft);
+    ASSERT_EQ(built.brushes.size(),2064);
+    EXPECT_EQ(built.omitted,0);
+    int joined=0;
+    for (const auto& b : built.brushes) {
+        if (b.low.x()==4096 && b.high.x()==4112) ++joined;
+        for (const auto& face : b.faces)
+            if (face.inward.x()<-.999f && b.high.x()==4112) EXPECT_EQ(face.texture,"STONE");
+    }
+    EXPECT_EQ(joined,8);
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),before);
+    EXPECT_FALSE(draft.appendStrokeExtension(ext.document,ext.revision,owner,ext.bytes,ext.count));
+    path.append({4200,0});
+    path.append({4200,200});
+    path.append({3000,200});
+    path.append({3000,-200});
+    EXPECT_FALSE(previewStrokeDrag(draft,scene,keys,path,8));
+    EXPECT_FALSE(extendAlongStroke(draft,scene,keys,path,8));
+    EXPECT_EQ(draft.document().originalBytes(),before);
+}
+
+TEST(MapEditor, StrokeExtensionAutoSplitsAfterTerrainRoofSubdivision) {
+    MapDraft draft(MapDocument::parse(emptyMap()).value());
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-48,-16,0},{0,16,48},2,16,"STONE",false,false,1.,37));
+    const auto before=draft.document().originalBytes();
+    const auto scene=BrushScene::build(draft);
+    BrushKeys keys;
+    for (const auto& b : scene.brushes) keys.insert({b.entity,b.index});
+    const QList<QPointF> path{{0,0},{110,0},{110,160},{280,160},{280,-160},{110,-160},{110,-80},{200,-80}};
+    const auto preview=previewStrokeDrag(draft,scene,keys,path,8);
+    ASSERT_TRUE(preview);
+    EXPECT_LT(preview.value().sections,2048);
+    const auto next=extendAlongStroke(draft,scene,keys,path,8);
+    ASSERT_TRUE(next) << next.error().message.toStdString();
+    const auto& ext=next.value();
+    ASSERT_GT(ext.count,2048);
+    ASSERT_GE(ext.batchCounts.size(),2);
+    int total=0;
+    for (const int batch : ext.batchCounts) {
+        EXPECT_GT(batch,0);
+        EXPECT_LE(batch,2048);
+        total+=batch;
+    }
+    EXPECT_EQ(total,ext.count);
+    EXPECT_EQ(ext.bytes.count("// GAMS-EXTENDED-TERRAIN"),ext.count);
+    ASSERT_TRUE(draft.appendStrokeExtension(ext.document,ext.revision,ext.owner,ext.bytes,ext.count));
+    const auto built=BrushScene::build(draft);
+    EXPECT_EQ(built.omitted,0);
+    EXPECT_EQ(built.brushes.size(),128+ext.count);
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),before);
+}
+
+TEST(MapEditor, StrokeExtensionLargeDragKeepsBendsWithoutDrawingEverySlice) {
+    MapDraft draft(MapDocument::parse(emptyMap()).value());
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-48,-16,0},{0,16,48},2,16,"STONE",false,false,1.,37));
+    const auto scene=BrushScene::build(draft);
+    BrushKeys keys;
+    for (const auto& b : scene.brushes) keys.insert({b.entity,b.index});
+    QList<QPointF> path;
+    for (int i=0;i<=36;++i) path.append({i*192.,i%2 ? 48. : 0.});
+    StrokeDragCache cache;
+    const auto preview=previewStrokeDrag(draft,scene,keys,path,8,&cache);
+    ASSERT_TRUE(preview);
+    const auto& mesh=preview.value();
+    ASSERT_GT(mesh.sections,8000);
+    EXPECT_LT(mesh.faces.size(),mesh.sections);
+    EXPECT_LT(mesh.edges.size(),mesh.sections);
+    RecordProperty("full_sections",mesh.sections);
+    RecordProperty("preview_faces",int(mesh.faces.size()));
+    const auto focused=previewStrokeDrag(draft,scene,keys,path,8,&cache,18);
+    ASSERT_TRUE(focused);
+    EXPECT_EQ(focused.value().sections,mesh.sections);
+    EXPECT_GT(focused.value().faces.size(),mesh.faces.size());
+    EXPECT_GT(focused.value().reusedSections,0);
+    EXPECT_LT(focused.value().faces.size(),mesh.sections);
+    float highest=0;
+    for (const auto& face : mesh.faces) for (const auto v : face) highest=std::max(highest,v.z());
+    EXPECT_GT(highest,32);
+    // The two adjacent tangents at every interior handle have opposite Y components.
+    // Its miter therefore spans the full width at that exact X.
+    for (int i=1;i<path.size()-1;++i) {
+        const auto point=path[i];
+        double low=32768,high=-32768;
+        for (const auto& face : mesh.faces) for (const auto& v : face) {
+            if (std::abs(v.x()-point.x())>.01) continue;
+            low=std::min(low,double(v.y()));
+            high=std::max(high,double(v.y()));
+        }
+        EXPECT_LT(low,point.y()-15);
+        EXPECT_GT(high,point.y()+15);
+    }
+    path[1].ry()+=16;
+    const auto changed=previewStrokeDrag(draft,scene,keys,path,8,&cache);
+    const auto fresh=previewStrokeDrag(draft,scene,keys,path,8);
+    ASSERT_TRUE(changed && fresh);
+    EXPECT_EQ(changed.value().faces,fresh.value().faces);
+    EXPECT_EQ(changed.value().edges,fresh.value().edges);
+    auto crossing=path;
+    crossing.append({7104,0});
+    crossing.append({7104,240});
+    crossing.append({3000,240});
+    crossing.append({3000,-240});
+    const auto crossed=previewStrokeDrag(draft,scene,keys,crossing,8,&cache,36);
+    ASSERT_FALSE(crossed);
+    EXPECT_EQ(crossed.error().message,uiText("笔画与前面的山段相交，请拉开路径。"));
+    path[30]=path[28];
+    EXPECT_FALSE(previewStrokeDrag(draft,scene,keys,path,8,&cache));
+}
+
+TEST(MapEditor, StrokeExtensionAutoSplitsLongMountainAndCancelsWithoutPartialEdits) {
+    MapDraft draft(MapDocument::parse(emptyMap()).value());
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-48,-16,0},{0,16,48},2,16,"STONE",false,false,1.,37));
+    const auto before=draft.document().originalBytes();
+    const auto scene=BrushScene::build(draft);
+    BrushKeys keys;
+    for (const auto& b : scene.brushes) keys.insert({b.entity,b.index});
+    QList<QPointF> path;
+    for (int i=0;i<=20;++i) path.append({192.*i,0});
+    const auto drag=previewStrokeDrag(draft,scene,keys,path,8);
+    ASSERT_TRUE(drag);
+    EXPECT_GT(drag.value().sections,4096);
+    int polls=0;
+    const auto cancelled=extendAlongStroke(draft,scene,keys,path,8,false,{},[&]{return ++polls>900;});
+    EXPECT_FALSE(cancelled);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+    const auto next=extendAlongStroke(draft,scene,keys,path,8);
+    ASSERT_TRUE(next) << next.error().message.toStdString();
+    const auto& ext=next.value();
+    ASSERT_GE(ext.batchCounts.size(),3);
+    ASSERT_TRUE(draft.appendStrokeExtension(ext.document,ext.revision,ext.owner,ext.bytes,ext.count));
+    const auto after=draft.document().originalBytes();
+    const auto built=BrushScene::build(draft);
+    ASSERT_EQ(built.brushes.size(),128+ext.count);
+    int first=128;
+    float start=0;
+    for (const int count : ext.batchCounts) {
+        ASSERT_GT(count,0);
+        ASSERT_LE(count,2048);
+        float low=32768, high=-32768;
+        for (int i=first;i<first+count;++i) {
+            low=std::min(low,built.brushes[i].low.x());
+            high=std::max(high,built.brushes[i].high.x());
+        }
+        EXPECT_NEAR(low,start,.02);
+        start=high;
+        first+=count;
+    }
+    EXPECT_EQ(first,built.brushes.size());
+    EXPECT_NEAR(start,3840,.02);
+    RecordProperty("generated",ext.count);
+    RecordProperty("batches",int(ext.batchCounts.size()));
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),before);
+    ASSERT_TRUE(draft.redo());
+    EXPECT_EQ(draft.document().originalBytes(),after);
 }
 
 TEST(MapEditor, StrokeExtensionKeepsSolidHintOnlyOnNewFullyBuriedFaces) {
@@ -1249,6 +1527,129 @@ TEST(MapEditor, StrokeExtensionCliffDocksAfterOpeningAndCompilesWithoutRepaintin
     ASSERT_NO_FATAL_FAILURE(compile("repaired_f9",false));
 }
 
+TEST(MapEditor, AssistantStrokeChecksAndReversesPreviewOnlyForSelectedOwner) {
+    for (bool bound : {false,true}) {
+        SCOPED_TRACE(bound);
+        Window window;
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.resize(1440,900);
+        window.show();
+        QApplication::processEvents();
+        auto* editor=static_cast<MapEditor*>(window.centralWidget());
+        editor->showQuestions();
+        auto* chat=static_cast<AssistantQuestions*>(window.findChild<QDockWidget*>("assistantQuestions"));
+        auto* page=chat->findChild<QTextBrowser*>("questionHistory");
+        auto* studio=static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+        auto& draft=*studio->activeDraft();
+        auto* xy=editor->findChild<QWidget*>("topView");
+        auto* extend=editor->findChild<QPushButton*>("extendSelectedStroke");
+        ASSERT_TRUE(page && xy && extend);
+        ASSERT_TRUE(draft.addBox({-64,-32,0},{0,32,64},"GRID"));
+        if (bound) ASSERT_TRUE(draft.convertBrush(0,0,"func_wall"));
+        studio->refreshDraft();
+        QApplication::processEvents();
+        editor->frame();
+        const auto at=[&](int x,int y){return emptyFramePixel(xy,x+32,y);};
+        QTest::mouseClick(xy,Qt::LeftButton,{},at(-32,-32));
+        ASSERT_TRUE(extend->isVisible());
+        const auto bytes=draft.document().originalBytes();
+        const auto revision=draft.revision();
+        chat->ask("检查选中的固体或者实体笔画错误");
+        EXPECT_TRUE(page->toPlainText().contains(bound ? "func_wall" : "worldspawn"));
+        EXPECT_TRUE(page->toPlainText().contains("1 个固体"));
+        extend->click();
+        dragPreview(xy,at(64,0),at(0,0));
+        chat->ask("检查笔画错误");
+        EXPECT_TRUE(page->toPlainText().contains("反向"));
+        chat->ask("不要修复笔画");
+        QTest::keyClick(xy,Qt::Key_Return);
+        EXPECT_EQ(draft.revision(),revision);
+        chat->ask(bound ? "处理选择固体或者实体笔画错误" : "修复笔画");
+        EXPECT_TRUE(page->toPlainText().contains("已修正预览"));
+        EXPECT_EQ(draft.document().originalBytes(),bytes);
+        EXPECT_EQ(draft.revision(),revision);
+        QTest::keyClick(xy,Qt::Key_Return);
+        ASSERT_EQ(draft.revision(),revision+1);
+        EXPECT_EQ(draft.document().entities()[bound ? 1 : 0].brushes.size(),2);
+        if (bound) EXPECT_TRUE(draft.document().entities().first().brushes.isEmpty());
+        editor->undo(false);
+        EXPECT_EQ(draft.document().originalBytes(),bytes);
+    }
+}
+
+TEST(MapEditor, AssistantStrokeRepairsTightTerrainOnlyAfterExplicitRequest) {
+    Window window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(1440,900);
+    window.show();
+    QApplication::processEvents();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    editor->showQuestions();
+    auto* chat=static_cast<AssistantQuestions*>(window.findChild<QDockWidget*>("assistantQuestions"));
+    auto* page=chat->findChild<QTextBrowser*>("questionHistory");
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
+    auto* top=editor->findChild<QWidget*>("topView");
+    auto* shape=editor->findChild<QComboBox*>("brushPrimitive");
+    auto* width=editor->findChild<QDoubleSpinBox*>("freehandWidth");
+    const auto before=draft.document().originalBytes();
+    shape->setCurrentText("自由画线");
+    editor->findChild<QComboBox*>("editorGrid")->setCurrentText("4");
+    width->setValue(96);
+    QApplication::processEvents();
+    editor->frame();
+    const auto at=[&](int x,int y){return emptyFramePixel(top,x,y);};
+    QTest::mousePress(top,Qt::LeftButton,{},at(-72,-32));
+    QTest::mouseMove(top,at(48,-32));
+    QTest::mouseMove(top,at(48,32));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(-72,32));
+    shape->setCurrentText("山体");
+    QApplication::processEvents();
+    chat->ask("怎么修复笔画错误？");
+    EXPECT_TRUE(page->toPlainText().contains("线宽")) << page->toPlainText().toStdString();
+    EXPECT_EQ(width->value(),96);
+    auto* repair=chat->findChild<QAction*>("questionRepairDrawing");
+    ASSERT_TRUE(repair);
+    repair->trigger();
+    EXPECT_LT(width->value(),96) << page->toPlainText().toStdString();
+    EXPECT_TRUE(page->toPlainText().contains("已修正预览"));
+    QTest::keyClick(top,Qt::Key_Escape);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+}
+
+TEST(MapEditor, AssistantStrokeSeparatesPointEntitiesAndMixedOwners) {
+    Window window;
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(1440,900);
+    window.show();
+    QApplication::processEvents();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    editor->showQuestions();
+    auto* chat=static_cast<AssistantQuestions*>(window.findChild<QDockWidget*>("assistantQuestions"));
+    auto* page=chat->findChild<QTextBrowser*>("questionHistory");
+    auto* studio=static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft=*studio->activeDraft();
+    chat->ask("检查笔刷错误");
+    EXPECT_TRUE(page->toPlainText().contains("请先用选择工具"));
+    ASSERT_TRUE(draft.addBox({-96,-32,0},{-48,32,64},"GRID"));
+    ASSERT_TRUE(draft.addBox({48,-32,0},{96,32,64},"GRID"));
+    ASSERT_TRUE(draft.convertBrush(0,1,"func_wall"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","0 0 0"}}));
+    const auto before=draft.document().originalBytes();
+    studio->refreshDraft();
+    QApplication::processEvents();
+    editor->frame();
+    auto* top=editor->findChild<QWidget*>("topView");
+    const auto at=[&](int x,int y){return emptyFramePixel(top,x,y);};
+    QTest::mouseClick(top,Qt::LeftButton,{},at(0,0));
+    chat->ask("处理选择实体笔画错误");
+    EXPECT_TRUE(page->toPlainText().contains("没有绑定固体")) << page->toPlainText().toStdString();
+    QTest::mouseClick(top,Qt::LeftButton,{},at(-72,-32));
+    QTest::mouseClick(top,Qt::LeftButton,Qt::ControlModifier,at(72,-32));
+    chat->ask("续建失败");
+    EXPECT_TRUE(page->toPlainText().contains("跨 2 个实体")) << page->toPlainText().toStdString();
+    EXPECT_EQ(draft.document().originalBytes(),before);
+}
+
 TEST(MapEditor, StrokeExtensionDrawsFromSelectionPreviewsCancelsAndCommits) {
     Window window;
     window.setAttribute(Qt::WA_DontShowOnScreen);
@@ -1305,6 +1706,127 @@ TEST(MapEditor, StrokeExtensionMeshesLargeFractionalMountainAwayFromOrigin) {
     ASSERT_GT(ext.value().count,4);
 }
 
+static bool strokeHint(QWidget& window, const QString& text) {
+    for (auto* label : window.findChildren<QLabel*>())
+        if (label->isVisible() && label->text().contains(text)) return true;
+    return false;
+}
+
+static void startMountainExtension(Window& window) {
+    window.setAttribute(Qt::WA_DontShowOnScreen);
+    window.resize(1920,1040);
+    window.show();
+    QApplication::processEvents();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto* studio=static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft=*studio->activeDraft();
+    editor->setViewRenderer(ViewRenderer::Vulkan);
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-48,-16,0},{0,16,48},2,16,"STONE",false,false,1.,37));
+    BrushKeys keys;
+    for (const auto& b : BrushScene::build(draft).brushes) keys.insert({b.entity,b.index});
+    ASSERT_TRUE(BrushSelection::setGroup(draft,BrushScene::build(draft),keys,QUuid::createUuid()));
+    studio->refreshDraft();
+    editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(0);
+    editor->frame();
+    auto* xy=editor->findChild<QWidget*>("topView");
+    QTest::mouseClick(xy,Qt::LeftButton,{},emptyFramePixel(xy,0,0));
+    editor->findChild<QPushButton*>("extendSelectedStroke")->click();
+    QApplication::processEvents();
+}
+
+TEST(MapEditor, StrokeExtensionDragsOverTenThousandBrushesInVulkan) {
+    Window window;
+    ASSERT_NO_FATAL_FAILURE(startMountainExtension(window));
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
+    const auto original=draft.document().originalBytes();
+    auto* xy=editor->findChild<QWidget*>("topView");
+    const QPointF anchor(40,xy->height()*.5);
+    QWheelEvent wheel(anchor,xy->mapToGlobal(anchor),{},QPoint(0,-15*120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+    QApplication::sendEvent(xy,&wheel);
+    const auto origin=(anchor+QPointF((xy->width()*.5-anchor.x()+48)*std::pow(.8,15),0)).toPoint();
+    auto point=[&](int i){return origin+QPoint(14*i,i%2 ? -4 : 4);};
+    QTest::mousePress(xy,Qt::LeftButton,{},origin);
+    for (int i=1;i<24;++i) QTest::mouseMove(xy,point(i));
+    QTest::mouseRelease(xy,Qt::LeftButton,{},point(24));
+    ASSERT_TRUE(QTest::qWaitFor([&]{return strokeHint(window,"自动分为");},15000));
+    const auto renderer=window.findChild<QPlainTextEdit*>("console")->toPlainText().split('\n').filter(uiText("3D 绘制方式 · ")).value(0);
+    RecordProperty("drag_renderer",renderer.toStdString());
+    QList<double> times;
+    QTest::mousePress(xy,Qt::LeftButton,{},point(1));
+    QApplication::processEvents();
+    for (int i=0;i<17;++i) {
+        const auto pos=point(1)+QPoint(0,8-std::abs(8-(i+1)%16));
+        QMouseEvent move(QEvent::MouseMove,QPointF(pos),QPointF(xy->mapToGlobal(pos)),
+                         Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QElapsedTimer timer;
+        timer.start();
+        QApplication::sendEvent(xy,&move);
+        QApplication::processEvents();
+        times.append(timer.nsecsElapsed()/1.e6);
+    }
+    std::sort(times.begin(),times.end());
+    RecordProperty("move_and_events_median_ms",QString::number(times[8],'f',3).toStdString());
+    EXPECT_TRUE(strokeHint(window,"拖动控制点调整路径"));
+    QTest::mouseRelease(xy,Qt::LeftButton,{},point(1)+QPoint(0,1));
+    ASSERT_EQ(draft.document().originalBytes(),original);
+    QTest::keyClick(xy,Qt::Key_Return);
+    ASSERT_TRUE(QTest::qWaitFor([&]{return draft.document().originalBytes()!=original;},15000));
+    const int added=int(draft.document().entities().first().brushes.size())-128;
+    RecordProperty("brushes",added);
+    EXPECT_GT(added,10000);
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+
+TEST(MapEditor, StrokeExtensionOnlyCommitsLatestCheckedRelease) {
+    Window window;
+    ASSERT_NO_FATAL_FAILURE(startMountainExtension(window));
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
+    const auto original=draft.document().originalBytes();
+    auto* xy=editor->findChild<QWidget*>("topView");
+    auto at=[&](int x){return emptyFramePixel(xy,x+24,0);};
+
+    // Hold validation until several competing user actions have been dispatched.
+    auto* pool=QThreadPool::globalInstance();
+    const int threads=pool->maxThreadCount();
+    QSemaphore started, release;
+    pool->setMaxThreadCount(1);
+    pool->start([&]{ started.release(); release.tryAcquire(1,10000); });
+    const auto cleanup=qScopeGuard([&]{
+        release.release();
+        pool->waitForDone();
+        pool->setMaxThreadCount(threads);
+    });
+    ASSERT_TRUE(started.tryAcquire(1,5000));
+    auto drag=[&](int from,int to) {
+        QTest::mousePress(xy,Qt::LeftButton,{},at(from));
+        QTest::mouseRelease(xy,Qt::LeftButton,{},at(to));
+    };
+    drag(0,112);
+    ASSERT_TRUE(strokeHint(window,uiText("正在载入预览…")));
+    QTest::keyClick(xy,Qt::Key_Return);
+    QTest::keyClick(xy,Qt::Key_Escape);
+    ASSERT_EQ(draft.document().originalBytes(),original);
+    drag(0,112);
+    QTest::keyClick(xy,Qt::Key_Return);
+    drag(112,128);
+    QTest::keyClick(xy,Qt::Key_Return);
+    editor->undo(false);
+    drag(112,144);
+    QTest::mouseClick(xy,Qt::RightButton,{},at(144));
+    ASSERT_EQ(draft.document().originalBytes(),original);
+    release.release();
+    ASSERT_TRUE(QTest::qWaitFor([&]{return draft.document().originalBytes()!=original;},5000));
+    const auto scene=BrushScene::build(draft);
+    float end=0;
+    for (const auto& b : scene.brushes) end=std::max(end,b.high.x());
+    EXPECT_NEAR(end,144,1);
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+
 TEST(MapEditor, StrokeExtensionTurnsCameraWithDensePreviewBeforeCommit) {
     Window window;
     window.setAttribute(Qt::WA_DontShowOnScreen);
@@ -1336,8 +1858,77 @@ TEST(MapEditor, StrokeExtensionTurnsCameraWithDensePreviewBeforeCommit) {
     QTest::mousePress(xy,Qt::LeftButton,{},at(0,0));
     for (auto pos : {at(60,0),at(84,-18),at(84,-54)}) QTest::mouseMove(xy,pos);
     QTest::mouseRelease(xy,Qt::LeftButton,{},at(60,-72));
+    ASSERT_TRUE(QTest::qWaitFor([&]{return strokeHint(window,"续建预览 · ");}));
     ASSERT_EQ(draft.document().originalBytes(),original);
     EXPECT_NE(camera->grab().toImage(),sourceView);
+    QList<double> clicks;
+    for (int i=0;i<12;++i) {
+        QElapsedTimer clock;
+        clock.start();
+        QTest::mouseClick(xy,Qt::LeftButton,{},i%2 ? at(0,0) : at(60,-72));
+        clicks.append(clock.nsecsElapsed()/1.e6);
+    }
+    std::sort(clicks.begin(),clicks.end());
+    RecordProperty("handle_click_median_ms",QString::number((clicks[5]+clicks[6])/2,'f',3).toStdString());
+    RecordProperty("handle_click_p95_ms",QString::number(clicks.last(),'f',3).toStdString());
+    // Use the same dense path and viewport for every sample. Measure mouse dispatch
+    // separately from the interval between successive top-view paint events.
+    struct PaintTimes : QObject {
+        QElapsedTimer timer;
+        QList<double> samples;
+        bool eventFilter(QObject*, QEvent* event) override {
+            if (event->type()==QEvent::Paint) {
+                if (timer.isValid()) samples.append(timer.nsecsElapsed()/1.e6);
+                timer.start();
+            }
+            return false;
+        }
+    } paints;
+    QTest::mousePress(xy,Qt::LeftButton,{},at(60,0));
+    QApplication::processEvents();
+    xy->installEventFilter(&paints);
+    QList<double> moves;
+    const auto start=at(60,0);
+    for (int i=0;i<41;++i) {
+        const auto pos=start+QPoint(0,10-std::abs(10-(i+1)%20));
+        QMouseEvent move(QEvent::MouseMove,QPointF(pos),QPointF(xy->mapToGlobal(pos)),
+                         Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QApplication::sendEvent(xy,&move);
+        moves.append(elapsed.nsecsElapsed()/1.e6);
+        QApplication::processEvents();
+    }
+    xy->removeEventFilter(&paints);
+    const auto duringDrag=camera->grab().toImage();
+    EXPECT_NE(duringDrag,sourceView);
+    const auto dir=qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!dir.isEmpty()) {
+        EXPECT_TRUE(duringDrag.save(QDir(dir).filePath("extension-drag-camera.png")));
+        EXPECT_TRUE(xy->grab().save(QDir(dir).filePath("extension-drag-top.png")));
+    }
+    QTest::mouseRelease(xy,Qt::LeftButton,{},start+QPoint(0,1));
+    ASSERT_TRUE(QTest::qWaitFor([&]{return !strokeHint(window,uiText("正在载入预览…"));}));
+    if (!dir.isEmpty()) {
+        EXPECT_TRUE(camera->grab().save(QDir(dir).filePath("extension-final-camera.png")));
+        EXPECT_TRUE(xy->grab().save(QDir(dir).filePath("extension-final-top.png")));
+    }
+    const auto log=window.findChild<QPlainTextEdit*>("console")->toPlainText();
+    RecordProperty("drag_renderer",log.split('\n').filter(uiText("3D 绘制方式 · ")).value(0).toStdString());
+    ASSERT_EQ(draft.document().originalBytes(),original);
+    auto report=[](std::string name, QList<double> samples) {
+        ASSERT_FALSE(samples.isEmpty());
+        std::sort(samples.begin(),samples.end());
+        const int size=int(samples.size());
+        RecordProperty(name+"_samples",size);
+        RecordProperty(name+"_median_ms",QString::number((samples[(size-1)/2]+samples[size/2])/2,'f',3).toStdString());
+        RecordProperty(name+"_p95_ms",QString::number(samples[qCeil(.95*size)-1],'f',3).toStdString());
+    };
+    report("drag_move",moves);
+    report("drag_paint",paints.samples);
+    editor->undo(false);
+    ASSERT_TRUE(QTest::qWaitFor([&]{return strokeHint(window,"续建预览 · ");}));
+    ASSERT_EQ(draft.document().originalBytes(),original);
     // Redraw the live perspective pane while the preview is still pending.
     const auto center=camera->rect().center();
     QTest::mousePress(camera,Qt::RightButton,{},center);
@@ -1859,6 +2450,148 @@ QList<QPoint> terrainHandles(QWidget* view) {
             dots.append(p+QPoint(0,2));
     }
     return dots;
+}
+
+class StrokeExtensionPreview : public testing::Test {
+  protected:
+    Window window;
+    MapEditor* editor{};
+    QWidget* top{};
+    MapDraft* draft{};
+    QByteArray original;
+    QPoint at(int x,int y) const { return emptyFramePixel(top,x+32,y); }
+    void SetUp() override {
+        window.setAttribute(Qt::WA_DontShowOnScreen);
+        window.resize(1440,900);
+        window.show();
+        QApplication::processEvents();
+        editor=static_cast<MapEditor*>(window.centralWidget());
+        auto* studio=static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+        draft=studio->activeDraft();
+        ASSERT_TRUE(draft->addBox({-64,-32,0},{0,32,64},"GRID"));
+        original=draft->document().originalBytes();
+        studio->refreshDraft();
+        editor->findChild<QComboBox*>("editorGrid")->setCurrentText("4");
+        QApplication::processEvents();
+        editor->frame();
+        top=editor->findChild<QWidget*>("topView");
+        ASSERT_TRUE(top);
+        QTest::mouseClick(top,Qt::LeftButton,{},at(-32,-32));
+        auto* extend=editor->findChild<QPushButton*>("extendSelectedStroke");
+        ASSERT_TRUE(extend && extend->isVisible());
+        extend->click();
+    }
+    void undo() { QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier); }
+    void redo() { QTest::keyClick(top,Qt::Key_Y,Qt::ControlModifier); }
+    void commit(int pieces) {
+        ASSERT_EQ(draft->document().originalBytes(),original);
+        QTest::keyClick(top,Qt::Key_Return);
+        ASSERT_EQ(draft->document().entities().first().brushes.size(),1+pieces);
+        editor->undo(false);
+        EXPECT_EQ(draft->document().originalBytes(),original);
+    }
+};
+
+TEST_F(StrokeExtensionPreview, ShortSidewaysSlipOnPressStillJoinsTheCap) {
+    QTest::mousePress(top,Qt::LeftButton,{},at(0,0));
+    QTest::mouseMove(top,at(0,0)+QPoint(0,7));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(92,0));
+    EXPECT_EQ(terrainHandles(top).size(),2);
+    commit(1);
+}
+
+TEST_F(StrokeExtensionPreview, DeliberateSidewaysSegmentIsNotRemovedAndEscapeCancels) {
+    QTest::mousePress(top,Qt::LeftButton,{},at(0,0));
+    QTest::mouseMove(top,at(0,0)+QPoint(0,20));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(92,0));
+    ASSERT_EQ(terrainHandles(top).size(),3);
+    QTest::keyClick(top,Qt::Key_Return);
+    EXPECT_EQ(draft->document().originalBytes(),original);
+    QTest::keyClick(top,Qt::Key_Escape);
+    EXPECT_TRUE(terrainHandles(top).isEmpty());
+    EXPECT_EQ(draft->document().originalBytes(),original);
+}
+
+TEST_F(StrokeExtensionPreview, TwoPointsAreEnoughAndDeleteCannotRemoveTheSource) {
+    dragPreview(top,at(0,0),at(92,0));
+    QTest::mouseClick(top,Qt::LeftButton,{},at(92,0));
+    QTest::keyClick(top,Qt::Key_Delete);
+    undo();
+    commit(1);
+}
+
+TEST_F(StrokeExtensionPreview, InvalidBendCanBeUndoneAndRedoneWithoutLosingTheStroke) {
+    QTest::mousePress(top,Qt::LeftButton,{},at(0,0));
+    QTest::mouseMove(top,at(52,0));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(100,32));
+    ASSERT_EQ(terrainHandles(top).size(),3);
+    QTest::mousePress(top,Qt::LeftButton,{},at(52,0));
+    for (int x : {40,20,-16}) QTest::mouseMove(top,at(x,0));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(-16,0));
+    QTest::keyClick(top,Qt::Key_Return);
+    ASSERT_EQ(draft->document().originalBytes(),original);
+    undo();
+    ASSERT_FALSE(terrainHandles(top).isEmpty());
+    redo();
+    QTest::keyClick(top,Qt::Key_Return);
+    EXPECT_EQ(draft->document().originalBytes(),original);
+    undo();
+    commit(2);
+}
+
+TEST_F(StrokeExtensionPreview, LastValidDragSampleCannotBeCommittedAfterInvalidRelease) {
+    dragPreview(top,at(0,0),at(88,0));
+    QTest::mousePress(top,Qt::LeftButton,{},at(88,0));
+    QTest::mouseMove(top,at(72,0));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(-12,0));
+    QTest::keyClick(top,Qt::Key_Return);
+    ASSERT_EQ(draft->document().originalBytes(),original);
+    undo();
+    commit(1);
+}
+
+TEST_F(StrokeExtensionPreview, DragUsesReleasePositionAndEscapeDropsTheWholePreview) {
+    dragPreview(top,at(0,0),at(88,0));
+    QTest::mousePress(top,Qt::LeftButton,{},at(88,0));
+    QTest::mouseMove(top,at(72,0));
+    QTest::keyClick(top,Qt::Key_Escape);
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(72,0));
+    QTest::keyClick(top,Qt::Key_Return);
+    EXPECT_TRUE(terrainHandles(top).isEmpty());
+    ASSERT_EQ(draft->document().originalBytes(),original);
+    dragPreview(top,at(0,0),at(88,0));
+    QTest::mousePress(top,Qt::LeftButton,{},at(88,0));
+    QTest::mouseMove(top,at(-12,0));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(104,0));
+    QTest::keyClick(top,Qt::Key_Return);
+    const auto built=BrushScene::build(*draft);
+    ASSERT_EQ(built.brushes.size(),2);
+    EXPECT_NEAR(built.brushes.last().high.x(),104,1);
+    editor->undo(false);
+    EXPECT_EQ(draft->document().originalBytes(),original);
+}
+
+TEST_F(StrokeExtensionPreview, InsertDragDeleteAndBranchOnlyEditThePreview) {
+    dragPreview(top,at(0,0),at(100,0));
+    QTest::mouseClick(top,Qt::LeftButton,{},at(50,0));
+    QTest::mouseDClick(top,Qt::LeftButton,{},at(50,0));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(50,0));
+    ASSERT_EQ(terrainHandles(top).size(),2); // Two end handles plus the selected midpoint.
+    dragPreview(top,at(50,0),at(50,24));
+    QTest::keyClick(top,Qt::Key_Delete);
+    ASSERT_EQ(draft->document().originalBytes(),original);
+    EXPECT_EQ(terrainHandles(top).size(),2);
+    undo();
+    dragPreview(top,at(50,24),at(50,-20));
+    redo();
+    if (const auto dir=qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"); !dir.isEmpty())
+        EXPECT_TRUE(top->grab().save(QDir(dir).filePath("extension-bend.png")));
+    QTest::keyClick(top,Qt::Key_Return);
+    const auto scene = BrushScene::build(*draft);
+    ASSERT_EQ(scene.brushes.size(),3);
+    EXPECT_LT(scene.brushes.last().low.y(),-40);
+    editor->undo(false);
+    EXPECT_EQ(draft->document().originalBytes(),original);
 }
 
 TEST(MapEditor, FreehandDoubleClickInsertsAndRaisesAPeakOnOpenAndClosingSegments) {
@@ -5929,6 +6662,57 @@ TEST(MapEditor, BspReportClearsSolidSpawnWarningAfterMovingSpawnAndRecompilingRo
                                                   "origin", "-64 0 48"}}));
     ASSERT_NO_FATAL_FAILURE(verifyBuild(false));
     if (!qEnvironmentVariableIsEmpty("GAMS_EDITOR_QA_ROOT")) tmp.setAutoRemove(false);
+}
+
+TEST(MapEditor, F9AssistantGuidesDuplicateFacesThroughMockRebuild) {
+    QTemporaryDir tmp;
+    Window w;
+    ASSERT_NO_FATAL_FAILURE(openFaceTestRoom(w,tmp,"duplicate-plane"));
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    w.findChild<QLineEdit*>("toolDir")->setText(QString(MOCK_DIR));
+    confirmEditorBuild(w);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 30000));
+    ASSERT_EQ(w.findChild<QLabel*>("buildStatus")->text(),"编译失败");
+    w.findChild<QAction*>("openQuestions")->trigger();
+    auto* dock = w.findChild<QDockWidget*>("assistantQuestions");
+    ASSERT_TRUE(dock && dock->isVisible());
+    dock->findChild<QTabBar*>("mapSections")->setCurrentIndex(1);
+    dock->findChild<QPushButton*>("mapLastBuild")->click();
+    auto* page = dock->findChild<QTextBrowser*>("questionHistory");
+    ASSERT_TRUE(page->toPlainText().contains("重复面")) << page->toPlainText().toStdString();
+    page->anchorClicked(QUrl(page->document()->find("教我修复").charFormat().anchorHref()));
+    auto* next = dock->findChild<QPushButton*>("fixNext");
+    dock->findChild<QPushButton*>("fixLocate")->click();
+    ASSERT_EQ(next->text(),uiText("修改固体…"));
+    ASSERT_TRUE(next->isEnabled());
+    QTimer::singleShot(60,&w,[&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        auto* source = dialog->findChild<QPlainTextEdit*>("problemBrushSource");
+        ASSERT_TRUE(source);
+        const auto marks = source->extraSelections();
+        ASSERT_EQ(marks.size(),2);
+        removeMarkedFace(marks.last().cursor);
+        QTest::qWait(200);
+        auto* save = dialog->findChild<QWidget*>("fixSaveHighlight");
+        ASSERT_TRUE(save && save->isVisible());
+        QTest::mouseClick(save->parentWidget(),Qt::LeftButton);
+    });
+    next->click();
+    ASSERT_EQ(next->text(),uiText("查看编译设置…")) << page->toPlainText().toStdString();
+    ASSERT_TRUE(next->isEnabled());
+    EXPECT_FALSE(page->toPlainText().contains("本项检查通过"));
+    acceptNextEditorBuildDialog(w);
+    next->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.busy(); }, 30000));
+    ASSERT_EQ(w.findChild<QLabel*>("buildStatus")->text(),"编译成功");
+    EXPECT_TRUE(page->toPlainText().contains("本项检查通过")) << page->toPlainText().toStdString();
+    ASSERT_EQ(next->text(),uiText("复查"));
+    next->click();
+    EXPECT_TRUE(page->toPlainText().contains("编译成功"));
+    EXPECT_FALSE(page->toPlainText().contains("重复面"));
+    EXPECT_TRUE(page->toPlainText().contains("map.player_spawn"));
 }
 
 TEST(MapEditor, F9DuplicatePlaneDoubleClickMarksBothSourceFacesAndRepairClearsError) {

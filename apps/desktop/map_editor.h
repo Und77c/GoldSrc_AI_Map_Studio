@@ -2,6 +2,7 @@
 #include "problem_location.h"
 #include "brush_clipboard.h"
 #include "selection_curve.h"
+#include "stroke_drag.h"
 #include "core/map_core/freehand.h"
 #include "brush_selection.h"
 #include "map_models.h"
@@ -39,6 +40,17 @@ class QPushButton;
 
 namespace gams {
 class EntityStudio;
+class EntityGuide;
+class DoorLesson;
+class BuildEvidence;
+namespace guidance { enum class Action; }
+class AssistantQuestions;
+class CarveReview;
+class InteriorTexture;
+struct TutorialAnswer;
+class ToolPractice;
+class TutorPanel;
+enum class LessonCourse;
 class EditorMaterials;
 class MapViewport;
 class ViewportLayout;
@@ -48,6 +60,22 @@ class MapEditor final : public QWidget {
   public:
     explicit MapEditor(EntityStudio& studio, QWidget* parent = nullptr, QString shapeLibraryDirectory = {});
     int selectedEntity() const;
+    const BrushScene& brushScene() const { return scene; }
+    void showEntityGuide();
+    void showDoorLesson();
+    void showQuestions();
+    void refreshBuildAnswers();
+    void showTutorPanel();
+    std::function<QStringList()> compilerIssues;
+    const BuildEvidence* lessonBuild{};
+    std::function<void(LessonCourse, bool, bool)> openPractice;
+    void openLessonPractice();
+    void startBeginnerPractice();
+    void startToolPractice();
+    void startPractice(LessonCourse course, bool room, bool inChat, unsigned plan = 0,
+                       QList<LessonCourse> stages = {});
+    QList<LessonCourse> remainingStages() const;
+    unsigned currentRoomPlan() const;
     void populateCommandBar(QToolBar*, QMenu* windows, QAction* build);
     void addBrushActions(QMenu*);
     QAction* distanceAction() const;
@@ -55,6 +83,7 @@ class MapEditor final : public QWidget {
     void saveSessionLayout();
     void revealDocument();
     bool locateProblem(const ProblemLocation& location);
+    void openLocatedSource(int owner, int index);
     void listUnrenderableBrushes();
     ViewportLayout* viewportLayout() const { return workspace; }
     void restoreConfiguration(const QSettings&);
@@ -105,6 +134,16 @@ class MapEditor final : public QWidget {
 
   private:
     friend class MapViewport;
+    friend class ToolPractice;
+    friend class MountainDemo;
+    friend class CarveReview;
+    friend class InteriorTexture;
+    InteriorTexture* interiorTexture{};
+    CarveReview* carveReview{};
+    ToolPractice* toolPractice{};
+    void prepareBeginnerViews();
+    QPoint practicePixel(QWidget* pane, QVector3D world) const;
+    void fitPracticeViews();
     friend class SurfacePanel;
     bool eventFilter(QObject* watched, QEvent* event) override;
     EntityStudio& studio;
@@ -148,12 +187,13 @@ class MapEditor final : public QWidget {
     void editPath(PathCommand);
     BrushKeys hiddenBrushes;
     QHash<QPair<int,int>,QByteArray> hiddenBrushIdentity;
-    bool visibilityRefresh{};
+    bool visibilityRefresh{}, clearingAfterEdit{};
     QSettings* barSettings{};
     bool textureMoveLock{true}, textureScaleLock{true}, vertexUvLock{}, faceAxes{};
     bool strictVertices{true}, weldVertices{true}, mergeCoplanar{true}, maskedTextures{true};
     bool gridSnap{true};
     bool grid3d{}, uvGrid{}, ignoreGroups{}, drawLinks{}, selectOnHover{};
+    bool showSoundRange{true};
     bool cordonEnabled{}, cordonViews{true}, dynamicSky{}, entityOpacity{};
     bool transparentToolTextures{};
     QVector3D cordonLow{-256,-256,-256}, cordonHigh{256,256,256};
@@ -238,10 +278,15 @@ class MapEditor final : public QWidget {
     void applySelectedSegments();
     void confirmPrimitive();
     void createPattern(QVector3D anchor, int axis);
-    void createBrushes(const std::function<Result<bool>(MapDraft&, const QString&)>& generate);
+    void createBrushes(const std::function<Result<bool>(MapDraft&, const QString&)>& generate, bool block = false);
     const char* creationInstructions() const;
     std::optional<FreehandStroke> stroke;
     std::optional<StrokeExtension> strokeExtension;
+    StrokeDragCache strokeDragCache;
+    QFutureWatcherBase* strokeValidation{};
+    bool confirmAfterValidation{};
+    void cancelStrokeValidation();
+    void refreshExtension(const MapDraft&);
     double extensionPickDistance{};
     bool extensionSelected() const;
     std::optional<StoredRidge> editingRidge;
@@ -270,6 +315,7 @@ class MapEditor final : public QWidget {
     QCheckBox* showStrokeSeams{};
     void showStrokeControls(bool visible);
     void refreshStroke();
+    TutorialAnswer checkDrawing(bool repair);
     bool freehandSelected() const;
     QList<QVector3D> pathNodes;
     QList<std::pair<QVector3D, QVector3D>> pathLinks;
@@ -310,6 +356,26 @@ class MapEditor final : public QWidget {
     QLabel *cursorStatus{}, *selectionStatus{}, *gridStatus{};
     QPushButton *walkButton, *deleteButton, *hollowButton;
     QPushButton *sizeButton, *entityPropertiesButton;
+    EntityGuide* entityGuide{};
+    DoorLesson* doorLesson{};
+    bool chatLesson{};
+    void ensureDoorLesson();
+    QList<LessonCourse> goalStages;
+    int stageIndex{};
+    bool canStartNextStage() const;
+    void beginChatLesson(LessonCourse course, unsigned plan = 0, QList<LessonCourse> stages = {}, int index = -1);
+    void endChatLesson();
+    AssistantQuestions* questions{};
+    void setupQuestions(QMainWindow* frame);
+    TutorPanel* tutorPanel{};
+    void guideDoorPair(int subject, int peer);
+    QUuid practiceRoom;
+    void refreshDoorLesson();
+    quint64 lessonMaterialRevision{};
+    void reportLessonResult(guidance::Action action, const QUuid& source, quint64 before,
+                            const QString& error = {}, FaceKey face = {-1,-1,-1});
+    void hideEvent(QHideEvent* event) override;
+    void refreshEntityGuide(bool rebuild = false);
     struct CurvePreview {
         QMap<QPair<int,int>, QByteArray> sources;
         SelectionCurve geometry;
@@ -393,6 +459,7 @@ class MapEditor final : public QWidget {
     void openShapeLibrary();
     void focusPlacementGrid();
     QPushButton* libraryButton{};
+    QPushButton* entityLibraryButton{};
     void previewPaste(QVector3D offset);
     void duplicateBrush();
     void duplicateSolids(QVector3D delta);

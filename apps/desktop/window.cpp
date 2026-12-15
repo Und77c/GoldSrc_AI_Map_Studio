@@ -7,10 +7,8 @@
 #include "compile_options.h"
 #include "compile_file_copies.h"
 #include "map_editor.h"
-#include "model_browser.h"
+#include "resource_browser.h"
 #include "wad_browser.h"
-#include "sprite_browser.h"
-#include "sound_browser.h"
 #include "asset_manager.h"
 #include "core/map_core/source.h"
 #include "services/compiler/history.h"
@@ -182,10 +180,19 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     auto* file = menuBar()->addMenu(uiText("文件(&F)"));
     createAction = file->addAction(uiText("新建工程…"));
     openAction = file->addAction(uiText("打开工程…"));
+    openAction->setObjectName("openProjectFile");
     connect(createAction, &QAction::triggered, this, &Window::newDialog);
     connect(openAction, &QAction::triggered, this, [this] {
         auto p = QFileDialog::getOpenFileName(this, uiText("打开工程"), {}, uiText("GAMS 工程 (project.gams)"));
         if (!p.isEmpty()) {
+            if (mapWorkspace) {
+                const auto input = Project::open(p);
+                if (!input) return alert(this, input.error());
+                if (auto* existing = mapWorkspace->findDocument(input.value().map, input.value().root)) {
+                    mapWorkspace->reuse(existing, input.value());
+                    return;
+                }
+            }
             auto r = openInMapWindow([&](Window& target) { return target.openProject(p); });
             if (!r)
                 alert(this, r.error());
@@ -199,14 +206,9 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     explorer.setRootIsDecorated(false);
     explorer.setAlternatingRowColors(true);
     auto* wadBrowser = new WadBrowser(this);
-    auto* modelBrowser = new ModelBrowser(this);
-    auto* sprites = new SpriteBrowser(this);
-    auto* sounds = new SoundBrowser(this);
+    resourceBrowser = new ResourceBrowser(this);
     assetsPanel = new AssetManager(this);
     wadBrowser->setObjectName("wadBrowser");
-    modelBrowser->setObjectName("modelBrowser");
-    sprites->setObjectName("spriteBrowser");
-    sounds->setObjectName("soundBrowser");
     assetsPanel->setObjectName("assetManager");
     assetsPanel->currentDraft = [this](const QString& path) -> std::optional<MapDocument> {
         if (studio.draft() && QFileInfo(studio.draft()->sourcePath()) == QFileInfo(path))
@@ -227,17 +229,12 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             QFileInfo(snapshot->mapPath) != QFileInfo(studio.draft()->sourcePath())) return {};
         return snapshot;
     };
-    assetsPanel->openFile = [this, wadBrowser, modelBrowser, sprites, sounds](const QString& path, const QString& type,
-                                                                      int member, const QString& sha) {
+    assetsPanel->openFile = [this, wadBrowser](const QString& path, const QString& type, int member, const QString& sha) {
         QWidget* target = nullptr;
         if (type == "WAD" && wadBrowser->openWads({path}, sha, member))
             target = wadBrowser;
-        if (type == "MDL" && modelBrowser->openModel(path, sha))
-            target = modelBrowser;
-        if (type == "SPR" && sprites->openSprite(path, sha))
-            target = sprites;
-        if (type == "WAV" && sounds->openSound(path, sha))
-            target = sounds;
+        else if (resourceBrowser->openFile(path, type, sha))
+            target = resourceBrowser;
         if (target)
             showToolWindow(target);
         return target != nullptr;
@@ -619,10 +616,8 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     detectionLayout->addWidget(&detect, 0, Qt::AlignLeft);
     detectionLayout->addWidget(&toolInfo, 1);
     addToolWindow(&console, uiText("编译日志"));
-    addToolWindow(modelBrowser, uiText("模型浏览器"));
+    addToolWindow(resourceBrowser, uiText("资源浏览器"));
     addToolWindow(wadBrowser, uiText("WAD 浏览器"));
-    addToolWindow(sprites, uiText("精灵浏览器"));
-    addToolWindow(sounds, uiText("声音浏览器"));
     addToolWindow(assetsPanel, uiText("资源管理器"));
     console.setReadOnly(true);
     console.setPlaceholderText(uiText("编译开始后，命令和输出会显示在这里。"));
@@ -723,6 +718,10 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         auto v = watcher.result();
         setBusy(false);
         if (v.kind == "build") {
+            if (lastEditorBuild.pending()) {
+                lastEditorBuild.finish(v.path, v.status, v.report);
+                editor->refreshBuildAnswers();
+            }
             v.status = buildStatus(v.status);
             logArchive = v.path;
         }
@@ -887,7 +886,11 @@ Result<bool> Window::openProject(const QString& path) {
     QString mapPath = source.isEmpty() ? untitledMapPath : source;
     if (!studio.openMap(mapPath))
         return Error{"project.map", uiText("未切换工程。请检查地图文件或保留当前草稿。"), mapPath};
-    project = p.value();
+    bindProject(p.value(), path);
+    return true;
+}
+void Window::bindProject(const Project& input, const QString& path) {
+    project = input;
     project.assetRoots=AssetManager::configuredRoots(project);
     refreshEditorRoots();
     historyRoot = project.root;
@@ -917,7 +920,6 @@ Result<bool> Window::openProject(const QString& path) {
     status.setText(uiText("已打开工程"));
     listHistory();
     setBusy(false);
-    return true;
 }
 QMap<Stage, QString> Window::stagePaths(const QString& key) const {
     const auto paths = settings.value(key).toMap();
@@ -1067,6 +1069,11 @@ void Window::startBuild(BuildRequest req, std::optional<GamePlaytest> playtest) 
     req.options = {threads.value(), runVis && vis == "full", runRad && extraRad.isChecked(),
                    runVis && vis == "fast", req.options.onlyEntities};
     req.timeoutMs = timeout.value() * 1000;
+    // Only the editor F9 path supplies a profile. Capture after all input transforms are configured.
+    if (!req.editorProfile.isEmpty()) {
+        lastEditorBuild.begin(req);
+        editor->refreshBuildAnswers();
+    }
     launchBuild(std::move(req), Family(family.currentIndex()), playtest);
 }
 void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<GamePlaytest> playtest) {

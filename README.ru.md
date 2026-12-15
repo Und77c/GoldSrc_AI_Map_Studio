@@ -8,7 +8,7 @@
 
 Смените язык в **F2 → Общие → Оформление → Язык**. Откройте [руководство](docs/manual/ru/getting-started.md) клавишей **F1** и нажмите **Ctrl+F** для поиска. Для измерения расстояний нажмите **Ctrl+Shift+D**. [Сочетания клавиш](docs/manual/ru/shortcuts.md)
 
-**beta.18** · Окна настроек и инструментов учитывают длину подписей. В узком окне справки F1 главы выбираются из списка. В двумерных видах названия сущностей больше не накладываются друг на друга.
+**beta.19** · При построении вдоль линии редактор автоматически делит результат на части до 2 048 тел. Пока вы перетаскиваете узел, дальние участки отображаются упрощённо. В справке F1 можно найти параметры компиляции из окна F9.
 
 ## Что нового
 
@@ -19,7 +19,7 @@
 
 ## Скачать
 
-**0.1.0-beta.18** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.18/GAMS-0.1.0-beta.18-win-x64.zip) · [Windows x86 (ZIP, 32 бита)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.18/GAMS-0.1.0-beta.18-win-x86.zip)
+**0.1.0-beta.19** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.19/GAMS-0.1.0-beta.19-win-x64.zip) · [Windows x86 (ZIP, 32 бита)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.19/GAMS-0.1.0-beta.19-win-x86.zip)
 
 В архив x64 входят SDHLT и HLTools, в архив x86 — только SDHLT. Распакуйте архив целиком и запустите `gams.exe`. В [руководстве для начинающих](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Руководство) показано, как открыть карту. Комната из примера входит в исходный код.
 

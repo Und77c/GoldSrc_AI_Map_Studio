@@ -1,5 +1,17 @@
 # Compiler Studio
 
+## 选中笔刷的本地检查
+
+`checkBrushInput` 接收一个 `MapBrush`、源实体序号和固体序号，复用 MAP 输入检查的平面及贴图轴规则。再检查几何是否未封闭、能否计算体积，以及是否低于默认的 8 立方单位。返回的 `Finding` 保留源编号。体积小属于警告，无法读取的笔刷单独提示。
+
+该入口不读取磁盘、不执行编译，也不检查整图泄漏。桌面助手在当前选区按需调用。用 `gams_tests.exe --gtest_filter=SelectedBrush.*:MapDiagnostics.*` 验证。
+
+## M12 站立空间候选点
+
+原有的 `checkPlayerClearance` 仍只检查地图实体。`probePlayerClearance` 允许课程按优先顺序提供一组假想出生点，同一轮检查复用静态固体和玩家碰撞盒。返回的 `sites` 只包含真实实体，首个通过的候选单独放在 `suggestedSpawn`。草稿未完整解析、存在跳过的静态固体或所有候选都未通过时，不提供坐标。此检查不判断地面支撑、动态障碍、出生规则或实际游戏表现。
+
+[单元测试](../../tests/unit/player_clearance.cpp)覆盖与障碍接触、相交、坐标越界、候选顺序和实体列表隔离。[M12 验收](../../docs/qa/assistant-m12.md)另测房间内的选择与撤销。
+
 ## F9 雕刻接缝修复
 
 `BuildRequest::repairCarvedSurfaces` 默认关闭。SDHLT 或 HLTools 的 BSP 阶段成功后，在阶段文件复制、VIS 和 RAD 之前检查构建副本。仅处理标准、尚无可见性和光照数据的 BSP 30。没有有效标记、存在扩展数据、雕刻范围外意外开放边、模型匹配不唯一或容量超限时保留编译器输出。单独补面不会修复地图泄漏或碰撞。

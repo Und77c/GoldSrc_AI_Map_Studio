@@ -49,6 +49,59 @@ TEST(Wad, ImageImportRoundTripsMaskedPixelsAndAllMips) {
         EXPECT_EQ(pixels.value().pixel(pixels.value().width()-1, 0), qRgb(20, 75, 125));
     }
 }
+TEST(Wad, MaskedPreviewUsesBinaryAlphaEvenWhenReducingColors) {
+    QImage image(32, 32, QImage::Format_ARGB32);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 32; ++x)
+            image.setPixel(x, y, qRgba(x * 8, y * 8, 255, x < 6 ? 127 : 128));
+    gams::wad::ImageTextureReport report;
+    const auto data = gams::wad::fromImage(image, "{GRATE", {}, &report);
+    ASSERT_TRUE(data);
+    ASSERT_TRUE(report.reduced);
+    EXPECT_EQ(report.preview.pixelIndex(5, 0), 255);
+    EXPECT_EQ(qAlpha(report.preview.pixel(5, 0)), 0);
+    EXPECT_NE(report.preview.pixelIndex(6, 0), 255);
+    EXPECT_EQ(qAlpha(report.preview.pixel(6, 0)), 255);
+    QTemporaryDir tmp;
+    ASSERT_TRUE(write(tmp.filePath("grate.wad"), data.value()));
+    const auto archive = Archive::open(tmp.filePath("grate.wad"));
+    ASSERT_TRUE(archive);
+    const auto decoded = archive.value().image(0, 0);
+    ASSERT_TRUE(decoded);
+    EXPECT_EQ(report.preview.convertToFormat(QImage::Format_ARGB32), decoded.value().convertToFormat(QImage::Format_ARGB32));
+}
+TEST(Wad, WaterReservesFogEntriesAcrossAllMips) {
+    EXPECT_TRUE(gams::wad::validImageTextureName("!12345678901234"));
+    for (const auto* name : {"!", "!123456789012345", "!!SEA", "{!SEA", "!{SEA", "SEA!"})
+        EXPECT_FALSE(gams::wad::validImageTextureName(name));
+    QTemporaryDir tmp;
+    for (const int colors : {8, 256}) {
+        QImage image(32, 32, QImage::Format_RGB32);
+        for (int y = 0; y < image.height(); ++y)
+            for (int x = 0; x < image.width(); ++x)
+                image.setPixel(x, y, qRgb((x + y * 32) % colors, 32, 132));
+        gams::wad::ImageTextureReport report;
+        const auto data = gams::wad::fromImage(image, "!LAKE", {qRgb(10, 20, 30), 77}, &report);
+        ASSERT_TRUE(data);
+        EXPECT_EQ(report.reduced, colors == 256);
+        const auto path = tmp.filePath("lake.wad");
+        ASSERT_TRUE(write(path, data.value()));
+        const auto archive = Archive::open(path);
+        ASSERT_TRUE(archive);
+        const auto& entry = archive.value().entries().first();
+        ASSERT_EQ(entry.name, "!LAKE");
+        EXPECT_EQ(data.value().mid(entry.offset + entry.mip.paletteOffset + 9, 6), QByteArray::fromHex("0a141e4d0000"));
+        for (int level = 0; level < 4; ++level) {
+            const auto count = (32 >> level) * (32 >> level);
+            const auto pixels = data.value().mid(entry.offset + entry.mip.offsets[level], count);
+            EXPECT_FALSE(pixels.contains(char(3)) || pixels.contains(char(4)));
+        }
+        const auto decoded = archive.value().image(0, 0);
+        ASSERT_TRUE(decoded);
+        EXPECT_EQ(decoded.value().convertToFormat(QImage::Format_ARGB32), report.preview.convertToFormat(QImage::Format_ARGB32));
+        if (colors == 8) EXPECT_EQ(decoded.value().convertToFormat(QImage::Format_RGB32), image);
+    }
+}
 TEST(Wad, PackedWadUsesBoundedRootEntry) {
     QTemporaryDir temp;
     const auto bytes = read(sample("workshop.wad"));

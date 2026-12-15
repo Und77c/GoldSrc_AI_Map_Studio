@@ -1,6 +1,8 @@
 #include "ui_language.h"
+#include "diagnostics.h"
 #include "game_resources.h"
 #include "installed_game_models.h"
+#include "resource_browser.h"
 #include "game_fgd_profiles.h"
 #include "mcp_service_dialog.h"
 #include <QDesktopServices>
@@ -18,6 +20,11 @@
 #include "core/map_core/autosave.h"
 #include "core/map_core/source.h"
 #include "map_editor.h"
+#include "door_lesson.h"
+#include "assistant_questions.h"
+#include "tool_practice.h"
+#include "mountain_join.h"
+#include "interior_texture.h"
 #include "player_clearance_dialog.h"
 #include "manual_search.h"
 #include "core/wad_core/archive.h"
@@ -39,18 +46,55 @@
 #include <QFileDialog>
 #include <QFontDatabase>
 #include <QImageReader>
+#include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QTemporaryFile>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QPainter>
+#include <QPainterPath>
 #include <QStatusBar>
+#include <QStackedWidget>
 #include <QScrollBar>
 #include <QToolBar>
 #include <algorithm>
 
 namespace gams {
 namespace {
+QIcon mapAssistantIcon() {
+    QPixmap image(48, 48);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.scale(2, 2);
+    const QColor ink("#20394d");
+    painter.setPen(QPen(ink, 1.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.setBrush(QColor("#83dfff"));
+    QPainterPath bubble;
+    bubble.moveTo(6, 3);
+    bubble.lineTo(18, 3);
+    bubble.quadTo(23, 3, 23, 8);
+    bubble.lineTo(23, 14);
+    bubble.quadTo(23, 19, 18, 19);
+    bubble.lineTo(11, 19);
+    bubble.lineTo(5, 23);
+    bubble.lineTo(5, 19);
+    bubble.quadTo(1, 18, 1, 14);
+    bubble.lineTo(1, 8);
+    bubble.quadTo(1, 3, 6, 3);
+    painter.drawPath(bubble);
+    painter.setBrush(Qt::NoBrush);
+    painter.setPen(QPen(ink, 2.3, Qt::SolidLine, Qt::RoundCap));
+    QPainterPath question;
+    question.moveTo(9, 8.5);
+    question.cubicTo(9, 5, 15.5, 5, 15, 8.8);
+    question.cubicTo(14.8, 10.6, 12, 10.6, 12, 12.4);
+    painter.drawPath(question);
+    painter.drawPoint(QPointF(12, 15.8));
+    return QIcon(image);
+}
+
 Result<bool> readableEditorWad(const QString& path) {
     const auto archive = wad::Archive::open(path);
     if (!archive) return archive.error();
@@ -72,6 +116,14 @@ void showFeedback(QWidget* parent) {
     category->addItem(uiText("功能提议"), uiText("希望增加什么功能？\n\n你会在什么情况下使用它？\n"));
     category->addItem(uiText("其他"), uiText("请描述你想反馈的事情：\n"));
     layout->addRow(uiText("反馈类型"), category);
+    auto* diagnostic = new QPushButton(uiText("诊断反馈…"), dialog);
+    diagnostic->setObjectName("openDiagnosticFeedback");
+    layout->addRow(diagnostic);
+    QObject::connect(diagnostic, &QPushButton::clicked, dialog, [parent, category, dialog] {
+        const int index = category->currentIndex();
+        dialog->accept();
+        diagnostics::showReport(parent, {}, index);
+    });
 
     auto* github = new QPushButton(uiText("在 GitHub Issues 中反馈"), dialog);
     const QUrl mailto("mailto:q529545453@gmail.com");
@@ -173,6 +225,7 @@ void showReferenceManual(QWidget* parent) {
 
 void Window::changeDisplayLanguage(const QString& code) {
     if (!switchUiLanguage(code, *this)) return;
+    if (mapWorkspace) mapWorkspace->refreshTabs();
     editor->refreshLanguageLabels();
     studio.refreshLanguageLabels();
     refreshReportLabels();
@@ -300,9 +353,11 @@ namespace {
 struct TextureInput {
     QImage image;
     QSize original;
-    bool masked{};
+    QString format;
+    int holes{};
+    bool partial{};
 };
-Result<TextureInput> readTextureInput(const QString& path) {
+Result<TextureInput> readTextureInput(const QString& path, bool blueKey = false) {
     QImageReader reader(path);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
@@ -310,45 +365,78 @@ Result<TextureInput> readTextureInput(const QString& path) {
     if (format!="png" && format!="jpeg" && format!="bmp")
         return Error{"wad.image",uiText("请选择有效的 PNG、JPEG 或 BMP 图片。"),path};
     const auto size = reader.size();
-    if (size.isEmpty() || qint64(size.width())*size.height()>32000000)
-        return Error{"wad.image",uiText("原图最多 3200 万像素，请先缩小图片。"),path};
+    if (size.isEmpty())
+        return Error{"wad.image",uiText("请选择有效的 PNG、JPEG 或 BMP 图片。"),path};
+    if (qint64(size.width())*size.height()>32000000)
+        return Error{"wad.image",uiText("原图 %1 × %2，超过 3200 万像素，请先缩小图片。")
+                     .arg(size.width()).arg(size.height()),path};
     auto image = reader.read();
     if (image.isNull())
         return Error{"wad.image", reader.errorString(), path};
     const auto original = image.size();
-    image = image.scaled(wad::imageTextureSize(original),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
-    if (image.hasAlphaChannel()) {
-        image=image.convertToFormat(QImage::Format_ARGB32);
+    if (blueKey) {
+        // Remove the key before filtering, so edges do not blend with blue.
+        image.convertTo(QImage::Format_ARGB32);
         for (int y = 0; y < image.height(); ++y) {
-            const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
-            if (std::any_of(line,line+image.width(),[](QRgb p){return qAlpha(p)<128;}))
-                return TextureInput{image,original,true};
+            auto* row = reinterpret_cast<QRgb*>(image.scanLine(y));
+            for (int x = 0; x < image.width(); ++x)
+                if ((row[x] & 0xffffff) == 0x0000ff) row[x] = 0;
         }
     }
-    return TextureInput{image,original,false};
+    image = image.scaled(wad::imageTextureSize(original),Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+    image.convertTo(QImage::Format_ARGB32);
+    if (image.isNull()) return Error{"wad.image",uiText("请选择有效的 PNG、JPEG 或 BMP 图片。"),path};
+    TextureInput input{image, original, QString::fromLatin1(format.toUpper())};
+    for (int y = 0; y < image.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); ++x) {
+            const auto a = qAlpha(row[x]);
+            input.holes += a < 128;
+            input.partial |= a > 0 && a < 255;
+        }
+    }
+    return input;
 }
-QString textureName(QString name,bool masked) {
-    name=name.trimmed().toUpper();
-    if (masked && !name.startsWith('{')) name.prepend('{');
-    return name;
+QString maskProblem(const TextureInput& input) {
+    if (!input.holes) return uiText("没有镂空区域。请用透明 PNG，或手动选「透明纹理」并勾选纯蓝底（RGB 0, 0, 255）。");
+    if (input.holes == input.image.width() * input.image.height())
+        return uiText("转换后整张图都透明，请保留一些可见像素。");
+    return {};
+}
+QPixmap texturePreview(const QImage& image) {
+    QPixmap tile(128, 128);
+    QPainter p(&tile);
+    p.fillRect(tile.rect(), Qt::darkGray);
+    QRect area(QPoint(), image.size().scaled(tile.size(), Qt::KeepAspectRatio));
+    area.moveCenter(tile.rect().center());
+    p.setClipRect(area);
+    for (int y = 0; y < tile.height(); y += 8)
+        for (int x = 0; x < tile.width(); x += 8)
+            p.fillRect(x, y, 8, 8, ((x+y)/8)%2 ? Qt::lightGray : Qt::white);
+    p.drawImage(area, image);
+    return tile;
 }
 }
 Result<QString> Window::importTextureImage(const QString& path, QString name, const QString& directory) {
     const auto input=readTextureInput(path);
     if (!input) return input.error();
-    name=textureName(name,input.value().masked);
-    const auto result=storeTextureImage(input.value().image,name,directory);
+    name=name.trimmed().toUpper();
+    if (input.value().holes && !name.startsWith('!') && !name.startsWith('{')) name.prepend('{');
+    if (name.startsWith('{')) {
+        const auto problem = maskProblem(input.value());
+        if (!problem.isEmpty()) return Error{"wad.image", problem, path};
+    }
+    const auto bytes = wad::fromImage(input.value().image, name);
+    if (!bytes) return bytes.error();
+    const auto result=storeTextureImage(bytes.value(),name,directory);
     if (result) editor->selectMaterial(name);
     return result;
 }
-Result<QString> Window::storeTextureImage(const QImage& image,const QString& name,const QString& directory) {
+Result<QString> Window::storeTextureImage(const QByteArray& bytes,const QString& name,const QString& directory) {
     if (!studio.activeDraft() || !QFileInfo(directory).isDir() || gameTree(QFileInfo(directory).canonicalFilePath()))
         return Error{"wad.import",uiText("请选择游戏目录之外的工程文件夹。"),directory};
     if (editor->hasMaterial(name))
         return Error{"wad.name", uiText("地图已加载同名纹理，请更换纹理名。"), name};
-    auto bytes = wad::fromImage(image, name);
-    if (!bytes)
-        return bytes.error();
     QDir dir(directory);
     const auto textureDir = dir.canonicalPath() + "/gams_textures";
     if (!dir.mkpath("gams_textures") || !dir.cd("gams_textures") ||
@@ -356,7 +444,7 @@ Result<QString> Window::storeTextureImage(const QImage& image,const QString& nam
         return Error{"wad.import", uiText("无法创建工程纹理目录。"), directory};
     const auto output = dir.filePath("gams_" + name + ".wad");
     QTemporaryFile file(dir.filePath("import-XXXXXX.tmp"));
-    if (!file.open() || file.write(bytes.value()) != bytes.value().size() || !file.flush())
+    if (!file.open() || file.write(bytes) != bytes.size() || !file.flush())
         return Error{"wad.write", file.errorString(), output};
     file.close();
     if (!file.rename(output))
@@ -376,7 +464,7 @@ QString Window::chooseTextureImage(QWidget* parent) {
     dialog.setObjectName("textureImageImport");
     dialog.setWindowTitle(uiText("添加图片纹理"));
     QFormLayout form(&dialog);
-    QLabel limits(uiText("支持 PNG、JPEG、BMP，原图最多 3200 万像素。纹理宽高会自动调整为 16 的倍数，每边 16–512 像素。最多 256 色；透明纹理使用 255 色加 1 个透明色。"));
+    QLabel limits(uiText("PNG、JPEG、BMP，原图最多 3200 万像素。输出宽高须为 16 的倍数，每边 16–512 像素。"));
     limits.setWordWrap(true);
     form.addRow(&limits);
     QHBoxLayout files,folders;
@@ -388,11 +476,58 @@ QString Window::chooseTextureImage(QWidget* parent) {
     files.addWidget(&file);
     files.addWidget(&browse);
     form.addRow(uiText("图片"),&files);
-    QLabel conversion;
+    enum Kind { Automatic, Regular, Water, Masked };
+    QComboBox kind;
+    kind.setObjectName("textureImageType");
+    kind.addItems({uiText("自动识别"), uiText("普通纹理"), uiText("水纹理"), uiText("透明纹理")});
+    form.addRow(uiText("纹理类型"), &kind);
+    QCheckBox blueKey(uiText("纯蓝底也镂空（RGB 0, 0, 255）"));
+    blueKey.setObjectName("textureBlueKey");
+    form.addRow(&blueKey);
+    wad::WaterFog fog;
+    QHBoxLayout waterOptions;
+    QPushButton color;
+    color.setObjectName("textureFogColor");
+    auto showColor = [&] {
+        QPixmap swatch(22, 16);
+        swatch.fill(QColor::fromRgb(fog.color));
+        color.setIcon(QIcon(swatch));
+        color.setText(QColor::fromRgb(fog.color).name().toUpper());
+    };
+    showColor();
+    connect(&color, &QPushButton::clicked, &dialog, [&] {
+        const auto chosen = QColorDialog::getColor(QColor::fromRgb(fog.color), &dialog, uiText("水下雾色"));
+        if (chosen.isValid()) { fog.color = chosen.rgb(); showColor(); }
+    });
+    QSpinBox density;
+    density.setObjectName("textureFogDensity");
+    density.setRange(0, 255);
+    density.setValue(fog.density);
+    QLabel strength(uiText("浓度（0–255）"));
+    waterOptions.addWidget(&color);
+    waterOptions.addWidget(&strength);
+    waterOptions.addWidget(&density);
+    form.addRow(uiText("水下雾色"), &waterOptions);
+    QHBoxLayout resultRow;
+    QVBoxLayout details;
+    QLabel thumbnail, verdict, conversion, description;
+    thumbnail.setObjectName("textureImagePreview");
+    thumbnail.setFixedSize(128, 128);
+    verdict.setObjectName("textureImageVerdict");
+    auto bold = verdict.font();
+    bold.setBold(true);
+    verdict.setFont(bold);
     conversion.setObjectName("textureConversionSize");
-    form.addRow(&conversion);
+    description.setObjectName("textureImageDetails");
+    resultRow.addWidget(&thumbnail);
+    for (auto* line : {&verdict, &conversion, &description}) {
+        line->setWordWrap(true);
+        details.addWidget(line);
+    }
+    resultRow.addLayout(&details, 1);
+    form.addRow(&resultRow);
     form.addRow(uiText("纹理名"),&name);
-    QLabel naming(uiText("名称最多 15 位，可用英文字母、数字、下划线和加减号。透明图片会自动加上 { 前缀，计入长度。"));
+    QLabel naming(uiText("最多 15 位，可用英文字母、数字、下划线和加减号。自动添加的 ! 或 { 也占一位。"));
     naming.setWordWrap(true);
     form.addRow(&naming);
     const auto mapDir=QFileInfo(studio.openedPath()).absolutePath();
@@ -411,41 +546,88 @@ QString Window::chooseTextureImage(QWidget* parent) {
     add->setText(uiText("自动转换并添加"));
     form.addRow(&buttons);
     TextureInput input;
-    QString readError, added;
+    QString readError, added, prefix, suggested;
+    auto textureName = [&] {
+        auto label = name.text().trimmed().toUpper();
+        if (!label.startsWith(prefix)) label.prepend(prefix);
+        return label;
+    };
     auto validate=[&] {
-        const auto label=textureName(name.text(),input.masked);
+        const auto label=textureName();
         QString problem=readError;
-        if (!input.image.isNull()) {
-            if (!wad::validImageTextureName(label)) problem=uiText("请输入符合限制的纹理名。");
+        if (!input.image.isNull() && problem.isEmpty()) {
+            if (!wad::validImageTextureName(label) || (prefix.isEmpty() && (label.startsWith('!') || label.startsWith('{'))))
+                problem=uiText("请输入符合限制的纹理名。");
             else if (editor->hasMaterial(label) || QFileInfo::exists(QDir(folder.text()).filePath("gams_textures/gams_"+label+".wad")))
                 problem=uiText("已有同名纹理，请换一个名称。");
             else if (folder.text().isEmpty() || !QFileInfo(folder.text()).isDir() || gameTree(folder.text()))
                 problem=uiText("请选择游戏目录之外的工程文件夹。");
         }
-        message.setText(problem);
+        message.setText(problem.isEmpty() && !input.image.isNull() && label != name.text()
+                        ? uiText("写入名称为 %1").arg(label) : problem);
         add->setEnabled(!input.image.isNull() && problem.isEmpty());
     };
-    auto read=[&] {
-        input={};
-        conversion.clear();
-        readError.clear();
-        if (!file.text().isEmpty()) {
-            const auto result=readTextureInput(file.text());
-            if (!result) readError=result.error().message;
-            else {
-                input=result.value();
-                conversion.setText(uiText("原图 %1 × %2 → WAD3 纹理 %3 × %4")
-                    .arg(input.original.width()).arg(input.original.height()).arg(input.image.width()).arg(input.image.height()));
-                QString base=QFileInfo(file.text()).completeBaseName().toUpper();
-                base.replace(QRegularExpression("[^A-Z0-9_+-]+"),"_");
-                if (base.isEmpty() || base=="_") base="TEXTURE";
-                name.setText(textureName(base.left(input.masked ? 14 : 15),input.masked));
-                if (useImageDir && folder.text().isEmpty()) folder.setText(QFileInfo(file.text()).absolutePath());
+    bool keyed = false;
+    auto refresh=[&](bool newFile) {
+        const bool useBlue = kind.currentIndex() == Masked && blueKey.isChecked();
+        if (newFile || keyed != useBlue) {
+            keyed = useBlue;
+            input = {};
+            readError.clear();
+            if (!file.text().isEmpty()) {
+                const auto result = readTextureInput(file.text(), keyed);
+                if (!result) readError = result.error().message;
+                else input = result.value();
             }
         }
+        QString base = QFileInfo(file.text()).completeBaseName().toUpper();
+        auto type = Kind(kind.currentIndex());
+        if (type == Automatic)
+            type = base.startsWith('!') ? Water : (base.startsWith('{') || input.holes) ? Masked : Regular;
+        prefix = type == Water ? "!" : type == Masked ? "{" : "";
+        form.setRowVisible(&waterOptions, type == Water);
+        form.setRowVisible(&blueKey, kind.currentIndex() == Masked);
+        thumbnail.clear();
+        conversion.clear();
+        description.clear();
+        if (input.image.isNull()) {
+            verdict.setText(file.text().isEmpty() ? uiText("选择图片后检查规格并预览。") : uiText("规格不符合"));
+            validate();
+            return;
+        }
+        if (base.startsWith('!') || base.startsWith('{')) base.remove(0, 1);
+        base.replace(QRegularExpression("[^A-Z0-9_+-]+"),"_");
+        if (base.isEmpty() || base=="_") base="TEXTURE";
+        auto custom = name.text().trimmed();
+        const bool autoName = newFile || custom == suggested;
+        if (custom.startsWith('!') || custom.startsWith('{')) custom.remove(0, 1);
+        suggested = prefix + base.left(15 - prefix.size());
+        name.setText(autoName ? suggested : prefix + custom);
+        if (useImageDir && folder.text().isEmpty()) folder.setText(QFileInfo(file.text()).absolutePath());
+
+        readError = type == Masked ? maskProblem(input) : QString();
+        wad::ImageTextureReport report;
+        const auto encoded = wad::fromImage(input.image, prefix + "PREVIEW", fog, &report);
+        if (!encoded) readError = encoded.error().message;
+        else thumbnail.setPixmap(texturePreview(report.preview));
+        const bool adjusted = input.original != input.image.size() || report.reduced || input.partial ||
+                              (type != Masked && input.holes) || keyed;
+        verdict.setText(!readError.isEmpty() ? uiText("规格不符合") :
+                        adjusted ? uiText("可添加，会自动转换") : uiText("规格符合"));
+        conversion.setText(input.format + "  " + uiText("原图 %1 × %2 → WAD3 纹理 %3 × %4")
+            .arg(input.original.width()).arg(input.original.height()).arg(input.image.width()).arg(input.image.height()));
+        QStringList notes;
+        notes << (type == Water ? uiText("水纹理 · 最多 254 色。建议用可无缝平铺的 128 × 128 图片。") :
+                  type == Masked ? uiText("透明纹理 · 最多 255 色。Alpha 低于 128 时镂空，其余完全显示。") :
+                  uiText("普通纹理 · 最多 256 色。"));
+        if (report.reduced) notes << uiText("颜色过多，将自动减色。");
+        if (type != Masked && (input.holes || input.partial)) notes << uiText("此类型会去掉透明效果。");
+        description.setText(notes.join(' '));
         validate();
     };
-    connect(&file,&QLineEdit::textChanged,&dialog,read);
+    connect(&file,&QLineEdit::textChanged,&dialog,[&]{ refresh(true); });
+    connect(&kind,&QComboBox::currentIndexChanged,&dialog,[&]{ refresh(false); });
+    connect(&blueKey,&QCheckBox::toggled,&dialog,[&]{ refresh(false); });
     connect(&name,&QLineEdit::textChanged,&dialog,validate);
     connect(&folder,&QLineEdit::textChanged,&dialog,validate);
     connect(&browse,&QPushButton::clicked,&dialog,[&] {
@@ -463,14 +645,17 @@ QString Window::chooseTextureImage(QWidget* parent) {
             message.setText(uiText("草稿已改变，请重新选择纹理。"));
             return;
         }
-        const auto label=textureName(name.text(),input.masked);
-        const auto result=storeTextureImage(input.image,label,folder.text());
+        const auto label=textureName();
+        fog.density = quint8(density.value());
+        const auto bytes = wad::fromImage(input.image, label, fog);
+        if (!bytes) { message.setText(bytes.error().message); return; }
+        const auto result=storeTextureImage(bytes.value(),label,folder.text());
         if (!result) { message.setText(result.error().message); return; }
         added=label;
         dialog.accept();
     });
-    validate();
-    dialog.resize(500,dialog.sizeHint().height());
+    refresh(true);
+    dialog.resize(570,dialog.sizeHint().height());
     dialog.exec();
     return added;
 }
@@ -553,9 +738,10 @@ void Window::refreshEditorRoots() {
     }
     const auto resources = settings.value("editor/game/resources").toMap();
     editorAssetRoots = gameSearchRoots(resources, roots, context.root);
-    editor->setModelRoots(editorAssetRoots, installedModelRoots(
-        settings.value("editor/game/profile", "Counter-Strike").toString(), studio.fgdPaths(),
-        resources, localSteamRoot()));
+    const auto profile = settings.value("editor/game/profile", "Counter-Strike").toString();
+    const auto installed = installedModelRoots(profile, studio.fgdPaths(), resources, localSteamRoot());
+    editor->setModelRoots(editorAssetRoots, installed);
+    resourceBrowser->setRoots(profile, resources, editorAssetRoots, installed);
 }
 QStringList Window::configuredWads() const {
     return settings.value("editor/game/resources").toMap().value("wads").toStringList() + toolResources.wads;
@@ -719,6 +905,7 @@ void Window::changeEvent(QEvent* event) {
 }
 
 void Window::updateMapWindowTitle() {
+    const bool wasDirty = mapDirty;
     auto name = QFileInfo(studio.openedPath()).fileName();
     QString title = "GoldSrc AI Map Studio";
     const auto version = QCoreApplication::applicationVersion();
@@ -728,6 +915,11 @@ void Window::updateMapWindowTitle() {
     mapDirty = studio.draft() && studio.draft()->dirty();
     setWindowModified(mapDirty);
     if (mapWorkspace && mapWorkspace->activeDocument() == this) mapWorkspace->setWindowModified(mapDirty);
+    if (mapWorkspace) {
+        const int i = mapWorkspace->pages->indexOf(this);
+        if (i >= 0 && (wasDirty != mapDirty || mapWorkspace->tabs->tabData(i).toString() != studio.openedPath()))
+            mapWorkspace->refreshTabs();
+    }
 }
 
 Result<Window*> Window::openInMapWindow(const std::function<Result<bool>(Window&)>& load) {
@@ -753,18 +945,14 @@ Result<bool> Window::loadMapFile(const QString& path, const QString& filter) {
 }
 
 Window* Window::showMapFile(const QString& path, const QString& filter, bool entityPage) {
-    auto windows = mapWindows();
-    windows.removeAll(this);
-    windows.prepend(this);
     const QFileInfo source(path);
-    const auto existing = std::find_if(windows.begin(), windows.end(), [&](Window* window) {
-        return window->studio.draft() && (QFileInfo(window->studio.openedPath()) == source ||
-                                          QFileInfo(window->studio.draft()->sourcePath()) == source);
-    });
-    Window* targetWindow;
-    if (existing != windows.end()) {
-        targetWindow = *existing;
-        targetWindow->activateMapWindow();
+    Window* targetWindow = mapWorkspace ? mapWorkspace->findDocument(path) : nullptr;
+    if (targetWindow) {
+        mapWorkspace->reuse(targetWindow);
+    } else if (!mapWorkspace && studio.draft() &&
+               (QFileInfo(studio.openedPath()) == source || QFileInfo(studio.draft()->sourcePath()) == source)) {
+        targetWindow = this;
+        activateMapWindow();
     } else {
         const auto result = openInMapWindow([&](Window& target) { return target.loadMapFile(path, filter); });
         if (!result) {
@@ -777,6 +965,19 @@ Window* Window::showMapFile(const QString& path, const QString& filter, bool ent
     rememberOpenedMapDirectory(path);
     if (entityPage) targetWindow->showToolWindow(&targetWindow->studio);
     return targetWindow;
+}
+
+void Window::populateMapMenu(QMenu* menu) {
+    menu->clear();
+    for (auto* window : mapWindows()) {
+        const auto source = window->studio.openedPath();
+        auto label = source == window->untitledMapPath ? QFileInfo(source).fileName() : QDir::toNativeSeparators(source);
+        if (window->mapDirty) label += " *";
+        auto* action = menu->addAction(label.replace('&', "&&"));
+        action->setCheckable(true);
+        action->setChecked(window == this);
+        connect(action, &QAction::triggered, window, [window] { window->activateMapWindow(); });
+    }
 }
 
 void Window::setupEditor(QMenu* file) {
@@ -1033,7 +1234,7 @@ void Window::setupEditor(QMenu* file) {
     for (const auto* id : {"compilerStudio", "buildHistory", "console", "bspInspector", "qaReport"})
         addToolWindowAction(compileTools, id);
     auto* resourceTools = advanced->addMenu(uiText("资源与预览"));
-    for (const auto* id : {"assetManager", "modelBrowser", "wadBrowser", "spriteBrowser", "soundBrowser"})
+    for (const auto* id : {"assetManager", "resourceBrowser", "wadBrowser"})
         addToolWindowAction(resourceTools, id);
     editor->properties = [this] { showMapProperties(editor->selectedEntity()); };
     auto* extensions = menuBar()->addMenu(uiText("扩展(&X)"));
@@ -1141,24 +1342,12 @@ void Window::setupEditor(QMenu* file) {
     windows->addSeparator();
     auto* maps = windows->addMenu(uiText("已打开的地图"));
     maps->setObjectName("openMapWindows");
-    connect(maps, &QMenu::aboutToShow, maps, [this, maps] {
-        maps->clear();
-        for (auto* window : mapWindows()) {
-            const auto source = window->studio.openedPath();
-            auto label = source == window->untitledMapPath ? QFileInfo(source).fileName() : QDir::toNativeSeparators(source);
-            if (window->isWindowModified()) label += " *";
-            auto* action = maps->addAction(label.replace('&', "&&"));
-            action->setCheckable(true);
-            action->setChecked(window == this);
-            connect(action, &QAction::triggered, window, [window] {
-                window->activateMapWindow();
-            });
-        }
-    });
+    connect(maps, &QMenu::aboutToShow, maps, [this, maps] { populateMapMenu(maps); });
     windows->addSeparator();
     windows->addAction(messages->toggleViewAction());
     windows->addAction(exportLog);
     editor->populateCommandBar(bar,windows,build);
+    view->insertAction(loadWads, editor->findChild<QAction*>("barSoundRange"));
     bar->addSeparator();
     fileButton(undo,QStyle::SP_ArrowBack);
     fileButton(redo,QStyle::SP_ArrowForward);
@@ -1171,6 +1360,135 @@ void Window::setupEditor(QMenu* file) {
     manual->setObjectName("openReferenceManual");
     manual->setShortcut(QKeySequence::HelpContents);
     connect(manual, &QAction::triggered, this, [this] { showReferenceManual(this); });
+    auto* tutor = help->addAction(uiText("制图助手"));
+    tutor->setObjectName("openTutorPanel");
+    connect(tutor, &QAction::triggered, editor, &MapEditor::showTutorPanel);
+    auto* guide = help->addAction(uiText("实体百科…"));
+    guide->setObjectName("openEntityGuide");
+    connect(guide, &QAction::triggered, editor, &MapEditor::showEntityGuide);
+    auto* lesson = help->addAction(uiText("互动跟练…"));
+    lesson->setObjectName("openDoorLesson");
+    connect(lesson, &QAction::triggered, editor, &MapEditor::showDoorLesson);
+    auto* questions = help->addAction(mapAssistantIcon(), uiText("地图助手…"));
+    questions->setObjectName("openQuestions");
+    questions->setToolTip(uiText("地图助手"));
+    questions->setStatusTip(questions->toolTip());
+    connect(questions, &QAction::triggered, editor, &MapEditor::showQuestions);
+    bar->addAction(questions);
+    editor->lessonBuild = &lastEditorBuild;
+    editor->compilerIssues = [this] { return lastEditorBuild.summary(studio.activeDraft()); };
+    if (mapWorkspace) {
+        const auto practiceWindow = [this](LessonCourse course, bool room, bool inChat, bool beginner,
+                                            bool tools = false, std::optional<int> demo = {}) {
+            const auto plan = !beginner && inChat && course == LessonCourse::FirstMap ? editor->currentRoomPlan() : 0u;
+            const auto stages = !beginner && inChat && !room ? editor->remainingStages() : QList<LessonCourse>{};
+            auto result = mapWorkspace->open([=](Window& target) -> Result<bool> {
+                const auto file = tools ? QStringLiteral("tool-practice.map") :
+                                  room ? QStringLiteral("door-walk.map") : lessonInfo(course).practice;
+                if (file.isEmpty()) {
+                    if (!target.studio.activeDraft()) return Error{"lesson.new", uiText("无法打开练习图。"), {}};
+                    return true;
+                }
+                QFile sample(":/lessons/" + file);
+                if (!sample.open(QIODevice::ReadOnly) || !target.untitled.isValid())
+                    return Error{"lesson.open", uiText("无法打开练习图。"), {}};
+                const auto path = target.untitled.filePath(file);
+                if (!QFile::copy(":/lessons/workshop.wad", target.untitled.filePath("workshop.wad")))
+                    return Error{"lesson.wad", uiText("无法打开练习图。"), {}};
+                auto written = writeFile(path, sample.readAll());
+                if (!written) return written.error();
+                return target.loadMapFile(path, {});
+            });
+            if (!result) {
+                QMessageBox::warning(this, uiText("互动跟练…"), result.error().message);
+                return false;
+            }
+            auto* target = result.value()->editor;
+            // Saved layouts restore on the first event loop turn and can hide the assistant.
+            if (demo && tools) {
+                const auto* draft = result.value()->studio.activeDraft();
+                if (!draft) return false;
+                QTimer::singleShot(0, target, [page = result.value(), target, id = draft->documentId(),
+                                               revision = draft->revision(), tool = *demo] {
+                    const auto* current = page->studio.activeDraft();
+                    if (!current || current->documentId() != id || current->revision() != revision ||
+                        page->mapWorkspace->activeDocument() != page) return;
+                    ToolPractice::demonstrate(*target, tool);
+                });
+            } else if (beginner) QTimer::singleShot(0, target, tools ? &MapEditor::startToolPractice : &MapEditor::startBeginnerPractice);
+            else {
+                target->frame();
+                target->startPractice(course, room, inChat, plan, stages);
+            }
+            return true;
+        };
+        editor->openPractice = [practiceWindow](LessonCourse course, bool room, bool inChat) {
+            practiceWindow(course, room, inChat, false);
+        };
+        auto* beginnerGuide = help->addAction(uiText("新手引导"));
+        beginnerGuide->setObjectName("openBeginnerGuide");
+        auto* panel = static_cast<AssistantQuestions*>(findChild<QDockWidget*>("assistantQuestions"));
+        panel->setGuideAction(beginnerGuide);
+        panel->openToolDemo = [practiceWindow](int tool) {
+            return practiceWindow(LessonCourse::FirstMap, false, true, true, true, tool);
+        };
+        panel->openInteriorDemo = [this](const QString& texture) -> QString {
+            if (mapWorkspace->activeDocument() != this) return "请回到要查看的地图再演示。";
+            const auto sample = InteriorTexture::practiceMap(*editor);
+            if (!sample) return sample.error().message;
+            const auto result = mapWorkspace->open([&](Window& target) -> Result<bool> {
+                if (!target.untitled.isValid() ||
+                    !QFile::copy(":/lessons/workshop.wad", target.untitled.filePath("workshop.wad")))
+                    return Error{"interior.open", "无法创建内部面练习图。", {}};
+                const auto path = target.untitled.filePath("interior-texture.map");
+                const auto written = writeFile(path, sample.value());
+                if (!written) return written.error();
+                return target.loadMapFile(path, {});
+            });
+            if (!result) return result.error().message;
+            auto* target = result.value()->editor;
+            InteriorTexture::demonstrate(*target, texture);
+            return "已打开独立练习图。原图保持不变。";
+        };
+        panel->openMountainDemo = [this]() -> QString {
+            if (mapWorkspace->activeDocument() != this) return "请回到要查看的地图再演示。";
+            const auto plan = MountainDemo::prepare(*editor);
+            if (!plan) return plan.error().message;
+            const auto result = mapWorkspace->open([&](Window& target) -> Result<bool> {
+                if (!target.untitled.isValid() ||
+                    !QFile::copy(":/lessons/workshop.wad", target.untitled.filePath("workshop.wad")))
+                    return Error{"mountain.open", "无法创建山体练习副本。", {}};
+                const auto path = target.untitled.filePath("mountain-join.map");
+                const auto written = writeFile(path, plan.value().practiceMap);
+                if (!written) return written.error();
+                return target.loadMapFile(path, {});
+            });
+            if (!result) return result.error().message;
+            auto* target = result.value()->editor;
+            QTimer::singleShot(0, target, [target, join = plan.value()] {
+                MountainDemo::start(*target, join);
+            });
+            return plan.value().example ? "已新开内置横纵山体练习图。原图保持不变。"
+                                        : "已把两座山体复制到新练习图。连接只在副本中演示。";
+        };
+        connect(beginnerGuide, &QAction::triggered, this, [editor = editor, panel, practiceWindow] {
+            editor->showQuestions();
+            panel->offerBeginnerGuide([practiceWindow](bool tools) {
+                return practiceWindow(LessonCourse::FirstMap, false, true, true, tools);
+            });
+        });
+        auto* current = findChild<QAction*>("questionCoursePractice");
+        current->setVisible(true);
+        connect(current, &QAction::triggered, editor, &MapEditor::openLessonPractice);
+        auto* practice = findChild<QAction*>("questionPractice");
+        practice->setVisible(true);
+        connect(practice, &QAction::triggered, editor, [this] {
+            editor->openPractice(LessonCourse::Door, true, true);
+        });
+    }
+    auto* systemInfo = help->addAction(uiText("系统信息…"));
+    systemInfo->setObjectName("openSystemInfo");
+    connect(systemInfo, &QAction::triggered, this, [this] { diagnostics::showSystemInfo(this); });
     auto* feedback = help->addAction(uiText("反馈…"));
     feedback->setObjectName("openFeedback");
     connect(feedback, &QAction::triggered, this, [this] { showFeedback(this); });
@@ -1241,6 +1559,7 @@ bool Window::saveEditorCopy(bool repeat) {
         QMessageBox::warning(this, uiText("保存地图"), published.error().message);
         return false;
     }
+    updateMapWindowTitle();
     editor->refresh();
     recordOperation("export");
     statusBar()->showMessage(uiText("已保存 ") + name);
@@ -1313,6 +1632,9 @@ bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, con
     CompileOptions dialog(settings, visMode, radMode, this, historicalProfile, action, seedDir.text(), prepare,
                           [this] { showConfiguration(true); }, parameterFamilies, offerTerrainLayers,
                           [this] { editTextureLight({}); }, [this] { return editorRadPath(); });
+    if (action == CompileAction::StartBuild)
+        if (auto* dock = findChild<QDockWidget*>("assistantQuestions"))
+            static_cast<AssistantQuestions*>(dock)->guideBuild(dialog);
     if (dialog.exec() != QDialog::Accepted)
         return false;
     if (terrainLayers) *terrainLayers = dialog.useTerrainLayers() && terrainLayersSupported();

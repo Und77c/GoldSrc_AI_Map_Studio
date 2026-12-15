@@ -98,6 +98,53 @@ TEST(WalkEntities, ReplaysCs16DllDryMovementAt100Hz) {
     }
     EXPECT_TRUE(csv.atEnd());
 }
+TEST(WalkEntities, HalfLifeScalesClientInputBeforeSpeedCapAndPreservesViewOnReset) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-512,-512,-32}, {512,512,0}, "FLOOR"));
+    WalkEntities walk(draft, BrushScene::build(draft), {}, WalkGame::HalfLife);
+    EXPECT_FLOAT_EQ(walk.walker().viewOffset, 28.f);
+    auto speed = [&](QVector3D input, bool slow) {
+        walk.resetWalker(false);
+        QVector3D pos{0,0,36.03125f}, velocity;
+        for (int i = 0; i < 60; ++i) walk.advance(pos, velocity, input, false, .01f, slow);
+        return velocity.length();
+    };
+    EXPECT_NEAR(speed({1,0,0}, false), 320.f, .01f);
+    EXPECT_NEAR(speed({1,0,0}, true), 120.f, .01f);
+    EXPECT_NEAR(speed({1,1,0}, true), std::sqrt(2.f) * 120, .01f);
+    walk.resetWalker(true);
+    EXPECT_FLOAT_EQ(walk.walker().viewOffset, 12.f);
+    walk.resetWalker(false);
+    EXPECT_FLOAT_EQ(walk.walker().viewOffset, 28.f);
+    QVector3D pos{0,0,36.03125f}, velocity;
+    auto duck = [&] { walk.advance(pos, velocity, {1,0,0}, false, .01f, false, 320, 10, true); };
+    for (int i = 0; i < 21; ++i) duck();
+    EXPECT_NEAR(walk.walker().viewOffset, 11.f, .01f);
+    EXPECT_NEAR(velocity.x(), 320.f, .01f);
+    for (int i = 0; i < 60; ++i) duck();
+    EXPECT_TRUE(walk.walker().hull.crouched);
+    EXPECT_NEAR(walk.walker().viewOffset, 12.f, .01f);
+    EXPECT_NEAR(velocity.x(), 320.f * .333f, .01f);
+}
+TEST(WalkEntities, HalfLifeRepeatsFullJumpsAndOnlyLimitsExcessiveTakeoffSpeed) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-1024,-128,-32}, {1024,128,0}, "FLOOR"));
+    const auto floor = BrushScene::build(draft);
+    WalkerState state{WalkGame::HalfLife};
+    QVector3D pos{0,0,36.03125f}, velocity{500,0,0};
+    floor.advanceWalker(state, pos, velocity, {}, true, .01f);
+    const float jump = velocity.z();
+    EXPECT_GT(jump, 250.f);
+    EXPECT_FLOAT_EQ(velocity.x(), 500.f);
+    EXPECT_FLOAT_EQ(state.staminaMs, 0.f);
+    for (int i = 0; i < 100 && !state.grounded; ++i)
+        floor.advanceWalker(state, pos, velocity, {}, false, .01f);
+    ASSERT_TRUE(state.grounded);
+    velocity.setX(600);
+    floor.advanceWalker(state, pos, velocity, {}, true, .01f);
+    EXPECT_FLOAT_EQ(velocity.z(), jump);
+    EXPECT_NEAR(velocity.x(), 320.f * 1.7f * .65f, .02f);
+}
 TEST(WalkEntities, CounterStrafeStopsSoonerThanReleasingTheKey) {
     MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(d.addBox({-256,-64,-32}, {512,64,0}, "FLOOR"));

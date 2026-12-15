@@ -2,6 +2,18 @@
 
 MCP 客户端调用 read_tutorials 时，服务按问题从文章索引中选出至多三篇相关资料，返回出处、摘要、段落号和正文哈希。服务优先读取哈希匹配的本机正文；缺少正文时返回索引中的摘录。桌面“帮助”菜单提供 The303 和 TWHL 的网站入口。
 
+中文检索忽略“三种”“几种”等表示数量的双字词，避免单凭数量匹配无关文章。问题中的实体、制图主题和完整短语仍参与检索。可运行 `gams_tests.exe --gtest_filter=TutorialReading.*` 复测无关提问和带有数量的制图问题。
+
+M30 在正文匹配和规划建议之前检查问题。单问旅行计划、下周菜单等日常安排时，即使已选中实体也不推荐制图教程。明确提到地图或游戏界面时仍会检索，例如「海岛旅行主题地图」和「游戏主菜单怎么改」。相关用例见 [EverydayPlansDoNotRecommendMappingTutorials](../../tests/unit/tutorial_reading.cpp)。
+
+## M23 专题与诊断
+
+制图专题直接使用 `catalog.json` 的 33 组多语种步骤。`sourceDigest` 通过 URL 从 `reading.json` 查原文 SHA-256，界面显示前 12 位。版本标识指向编写教程时的来源，不能据此判断用户电脑上有全文。打开专题不加载全文库。其他问题仍可通过 `study` 在后台检索。
+
+`troubleshooting.cpp` 区分用户提问和报告。前者识别术语和特定组合，例如「双开关」和「延迟触发」。后者优先使用检查规则，只有通用 `compiler.output` 才在前 320 个字符中按诊断行开头识别已知报错。未知描述、实体名和任意路径都不能充当报告的分类指令。分类只影响助手说明，不更改编译状态与课程判定。
+
+运行 `gams_tests.exe --gtest_filter=TutorialReading.*` 和 `gams_ui_tests.exe --gtest_filter=AssistantEvidence.M23*:AssistantQuestions.M23*:AssistantQuestions.LocalizedExamplesResolveInAllFiveLanguages`。参见 [M23 的来源与边界](../../docs/qa/assistant-m23.md)。
+
 ## 本机原文与离线复现
 
 - Windows 正文目录为 `%LOCALAPPDATA%/GAMS/tutorial-reading/v1`。已有 J.A.C.K. 教程缓存的电脑可用下面的命令准备或校验本机正文。这项工作不需要下载、插图包、模型或游戏。重开程序后载入新缓存。

@@ -3,6 +3,7 @@
 #include <QTimer>
 #include <QWidget>
 #include <memory>
+#include <optional>
 class QCheckBox;
 class QFileSystemModel;
 class QLabel;
@@ -15,7 +16,7 @@ class Waveform;
 class SoundOutput;
 class SoundBrowser final : public QWidget {
   public:
-    explicit SoundBrowser(QWidget* parent = nullptr);
+    explicit SoundBrowser(QWidget* parent = nullptr, const std::optional<QString>& treeDirectory = {});
     ~SoundBrowser() override;
     static QString chooseSound(QWidget* parent, const QString& start, const QStringList& directories);
     bool openSound(const QString& path, const QString& expectedHash = {});
@@ -36,8 +37,8 @@ class SoundBrowser final : public QWidget {
     QString source;
     QString directory;
     QPushButton* useSound = nullptr;
-    QFileSystemModel* files;
-    QListView* list;
+    QFileSystemModel* files{};
+    QListView* list{};
     Waveform* graph;
     QLabel *title, *metadata, *time, *status, *cueTime;
     QPushButton* start;

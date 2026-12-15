@@ -1,0 +1,60 @@
+block	我想学画一个方块
+block	教我画个盒子
+block	带我做一个方块吧
+block	教我创建长方体
+block	从零教我画方块
+bind	我想学怎么绑定门板
+bind	带我把方块变成滑动门
+bind	教我做一块门板
+bind	教我把固体绑定成门
+bind	带我做个平移门
+door	教我用按钮打开这扇门
+door	我想学按开关开门
+door	带我做按扭控制的门
+door	带我用按钮开滑动门
+door	教我把按钮和门连起来
+light	教我放一个点光源
+light	带我加盏灯
+light	我想学放灯
+light	教我怎么放置 light
+light	教我在这里加个灯
+choice	我想做个门
+choice	能教我做个门吗
+choice	我想学做门
+choice	带我做扇门
+choice	帮我做个门吧
+link	按钮按了门没开
+link	为什么连接不上
+link	点开关后门没动
+link	我连不上这扇门
+link	这个按钮没反应咋办
+link	门为啥不动啊
+link	按钮跟门怎么接起来
+link	怎么让按钮控制门
+field	门的速度填多少
+field	speed 从哪里来的
+field	wait 是什么意思
+field	这个门的移动速度
+field	targetname 有啥用
+field	坐标在哪儿看
+build	上一次编译有什么错
+build	刚才编译出错了
+build	F9 报错怎么办
+build	编译为什么没成功
+build	上次编译结果呢
+check	检查选区的引用
+check	帮我检查下资源
+check	检查所选对象
+check	有没有缺资源
+check	查查选中的东西有没有问题
+step	接下来点哪个
+step	现在该做啥
+step	然后呢
+step	刚才那一步为什么要做
+step	下一步怎么操作
+step	我卡住了怎么办
+unknown	帮我查今天的天气
+unknown	写一首关于大海的诗
+unknown	帮我算一下房贷
+unknown	帮忙翻译一篇论文
+unknown	如何养好一只猫

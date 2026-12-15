@@ -1,12 +1,14 @@
 #pragma once
 #include "ui_language.h"
 #include "brush_scene.h"
+#include <QDir>
 #include <QKeySequence>
 #include <QSet>
 #include <QSettings>
 #include <QStringList>
 #include <array>
 #include <algorithm>
+#include <span>
 
 namespace gams {
 struct WalkControls {
@@ -14,7 +16,10 @@ struct WalkControls {
     static constexpr std::array<const char*, Count> ids{"forward", "back", "left", "right", "jump", "slow", "use", "crouch"};
     static constexpr std::array<const char*, Count> labels{"前进", "后退", "左移", "右移", "跳跃", "慢走", "使用", "蹲伏"};
     static constexpr std::array<int, 6> speeds{210, 220, 230, 240, 250, 260};
+    static constexpr std::array<int, 2> halfLifeSpeeds{270, BrushScene::halfLifeWalkSpeed};
     static constexpr auto speedSetting = "editor/navigation/walkMaxSpeed";
+    static constexpr auto halfLifeSpeedSetting = "editor/navigation/halfLifeMaxSpeed";
+    WalkGame game = WalkGame::CounterStrike;
     int maxSpeed = BrushScene::defaultWalkSpeed;
     static constexpr auto airAccelerationSetting = "editor/navigation/walkAirAcceleration";
     int airAcceleration = BrushScene::defaultAirAcceleration;
@@ -55,11 +60,33 @@ struct WalkControls {
         for (int input : inputs) parts.append(keyName(input));
         return parts.isEmpty() ? uiText("未绑定") : parts.join(" / ");
     }
+    static WalkGame gameFor(const QString& profile, const QString& modDir) {
+        const auto name = profile.simplified().toLower();
+        const auto mod = QDir::cleanPath(QDir::fromNativeSeparators(modDir.trimmed())).section('/', -1).toLower();
+        if (name == "counter-strike" || name.startsWith("counter-strike ") || name == "cs" || name == "cs 1.6" ||
+            name == "cstrike" || mod == "cstrike" || mod == "czero" || mod == "czeror")
+            return WalkGame::CounterStrike;
+        return WalkGame::HalfLife;
+    }
+    static std::span<const int> speedChoices(WalkGame game) {
+        if (game == WalkGame::HalfLife) return halfLifeSpeeds;
+        return speeds;
+    }
+    static const char* speedKey(WalkGame game) {
+        return game == WalkGame::HalfLife ? halfLifeSpeedSetting : speedSetting;
+    }
+    static int savedSpeed(const QSettings& settings, WalkGame game) {
+        const int speed = settings.value(speedKey(game)).toInt();
+        const auto values = speedChoices(game);
+        if (std::ranges::find(values, speed) != values.end()) return speed;
+        return game == WalkGame::HalfLife ? BrushScene::halfLifeWalkSpeed : BrushScene::defaultWalkSpeed;
+    }
     static WalkControls load(const QSettings& settings) {
         WalkControls result;
+        result.game = gameFor(settings.value("editor/game/profile", "Counter-Strike").toString(),
+                              settings.value("editor/game/resources").toMap().value("modDir").toString());
+        result.maxSpeed = savedSpeed(settings, result.game);
         if (settings.value(airAccelerationSetting).toInt() == 100) result.airAcceleration = 100;
-        const int speed = settings.value(speedSetting, BrushScene::defaultWalkSpeed).toInt();
-        if (std::find(speeds.begin(), speeds.end(), speed) != speeds.end()) result.maxSpeed = speed;
         const auto saved = settings.value("editor/navigation/walkKeys").toMap();
         const auto allowed = choices();
         QSet<int> used;

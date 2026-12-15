@@ -15,6 +15,7 @@ class ShapeLibrary {
     QList<ShapeCategory> categories() const;
     QStringList savedNames(const QString& category = {}) const;
     Result<bool> save(QString name, const MapDraft&, const BrushKeys&, const QString& category = {}) const;
+    Result<bool> saveFragment(QString name, const BrushClipboard&, const QString& category = {}) const;
     Result<QByteArray> readEntry(QString name, const QString& category = {}) const;
     Result<BrushClipboard> load(QString name, const QString& category = {}) const;
 

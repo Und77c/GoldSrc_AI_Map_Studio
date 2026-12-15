@@ -1,4 +1,5 @@
 #include "window.h"
+#include "diagnostics.h"
 #include "map_workspace.h"
 #include "ui_language.h"
 #include "view_renderer.h"
@@ -37,10 +38,24 @@ int main(int argc, char** argv) {
 #ifdef GAMS_VIEWPORT_LAB
     app.setProperty("gamsAutomaticUpdateChecks",false);
 #endif
+    std::optional<gams::diagnostics::Session> session;
+#if defined(Q_OS_WIN) && !defined(GAMS_VIEWPORT_LAB)
+    const auto local = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (!local.isEmpty() && !app.arguments().contains("--smoke-test"))
+        session.emplace(local + "/diagnostics");
+#endif
     auto* window = new gams::MapWorkspace;
     QPointer<gams::MapWorkspace> liveWindow(window);
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->show();
+#ifndef GAMS_VIEWPORT_LAB
+    if (!app.arguments().contains("--smoke-test") && !app.arguments().contains("--run-map"))
+        QTimer::singleShot(0, window, &gams::MapWorkspace::offerBeginnerGuide);
+#endif
+    if (session && !session->previous.isEmpty())
+        QTimer::singleShot(0, window, [window, incident = session->previous] {
+            gams::diagnostics::showReport(window, incident);
+        });
 #ifdef GAMS_VIEWPORT_LAB
     if (app.arguments().contains("--lab-demo")) {
         const auto dir=QDir(app.applicationDirPath()).filePath("viewport-demo");

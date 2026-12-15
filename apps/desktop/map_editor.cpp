@@ -1,12 +1,22 @@
 #include "ui_language.h"
 #include "map_editor.h"
+#include "mountain_join.h"
+#include "carve_review.h"
+#include "interior_texture.h"
+#include "entity_guide.h"
+#include "door_lesson.h"
+#include "assistant_questions.h"
+#include "tool_practice.h"
+#include "tutor_panel.h"
 #include "object_distance.h"
+#include "sound_range.h"
 #include "user_preferences.h"
 #include "core/map_core/primitive_profile.h"
 #include "core/map_core/source.h"
 #include "viewport_layout.h"
 #include "pattern_dialog.h"
 #include "shape_library_dialog.h"
+#include "entity_library.h"
 #include "brush_selection.h"
 #include "brush_rotation.h"
 #include "entity_rotation.h"
@@ -23,6 +33,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCache>
+#include <QScopeGuard>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QCryptographicHash>
@@ -42,6 +53,7 @@
 #include <QLabel>
 #include <QMap>
 #include <QLineEdit>
+#include <QShortcut>
 #include <QPlainTextEdit>
 #include <QTextBlock>
 #include <QProgressDialog>
@@ -97,12 +109,31 @@ QVector3D pointOrigin(const PointStamp& stamp) {
 }
 constexpr int freehandShape = -1, patternShape = -2;
 constexpr int walkStepMs = 10;
+QString walkButtonText(WalkGame game, bool walking) {
+    const auto action = walking ? uiText("结束行走  F5") : uiText("行走预览  F5");
+    return action + (game == WalkGame::HalfLife ? QStringLiteral(" · Half-Life") : QStringLiteral(" · CS"));
+}
 constexpr auto boxInstructions = "拖出虚线框。拖框内移动，拖白点调大小，右侧参数实时预览。右键或 Enter 创建，Esc 取消。";
 constexpr auto strokeInstructions = "按住左键画线，靠近亮起的起点可闭合。松开后可拖动控制点。右键或 Enter 生成，Esc 取消。";
-enum Tool { Select, Box, PointEntity, ClipBrush, Vertex, FacePaint, SampleTexture, Decal, Path, Magnify, CameraTool };
+using namespace editorTools;
 const std::array<const char*, 11> toolKeys{"Shift+S", "Shift+B", "Shift+E", "Shift+X", "Shift+V",
                                           "Shift+A", "", "Shift+D", "Shift+P", "Shift+G","Shift+C"};
+// Same order as Tool, independent of the toolbar's visual order.
+constexpr std::array<const char*, 11> toolUsage{
+    "选中和移动物体。点线框或中心叉，拖动选区内部就能移动。",
+    "画出房间的外形。在顶视图拖出矩形，按 Enter 生成方块。",
+    "放置出生点或灯。先选实体类型，再在二维视图单击位置。",
+    "把固体切开。选中固体，在二维视图拖出切线，按 Enter 确认。",
+    "改变固体形状。拖动白点调整角，拖动黄点调整边。",
+    "给墙面换纹理。选好纹理后，在三维视图右键点墙面。",
+    "取用已有的纹理。在三维视图左键点一个面，就能取样。",
+    "给表面加贴花。先填贴花名，再在三维视图单击表面。",
+    "画路径。在二维视图依次点出路线，按 Enter 确认。",
+    "看清细节。在二维视图左键放大，右键缩小。",
+    "调整观察方向。在三维视图按住左键拖动，就能转头。"};
 enum View { Perspective, Top, Front, Side };
+constexpr double extensionPickPixels = 12.;
+constexpr double extensionSlipPixels = 8.;
 QCursor selectionHandleCursor(const QPainterPath& shape) {
     QPixmap icon(64, 64);
     icon.setDevicePixelRatio(2);
@@ -329,6 +360,7 @@ class MapViewport final : public QWidget {
     EditorCamera camera, beforeWalk;
     float lookDistance{96.f};
     View projection() const { return kind; }
+    QPoint gridPixel(QVector3D world) const { return screen(world).toPoint(); }
     void rotateFromMenu(bool aim) {
         // Let the popup restore focus before arming a gesture that cancels on focus loss.
         QTimer::singleShot(0,this,[this,aim,doc=e.document,rev=e.revision,id=e.entity,solids=e.solids] {
@@ -398,6 +430,7 @@ class MapViewport final : public QWidget {
             e.activePlaneV = kind == Perspective ? 1 : vertical();
         }
         setProperty("viewMode", mode);
+        if (e.doorLesson) QTimer::singleShot(0, &e, &MapEditor::refreshDoorLesson);
         setAccessibleName(ViewportLayout::modeTitle(mode));
         modePicker.setCurrentIndex(modePicker.findData(mode));
         if (auto* sub = qobject_cast<QMdiSubWindow*>(parentWidget())) sub->setWindowTitle(accessibleName());
@@ -476,7 +509,7 @@ class MapViewport final : public QWidget {
     const BrushScene& prepareWalk(const MapDraft& draft) {
         return simulation.emplace(draft, e.isolatedGroup.isEmpty() && e.hiddenEntities.isEmpty() && e.hiddenBrushes.isEmpty() &&
             !e.layers.groups.values().contains(false) && !e.cordonEnabled ? e.scene :
-            BrushScene::build(draft, &e.studio.catalog()), e.previewRadPath).scene();
+            BrushScene::build(draft, &e.studio.catalog()), e.previewRadPath, e.walkControls.game).scene();
     }
     void requestFrame() {
 #ifdef GAMS_VIEWPORT_LAB
@@ -563,7 +596,23 @@ class MapViewport final : public QWidget {
         beforeTextureLights.reset();
         requestFrame();
     }
+    // A pick can refresh actions and labels several times. Resolve the final selection
+    // once on the next Qt turn, before the next 3D pick if events arrive back-to-back.
+    bool queueCoachRefresh() {
+        if (!inPerspectivePick) return false;
+        if (!coachPending) {
+            coachPending = true;
+            QTimer::singleShot(0, this, [this] { flushCoach(); });
+        }
+        return true;
+    }
   private:
+    bool inPerspectivePick{}, coachPending{};
+    void flushCoach() {
+        if (!coachPending) return;
+        coachPending = false;
+        if (e.isVisible() && e.questions && e.questions->isVisible()) e.refreshDoorLesson();
+    }
     std::optional<int> beforeTextureLights;
     MapEditor& e;
     View kind;
@@ -579,6 +628,7 @@ class MapViewport final : public QWidget {
     QVector3D handleAnchor;
     bool movingCutStart{};
     QPointF press, last;
+    float practiceYaw{};
     struct ScaleDrag {
         int entity;
         float initial;
@@ -1112,6 +1162,7 @@ class MapViewport final : public QWidget {
     QString reportedRenderer;
     // The guide moves every camera frame. The map beneath it changes only on a grid or scene update.
     QPixmap cameraBackdrop;
+    LessonTarget backdropLesson;
     QRectF backdropSelection;
     QFont cameraBackdropFont;
     std::optional<QPoint> backdropCrosshair;
@@ -1258,7 +1309,7 @@ class MapViewport final : public QWidget {
         if (!handle.isNull()) return gripCursor(handle);
         if (!QRectF(screen(e.selectionBounds->low), screen(e.selectionBounds->high)).normalized().contains(pixel))
             return Qt::ArrowCursor;
-        for (const auto& solid : e.scene.brushes) {
+        for (const auto& solid : e.brushScene().brushes) {
             if (!e.solids.contains({solid.entity, solid.index}) ||
                 !QRectF(screen(solid.low), screen(solid.high)).normalized().contains(pixel)) continue;
             for (const auto& face : solid.faces) {
@@ -1359,14 +1410,14 @@ class MapViewport final : public QWidget {
                 QPainterPath surface, caps;
                 surface.setFillRule(Qt::WindingFill);
                 caps.setFillRule(Qt::WindingFill);
-                for (const auto& face : e.strokeSurfaces) {
+                for (const auto& face : std::as_const(e.strokeSurfaces)) {
                     const auto inward = QVector3D::crossProduct(face[1]-face[0], face[2]-face[0]);
                     if (QVector3D::dotProduct(inward,camera.eye-face[0]) > 0) continue;
                     const auto polygon = projectPolygon(face,camera,size());
                     surface.addPolygon(polygon);
                     if (inward[e.stroke->axis] != 0) caps.addPolygon(polygon);
                 }
-                if (e.strokeExtension) {
+                if (e.extensionSelected()) {
                     // Winding fill covers overlapping faces once. The extension already has
                     // explicit mesh edges, so rotating it needs no polygon union or outline.
                     p.fillPath(surface, QColor(255, 211, 107, 48));
@@ -1400,7 +1451,18 @@ class MapViewport final : public QWidget {
                 for (const auto& [a,b] : e.strokeSeams) drawEdge(a,b);
             }
             p.setPen(kind == Perspective ? QPen(QColor("#ba9e65"), 1) : QPen(QColor("#ffd36b"), 2));
-            if (kind != Perspective || e.stroke->terrain == StrokeTerrain::None || e.showStrokeSeams->isChecked())
+            if (e.extensionSelected()) {
+                // Solid lines need no dash alignment. Submit the dense overlay in one batch.
+                if (kind!=Perspective && !e.strokeExtension && e.strokeEdges.size()>512)
+                    p.setPen(QPen(QColor("#ffd36b"),1));
+                QList<QLineF> lines;
+                lines.reserve(e.strokeEdges.size());
+                for (const auto& [a,b] : std::as_const(e.strokeEdges)) {
+                    if (kind!=Perspective) lines.append(QLineF(screen(a),screen(b)));
+                    else if (auto line=projectSegment(a,b,camera,size())) lines.append(*line);
+                }
+                p.drawLines(lines);
+            } else if (kind != Perspective || e.stroke->terrain == StrokeTerrain::None || e.showStrokeSeams->isChecked())
                 for (const auto& [a,b] : e.strokeEdges) drawEdge(a,b);
             if (kind == Perspective) {
                 p.setBrush(Qt::NoBrush);
@@ -1423,15 +1485,16 @@ class MapViewport final : public QWidget {
                     p.setPen(QPen(stroke.closed ? QColor("#8aff99") : QColor("#58e7ff"), stroke.closed ? 3 : 1));
                     p.drawEllipse(ink.first(), 8., 8.);
                 } else {
-                    if (stroke.terrain!=StrokeTerrain::None && !strokeHeightView()) {
-                        p.setPen(QPen(QColor("#78b9c6"),1,Qt::DashLine));
+                    if ((stroke.terrain!=StrokeTerrain::None || e.extensionSelected()) && !strokeHeightView()) {
+                        const bool invalidExtension = e.extensionSelected() && e.strokeEdges.isEmpty();
+                        p.setPen(QPen(QColor(invalidExtension ? "#ef796f" : "#78b9c6"),1,Qt::DashLine));
                         p.drawPolyline(ink);
                         if (stroke.closed) p.drawLine(ink.last(),ink.first());
                     }
                     p.setPen(QPen(QColor("#183d46"), 1));
                     p.setBrush(QColor("#c2f4ff"));
                     for (auto pt : ink) p.drawEllipse(pt, 4., 4.);
-                    if (stroke.terrain!=StrokeTerrain::None && e.selectedStrokePoint>=0 && e.selectedStrokePoint<ink.size()) {
+                    if ((stroke.terrain!=StrokeTerrain::None || e.extensionSelected()) && e.selectedStrokePoint>=0 && e.selectedStrokePoint<ink.size()) {
                         p.setBrush(QColor("#ffd36b"));
                         p.drawEllipse(ink[e.selectedStrokePoint],6.,6.);
                     }
@@ -1596,7 +1659,15 @@ class MapViewport final : public QWidget {
             if (walkKeyAvailable(Qt::Key_R)) parts << "R " + uiText("回出生点");
         }
         const int space = std::max(1, width() - walkFpsReadout.width() - 40);
-        walkNavigation.setText(walkNavigation.fontMetrics().elidedText(parts.join("   ·   "), Qt::ElideRight, space));
+        const auto metrics = walkNavigation.fontMetrics();
+        auto text = parts.join("   ·   ");
+        if (!message.isEmpty() && metrics.horizontalAdvance(text) > space) {
+            // Drop the panel shortcut, then the slot number, before clipping feedback.
+            text = parts[0] + " · " + parts[1] + " · " + message;
+            if (metrics.horizontalAdvance(text) > space)
+                text = parts[0] + " · " + message;
+        }
+        walkNavigation.setText(metrics.elidedText(text, Qt::ElideRight, space));
         walkNavigation.adjustSize();
     }
     WalkPoint currentWalkPoint() const {
@@ -1624,7 +1695,7 @@ class MapViewport final : public QWidget {
             message = uiText("已读点");
             break;
         case WalkAction::ToggleFlight:
-            target = {camera.eye - QVector3D(0, 0, WalkerState{}.viewOffset), camera.yaw, camera.pitch, !navigation.flying};
+            target = {camera.eye - QVector3D(0, 0, simulation->walker().standingViewOffset()), camera.yaw, camera.pitch, !navigation.flying};
             break;
         case WalkAction::Respawn:
             target = navigation.spawn.value_or(navigation.automatic);
@@ -1753,7 +1824,7 @@ class MapViewport final : public QWidget {
                 dir.setZ(dir.z() + held(WalkControls::Jump) - held(WalkControls::Crouch));
                 velocity = dir.normalized() * navigation.flightSpeed * (held(WalkControls::Slow) ? 0.25f : 1.f);
                 walkOrigin += velocity * (walkStepMs / 1000.f);
-                camera.eye = walkOrigin + QVector3D(0, 0, WalkerState{}.viewOffset);
+                camera.eye = walkOrigin + QVector3D(0, 0, simulation->walker().standingViewOffset());
                 moved |= !velocity.isNull();
                 taps.clear();
                 simulatedMs += walkStepMs;
@@ -1863,7 +1934,7 @@ class MapViewport final : public QWidget {
         const auto direction = facing / length;
         drawDirectionArrow(p, QLineF(center + direction * 6, center + direction * 24));
     }
-    void drawSelectedDirections(QPainter& p, const BrushScene& shown) const {
+    void drawSelectionGuides(QPainter& p, const BrushScene& shown) const {
         const auto* draft = e.studio.activeDraft();
         if (!draft || (e.solids.isEmpty() && e.entity < 0)) return;
         const auto& catalog = e.studio.catalog();
@@ -1882,6 +1953,15 @@ class MapViewport final : public QWidget {
         if (e.solids.isEmpty()) {
             const auto point = std::find_if(shown.points.cbegin(), shown.points.cend(),
                                             [&](const auto& p) { return p.entity == e.entity; });
+            if (e.showSoundRange && point != shown.points.cend()) {
+                if (const auto range = soundRange(*draft, *point)) {
+                    const auto origin = point->position + e.selectionDelta;
+                    if (kind == Perspective)
+                        drawSoundSphere(p, *range, origin, projection);
+                    else
+                        drawSoundCircle(p, *range, screen(origin), scale);
+                }
+            }
             if (point != shown.points.cend() && rotationCurrent()) {
                 const auto forward = pointRotation().apply({1,0,0});
                 draw(point->position, QVector3D(forward[0],forward[1],forward[2]));
@@ -2017,7 +2097,7 @@ class MapViewport final : public QWidget {
         }
         p.restore();
     }
-    void drawGridScene(QPainter& p, const BrushScene& shown, int selectedEntity, int selectedBrush,
+    void drawGridScene(QPainter& p, const BrushScene& shown, const LessonTarget& lesson, int selectedEntity, int selectedBrush,
                        const BrushKeys& selectedKeys, bool ghost, QVector3D delta, QRectF& selectedBounds) {
         p.fillRect(rect(), QColor("#1c2127"));
         const auto underlay = e.layers.underlays.constFind(kind);
@@ -2054,6 +2134,9 @@ class MapViewport final : public QWidget {
         const QColor entityColor("#cc8aff");
         const QColor selectionColor = e.tool->currentIndex() == Select ? QColor("#ff4545") : QColor("#ffc36c");
         QMap<int, QRectF> labelBounds;
+        QRectF lessonBounds;
+        std::optional<QPointF> lessonPoint;
+        QPolygonF lessonFace;
         const bool cachedWire = &shown == &e.scene && shown.brushes.size() > 256 && selectedBrush < 0 &&
                                 selectedKeys.isEmpty() && !ghost && e.selectionDelta.isNull();
         if (cachedWire) drawNavigationWire(p, shown);
@@ -2061,7 +2144,9 @@ class MapViewport final : public QWidget {
         for (const auto& solid : shown.brushes) {
             if (solid.displayGroups & e.viewportHiddenGroups())
                 continue;
-            if (cachedWire && (!e.showEntityNames || !shown.entityLabels.contains(solid.entity))) continue;
+            const bool markedBrush = solid.entity == lesson.surface[0] && solid.index == lesson.surface[1];
+            if (cachedWire && solid.entity != lesson.entity && !markedBrush &&
+                (!e.showEntityNames || !shown.entityLabels.contains(solid.entity))) continue;
             const bool selected = (solid.entity == selectedEntity && solid.index == selectedBrush) ||
                                   (!ghost && selectedKeys.contains({solid.entity, solid.index}));
             if (selected && selectedKeys.size() > 1 && !e.cutLine) {
@@ -2071,6 +2156,13 @@ class MapViewport final : public QWidget {
             const auto offset = selected ? delta : QVector3D{};
             const auto bounds = QRectF(screen(solid.low + offset), screen(solid.high + offset)).normalized();
             if (!visible.intersects(bounds.adjusted(-1, -1, 1, 1))) continue;
+            if (lesson.entity >= 0 && solid.entity == lesson.entity) lessonBounds |= bounds;
+            if (markedBrush) {
+                const auto face = lesson.surface[2];
+                if (face < 0) lessonBounds = bounds;
+                else if (face < solid.faces.size())
+                    for (const auto& vertex : solid.faces.at(face).vertices) lessonFace.append(screen(vertex + offset));
+            }
             QColor outline(149, 186, 202);
             if (shown.entityLabels.contains(solid.entity)) {
                 outline = entityColor;
@@ -2116,6 +2208,10 @@ class MapViewport final : public QWidget {
             auto xy = screen(entity.position);
             const QRectF marker(xy - QPointF(4, 4), QSizeF(8, 8));
             QRectF bounds = marker;
+            if (entity.entity == lesson.entity) {
+                lessonPoint = xy;
+                bounds.adjust(-12, -12, 12, 12); // Leave space between the identifier ring and the class label.
+            }
             if (e.ruler && e.ruler->isChecked()) {
                 const auto box = e.ruler->pointBoxes().value(entity.entity);
                 const auto frame = QRectF(screen(box.low),screen(box.high)).normalized();
@@ -2175,6 +2271,19 @@ class MapViewport final : public QWidget {
         if (labelBounds.contains(e.entity)) drawLabel(e.entity, labelBounds.value(e.entity));
         for (auto it = labelBounds.cbegin(); it != labelBounds.cend(); ++it)
             if (it.key() != e.entity) drawLabel(it.key(), it.value());
+        if (lesson != LessonTarget{}) {
+            auto area = rect();
+            if (lessonPoint && modePicker.isVisible() &&
+                (!QRectF(area).contains(*lessonPoint) || QRectF(modePicker.geometry()).contains(*lessonPoint)))
+                area.setTop(modePicker.geometry().bottom() + 3);
+            if (lesson.dragRoom) {
+                if (modePicker.isVisible()) area.setTop(modePicker.geometry().bottom() + 3);
+                const auto c = world(rect().center(), false);
+                lessonBounds = QRectF(screen(c + QVector3D(-128,128,0)), screen(c + QVector3D(128,-128,0)));
+            }
+            if (lesson.placement) lessonPoint = screen(QVector3D(*lesson.placement));
+            drawLessonTarget(p, area, lesson, lessonBounds, lessonPoint, lessonFace);
+        }
     }
     void paintEvent(QPaintEvent*) override {
 #ifdef GAMS_VIEWPORT_LAB
@@ -2355,23 +2464,26 @@ class MapViewport final : public QWidget {
             const auto crosshair = e.crosshair && underMouse() ? std::optional(mapFromGlobal(QCursor::pos())) : std::nullopt;
             const auto ratio = devicePixelRatioF();
             const auto pixelSize = size() * ratio;
+            const auto lesson = kind == Top && e.doorLesson && &shown == &e.scene && !ghost
+                ? e.doorLesson->highlight(this, e.document, e.revision) : LessonTarget{};
             if (!reuseBackdrop) {
                 cameraBackdrop = {};
-            } else if (cameraBackdrop.isNull() || cameraBackdrop.size() != pixelSize ||
+            } else if (cameraBackdrop.isNull() || backdropLesson != lesson || cameraBackdrop.size() != pixelSize ||
                        cameraBackdrop.devicePixelRatio() != ratio || cameraBackdropFont != p.font() || backdropCrosshair != crosshair) {
                 cameraBackdrop = QPixmap(pixelSize);
                 cameraBackdrop.setDevicePixelRatio(ratio);
                 cameraBackdropFont = p.font();
                 backdropCrosshair = crosshair;
+                backdropLesson = lesson;
                 backdropSelection = {};
                 if (!cameraBackdrop.isNull()) {
                     QPainter background(&cameraBackdrop);
                     background.setFont(p.font());
-                    drawGridScene(background, shown, selectedEntity, selectedBrush, selectedKeys, ghost, delta, backdropSelection);
+                    drawGridScene(background, shown, lesson, selectedEntity, selectedBrush, selectedKeys, ghost, delta, backdropSelection);
                 }
             }
             if (cameraBackdrop.isNull()) {
-                drawGridScene(p, shown, selectedEntity, selectedBrush, selectedKeys, ghost, delta, selectedBounds);
+                drawGridScene(p, shown, lesson, selectedEntity, selectedBrush, selectedKeys, ghost, delta, selectedBounds);
             } else {
                 p.drawPixmap(QPoint(), cameraBackdrop);
                 selectedBounds = backdropSelection;
@@ -2382,6 +2494,11 @@ class MapViewport final : public QWidget {
                 const auto xy = screen(pointOrigin(*e.pastePointStamp) + *e.pasteOffset);
                 p.setPen(QPen(QColor("#ffc36c"), 2, Qt::DashLine));
                 p.drawRect(QRectF(xy - QPointF(5, 5), QSizeF(10, 10)));
+            }
+            if (e.pasteSolids && e.pasteOffset) {
+                p.setPen(QPen(QColor("#ffc36c"), 2));
+                for (auto point : e.pasteSolids->previewPoints())
+                    p.drawEllipse(screen(point + *e.pasteOffset), 4., 4.);
             }
             drawClipOutlines(p);
             if (e.cutLine && e.cutLine->view == kind) {
@@ -2467,7 +2584,7 @@ class MapViewport final : public QWidget {
             }
         }
         if (!walking && !e.pasteSolids && !e.pastePointStamp && !ghost)
-            drawSelectedDirections(p, shown);
+            drawSelectionGuides(p, shown);
         if (!walking && e.tool->currentIndex() == Vertex) {
             const auto& vertices = e.handles.isEmpty() ? e.selectedVertices : e.handles;
             for (const auto& solid : e.scene.brushes) {
@@ -2489,6 +2606,18 @@ class MapViewport final : public QWidget {
                     p.drawRect(QRectF(*xy-QPointF(3.5,3.5), QSizeF(7,7)));
                 }
                 p.setBrush(Qt::NoBrush);
+            }
+        }
+        if (!walking && kind != Perspective && e.problemSolo && e.problemTarget && !ghost &&
+            &shown == &e.scene && shown.brushes.size() == 1) {
+            const auto& located = shown.brushes.first();
+            const auto region = QRectF(screen(located.low), screen(located.high)).normalized();
+            drawLessonTarget(p, rect(), {}, region, {}, {});
+            for (int side : e.problemSides) {
+                if (side < 0 || side >= located.faces.size()) continue;
+                QPolygonF outline;
+                for (const auto& v : located.faces.at(side).vertices) outline.append(screen(v));
+                drawLessonTarget(p, rect(), {}, {}, {}, outline);
             }
         }
         if (!walking && e.problemMarker) {
@@ -2577,7 +2706,7 @@ class MapViewport final : public QWidget {
                 hit.depth = std::max(hit.depth, towardViewer * z);
             }
         };
-        for (const auto& solid : e.scene.brushes) {
+        for (const auto& solid : e.brushScene().brushes) {
             if (solid.displayGroups & e.viewportHiddenGroups()) continue;
             const auto bounds = QRectF(screen(solid.low),screen(solid.high)).normalized();
             if (!bounds.adjusted(-5,-5,5,5).contains(pixel)) continue;
@@ -2742,7 +2871,8 @@ class MapViewport final : public QWidget {
         float nearest = camera.farClip > 0 ? camera.farClip : 1e9f;
         int entity = -1, brush = -1, faceIndex = -1;
         const BrushSurface* pickedSurface = nullptr;
-        for (const auto& solid : e.scene.brushes) {
+        // Non-const iteration detaches the QList shared by the grid and Vulkan caches.
+        for (const auto& solid : e.brushScene().brushes) {
             if (solid.displayGroups & e.viewportHiddenGroups())
                 continue;
             float enter = -1e9f, leave = nearest;
@@ -2792,23 +2922,39 @@ class MapViewport final : public QWidget {
             if (mode == SampleTexture) {
                 e.material->setText(d->display(face.texture));
                 e.hint->setText(uiText("已吸取纹理 · ") + e.material->text());
+                if (e.toolPractice) e.toolPractice->passed(SampleTexture);
             } else if (mode == FacePaint) {
                 const FaceKey key{entity, brush, faceIndex};
                 if (action == PickAction::ApplyTexture) {
+                    const auto source = d->documentId();
+                    const auto version = d->revision();
+                    const auto report = [&](quint64 before, const QString& error = {}) {
+                        e.reportLessonResult(guidance::Action::Paint, source, before, error, key);
+                    };
                     const auto name = e.material->text().trimmed();
                     if (name == d->display(face.texture)) {
                         e.recordTextureUse(name);
+                        report(version);
                         return;
                     }
                     const auto attached = e.attachMaterial(name);
-                    if (!attached) { e.hint->setText(attached.error().message); return; }
+                    if (!attached) {
+                        e.hint->setText(attached.error().message);
+                        report(version, attached.error().code);
+                        return;
+                    }
+                    const auto before = d->revision();
                     auto result = d->paintFace(entity, brush, faceIndex, name);
+                    if (result && result.value() && e.doorLesson && (e.chatLesson || e.doorLesson->isVisible()))
+                        e.doorLesson->committed(LessonCourse::Texture, *d, key);
                     e.changed(result);
                     if (result) {
                         e.recordTextureUse(name);
                         e.textureFaces = {key};
                         e.choose(entity, brush);
                     }
+                    if (result && result.value() && e.toolPractice) e.toolPractice->passed(FacePaint);
+                    report(before, result ? QString{} : result.error().code);
                 } else if (modifiers.testFlag(Qt::ShiftModifier)) {
                     if (!modifiers.testFlag(Qt::ControlModifier)) e.textureFaces.clear();
                     QSet<int> selectedOnBrush;
@@ -2842,6 +2988,7 @@ class MapViewport final : public QWidget {
                     if (e.operationCompleted) e.operationCompleted("decal");
                     e.studio.refreshDraft();
                     e.choose(result.value(), -1);
+                    if (e.toolPractice) e.toolPractice->passed(Decal);
                 } else
                     e.hint->setText(result.error().message);
             }
@@ -2925,6 +3072,8 @@ class MapViewport final : public QWidget {
             measureHit({entity, brush},pixel);
             return;
         }
+        flushCoach();
+        const QScopedValueRollback picking(inPerspectivePick, mode == Select && action != PickAction::ContextMenu);
         if (action == PickAction::ContextMenu) {
             if (entity >= 0) e.selectHit(entity, brush, false, true);
         } else if (mode == Select || ((mode == Vertex || mode == ClipBrush) && modifiers.testFlag(Qt::ControlModifier)))
@@ -3074,7 +3223,7 @@ class MapViewport final : public QWidget {
         }
         return closest;
     }
-    void moveStrokePoint(QPointF pixel) {
+    void moveStrokePoint(QPointF pixel, bool releasing=false) {
         if (!e.stroke || draggedStrokePoint < 0 || draggedStrokePoint >= e.stroke->points.size()) return;
         // Mouse moves update the live preview. Release records the entire drag as one step.
         QScopedValueRollback defer(e.deferStrokeHistory,true);
@@ -3095,7 +3244,30 @@ class MapViewport final : public QWidget {
             e.strokePointHeight->setValue(std::clamp(coordinate-base,std::min(minimum,maximum),maximum));
             return;
         }
-        e.stroke->points[draggedStrokePoint] = {v[(axis+1)%3], v[(axis+2)%3]};
+        const QPointF next(v[(axis+1)%3], v[(axis+2)%3]);
+        if (e.extensionSelected()) {
+            if (e.stroke->points.at(draggedStrokePoint)==next) return;
+            e.stroke->points[draggedStrokePoint]=next;
+            // Never let a previous valid MAP payload survive a movement.
+            e.cancelStrokeValidation();
+            e.strokeExtension.reset();
+            if (releasing) return;
+            e.strokeEdges.clear();
+            e.strokeSurfaces.clear();
+            const auto* draft=e.studio.activeDraft();
+            if (draft && e.document==draft->documentId() && e.revision==draft->revision() && !e.stroke->closed) {
+                const auto preview=previewStrokeDrag(*draft,e.scene,e.solids,e.stroke->points,e.extensionPickDistance,
+                                                     &e.strokeDragCache,draggedStrokePoint);
+                if (preview) {
+                    e.strokeEdges=preview.value().edges;
+                    e.strokeSurfaces=preview.value().faces;
+                    e.hint->setText(uiText("拖动控制点调整路径，松开后检查并显示完整预览。"));
+                } else e.hint->setText(preview.error().message);
+            }
+            for (auto* view : e.workspace->allViews()) static_cast<MapViewport*>(view)->requestFrame();
+            return;
+        }
+        e.stroke->points[draggedStrokePoint] = next;
         e.refreshStroke();
     }
     bool sampleStroke(QPointF pixel, bool final) {
@@ -3255,11 +3427,36 @@ class MapViewport final : public QWidget {
         } else
             e.previewPaste(offset);
     }
+    QPair<int,double> strokeSegmentAt(QPointF pixel) const {
+        const auto& stroke = *e.stroke;
+        const int count = int(stroke.points.size());
+        int segment = -1;
+        double fraction = 0, nearest = 8.;
+        for (int i=0; i<count-(stroke.closed ? 0 : 1); ++i) {
+            const auto start = strokeHandlePixel(i);
+            const auto direction = strokeHandlePixel((i+1)%count)-start;
+            const double squaredLength = QPointF::dotProduct(direction,direction);
+            if (!squaredLength) continue;
+            const double t = QPointF::dotProduct(pixel-start,direction)/squaredLength;
+            if (t<=0 || t>=1) continue;
+            const double distance = QLineF(pixel,start+t*direction).length();
+            if (distance<nearest) {
+                nearest = distance;
+                segment = i;
+                fraction = t;
+            }
+        }
+        return {segment,fraction};
+    }
     void applyStrokeEdit(FreehandStroke candidate, int selection) {
-        const auto geometry = freehandGeometry(candidate);
-        if (!geometry) {
-            e.hint->setText(uiText(geometry.error().message.toUtf8().constData()));
-            return;
+        // Extensions are validated against the selected end faces in refreshStroke.
+        // Keep even an invalid corner editable so it can be dragged back or undone.
+        if (!e.extensionSelected()) {
+            const auto geometry = freehandGeometry(candidate);
+            if (!geometry) {
+                e.hint->setText(uiText(geometry.error().message.toUtf8().constData()));
+                return;
+            }
         }
         e.stroke = std::move(candidate);
         e.selectedStrokePoint = selection;
@@ -3270,6 +3467,10 @@ class MapViewport final : public QWidget {
         const int index = e.selectedStrokePoint;
         if (index<0 || index>=stroke.points.size()) return;
         if (stroke.points.size()<=(stroke.closed ? 3 : 2)) {
+            if (e.extensionSelected()) {
+                e.hint->setText(uiText("续建路径至少需要 2 个控制点。"));
+                return;
+            }
             e.hint->setText(stroke.closed ? uiText("闭合山脊至少需要 3 个控制点。") :
                                            uiText("开放山脊至少需要 2 个控制点。"));
             return;
@@ -3303,30 +3504,15 @@ class MapViewport final : public QWidget {
         }
         if (ev->button()!=Qt::LeftButton || walking || spaceHeld || kind==Perspective ||
             e.tool->currentIndex()!=Box || !e.strokeFinished || !e.stroke ||
-            e.stroke->terrain==StrokeTerrain::None || strokeHeightView() || strokePointAt(ev->position())>=0) {
+            (e.extensionSelected() ? kind!=Top || e.stroke->closed : e.stroke->terrain==StrokeTerrain::None) ||
+            strokeHeightView() || strokePointAt(ev->position())>=0) {
             QWidget::mouseDoubleClickEvent(ev);
             return;
         }
         const auto& stroke = *e.stroke;
         const int count = int(stroke.points.size());
-        if (e.strokeCrests.size()!=count) return;
-        const auto pixel = ev->position();
-        int segment = -1;
-        double fraction = 0, nearest = 8.;
-        for (int i=0; i<count-(stroke.closed ? 0 : 1); ++i) {
-            const auto start = strokeHandlePixel(i);
-            const auto direction = strokeHandlePixel((i+1)%count)-start;
-            const double squaredLength = QPointF::dotProduct(direction,direction);
-            if (!squaredLength) continue;
-            const double t = QPointF::dotProduct(pixel-start,direction)/squaredLength;
-            if (t<=0 || t>=1) continue;
-            const double distance = QLineF(pixel,start+t*direction).length();
-            if (distance<nearest) {
-                nearest = distance;
-                segment = i;
-                fraction = t;
-            }
-        }
+        if (!e.extensionSelected() && e.strokeCrests.size()!=count) return;
+        const auto [segment,fraction] = strokeSegmentAt(ev->position());
         if (segment<0) return;
 
         const int next = (segment+1)%count;
@@ -3438,11 +3624,16 @@ class MapViewport final : public QWidget {
             }
             return;
         }
-        if (!walking && e.tool->currentIndex()==CameraTool && dragging==Qt::LeftButton) return;
+        if (!walking && e.tool->currentIndex()==CameraTool && dragging==Qt::LeftButton) {
+            if (e.toolPractice) practiceYaw = camera.yaw;
+            return;
+        }
         if (!walking && e.tool->currentIndex() == Magnify &&
             (dragging == Qt::LeftButton || (kind != Perspective && dragging == Qt::RightButton))) {
+            const float previous = scale;
             if (kind != Perspective)
                 zoom(dragging == Qt::LeftButton ? 1.f : -1.f, press);
+            if (e.toolPractice && kind == Top && scale > previous) e.toolPractice->passed(Magnify);
             dragging = Qt::NoButton;
             return;
         }
@@ -3549,8 +3740,19 @@ class MapViewport final : public QWidget {
                         startCrestCoordinate = e.strokeCrests[draggedStrokePoint][e.stroke->axis];
                         startPointHeight = e.stroke->pointHeights.value(draggedStrokePoint);
                     }
-                    e.refreshStroke();
+                    if (e.extensionSelected()) {
+                        // Selecting a handle changes only its highlight, not the mesh.
+                        e.confirmAfterValidation=false;
+                        e.recordStrokeStep();
+                        requestFrame();
+                    } else e.refreshStroke();
                     setCursor(strokeHeightView() ? heightCursor() : Qt::ClosedHandCursor);
+                    return;
+                }
+                // Windows delivers a full click before the double-click that inserts a point.
+                if (e.extensionSelected() && e.strokeFinished && e.stroke && !e.stroke->closed &&
+                    strokeSegmentAt(press).first>=0) {
+                    dragging=Qt::NoButton;
                     return;
                 }
                 if (!e.freehandSelected() && !e.extensionSelected()) { dragging = Qt::NoButton; return; }
@@ -3565,7 +3767,7 @@ class MapViewport final : public QWidget {
                 e.stroke->grid=e.gridSnap ? gridSize() : 0;
                 e.stroke->integerPoints=!e.fractionalPrimitives;
                 e.stroke->tolerance=std::max(2./scale,e.stroke->grid*.4);
-                if (e.extensionSelected()) e.extensionPickDistance=12./scale;
+                if (e.extensionSelected()) e.extensionPickDistance=extensionPickPixels/scale;
                 sampleStroke(press,false);
                 e.updateViews();
                 return;
@@ -3600,6 +3802,7 @@ class MapViewport final : public QWidget {
             const auto mode = next ? GridPick::Next : addToSelection ? GridPick::First : GridPick::Drag;
             const auto previous = e.solids;
             marquee = !pick(press, true, addToSelection, false, mode);
+            if (e.toolPractice && kind == Top && !marquee && !e.solids.isEmpty()) e.toolPractice->passed(Select);
             repeatSelectionClick = !marquee && ev->modifiers() == Qt::NoModifier &&
                                    !previous.isEmpty() && previous == e.solids && !clickTarget;
             moveSelection = !marquee && !addToSelection && !e.solids.isEmpty();
@@ -3607,7 +3810,7 @@ class MapViewport final : public QWidget {
             if (!marquee && !addToSelection) {
                 if (!e.solids.isEmpty()) {
                     dragAnchor = QVector3D(1,1,1) * std::numeric_limits<float>::max();
-                    for (const auto& solid : e.scene.brushes)
+                    for (const auto& solid : e.brushScene().brushes)
                         if (e.solids.contains({solid.entity, solid.index}))
                             for (int axis : {horizontal(), vertical()})
                                 dragAnchor[axis] = std::min(dragAnchor[axis], solid.low[axis]);
@@ -3766,8 +3969,11 @@ class MapViewport final : public QWidget {
             return;
         }
         if (draggedStrokePoint >= 0 && ev->button() == Qt::LeftButton) {
-            if (ev->position() != press || last != press) moveStrokePoint(ev->position());
-            e.recordStrokeStep();
+            if (ev->position() != press || last != press) moveStrokePoint(ev->position(),true);
+            // A drag can finish at the very last move, or back on the starting pixel.
+            // A click on a pending handle must not restart its validation.
+            if (e.extensionSelected() && !e.strokeExtension && !e.strokeValidation) e.refreshStroke();
+            else e.recordStrokeStep();
             draggedStrokePoint = -1;
             dragging = Qt::NoButton;
             updateHoverCursor(ev->position(), ev->modifiers());
@@ -3789,6 +3995,8 @@ class MapViewport final : public QWidget {
         }
         if(!walking && !panning && dragging==Qt::LeftButton && ev->button()==dragging && e.tool->currentIndex()==CameraTool) {
             dragging=Qt::NoButton;
+            if (kind == Perspective && e.toolPractice && camera.yaw != practiceYaw)
+                e.toolPractice->passed(CameraTool);
             if(kind!=Perspective) {
                 if (auto* view = e.trackedCamera()) {
                     const auto from = world(press, false);
@@ -3889,7 +4097,7 @@ class MapViewport final : public QWidget {
                 const QRectF box = QRectF(press, ev->position()).normalized();
                 if (box.width() >= 4 || box.height() >= 4) {
                     BrushKeys hits;
-                    for (const auto& b : e.scene.brushes)
+                    for (const auto& b : e.brushScene().brushes)
                         if (!(b.displayGroups & e.viewportHiddenGroups()) && marqueeHits(b, box))
                             hits.insert({b.entity, b.index});
                     auto next = e.expandGroups(std::move(hits));
@@ -4023,6 +4231,7 @@ class MapViewport final : public QWidget {
                 if (e.operationCompleted) e.operationCompleted("point");
                 e.studio.refreshDraft();
                 e.choose(result.value(), -1);
+                if (e.toolPractice && kind == Top) e.toolPractice->passed(PointEntity);
             }
         } else if (kind != Perspective && e.tool->currentIndex() == Box && e.boundsPreview) {
             const auto end = world(ev->position());
@@ -4030,6 +4239,7 @@ class MapViewport final : public QWidget {
                 e.clearShape();
                 return;
             }
+            e.refreshDoorLesson();
             e.updateViews();
         }
     }
@@ -4113,7 +4323,7 @@ class MapViewport final : public QWidget {
             if (editingKey && !(key->modifiers() & ~Qt::KeypadModifier)) { event->accept(); return true; }
         }
         if ((event->type()==QEvent::ShortcutOverride || event->type()==QEvent::KeyPress) &&
-            !walking && e.strokeFinished && e.stroke && e.stroke->terrain!=StrokeTerrain::None) {
+            !walking && e.strokeFinished && e.stroke && (e.extensionSelected() || e.stroke->terrain!=StrokeTerrain::None)) {
             const auto* key = static_cast<QKeyEvent*>(event);
             if (key->matches(QKeySequence::Undo) || key->matches(QKeySequence::Redo)) {
                 if (event->type()==QEvent::KeyPress && dragging==Qt::NoButton)
@@ -4163,6 +4373,8 @@ class MapViewport final : public QWidget {
         return QWidget::event(event);
     }
     void keyPressEvent(QKeyEvent* ev) override {
+        if (!walking && ev->key() == Qt::Key_Escape && e.interiorTexture && e.interiorTexture->cancel()) return;
+        if (!walking && ev->key() == Qt::Key_Escape && e.carveReview && e.carveReview->cancel()) return;
         if (e.ruler->isChecked() && ev->key() == Qt::Key_Escape) {
             e.ruler->setChecked(false);
             updateHoverCursor(last, ev->modifiers());
@@ -4369,6 +4581,8 @@ class MapViewport final : public QWidget {
     }
 };
 void MapEditor::refreshFgd() {
+    if (questions && questions->isVisible()) questions->sync(true);
+    refreshEntityGuide(true);
     refreshPointClasses();
     const auto choices = bindableBrushClasses(studio.catalog().classes().value("func_map2prop").kind == "solidclass");
     const auto selected = brushClass->currentText();
@@ -4521,8 +4735,10 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     }
     bar->addWidget(filters);
     auto* fit = new QPushButton(uiText("全图"));
+    fit->setObjectName("lessonFitMap");
     bar->addWidget(fit);
-    walkButton = new QPushButton(uiText("行走预览  F5"));
+    walkButton = new QPushButton(walkButtonText(walkControls.game, false));
+    walkButton->setObjectName("walkPreviewButton");
     bar->addWidget(walkButton);
     modelWarning = bar->addAction(uiText("模型负载预检"), this, &MapEditor::showModelLoad);
     modelWarning->setObjectName("modelPreloadWarning");
@@ -4603,6 +4819,12 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
         }
         icon.end();
         auto* act = toolActions->addAction(tool->itemText(i));
+        act->setData(i);
+        act->setWhatsThis(uiText(toolUsage[i]));
+        if (i == Select) act->setObjectName("selectTool");
+        if (i == Box) act->setObjectName("blockTool");
+        if (i == PointEntity) act->setObjectName("pointTool");
+        if (i == FacePaint) act->setObjectName("facePaintTool");
         act->setIcon(QIcon(pix));
         act->setCheckable(true);
         act->setChecked(i == 0);
@@ -4655,6 +4877,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     thickness->setValue(64);
     pointClass = new QComboBox;
     pointClass->setObjectName("editorPointClass");
+    connect(pointClass, &QComboBox::currentTextChanged, this, &MapEditor::refreshDoorLesson);
     refreshPointClasses();
     primitive = new QComboBox;
     primitive->setObjectName("brushPrimitive");
@@ -4756,6 +4979,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
         else if (pendingPrimitiveAxis) updateViews();
     });
     connect(thickness, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+        if (doorLesson && doorLesson->guidingBeginner()) refreshDoorLesson();
         if (strokeFinished) { refreshStroke(); return; }
         if (!boundsPreview || !pendingPrimitiveAxis) return;
         const int axis = *pendingPrimitiveAxis;
@@ -4818,6 +5042,10 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     filterDock->toggleViewAction()->setShortcut(Qt::Key_F8);
     connect(materialButton, &QPushButton::clicked, this, &MapEditor::browseMaterial);
     connect(material, &QLineEdit::textChanged, this, &MapEditor::updateMaterialButton);
+    connect(material, &QLineEdit::textChanged, this, [this] {
+        ++lessonMaterialRevision;
+        if (doorLesson && (doorLesson->course() == LessonCourse::Texture || doorLesson->course() == LessonCourse::FirstMap)) refreshDoorLesson();
+    });
     connect(material, &QLineEdit::textChanged, this, [this] { if (rockPreview) updateViews(); });
     updateMaterialButton();
     form->addRow(uiText("绘制厚度"), thickness);
@@ -4828,6 +5056,8 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     brushClass = new QComboBox;
     brushClass->setObjectName("editorBrushClass");
     brushClass->addItems(bindableBrushClasses());
+    connect(brushClass, &QComboBox::currentTextChanged, this, &MapEditor::refreshDoorLesson);
+    connect(primitive, &QComboBox::currentIndexChanged, this, &MapEditor::refreshDoorLesson);
     form->addRow(uiText("固体实体类"), brushClass);
     toWorld = new QPushButton(uiText("为固体"));
     toEntity = new QPushButton(uiText("为实体"));
@@ -4841,7 +5071,40 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     form->insertRow(0, uiText("转换"), conversions);
     libraryButton = new QPushButton(uiText("对象库"));
     libraryButton->setObjectName("openShapeLibrary");
-    form->addRow(libraryButton);
+    auto* libraries = new QHBoxLayout;
+    libraries->addWidget(libraryButton);
+    entityLibraryButton = new QPushButton(uiText("实体仓库"));
+    entityLibraryButton->setObjectName("openEntityLibrary");
+    libraries->addWidget(entityLibraryButton);
+    form->addRow(libraries);
+    connect(entityLibraryButton, &QPushButton::clicked, this, [this] {
+        const auto* draft = studio.activeDraft();
+        if (!draft) return;
+        const auto source = draft->documentId();
+        const auto version = draft->revision();
+        const auto snapshot = draft->document();
+        auto current = [this, source, version] {
+            const auto* d = studio.activeDraft();
+            return d && d->documentId() == source && d->revision() == version;
+        };
+        QSet<int> points;
+        for (const auto& key : regionMembers())
+            if (key.second < 0) points.insert(key.first);
+        std::function<Result<BrushClipboard>()> capture;
+        if (!points.isEmpty() || !solids.isEmpty())
+            capture = [this, current, points, keys = solids]() -> Result<BrushClipboard> {
+                if (!current()) return Error{"kit.selection", uiText("草稿已改变，请重新选择固体。"), {}};
+                return captureKit(*studio.activeDraft(), keys, points);
+            };
+        const ShapeLibrary library{QDir(QDir(shapeLibraryDirectory_).filePath("entities"))};
+        auto clip = chooseEntityKit(this, library, snapshot, capture);
+        if (!clip || !current()) return;
+        tool->setCurrentIndex(Select);
+        clearShape();
+        pendingCut.reset();
+        pasteSolids = std::move(clip);
+        focusPlacementGrid();
+    });
     connect(libraryButton, &QPushButton::clicked, this, &MapEditor::openShapeLibrary);
     connect(toWorld, &QPushButton::clicked, this, [this] { convertSelection(true); });
     connect(toEntity, &QPushButton::clicked, this, [this] { convertSelection(false); });
@@ -4865,8 +5128,14 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     segmentInput->hide();
     connect(segmentInput,&QSpinBox::valueChanged,this,&MapEditor::previewSelectedSegments);
     entityPropertiesButton = new QPushButton(uiText("实体属性…"));
+    entityPropertiesButton->setObjectName("lessonEntityProperties");
     props->addWidget(entityPropertiesButton);
+    auto* guideButton = new QPushButton(uiText("实体百科…"));
+    guideButton->setObjectName("selectionEntityGuide");
+    props->addWidget(guideButton);
+    connect(guideButton, &QPushButton::clicked, this, &MapEditor::showEntityGuide);
     sizeButton = new QPushButton(uiText("固体尺寸 / 纹理…"));
+    sizeButton->setObjectName("brushDimensions");
     props->addWidget(sizeButton);
     connect(sizeButton, &QPushButton::clicked, this, [this] {
         auto* draft = studio.activeDraft();
@@ -4904,8 +5173,15 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
                 texture.setPlaceholderText(uiText("保留各面的纹理"));
                 texture.setMaxLength(15);
                 form.addRow(uiText("所有面纹理"), &texture);
+                QLabel guide;
+                guide.hide();
+                layout.addWidget(&guide);
                 QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+                buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
                 layout.addWidget(&buttons);
+                if (questions)
+                    questions->guideBrushSize(id,index,{&sizes[0],&sizes[1],&sizes[2]},
+                                             *buttons.button(QDialogButtonBox::Ok),guide);
                 connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
                 connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
                 const auto docId = draft->documentId();
@@ -5101,7 +5377,10 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     });
     instructions();
     connect(grid, &QComboBox::currentIndexChanged, this, [this] { updateViews(); });
-    connect(fit, &QPushButton::clicked, this, &MapEditor::frame);
+    connect(fit, &QPushButton::clicked, this, [this] {
+        frame();
+        if (doorLesson && doorLesson->guidingBeginner()) refreshDoorLesson();
+    });
     connect(walkButton, &QPushButton::clicked, this, &MapEditor::preview);
     choose(-1, -1);
 }
@@ -5297,6 +5576,9 @@ void MapEditor::openSelectionMenu(const QPoint& globalPosition, MapViewport* pan
                 menu->addAction(uiText("设置进图延迟…"), this, &MapEditor::editTriggerSetting)->setObjectName("autoDelayAction");
         }
         menu->addAction(propertiesAction);
+        menu->addAction(uiText("实体百科…"), this, &MapEditor::showEntityGuide);
+        menu->addAction(uiText("地图助手…"), this, &MapEditor::showQuestions);
+        menu->addAction(uiText("制图助手"), this, &MapEditor::showTutorPanel);
     }
     menu->popup(globalPosition);
 }
@@ -5324,6 +5606,7 @@ void MapEditor::updateBrushActions() {
     underlayMenu->setEnabled(idle && draft);
     pathMenu->setEnabled(point && draft->firstValue(entity, "classname") == "path_corner");
     libraryButton->setEnabled(idle && draft);
+    entityLibraryButton->setEnabled(idle && draft);
     QSet<int> owners;
     for (const auto& key : solids)
         owners.insert(key.first);
@@ -5355,7 +5638,7 @@ void MapEditor::updateBrushActions() {
     for (auto* a : {clockwiseAction, counterClockwiseAction})
         a->setEnabled(ready && !solids.isEmpty());
     QSet<QUuid> groups;
-    for (const auto& b : scene.brushes)
+    for (const auto& b : brushScene().brushes)
         if (solids.contains({b.entity, b.index}))
             groups.insert(b.group);
     groupAction->setEnabled(ready && tool->currentIndex() == Select && solids.size() >= 2 && (groups.size() > 1 || groups.contains(QUuid{})));
@@ -5369,6 +5652,7 @@ void MapEditor::updateBrushActions() {
     const bool mapObject = mime && (mime->hasFormat(brushMime) || mime->hasFormat(pointMime) || mime->hasFormat(selectionMime));
     pasteAction->setEnabled(ready && mime && (mapObject || mime->hasText()));
     specialPasteAction->setEnabled(ready && mapObject);
+    refreshDoorLesson();
 }
 Result<PointStamp> MapEditor::selectedPointStamp() const {
     const auto* d = studio.activeDraft();
@@ -5670,14 +5954,20 @@ Result<PastedSelection> MapEditor::pasteClipboard(const BrushClipboard& clip, co
 void MapEditor::placeSolids(BrushClipboard clip, QVector3D delta) {
     PasteSeries options;
     options.offset = delta;
-    options.relinkClones = relinkClones;
+    options.relinkClones = !clip.isAssembly() && relinkClones;
     auto result = pasteClipboard(clip, options);
     if (!result) {
         hint->setText(result.error().message);
         return;
     }
     studio.refreshDraft();
-    setSelection(result.value().brushes, result.value().lastPoint);
+    if (clip.isAssembly()) {
+        auto members = result.value().brushes;
+        for (int id : result.value().points) members.insert({id, -1});
+        selectRegion(std::move(members));
+    } else {
+        setSelection(result.value().brushes, result.value().lastPoint);
+    }
 }
 void MapEditor::duplicateSolids(QVector3D delta) {
     auto& draft = *studio.activeDraft();
@@ -5753,7 +6043,9 @@ void MapEditor::carveBrush() {
     if (!d || !carveAction->isEnabled() || solids.size() != 1)
         return;
     int riskyPieces = 0, simplified = 0;
-    const auto result = BrushReshape::carve(*d, scene, *solids.cbegin(), hiddenGroups, &riskyPieces, &simplified);
+    QList<CarveOutput> output;
+    const auto result = BrushReshape::carve(*d, scene, *solids.cbegin(), hiddenGroups, &riskyPieces, &simplified,
+                                             carveReview ? &output : nullptr);
     if (!result) {
         hint->setText(result.error().message);
         return;
@@ -5764,6 +6056,7 @@ void MapEditor::carveBrush() {
     }
     if (operationCompleted) operationCompleted("carve");
     studio.refreshDraft();
+    if (carveReview) carveReview->inspect(output);
     if (simplified > 0) {
         hint->setText(uiText("连续雕刻已清理 %1 个极薄碎块，仍有 %2 个风险碎块。请检查切口，Ctrl+Z 可撤销。")
                           .arg(simplified).arg(riskyPieces));
@@ -5804,6 +6097,12 @@ void MapEditor::hollowBrush() {
     buttons.button(QDialogButtonBox::Ok)->setText(uiText("生成墙体"));
     buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
     form.addRow(&buttons);
+    const bool guidedRoom = doorLesson && doorLesson->guidingBeginner();
+    if (guidedRoom) {
+        auto* tip = new QLabel(uiText("向内掏空，墙厚填 16，然后点「生成墙体」。"));
+        tip->setWordWrap(true);
+        form.insertRow(0, tip);
+    }
     auto updatePreview = [&] {
         auto* d = studio.activeDraft();
         if (!d) {
@@ -5819,15 +6118,37 @@ void MapEditor::hollowBrush() {
                                  : result.error().message;
         summary.setText(message);
         hint->setText(message);
-        buttons.button(QDialogButtonBox::Ok)->setEnabled(bool(result));
+        auto* ok = buttons.button(QDialogButtonBox::Ok);
+        ok->setEnabled(bool(result));
+        if (guidedRoom) {
+            QWidget* next = &side;
+            if (side.currentIndex() == 0) next = wall.value() != 16 || !result ? static_cast<QWidget*>(&wall) : ok;
+            for (QWidget* item : std::array<QWidget*,3>{&side, &wall, ok})
+                item->setStyleSheet(item == next ? "border: 2px solid #189ecb; padding: 3px;" : "");
+        }
     };
     connect(&side, &QComboBox::currentIndexChanged, &dialog, updatePreview);
     connect(&wall, &QSpinBox::valueChanged, &dialog, updatePreview);
     connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     updatePreview();
-    if (dialog.exec() == QDialog::Accepted && pendingShape) {
+    if (dialog.exec() == QDialog::Accepted && pendingShape && studio.activeDraft()) {
+        const auto before = studio.activeDraft()->revision();
+        const bool world = studio.activeDraft()->firstValue(solid.entity, "classname") == "worldspawn";
+        const int pieces = int(pendingShape->pieces().size());
+        const bool rectangular = solid.axisAlignedBox && pieces == 6;
         if (commitShape()) {
+            if (world && doorLesson && (chatLesson || doorLesson->isVisible())) {
+                if (const auto* draft = studio.activeDraft(); draft && draft->revision() == before + 1) {
+                    doorLesson->committed(LessonCourse::Room, *draft, {solid.entity, solid.index, -1}, pieces);
+                    if (rectangular) {
+                        const float inset = side.currentIndex() == 0 ? float(wall.value()) : 0.f;
+                        const QVector3D margin(inset, inset, inset);
+                        doorLesson->rememberRoom(*draft, solid.entity, solid.index, solid.low + margin, solid.high - margin);
+                    }
+                }
+                refreshDoorLesson();
+            }
             auto prefs = userPreferences::store();
             prefs.setValue("editor/hollow/thickness", wall.value());
             prefs.setValue("editor/hollow/side", side.currentIndex());
@@ -5921,7 +6242,7 @@ void MapEditor::showStrokeControls(bool visible) {
 }
 void MapEditor::recordStrokeStep() {
     if (deferStrokeHistory || !strokeFinished || !stroke) return;
-    if (stroke->terrain==StrokeTerrain::None) {
+    if (!extensionSelected() && stroke->terrain==StrokeTerrain::None) {
         strokeHistory.clear();
         strokeHistoryIndex = -1;
         return;
@@ -5944,7 +6265,7 @@ void MapEditor::stepStrokeHistory(bool forward) {
     stroke = step.stroke;
     selectedStrokePoint = step.selectedPoint;
     QScopedValueRollback defer(deferStrokeHistory,true);
-    syncStrokeControls();
+    if (!extensionSelected()) syncStrokeControls();
     refreshStroke();
 }
 
@@ -5999,9 +6320,123 @@ bool MapEditor::reopenRidge(int owner, int index) {
     return true;
 }
 
+void MapEditor::cancelStrokeValidation() {
+    confirmAfterValidation=false;
+    if (!strokeValidation) return;
+    strokeValidation->cancel();
+    strokeValidation->deleteLater();
+    strokeValidation=nullptr;
+}
+
+void MapEditor::refreshExtension(const MapDraft& draft) {
+    const auto points=stroke->points;
+    const auto pick=extensionPickDistance;
+    QList<QPointF> trimmed;
+    // Only initial pen jitter may be removed, and only if the full path fails.
+    if (strokeHistoryIndex<0 && points.size()>2 && points.size()<=512) {
+        const double slip=pick*(extensionSlipPixels/extensionPickPixels);
+        int next=1;
+        while (next<points.size() && QLineF(points.first(),points[next]).length()<=slip) ++next;
+        if (next>1 && next<points.size()) {
+            trimmed=points;
+            trimmed.remove(1,next-1);
+        }
+    }
+    auto mesh=previewStrokeDrag(draft,scene,solids,points,pick,&strokeDragCache,selectedStrokePoint);
+    if (!mesh && !trimmed.isEmpty()) {
+        auto retry=previewStrokeDrag(draft,scene,solids,trimmed,pick,&strokeDragCache);
+        if (retry) mesh=std::move(retry);
+    }
+    if (!mesh) {
+        hint->setText(mesh.error().message);
+        return;
+    }
+
+    struct Checked {
+        Result<StrokeExtension> result;
+        QList<QPair<QVector3D,QVector3D>> edges;
+        bool trimmed{};
+    };
+    const bool solidHint=supportsSolidHint && supportsSolidHint();
+    const auto texture=material->text().trimmed();
+    auto validate=[points,trimmed,pick,solidHint,texture](const MapDraft& source, const BrushScene& geometry,
+                                                        const BrushKeys& selection, const std::function<bool()>& cancelled) {
+        auto generate=[&](const QList<QPointF>& path) {
+            return extendAlongStroke(source,geometry,selection,path,pick,solidHint,texture,cancelled);
+        };
+        Checked checked{generate(points)};
+        if (!checked.result && !trimmed.isEmpty() && !(cancelled && cancelled())) {
+            if (auto retry=generate(trimmed)) {
+                checked.result=std::move(retry);
+                checked.trimmed=true;
+            }
+        }
+        if (checked.result) {
+            std::set<std::pair<PrimitivePoint,PrimitivePoint>> seen;
+            for (const auto& face : checked.result.value().faces) {
+                if (cancelled && cancelled()) break;
+                for (int i=0;i<face.size();++i) {
+                    const auto a=face[i], b=face[(i+1)%face.size()];
+                    const auto from=coords(a), to=coords(b);
+                    if (seen.insert(std::minmax(from,to)).second) checked.edges.append({a,b});
+                }
+            }
+        }
+        return checked;
+    };
+    auto showChecked=[this,trimmed](const Checked& checked) {
+        if (!checked.result) {
+            strokeEdges.clear();
+            strokeSurfaces.clear();
+            hint->setText(checked.result.error().message);
+            return;
+        }
+        if (checked.trimmed) {
+            stroke->points=trimmed;
+            if (strokeHistoryIndex==0) strokeHistory[0].stroke=*stroke;
+        }
+        strokeExtension=checked.result.value();
+        strokeSurfaces=strokeExtension->faces;
+        strokeEdges=checked.edges;
+        if (strokeExtension->batchCounts.size()>1)
+            hint->setText(uiText("续建预览 · 自动分为 %1 段，共 %2 个新固体。Enter 或右键生成，Esc 取消。")
+                          .arg(strokeExtension->batchCounts.size()).arg(strokeExtension->count));
+        else
+            hint->setText(uiText("续建预览 · %1 个新固体。拖点调整，双击虚线加点，Delete 删点，Ctrl+Z 撤销。Enter 或右键生成，Esc 取消。").arg(strokeExtension->count));
+    };
+    // Keep small edits immediate. Terrain can split each section into multiple solids.
+    if (mesh.value().sections<96) {
+        showChecked(validate(draft,scene,solids,{}));
+        return;
+    }
+    strokeSurfaces=mesh.value().faces;
+    strokeEdges=mesh.value().edges;
+    hint->setText(uiText("正在载入预览…"));
+    auto* watcher=new QFutureWatcher<Checked>(this);
+    strokeValidation=watcher;
+    connect(watcher,&QFutureWatcherBase::finished,this,
+            [this,watcher,showChecked,points,selection=solids,id=document,version=revision] {
+        if (strokeValidation!=watcher) return;
+        strokeValidation=nullptr;
+        watcher->deleteLater();
+        const bool confirm=std::exchange(confirmAfterValidation,false);
+        const auto* live=studio.activeDraft();
+        if (!live || live->documentId()!=id || live->revision()!=version || !extensionSelected() ||
+            selection!=solids || !stroke || stroke->points!=points || watcher->isCanceled()) return;
+        showChecked(watcher->result());
+        for (auto* view : workspace->allViews()) static_cast<MapViewport*>(view)->requestFrame();
+        if (confirm && strokeExtension) confirmPrimitive();
+    });
+    watcher->setFuture(QtConcurrent::run([validate,source=draft.forkForBrushEdit(),geometry=scene,selection=solids](QPromise<Checked>& task) {
+        auto checked=validate(*source,geometry,selection,[&task]{return task.isCanceled();});
+        if (!task.isCanceled()) task.addResult(std::move(checked));
+    }));
+}
+
 void MapEditor::refreshStroke() {
     if (!stroke)
         return;
+    cancelStrokeValidation();
     if (extensionSelected()) {
         strokeExtension.reset();
         strokeEdges.clear();
@@ -6009,22 +6444,9 @@ void MapEditor::refreshStroke() {
         if (strokeFinished && !stroke->closed) {
             const auto* draft=studio.activeDraft();
             if (!draft || document!=draft->documentId() || revision!=draft->revision()) return;
-            const auto result=extendAlongStroke(*draft,scene,solids,stroke->points,extensionPickDistance,
-                                                supportsSolidHint && supportsSolidHint(),material->text().trimmed());
-            if (result) {
-                strokeExtension=result.value();
-                strokeSurfaces=strokeExtension->faces;
-                std::set<std::pair<PrimitivePoint,PrimitivePoint>> seen;
-                for (const auto& face : strokeSurfaces) {
-                    for (int i=0;i<face.size();++i) {
-                        const auto a=face[i], b=face[(i+1)%face.size()];
-                        const auto from=coords(a), to=coords(b);
-                        if (seen.insert(std::minmax(from,to)).second) strokeEdges.append({a,b});
-                    }
-                }
-                hint->setText(uiText("续建预览 · %1 个新固体。拖点调整，Enter 或右键生成，Esc 取消。").arg(strokeExtension->count));
-            } else hint->setText(result.error().message);
+            refreshExtension(*draft);
         } else if (strokeFinished) hint->setText(uiText("续建需要开放路径，请从端面向外重新画线。"));
+        recordStrokeStep();
         for (auto* view : workspace->allViews()) static_cast<MapViewport*>(view)->requestFrame();
         return;
     }
@@ -6144,6 +6566,10 @@ auto MapEditor::runBrushEdit(const QString& label, Edit edit) -> std::invoke_res
 }
 void MapEditor::confirmPrimitive() {
     auto* draft = studio.activeDraft();
+    if (strokeValidation && extensionSelected()) {
+        confirmAfterValidation=true;
+        return;
+    }
     if (!draft || !pendingPrimitiveAxis || (!boundsPreview && !stroke) || (stroke && (!strokeFinished || strokeEdges.isEmpty())))
         return;
     if (extensionSelected()) {
@@ -6191,7 +6617,7 @@ void MapEditor::confirmPrimitive() {
                    scale = defaultTextureScale, seed = primitiveSeed](MapDraft& target,const QString& name) {
         return drawing ? target.addFreehand(*drawing,name,axes,scale) :
             target.addPrimitive(shape,coords(bounds->low),coords(bounds->high),axis,segments,name,integer,axes,scale,seed);
-    });
+    }, !drawing && primitive->currentData().toInt() == int(BrushPrimitive::Block));
 }
 void MapEditor::createPattern(QVector3D anchor, int axis) {
     auto* draft = studio.activeDraft();
@@ -6214,9 +6640,11 @@ void MapEditor::createPattern(QVector3D anchor, int axis) {
         return target.addPattern(*pattern,name,axes,scale);
     });
 }
-void MapEditor::createBrushes(const std::function<Result<bool>(MapDraft&,const QString&)>& generate) {
+void MapEditor::createBrushes(const std::function<Result<bool>(MapDraft&,const QString&)>& generate, bool block) {
     auto* draft = studio.activeDraft();
     if (!draft) return;
+    const auto source = draft->documentId();
+    const auto before = draft->revision();
     int worldRow = 0;
     while (worldRow < draft->document().entities().size() &&
            draft->firstValue(draft->entityIdAt(worldRow), "classname") != "worldspawn")
@@ -6225,12 +6653,17 @@ void MapEditor::createBrushes(const std::function<Result<bool>(MapDraft&,const Q
                                   ? int(draft->document().entities()[worldRow].brushes.size()) : 0;
     const auto name = material->text().trimmed();
     const auto attached = attachMaterial(name);
-    if (!attached) { hint->setText(attached.error().message); return; }
+    if (!attached) {
+        hint->setText(attached.error().message);
+        reportLessonResult(guidance::Action::Create, source, before, attached.error().code);
+        return;
+    }
     const auto result = runBrushEdit(uiText("正在生成固体…"), [generate, name](MapDraft& target) {
         return generate(target, name);
     });
     if (!result) {
         hint->setText(result.error().message);
+        reportLessonResult(guidance::Action::Create, source, before, result.error().code);
         return;
     }
     recordTextureUse(name);
@@ -6238,8 +6671,12 @@ void MapEditor::createBrushes(const std::function<Result<bool>(MapDraft&,const Q
     BrushKeys created;
     for (int i = firstNewBrush; i < draft->document().entities()[worldRow].brushes.size(); ++i)
         created.insert({draft->entityIdAt(worldRow), i});
+    if (block && created.size() == 1 && doorLesson && (chatLesson || doorLesson->isVisible()))
+        doorLesson->committed(LessonCourse::Block, *draft, {draft->entityIdAt(worldRow), firstNewBrush, -1});
+    if (toolPractice && block && result.value() && created.size() == 1) toolPractice->passed(Box);
     if (resizeAfterCreate) tool->setCurrentIndex(Select);
     setSelection(std::move(created));
+    reportLessonResult(guidance::Action::Create, source, before);
 }
 void MapEditor::clearShape() {
     modelRotationPreview.reset();
@@ -6267,6 +6704,8 @@ void MapEditor::clearShape() {
     if (editingRidge && tool->currentIndex()==Box) propertiesDock->setWindowTitle(uiText("新建对象"));
     editingRidge.reset();
     stroke.reset();
+    cancelStrokeValidation();
+    strokeDragCache={};
     strokeExtension.reset();
     extensionPickDistance=0;
     if (strokeWidth) strokeWidth->setEnabled(true);
@@ -6339,18 +6778,26 @@ bool MapEditor::commitShape() {
         resultKeys.insert({first.entity,first.index});
     }
     const bool clipped = cutLine.has_value();
+    const bool movedHandle = !handles.isEmpty() && !handleDelta.isNull();
     auto result = pendingShape->commit(*studio.activeDraft());
     if (clipped && result && result.value() && operationCompleted) operationCompleted("clip");
     clearShape();
     changed(result);
     if (result) {
         setSelection(resultKeys);
+        if (toolPractice && result.value() && (clipped || movedHandle))
+            toolPractice->passed(clipped ? ClipBrush : Vertex);
         hint->setText(uiText("几何已更新 · Ctrl+Z 撤销，F5 试走。"));
     }
     return bool(result);
 }
 void MapEditor::restoreConfiguration(const QSettings& prefs) {
-    walkControls = WalkControls::load(prefs);
+    const auto controls = WalkControls::load(prefs);
+    if (controls.game != walkControls.game && walkingPosition()) stopPreview();
+    walkControls = controls;
+    walkButton->setText(walkButtonText(walkControls.game, views.first()->walking));
+    walkButton->setToolTip(QStringLiteral("%1 · %2 u/s")
+        .arg(walkControls.game == WalkGame::HalfLife ? "Half-Life" : "CS 1.6").arg(walkControls.maxSpeed));
     walkMouseLook = prefs.value("editor/navigation/walkMouseLook", true).toBool();
     const auto resources = prefs.value("editor/game/resources").toMap();
     defaultTextureScale = qBound(.001, resources.value("scale", 1.).toDouble(), 128.);
@@ -6481,6 +6928,8 @@ void MapEditor::updateViews() {
     if (surfacePanel) syncSurfaceProperties();
     if (surfacePropertiesButton) surfacePropertiesButton->setEnabled(!textureFaces.isEmpty());
     visibleCurveEdges.clear();
+    if (carveReview) carveReview->drawPreview();
+    if (interiorTexture) interiorTexture->drawPreview();
     for (const auto& curve : curves)
         if (!problemSolo && curveVisible(curve)) visibleCurveEdges.append(curve.geometry.edges);
     previewEdges.clear();
@@ -6557,6 +7006,7 @@ void MapEditor::saveSessionLayout() {
     workspace->saveSession();
 }
 void MapEditor::installLayoutMenu(QMenu* menu, QSettings& settings, QMainWindow* main) {
+    setupQuestions(main);
     const int startupTool = userPreferences::index("editor/tools/active", tool->count(), Select);
     // Keep the old index of the pattern option on disk. The former extension slot now falls back to Block.
     const int patternIndex = primitive->findData(patternShape);
@@ -6744,6 +7194,10 @@ void MapEditor::selectProblemBrush(int row, int index, std::optional<QVector3D> 
     problemPanel->show();
     problemPanel->raise();
 }
+void MapEditor::openLocatedSource(int owner, int index) {
+    if (problemTarget == qMakePair(owner, index) && solids == BrushKeys{{owner,index}} && !walkingPosition())
+        editProblemSource();
+}
 void MapEditor::editProblemSource() {
     auto* d = studio.activeDraft();
     if (!d || !problemTarget) return;
@@ -6778,10 +7232,17 @@ void MapEditor::editProblemSource() {
         if (!marks.isEmpty()) source.setTextCursor(QTextCursor(marks.first().cursor.block()));
     }
     layout.addWidget(&source);
+    QLabel guide;
+    guide.hide();
+    layout.addWidget(&guide);
     QLabel feedback;
     layout.addWidget(&feedback);
     QDialogButtonBox buttons(QDialogButtonBox::Save | QDialogButtonBox::Cancel);
+    buttons.button(QDialogButtonBox::Save)->setText(uiText("保存"));
+    buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
     layout.addWidget(&buttons);
+    if (questions)
+        questions->guideBrushSource(id, index, source, *buttons.button(QDialogButtonBox::Save), guide);
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
         if (studio.activeDraft() != d || d->revision() != revisionAtOpen) { dialog.reject(); return; }
@@ -6885,6 +7346,23 @@ void MapEditor::listUnrenderableBrushes() {
     problemPanel->findChild<QPushButton*>("deleteLocatedBrush")->setEnabled(false);
     problemPanel->show();
     problemPanel->raise();
+}
+void CarveReview::focusPiece(QVector3D low, QVector3D high) {
+    // A sliver can be less than a pixel wide at map scale. Magnify the
+    // clearest cross-section, keeping the other two panes for context.
+    MapViewport* detail = nullptr;
+    const auto span = high-low;
+    float best = 0;
+    for (auto* pane : editor.workspace->allViews()) {
+        auto* view = static_cast<MapViewport*>(pane);
+        const auto projection = view->projection();
+        if (!view->isVisible() || projection==Perspective) continue;
+        const auto scale = .65f * std::min(view->width()/std::max(2.f,span[projection==Side ? 1 : 0]),
+                                           view->height()/std::max(2.f,span[projection==Top ? 1 : 2]));
+        if (scale>best) { detail = view; best = scale; }
+    }
+    if (detail) detail->scale = std::clamp(best,.01f,32.f);
+    editor.centerProblem((low+high)*.5f,span.length()*1.35f);
 }
 void MapEditor::centerProblem(QVector3D point, float distance) {
     problemMarker = center = point;
@@ -7433,7 +7911,7 @@ void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnec
     solids = std::move(keys);
     if (newSelection) setHandleMode(HandleMode::Scale);
     selectionBounds.reset();
-    for (const auto& b : scene.brushes) {
+    for (const auto& b : brushScene().brushes) {
         if (!solids.contains({b.entity,b.index})) continue;
         if (!selectionBounds) selectionBounds = Bounds{b.low,b.high};
         else for (int axis = 0; axis < 3; ++axis) {
@@ -7459,6 +7937,9 @@ void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnec
     refreshLanguageLabels();
 }
 void MapEditor::refreshLanguageLabels() {
+    refreshEntityGuide();
+    refreshDoorLesson();
+    walkButton->setText(walkButtonText(walkControls.game, views.first()->walking));
     if (ruler && ruler->isChecked()) ruler->updateText();
     const auto id = entity;
     const auto index = brush;
@@ -7472,7 +7953,7 @@ void MapEditor::refreshLanguageLabels() {
             ((shape == BrushPrimitive::Sphere || shape == BrushPrimitive::Arch) ? uiText("分段") : uiText("边数"));
         segmentInput->setPrefix(label + "  ");
     }
-    for (const auto& b : scene.brushes)
+    for (const auto& b : brushScene().brushes)
         if (b.entity == entity && b.index == brush)
             info += uiText("\n固体 %1 · %2 面\n尺寸 %3\nMAP 编号 · Entity %4, Brush %5")
                         .arg(index + 1)
@@ -7545,6 +8026,32 @@ void MapEditor::frame() {
     }
     updateViews();
 }
+void MountainDemo::framePractice(MapEditor& editor) {
+    editor.frame();
+    auto* view = editor.trackedCamera();
+    if (!view) return;
+    // Match the top view orientation so both arms of the corner stay visible.
+    auto& camera = view->camera;
+    camera.yaw = 90;
+    camera.pitch = -55;
+    const auto forward = camera.forward();
+    const auto right = camera.right();
+    const auto up = QVector3D::crossProduct(right,forward);
+    const float aspect = float(view->width()) / std::max(1,view->height());
+    float distance = 96;
+    for (const auto& brush : editor.scene.brushes) for (const auto& face : brush.faces) {
+        for (const auto point : face.vertices) {
+            const auto delta = point - editor.center;
+            const float width = std::abs(QVector3D::dotProduct(delta,right));
+            const float height = std::abs(QVector3D::dotProduct(delta,up));
+            distance = std::max(distance,2.4f*camera.focalRatio*std::max(width,height*aspect)
+                                          - QVector3D::dotProduct(delta,forward));
+        }
+    }
+    view->lookDistance = distance;
+    camera.eye = editor.center - forward*distance;
+    editor.updateViews();
+}
 void MapEditor::interruptHeldGestures() {
     for (auto* pane : workspace->allViews())
         static_cast<MapViewport*>(pane)->interruptMouseGesture();
@@ -7555,14 +8062,22 @@ void MapEditor::refresh() {
         return;
     workspace->setDocumentTitle(QFileInfo(studio.openedPath()).fileName(), d->dirty());
     bool fresh = document != d->documentId();
+    // A paused guide refers to this exact practice scene. Never restore it over later edits.
+    if (toolPractice && (fresh || (toolPractice->isPaused() && revision != d->revision())))
+        toolPractice->end();
     if (fresh) {
+        if (!goalStages.isEmpty()) endChatLesson();
         views.first()->navigation = {};
         curves.clear();
         curveControlsFor.clear();
         curveStatus->clear();
     }
     else if (revision != d->revision()) pruneCurves(*d);
-    if (fresh || (!visibilityRefresh && revision != d->revision())) clearProblem();
+    if (fresh || (!visibilityRefresh && revision != d->revision())) {
+        clearProblem();
+        if (carveReview) carveReview->reset();
+        if (interiorTexture) interiorTexture->reset();
+    }
     if (fresh) d->setUndoLimit(historyLevels);
     filename->setText((QFileInfo(d->lastCopy().isEmpty() ? d->sourcePath() : d->lastCopy()).fileName()) +
                       (d->dirty() ? " *" : ""));
@@ -7666,6 +8181,9 @@ void MapEditor::refresh() {
         workspace->documentOpened();
         frame();
     }
+    // The editor drops selection on rebuild. This is not the learner choosing
+    // another entity. The coach still sees the actual, empty selection.
+    const QScopedValueRollback clearing(clearingAfterEdit, !fresh && !visibilityRefresh);
     choose(-1, -1);
     if (scene.omitted)
         hint->setText(uiText("%1 个固体无法预览，源数据保留。").arg(scene.omitted));
@@ -7792,7 +8310,7 @@ void MapEditor::changed(const Result<bool>& result) {
 }
 void MapEditor::undo(bool forward) {
     if (views.first()->walking) return;
-    if (strokeFinished && stroke && stroke->terrain!=StrokeTerrain::None) {
+    if (strokeFinished && stroke && (extensionSelected() || stroke->terrain!=StrokeTerrain::None)) {
         stepStrokeHistory(forward);
         return;
     }
@@ -7936,7 +8454,7 @@ void MapEditor::preview() {
     toolActions->setEnabled(!start);
     if (previewChanged) previewChanged();
     updateBrushActions();
-    walkButton->setText(start ? uiText("结束行走  F5") : uiText("行走预览  F5"));
+    walkButton->setText(walkButtonText(walkControls.game, start));
     if (start) {
         v->showWalkHint();
     } else {
@@ -7948,6 +8466,510 @@ void MapEditor::preview() {
         v->camera = v->beforeWalk;
         updateViews();
     }
+}
+void MapEditor::hideEvent(QHideEvent* event) {
+    if (tutorPanel && !event->spontaneous()) tutorPanel->hide();
+    if (entityGuide && !event->spontaneous())
+        entityGuide->hide();
+    if (doorLesson && !event->spontaneous()) {
+        if (chatLesson || doorLesson->isVisible()) doorLesson->suspend();
+        doorLesson->hide();
+    }
+    if (questions && !event->spontaneous()) {
+        questions->leaveDocument();
+        if (questions->isFloating()) questions->hide();
+    }
+    QWidget::hideEvent(event);
+}
+void MapEditor::guideDoorPair(int subject, int peer) {
+    if (walkingPosition()) return;
+    const auto doc = document;
+    const auto rev = revision;
+    showDoorLesson();
+    const auto* d = studio.activeDraft();
+    if (!d || doc != document || rev != revision || d->documentId() != doc || d->revision() != rev) return;
+    doorLesson->guideConnection(*d, subject, peer);
+    refreshDoorLesson();
+}
+void MapEditor::showTutorPanel() {
+    if (!tutorPanel) {
+        tutorPanel = new TutorPanel(workspace, studio, [this] {
+            TutorContext context;
+            context.walking = views.first()->walking;
+            const auto* d = studio.activeDraft();
+            if (!d || d->documentId() != document || d->revision() != revision) return context;
+            context.draft = d;
+            if (doorLesson && (chatLesson || doorLesson->isVisible())) context.room = doorLesson->roomProgress();
+            QSet<int> ids = regionPoints;
+            for (const auto& key : solids) ids.insert(key.first);
+            if (ids.isEmpty() && entity >= 0) ids.insert(entity);
+            context.selection = ids.values();
+            std::sort(context.selection.begin(), context.selection.end());
+            return context;
+        }, [this](int id) { locateEntity(id, true); });
+        tutorPanel->guidePair = [this](int subject, int peer) { guideDoorPair(subject, peer); };
+        workspace->addDockWidget(Qt::LeftDockWidgetArea, tutorPanel);
+        connect(tutorPanel->findChild<QPushButton*>("tutorGuide"), &QPushButton::clicked,
+                this, &MapEditor::showEntityGuide);
+        connect(tutorPanel->findChild<QPushButton*>("tutorLesson"), &QPushButton::clicked,
+                this, &MapEditor::showDoorLesson);
+        connect(tutorPanel->findChild<QPushButton*>("tutorAsk"), &QPushButton::clicked,
+                this, &MapEditor::showQuestions);
+    }
+    tutorPanel->show();
+    tutorPanel->raise();
+    tutorPanel->sync();
+}
+void MapEditor::refreshBuildAnswers() {
+    if (questions) questions->refreshBuildAnswers();
+    if (doorLesson && (doorLesson->course() == LessonCourse::Compile || doorLesson->course() == LessonCourse::FirstMap)) refreshDoorLesson();
+}
+void MapEditor::setupQuestions(QMainWindow* frame) {
+    if (questions) return;
+    questions = new AssistantQuestions(frame, [this] {
+        QuestionContext state;
+        state.catalog = &studio.catalog();
+        state.compilerIssues = compilerIssues;
+        state.buildEvidence = lessonBuild;
+        state.assetEvidence = studio.assetEvidence;
+        state.walking = views.first()->walking;
+        const auto* draft = studio.activeDraft();
+        if (draft && draft->documentId() == document && draft->revision() == revision) {
+            state.draft = draft;
+            state.selected = selectedEntity();
+            state.brushes = solids;
+            state.multiple = regionPoints.size() > 1 ||
+                (!solids.isEmpty() && (state.selected < 0 || !regionPoints.isEmpty()));
+            if (state.multiple) {
+                QSet<int> ids;
+                for (int id : regionPoints) {
+                    ids.insert(id);
+                    if (ids.size() > 16) break;
+                }
+                for (const auto& key : solids) {
+                    if (ids.size() > 16) break;
+                    ids.insert(key.first);
+                }
+                state.selection = ids.values();
+                std::sort(state.selection.begin(), state.selection.end());
+                const bool ordered = linkAction->isEnabled() && doorLink && doorLink->validFor(*draft) && regionPoints.isEmpty() &&
+                    draft->firstValue(doorLink->source, "classname") == "func_button" &&
+                    draft->firstValue(doorLink->door, "classname") == "func_door" &&
+                    std::all_of(solids.cbegin(), solids.cend(), [this](auto key) {
+                        return key.first == doorLink->source || key.first == doorLink->door;
+                    });
+                if (ordered) {
+                    const auto old = draft->firstValue(doorLink->source, "target");
+                    state.linkHint = "func_button  #" + QString::number(doorLink->source) +
+                                     " → func_door  #" + QString::number(doorLink->door) + "\n";
+                    if (old.trimmed().isEmpty()) state.linkHint += uiText("按 Ctrl+K 连接按钮和门。");
+                    else state.linkHint += "target = " + old.left(64) + "\n" +
+                        uiText("按钮已有目标。请先单选按钮检查连接，避免覆盖原值。");
+                } else if (!linkAction->isEnabled())
+                    state.linkHint = uiText("按 Ctrl+Q 清空选区。") + " " +
+                                     uiText("请先单击按钮，再按住 Ctrl 单击门板。");
+            }
+            if (doorLesson && (chatLesson || doorLesson->isVisible())) {
+                state.lesson = doorLesson->currentHint();
+                state.room = doorLesson->roomProgress();
+                state.course = int(doorLesson->course());
+                if (chatLesson) {
+                    state.chatProgress = doorLesson->completedSteps();
+                    state.beginner = doorLesson->guidingBeginner();
+                    if (state.beginner) {
+                        const auto target = doorLesson->beginnerTarget();
+                        if (target == "topView" || target == "cameraView")
+                            state.lessonTool = toolActions->checkedAction();
+                        else if (!target.isEmpty())
+                            for (auto* action : toolActions->actions())
+                                if (action->objectName() == target) state.lessonTool = action;
+                    }
+                    state.roomPlan = doorLesson->roomPlan();
+                    state.progressMaximum = doorLesson->totalSteps();
+                    state.paused = doorLesson->paused();
+                    state.awaitingFeedback = doorLesson->awaitingFeedback();
+                    state.stageReady = doorLesson->stageReady();
+                    state.difficulty = doorLesson->difficulty();
+                    state.practice = &doorLesson->session();
+                    if (state.room) state.readPace = [this] { return doorLesson->paceReport(); };
+                    state.readHelp = [this] { return doorLesson->helpText(); };
+                    state.readAdvice = [this](bool detailed) { return doorLesson->coachingAdvice(detailed); };
+                    if (!goalStages.isEmpty()) {
+                        QStringList titles;
+                        for (int i = 0; i < goalStages.size(); ++i)
+                            titles << MappingGoal::stageTitle(goalStages.at(i), i+1, int(goalStages.size()));
+                        state.lesson = titles.at(stageIndex) + "\n" + state.lesson.section('\n', 1);
+                        state.stageList = titles.join('\n');
+                        if (stageIndex > 0 && !state.walking && !state.paused)
+                            state.reviewPlan(*doorLesson, goalStages, titles, stageIndex);
+                        if (canStartNextStage()) state.nextCourse = titles.at(stageIndex+1);
+                    } else if (doorLesson->canAdvance()) {
+                        const auto next = *lessonInfo(doorLesson->course()).next;
+                        state.nextCourse = uiText(lessonInfo(next).title.toUtf8().constData());
+                    }
+                }
+                if (!doorLesson->paused() && state.repairStage < 0) state.lessonArticle = lessonInfo(doorLesson->course()).article;
+            }
+        }
+        return state;
+    });
+    connect(questions->findChild<QPushButton*>("mapEntityGuide"), &QPushButton::clicked,
+            this, &MapEditor::showEntityGuide);
+    questions->attachTools(workspace->findChild<QToolBar*>("mapToolsBar"));
+    questions->checkDrawing = [this](bool repair) { return checkDrawing(repair); };
+    if (uiLanguage()=="zh-CN") {
+        carveReview = new CarveReview(*this);
+        interiorTexture = new InteriorTexture(*this);
+        questions->checkInterior = [this](const QString& request) { return interiorTexture->answer(request); };
+        questions->checkCarve = [this](const QString& request) { return carveReview->answer(request); };
+    }
+    questions->guidePair = [this](int subject, int peer) { guideDoorPair(subject, peer); };
+    questions->locateIssueEntity = [this](int id) { locateEntity(id, true); };
+    questions->attachFixEditor(this, [this] { if (properties) properties(); }, [this]() -> QWidget* {
+        for (auto* view : workspace->allViews())
+            if (view->isVisible() && view->property("viewMode").toInt() == Top) return view;
+        return nullptr;
+    });
+    questions->startGoal = [this](MappingGoal goal) {
+        auto stages = goal.following;
+        if (!stages.isEmpty()) stages.prepend(goal.course);
+        beginChatLesson(goal.course, goal.roomSteps, stages);
+    };
+    questions->startCourse = [this](LessonCourse course) { beginChatLesson(course); };
+    auto* back = new QShortcut(QKeySequence(Qt::Key_Escape), questions->findChild<QLineEdit*>("questionInput"));
+    back->setContext(Qt::WidgetShortcut);
+    connect(back, &QShortcut::activated, this, [this] {
+        if (carveReview) carveReview->cancel();
+        if (interiorTexture) interiorTexture->cancel();
+        if (auto* view = workspace->activeView(); view && view->isVisible()) {
+            if (questions->isFloating()) view->window()->activateWindow();
+            view->setFocus(Qt::ShortcutFocusReason);
+        }
+    });
+    questions->controlCourse = [this](LessonControl control) {
+        if (!chatLesson) return;
+        switch (control) {
+        case LessonControl::End: endChatLesson(); break;
+        case LessonControl::Pause: doorLesson->setPaused(true); break;
+        case LessonControl::Resume: doorLesson->setPaused(false); break;
+        case LessonControl::Moved: doorLesson->reportMovement(true); break;
+        case LessonControl::Still: doorLesson->reportMovement(false); break;
+        case LessonControl::Hint:
+        case LessonControl::HideHint:
+            if (control == LessonControl::Hint) doorLesson->showHint();
+            else doorLesson->hideHint();
+            refreshDoorLesson();
+            break;
+        case LessonControl::ReturnToStep:
+        case LessonControl::NextIssue:
+        case LessonControl::PreviousIssue:
+            doorLesson->cycleIssue(control == LessonControl::ReturnToStep ? 0 : control == LessonControl::NextIssue ? 1 : -1);
+            refreshDoorLesson();
+            break;
+        case LessonControl::Repair: {
+            const auto* draft = studio.activeDraft();
+            if (goalStages.isEmpty() || !draft || draft->documentId() != document || draft->revision() != revision ||
+                doorLesson->paused() || views.first()->walking) break;
+            const int target = doorLesson->reviewStages(*draft,stageIndex).first;
+            if (target >= 0) beginChatLesson(goalStages.at(target), 0, goalStages, target);
+            break;
+        }
+        case LessonControl::Next:
+            if (goalStages.isEmpty()) doorLesson->advance();
+            else {
+                refreshDoorLesson();
+                if (canStartNextStage())
+                    beginChatLesson(goalStages.at(stageIndex+1), 0, goalStages, stageIndex+1);
+            }
+            break;
+        }
+    };
+    connect(questions->toggleViewAction(), &QAction::triggered, this, [this](bool visible) {
+        if (!visible) endChatLesson();
+    });
+    connect(questions->findChild<QPushButton*>("questionsLesson"), &QPushButton::clicked,
+            this, &MapEditor::showDoorLesson);
+    connect(questions->findChild<QPushButton*>("questionsCheck"), &QPushButton::clicked,
+            this, &MapEditor::showTutorPanel);
+    frame->addDockWidget(Qt::RightDockWidgetArea, questions);
+    frame->resizeDocks({questions}, {320}, Qt::Horizontal);
+}
+void MapEditor::showQuestions() {
+    setupQuestions(workspace);
+    questions->show();
+    questions->sync();
+    questions->raise();
+    questions->window()->activateWindow();
+    questions->setFocus(Qt::OtherFocusReason);
+}
+void MapEditor::ensureDoorLesson() {
+    if (toolPractice) toolPractice->end();
+    if (!doorLesson) {
+        std::function<void()> practice, room;
+        if (openPractice) {
+            practice = [this] { openPractice(doorLesson->course(), false, false); };
+            room = [this] { openPractice(LessonCourse::Door, true, false); };
+        }
+        doorLesson = new DoorLesson(this, [this] { refreshDoorLesson(); }, practice, room);
+        doorLesson->cameraView = [this]() -> QWidget* {
+            for (auto* view : workspace->allViews())
+                if (view->isVisible() && static_cast<MapViewport*>(view)->projection() == Perspective) return view;
+            return nullptr;
+        };
+        doorLesson->topView = [this]() -> QWidget* {
+            for (auto* view : workspace->allViews())
+                if (view->isVisible() && view->property("viewMode").toInt() == Top) return view;
+            return nullptr;
+        };
+        doorLesson->locate = [this](const QUuid& doc, quint64 rev, int id) {
+            const auto* d = studio.activeDraft();
+            if (d && doc == document && rev == revision && d->documentId() == doc && d->revision() == rev &&
+                d->rowOfEntity(id) >= 0 && !walkingPosition()) locateEntity(id, true);
+        };
+        connect(doorLesson->findChild<QPushButton*>("lessonQuestions"), &QPushButton::clicked, this, [this] {
+            showQuestions();
+            questions->ask(uiText("下一步怎么做？"));
+        });
+    }
+}
+unsigned MapEditor::currentRoomPlan() const {
+    return doorLesson && chatLesson ? doorLesson->roomPlan() : 0;
+}
+QList<LessonCourse> MapEditor::remainingStages() const {
+    return chatLesson && !goalStages.isEmpty() ? goalStages.mid(stageIndex) : QList<LessonCourse>{};
+}
+bool MapEditor::canStartNextStage() const {
+    const auto* draft = studio.activeDraft();
+    return chatLesson && stageIndex+1 < goalStages.size() && doorLesson->course() == goalStages.at(stageIndex) &&
+           draft && draft->documentId() == document && draft->revision() == revision &&
+           !views.first()->walking && doorLesson->stageReady() &&
+           doorLesson->reviewStages(*draft,stageIndex).first < 0;
+}
+void MapEditor::beginChatLesson(LessonCourse course, unsigned plan, QList<LessonCourse> stages, int index) {
+    ensureDoorLesson();
+    if (index < 0) doorLesson->clearStages();
+    else doorLesson->saveStage(stageIndex, *studio.activeDraft());
+    goalStages = std::move(stages);
+    stageIndex = std::max(0,index);
+    // Both presentations use the same evaluator. Only the right pane is visible here.
+    doorLesson->hide();
+    if (!chatLesson || doorLesson->course() != course) doorLesson->reset();
+    chatLesson = true;
+    doorLesson->selectCourse(course);
+    doorLesson->setPaused(false);
+    refreshDoorLesson();
+    if (index >= 0) {
+        doorLesson->restoreStage(index);
+        refreshDoorLesson();
+    } else if (course == LessonCourse::FirstMap && doorLesson->roomPlan() != plan) {
+        doorLesson->setRoomPlan(plan);
+        refreshDoorLesson();
+    }
+}
+void MapEditor::endChatLesson() {
+    if (!chatLesson) return;
+    chatLesson = false;
+    goalStages.clear();
+    doorLesson->clearStages();
+    doorLesson->reset();
+}
+void MapEditor::showDoorLesson() {
+    if (entityGuide) entityGuide->hide();
+    ensureDoorLesson();
+    chatLesson = false;
+    goalStages.clear();
+    doorLesson->clearStages();
+    doorLesson->show();
+    refreshDoorLesson();
+    doorLesson->raise();
+}
+void MapEditor::openLessonPractice() {
+    if (chatLesson && doorLesson && openPractice) openPractice(doorLesson->course(), false, true);
+}
+void MapEditor::prepareBeginnerViews() {
+    workspace->showFourViews();
+    workspace->mapWindow()->showMaximized();
+    for (const auto* id : {"mapToolsBar", "viewToolsBar"})
+        if (auto* bar = workspace->findChild<QToolBar*>(id)) bar->show();
+    if (auto* textures = workspace->findChild<QDockWidget*>("mapTextureDock")) {
+        textures->show();
+        textures->raise();
+    }
+    propertiesDock->show();
+    propertiesDock->raise();
+}
+
+QPoint MapEditor::practicePixel(QWidget* pane, QVector3D world) const {
+    return static_cast<MapViewport*>(pane)->gridPixel(world);
+}
+
+void MapEditor::fitPracticeViews() {
+    if (views[0]->projection() != Perspective) views[0]->setMode(Perspective);
+    if (views[1]->projection() != Top) views[1]->setMode(Top);
+    frame();
+    for (auto* pane : workspace->allViews()) {
+        auto* view = static_cast<MapViewport*>(pane);
+        if (view->projection() == Top)
+            view->scale = std::min(view->width(), view->height()) / 420.f;
+    }
+    updateViews();
+}
+
+void MapEditor::startToolPractice() {
+    if (toolPractice) return;
+    showQuestions();
+    toolPractice = new ToolPractice(*this);
+}
+
+void MapEditor::startBeginnerPractice() {
+    prepareBeginnerViews();
+    frame();
+    startPractice(LessonCourse::FirstMap, false, true);
+    // F9 often sits in the toolbar overflow. Share its action with a visible lesson button.
+    auto* build = new QToolButton;
+    build->setObjectName("beginnerBuild");
+    build->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    build->setDefaultAction(parentWidget()->findChild<QAction*>("compileEditorDraft"));
+    build->setText(uiText("查看编译设置…"));
+    build->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    build->setMinimumHeight(30);
+    build->hide();
+    static_cast<QVBoxLayout*>(questions->widget()->layout())->insertWidget(0, build);
+    doorLesson->startBeginnerGuide(build);
+    if (auto* view = doorLesson->topView()) view->setFocus(Qt::OtherFocusReason);
+    refreshDoorLesson();
+    QTimer::singleShot(0, this, [this] {
+        if (!doorLesson || !doorLesson->guidingBeginner()) return;
+        for (auto* pane : workspace->allViews()) {
+            auto* view = static_cast<MapViewport*>(pane);
+            if (view->projection() == Top)
+                view->scale = std::clamp(std::min(view->width() - 48, view->height() - 96) / 256.f, 0.12f, 2.f);
+        }
+        updateViews();
+    });
+}
+void MapEditor::startPractice(LessonCourse course, bool room, bool inChat, unsigned plan, QList<LessonCourse> stages) {
+    if (room) practiceRoom = document;
+    if (inChat) {
+        showQuestions();
+        beginChatLesson(course, plan, std::move(stages));
+        return;
+    }
+    showDoorLesson();
+    doorLesson->selectCourse(course);
+}
+void MapEditor::reportLessonResult(guidance::Action action, const QUuid& source, quint64 before,
+                                   const QString& error, FaceKey face) {
+    if (!doorLesson || (!chatLesson && !doorLesson->isVisible()) || doorLesson->paused()) return;
+    const auto* draft = studio.activeDraft();
+    if (!draft || draft->documentId() != source || document != source || revision != draft->revision()) return;
+    if (action == guidance::Action::Paint && doorLesson->course() != LessonCourse::Texture &&
+        doorLesson->course() != LessonCourse::FirstMap) return;
+    doorLesson->finish(*draft, action, before, error, face);
+    if (!error.isEmpty() || action == guidance::Action::Paint) refreshDoorLesson();
+}
+void MapEditor::refreshDoorLesson() {
+    if (questions && questions->isVisible() && (!doorLesson || !doorLesson->isVisible()) &&
+        (!tutorPanel || !tutorPanel->isVisible())) {
+        for (auto* view : views) if (view->queueCoachRefresh()) return;
+    }
+    const auto afterLesson = qScopeGuard([this] {
+        if (tutorPanel && tutorPanel->isVisible()) tutorPanel->sync();
+        if (questions && questions->isVisible()) questions->sync();
+    });
+    if (!doorLesson || (!chatLesson && !doorLesson->isVisible())) return;
+    const auto* draft = studio.activeDraft();
+    if (!draft || draft->documentId() != document || draft->revision() != revision) return;
+    const int id = selectedEntity();
+    DoorLessonInput input;
+    auto& frame = input.frame;
+    frame.materialRevision = lessonMaterialRevision;
+    frame.view = int(workspace->allViews().indexOf(workspace->activeView()));
+    frame.tool = tool->currentIndex();
+    frame.primitive = primitive->currentIndex();
+    frame.brushClass = brushClass->currentIndex();
+    frame.pointClass = pointClass->currentIndex();
+    frame.solid = brush;
+    frame.points = regionPoints.size();
+    // Only two explicit selection batches can prove reverse order. A box selection cannot.
+    if (!doorLink && regionPoints.isEmpty() && selectionBatches.size() == 2) {
+        auto owner = [](const BrushKeys& batch) {
+            if (batch.isEmpty()) return -1;
+            const int id = batch.cbegin()->first;
+            return std::all_of(batch.cbegin(), batch.cend(), [id](auto key) { return key.first == id; }) ? id : -1;
+        };
+        frame.first = owner(selectionBatches.first());
+        frame.second = owner(selectionBatches.last());
+    }
+    input.selected = id;
+    input.clearingAfterEdit = clearingAfterEdit;
+    input.brushes = solids.size();
+    input.mixed = regionPoints.size() > 1 || (!solids.isEmpty() && (id < 0 || !regionPoints.isEmpty()));
+    input.selecting = tool->currentIndex() == Select;
+    input.drawing = tool->currentIndex() == Box;
+    input.thickness = thickness->value();
+    input.viewHeight = center.z();
+    input.block = primitive->currentIndex() >= 0 && primitive->currentData().toInt() == int(BrushPrimitive::Block);
+    input.preview = pendingPrimitiveAxis && boundsPreview && boundsPreview->high != boundsPreview->low;
+    input.brushClass = brushClass->currentText();
+    input.canBind = bindAction->isEnabled();
+    input.canLink = linkAction->isEnabled();
+    input.walking = views.first()->walking;
+    input.practiceRoom = practiceRoom == document;
+    input.placingPoint = tool->currentIndex() == PointEntity;
+    input.pointClass = pointClass->currentText();
+    const auto kind = doorLesson->course();
+    const bool firstMap = kind == LessonCourse::FirstMap;
+    if (firstMap) {
+        for (auto name : {"info_player_start", "info_player_deathmatch"}) {
+            if (pointClass->findText(name, Qt::MatchFixedString) < 0) continue;
+            input.spawnClass = name;
+            break;
+        }
+    }
+    if ((firstMap || kind == LessonCourse::Compile) && lessonBuild) input.build = lessonBuild->state(*draft);
+    if (firstMap || kind == LessonCourse::Room || kind == LessonCourse::Texture) {
+        input.hasBrushes = !scene.brushes.isEmpty();
+        input.canHollow = hollowAction && hollowAction->isEnabled();
+        input.painting = tool->currentIndex() == FacePaint;
+        input.material = material->text().trimmed();
+        if (doorLesson->guidingBeginner() && materials->find(input.material) < 0)
+            input.material.clear();
+    }
+    if (firstMap || kind == LessonCourse::Light || kind == LessonCourse::Brightness)
+        input.lightAvailable = pointClass->findText("light", Qt::MatchFixedString) >= 0;
+    if (input.walking) input.useKey = WalkControls::names(walkControls.keys[WalkControls::Use]);
+    if (doorLink && regionPoints.isEmpty() && std::all_of(solids.cbegin(), solids.cend(), [this](auto key) {
+            return key.first == doorLink->source || key.first == doorLink->door;
+        }))
+        input.link = doorLink;
+    doorLesson->present(*draft, input);
+}
+void MapEditor::showEntityGuide() {
+    if (!entityGuide) {
+        entityGuide = new EntityGuide(this);
+        connect(entityGuide->findChild<QPushButton*>("guideQuestions"), &QPushButton::clicked, this, [this] {
+            showQuestions();
+            const auto key = entityGuide->currentClass();
+            questions->ask(key.isEmpty() ? uiText("这个实体是什么？") : key);
+        });
+        connect(entityGuide->findChild<QPushButton*>("guideDoorLesson"), &QPushButton::clicked,
+                this, &MapEditor::showDoorLesson);
+    }
+    entityGuide->show();
+    refreshEntityGuide(true);
+    entityGuide->raise();
+    entityGuide->activateWindow();
+}
+void MapEditor::refreshEntityGuide(bool rebuild) {
+    if (rebuild && tutorPanel && tutorPanel->isVisible()) tutorPanel->sync(true);
+    if (!entityGuide || !entityGuide->isVisible())
+        return;
+    const auto* draft = studio.activeDraft();
+    const int id = selectedEntity();
+    const bool multiple = regionPoints.size() > 1 || (!solids.isEmpty() && (id < 0 || !regionPoints.isEmpty()));
+    entityGuide->present(studio.catalog(), draft && draft->documentId() == document ? draft : nullptr,
+                         id, multiple, rebuild);
 }
 int MapEditor::selectedEntity() const {
     if (solids.isEmpty())
@@ -7965,6 +8987,7 @@ void MapEditor::connectSelectedEntities() {
     const QString sourceClass = d->firstValue(doorLink->source, "classname");
     const auto connection = *doorLink;
     const auto version = revision;
+    const auto source = document;
     std::optional<QString> delay;
     if (sourceClass == "multi_manager") {
         const auto docId = document;
@@ -7994,6 +9017,7 @@ void MapEditor::connectSelectedEntities() {
     const auto result = connection.apply(*d, version, delay);
     if (!result) {
         hint->setText(result.error().message);
+        reportLessonResult(guidance::Action::Link, source, version, result.error().code);
         return;
     }
     if (delay) {
@@ -8004,6 +9028,7 @@ void MapEditor::connectSelectedEntities() {
         return;
     }
     if (revision == d->revision()) {
+        reportLessonResult(guidance::Action::Link, source, version);
         hint->setText(uiText("已连接到「%1」。").arg(result.value()));
         return;
     }
@@ -8012,6 +9037,7 @@ void MapEditor::connectSelectedEntities() {
     const int point = keys.isEmpty() ? entity : -1;
     studio.refreshDraft();
     setSelection(keys, point, link);
+    reportLessonResult(guidance::Action::Link, source, version);
     hint->setText(uiText("%1 已连接到「%2」。Ctrl+Z 可还原。").arg(sourceClass, result.value()));
 }
 void MapEditor::editTriggerSetting() {
@@ -8061,15 +9087,19 @@ void MapEditor::convertSelection(bool world) {
     auto* d = studio.activeDraft();
     if (!d || solids.isEmpty() || document != d->documentId() || revision != d->revision())
         return;
+    const auto before = revision;
+    const auto source = document;
     auto result = runBrushEdit(uiText("正在转换固体…"), [keys = solids, dest = world ? QString("worldspawn") : brushClass->currentText()](MapDraft& target) {
         return target.convertBrushes(keys, dest);
     });
     if (!result) {
         hint->setText(result.error().message);
+        if (!world) reportLessonResult(guidance::Action::Bind, source, before, result.error().code);
         return;
     }
     if (!world && operationCompleted) operationCompleted("solidEntity");
     setSelection(result.value());
+    if (!world) reportLessonResult(guidance::Action::Bind, source, before);
     hint->setText(world ? uiText("已将选区移回地图固体。Ctrl+Z 可还原。")
                         : uiText("已将 %1 块固体绑定到同一个 %2。Ctrl+Z 可还原。")
                               .arg(solids.size()).arg(brushClass->currentText()));
@@ -8108,6 +9138,7 @@ void MapEditor::finishPath() {
     studio.refreshDraft();
     choose(result.value().first(), -1);
     if (operationCompleted) operationCompleted("path");
+    if (toolPractice && names.size() >= 2) toolPractice->passed(Path);
     hint->setText(uiText("已创建 %1 个相连的路径点。").arg(names.size()));
 }
 } // namespace gams

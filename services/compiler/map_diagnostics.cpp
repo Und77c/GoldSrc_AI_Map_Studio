@@ -262,6 +262,24 @@ void checkEntityFields(const MapDocument& map, const FgdCatalog& fgd, QList<Find
 
 } // namespace
 
+QList<Finding> checkBrushInput(const MapBrush& brush, int entity, int brushIndex) {
+    QList<Finding> findings;
+    const auto where = QString("entity %1, brush %2").arg(entity).arg(brushIndex);
+    if (brush.region != MapRegion::Known)
+        return {{"map.unknown_brush","WARNING","无法完整读取笔刷。",where,"请先检查 MAP 面记录。"}};
+    if (!checkBrushPlanes(brush,entity,brushIndex,findings)) return findings;
+    if (brush.faces.size()<4 || hasUnboundedBrushInterior(brush)) {
+        findings.append({"map.open_brush","WARNING","笔刷未封闭。",where,"检查缺失的面和面的朝向。"});
+    } else if (const auto volume = convexBrushVolume(brush); !volume || *volume<=0) {
+        findings.append({"map.invalid_brush","WARNING","无法确认笔刷有封闭的体积。",where,
+                         "检查面的朝向、重合顶点和多余的切面。"});
+    } else if (defaultSmallBrushVolume-*volume > 64*std::numeric_limits<double>::epsilon()*defaultSmallBrushVolume) {
+        findings.append({"map.small_brush","WARNING",QString("小笔刷体积 %1 立方单位。").arg(*volume),where,
+                         "检查尺寸和斜切面，确认是否需要保留这个细节。"});
+    }
+    return findings;
+}
+
 QList<Finding> checkMapInput(const MapDocument& map, bool checkOpening, const FgdCatalog& fgd,
                              double smallBrushVolume, QHash<QString, QByteArray>* smallCarves) {
     if (smallCarves) smallCarves->clear();

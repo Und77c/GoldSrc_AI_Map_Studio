@@ -106,13 +106,11 @@ class SkyCross final : public QWidget {
     }
 };
 
-class SkyBrowser final : public QDialog {
+class SkyBrowser final : public QWidget {
   public:
-    SkyBrowser(QWidget* parent, QStringList roots, const QString& current)
-        : QDialog(parent), roots(std::move(roots)) {
-        setWindowTitle(uiText("天空盒浏览器"));
+    SkyBrowser(QWidget* parent, QStringList roots, const QString& current, QDialog* picker = nullptr)
+        : QWidget(parent), roots(std::move(roots)) {
         setObjectName("skyBrowser");
-        resize(820, 564);
         auto* layout = new QGridLayout(this);
         auto* sidebar = new QVBoxLayout;
         search.setPlaceholderText(uiText("搜索天空盒"));
@@ -125,6 +123,7 @@ class SkyBrowser final : public QDialog {
         auto* refresh = new QPushButton(uiText("刷新列表"));
         refresh->setObjectName("refreshSkies");
         refresh->setAutoDefault(false);
+        refresh->setVisible(picker != nullptr);
         sidebar->addWidget(refresh);
         layout->addLayout(sidebar, 0, 0, 3, 1);
         status.setObjectName("skyStatus");
@@ -139,24 +138,27 @@ class SkyBrowser final : public QDialog {
         layout->setColumnStretch(1, 3);
         layout->setRowStretch(1, 1);
         directory.setReadOnly(true);
-        directory.setPlaceholderText("gfx/env");
+        directory.setObjectName("resourcePathSky");
+        directory.setPlaceholderText(picker || this->roots.value(0).isEmpty() ? QString("gfx/env") :
+            QDir::toNativeSeparators(QDir(this->roots.first()).filePath("gfx/env")));
         layout->addWidget(&directory, 2, 1);
-        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-        use = buttons->button(QDialogButtonBox::Ok);
-        use->setText(uiText("使用此天空盒"));
-        use->setObjectName("useSkybox");
-        buttons->button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
-        layout->addWidget(buttons, 3, 0, 1, 2);
-        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-        connect(buttons, &QDialogButtonBox::accepted, this, [this] { request(true); });
-        connect(&list, &QListWidget::itemDoubleClicked, this, [this] {
-            if (use->isEnabled())
-                request(true);
-        });
+        if (picker) {
+            auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+            use = buttons->button(QDialogButtonBox::Ok);
+            use->setText(uiText("使用此天空盒"));
+            use->setObjectName("useSkybox");
+            buttons->button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
+            layout->addWidget(buttons, 3, 0, 1, 2);
+            connect(buttons, &QDialogButtonBox::rejected, picker, &QDialog::reject);
+            connect(buttons, &QDialogButtonBox::accepted, this, [this] { request(true); });
+            connect(&list, &QListWidget::itemDoubleClicked, this, [this] {
+                if (use->isEnabled()) request(true);
+            });
+        }
         connect(&list, &QListWidget::currentTextChanged, this, [this] { request(false); });
         connect(&search, &QLineEdit::textChanged, this, [this] { filter(selected()); });
         connect(refresh, &QPushButton::clicked, this, [this] { reload(selected()); });
-        connect(&job, &QFutureWatcherBase::finished, this, [this] {
+        connect(&job, &QFutureWatcherBase::finished, this, [this, picker] {
             busy = false;
             if (loading != generation) {
                 start();
@@ -168,8 +170,8 @@ class SkyBrowser final : public QDialog {
                 return;
             }
             const auto& sky = result.value();
-            if (confirm && sky.complete()) {
-                accept();
+            if (picker && confirm && sky.complete()) {
+                picker->accept();
                 return;
             }
             directory.clear();
@@ -188,9 +190,9 @@ class SkyBrowser final : public QDialog {
             }
             const int count = int(sky.paths.size() - sky.missing.size() - sky.invalid.size());
             status.setText(selected() + "    ·    " + uiText("%1/6 面可用").arg(count));
-            use->setEnabled(sky.complete());
+            if (use) use->setEnabled(sky.complete());
         });
-        reload(current);
+        if (picker) reload(current);
         connect(&cross.reset, &QPushButton::clicked, this, [this, initial = selected()] {
             const QSignalBlocker block(search);
             search.clear();
@@ -201,11 +203,16 @@ class SkyBrowser final : public QDialog {
     QString selected() const { return list.currentItem() ? list.currentItem()->text() : QString{}; }
 
   private:
+    void showEvent(QShowEvent* event) override {
+        QWidget::showEvent(event);
+        if (!generation) reload({});
+    }
+
     QStringList roots;
     QLineEdit search, directory;
     QListWidget list;
     QLabel status;
-    QPushButton* use;
+    QPushButton* use{};
     SkyCross cross;
     QFutureWatcher<Result<assets::SkyBox>> job;
     int generation = 0, loading = 0;
@@ -215,7 +222,7 @@ class SkyBrowser final : public QDialog {
         const QSignalBlocker block(list);
         list.clear();
         auto names = assets::skyNames(roots);
-        if (!preferred.isEmpty() && !names.contains(preferred, Qt::CaseInsensitive))
+        if (use && !preferred.isEmpty() && !names.contains(preferred, Qt::CaseInsensitive))
             names.prepend(preferred);
         list.addItems(names);
         filter(preferred);
@@ -237,7 +244,7 @@ class SkyBrowser final : public QDialog {
     void request(bool apply) {
         ++generation;
         confirm = apply;
-        use->setEnabled(false);
+        if (use) use->setEnabled(false);
         const auto name = selected();
         if (!apply) {
             directory.clear();
@@ -267,8 +274,19 @@ class SkyBrowser final : public QDialog {
 };
 } // namespace
 
+QWidget* createSkyPreview(QWidget* parent, const QStringList& roots) {
+    return new SkyBrowser(parent, roots, {});
+}
+
 QString chooseSkyBox(QWidget* parent, const QStringList& roots, const QString& current) {
-    SkyBrowser browser(parent, roots, current);
-    return browser.exec() == QDialog::Accepted ? browser.selected() : QString{};
+    QDialog dialog(parent);
+    dialog.setWindowTitle(uiText("天空盒浏览器"));
+    dialog.setObjectName("skyBrowser");
+    dialog.resize(820, 564);
+    QVBoxLayout layout(&dialog);
+    layout.setContentsMargins(0, 0, 0, 0);
+    SkyBrowser browser(&dialog, roots, current, &dialog);
+    layout.addWidget(&browser);
+    return dialog.exec() == QDialog::Accepted ? browser.selected() : QString{};
 }
 } // namespace gams

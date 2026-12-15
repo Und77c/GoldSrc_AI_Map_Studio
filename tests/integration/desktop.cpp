@@ -78,7 +78,7 @@ TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
     };
     const QMap<QString, QStringList> groups{
         {"编译与检查", {"编译工作台", "编译历史", "编译日志", "BSP 检查器", "检查报告"}},
-        {"资源与预览", {"资源管理器", "模型浏览器", "WAD 浏览器", "精灵浏览器", "声音浏览器"}}};
+        {"资源与预览", {"资源管理器", "资源浏览器", "WAD 浏览器"}}};
     for (auto* action : menu->actions()) {
         if (action->menu()) {
             QStringList entries;
@@ -91,7 +91,7 @@ TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
             check(action);
         }
     }
-    ASSERT_EQ(opened.size(), 13);
+    ASSERT_EQ(opened.size(), 11);
     for (auto* dialog : opened) EXPECT_TRUE(dialog->isVisible());
     auto* info = window.findChild<QPlainTextEdit*>("toolInfo");
     auto* issues = window.findChild<QListWidget*>("issues");
@@ -1011,9 +1011,13 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
     const QString oldPath = tools->text();
     const QString oldGrid = grid->currentText();
     const QString newGrid = oldGrid == "32" ? "16" : "32";
-    const QStringList names{"常规", "2D视图", "3D视图", "游戏配置", "杂项", "Map2Prop"};
-    const QList<QStringList> groups{{"编辑器窗口", "显示与纹理", "选择与编辑", "内存使用量"}, {"选项", "网格"},
+    QStringList names{"常规", "2D视图", "3D视图", "游戏配置", "杂项", "Map2Prop"};
+    QList<QStringList> groups{{"编辑器窗口", "显示与纹理", "选择与编辑", "内存使用量"}, {"选项", "网格"},
                                     {"性能表现", "相机", "导航"}, {"配置设置"}, {"备份"}, {"Map2Prop"}};
+#ifdef GAMS_GEMINI_ASSISTANT
+    names << "AI 接口";
+    groups.append(QStringList{"Google Gemini"});
+#endif
     auto visit = [&](const char* action, auto inspect) {
         bool visited = false;
         QTimer timer;

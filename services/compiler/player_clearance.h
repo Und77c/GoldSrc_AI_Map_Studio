@@ -1,6 +1,7 @@
 #pragma once
 #include "core/map_core/document.h"
 #include <QVector3D>
+#include <optional>
 
 namespace gams {
 enum class ClearanceState { Clear, Blocked, InvalidOrigin, MissingTarget, DuplicateTarget, RelativeTarget };
@@ -17,6 +18,8 @@ struct PlayerSite {
 struct PlayerClearance {
     QList<PlayerSite> sites;
     int skippedBrushes{};
+    std::optional<QVector3D> suggestedSpawn;
 };
 PlayerClearance checkPlayerClearance(const MapDocument& map);
+PlayerClearance probePlayerClearance(const MapDocument& map, const QList<QVector3D>& candidates);
 } // namespace gams

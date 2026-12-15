@@ -6,7 +6,6 @@
 
 namespace gams {
 namespace {
-constexpr qsizetype maxNodes = 262144;
 bool horizontal(char c) { return c == ' ' || c == '\t' || c == '\v' || c == '\f'; }
 bool newline(char c) { return c == '\n' || c == '\r'; }
 MapRegion combine(MapRegion a, MapRegion b) { return std::max(a, b); }
@@ -80,7 +79,7 @@ class MapParser {
         return true;
     }
     bool reserveNode() {
-        exhausted = ++nodes > maxNodes;
+        exhausted = ++nodes > maxMapNodes;
         return !exhausted;
     }
     void spaces() {

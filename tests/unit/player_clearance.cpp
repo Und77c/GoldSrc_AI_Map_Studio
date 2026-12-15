@@ -6,6 +6,42 @@ namespace gams {
 namespace {
 MapDraft emptyWorld() { return MapDraft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value()); }
 
+TEST(SelectedBrush, LocalChecksPreserveSourceIndicesAndRejectBrokenPlanes) {
+    auto draft = emptyWorld();
+    ASSERT_TRUE(draft.addBox({0,0,0},{64,64,64},"GRID"));
+    const auto box = draft.document().entities().first().brushes.first();
+    EXPECT_TRUE(checkBrushInput(box,3,7).isEmpty());
+    auto broken = box;
+    broken.faces.append(box.faces.first());
+    const auto duplicate = checkBrushInput(broken,3,7);
+    ASSERT_EQ(duplicate.size(),1);
+    EXPECT_EQ(duplicate.first().rule_id,"map.duplicate_plane");
+    EXPECT_EQ(duplicate.first().location,"entity 3, brush 7, sides 0 and 6");
+    broken = box;
+    broken.faces.removeLast();
+    const auto open = checkBrushInput(broken,3,7);
+    ASSERT_EQ(open.size(),1);
+    EXPECT_EQ(open.first().rule_id,"map.open_brush");
+    broken = box;
+    broken.faces[1].points[0]=broken.faces[1].points[1];
+    const auto degenerate = checkBrushInput(broken,3,7);
+    ASSERT_FALSE(degenerate.isEmpty());
+    EXPECT_EQ(degenerate.first().rule_id,"map.degenerate_plane");
+    EXPECT_EQ(degenerate.first().location,"entity 3, brush 7, side 1");
+    EXPECT_TRUE(checkBrushInput(box,3,7).isEmpty());
+}
+
+TEST(PlayerClearance, ProbeUsesRealHullWithoutAddingSites) {
+    auto d = emptyWorld();
+    ASSERT_TRUE(d.addBox({-24,-24,0}, {24,24,100}, "GRID"));
+    const auto report = probePlayerClearance(d.document(), {{0,0,37}, {39,0,37}, {40,0,37}});
+    EXPECT_TRUE(report.sites.isEmpty());
+    ASSERT_TRUE(report.suggestedSpawn);
+    EXPECT_EQ(*report.suggestedSpawn, QVector3D(40,0,37));
+    EXPECT_FALSE(probePlayerClearance(d.document(), {{0,0,37}, {65536,0,37}}).suggestedSpawn);
+    EXPECT_FALSE(d.document().entities().first().brushes.isEmpty());
+}
+
 TEST(PlayerClearance, StandingSpawnUsesWholeHullAndAllowsFlushContact) {
     auto world = emptyWorld();
     ASSERT_TRUE(world.addBox({-256, -128, -16}, {256, 128, 0}, "GRID"));

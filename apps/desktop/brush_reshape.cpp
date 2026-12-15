@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "brush_reshape.h"
+#include "carve_review.h"
 #include "selection_curve.h"
 #include "road_seam.h"
 #include "brush_selection.h"
@@ -517,35 +518,11 @@ struct CarveQuality {
     bool measure(const SceneBrush& piece, const MapBrush& brush, bool clean) {
         ++pieces;
         QList<int> small;
-        float depth = 1000, maxArea = 0, minArea = 1000;
-        for (int index = 0; index < piece.faces.size(); ++index) {
-            const auto& wall = piece.faces[index];
-            float width = 0;
-            for (const auto& face : piece.faces)
-                for (auto p : face.vertices) {
-                    const float distance = dot(wall.inward, p - wall.vertices.front());
-                    width = std::max(width, distance);
-                    // Ignore round-off at incident vertices. This measurement
-                    // only ranks partitions and never changes a source plane.
-                    if (distance > .001f)
-                        clearance = std::min(clearance, distance);
-                }
-            depth = std::min(depth, width);
-            QVector3D sum;
-            const auto& v = wall.vertices;
-            for (int k = 0; k < v.size(); ++k) {
-                const auto length = (v[k] - v[(k + 1) % v.size()]).length();
-                shortest = std::min(shortest, length);
-                shortEdges += length < .5f;
-            }
-            for (int i = 2; i < v.size(); ++i)
-                sum += cross(v[i - 1] - v[0], v[i] - v[0]);
-            const float area = sum.length() * .5f;
-            if (clean && area < .1f)
-                small.prepend(index);
-            maxArea = std::max(maxArea, area);
-            minArea = std::min(minArea, area);
-        }
+        const auto metrics = measureCarve(piece,clean ? &small : nullptr);
+        const auto depth = metrics.depth, maxArea = metrics.maxArea, minArea = metrics.minArea;
+        clearance = std::min(clearance,metrics.clearance);
+        shortest = std::min(shortest,metrics.shortest);
+        shortEdges += metrics.shortEdges;
         // Heuristics from synthetic CSG failures, not compiler limits. A single
         // tiny bevel on an otherwise substantial solid need not be rejected.
         const auto volume = convexBrushVolume(brush);
@@ -557,7 +534,7 @@ struct CarveQuality {
         smallestArea = std::min(smallestArea, minArea);
         thin |= depth < .5f;
         tinyFace |= minArea < .02f;
-        const bool risk = depth < .31f && minArea < .4f;
+        const bool risk = metrics.sliver();
         warnings += risk;
         reported += risk || undersized;
         brittle += depth < .3f && minArea < .1f;
@@ -2154,7 +2131,8 @@ Result<QPair<int, int>> BrushReshape::merge(MapDraft& draft, const BrushScene& s
     return qMakePair(first.entity, first.index);
 }
 Result<int> BrushReshape::carve(MapDraft& d, const BrushScene& scene, QPair<int, int> key, int hiddenGroups,
-                                int* riskyPieces, int* simplifiedPieces) {
+                                int* riskyPieces, int* simplifiedPieces, QList<CarveOutput>* output) {
+    if (output) output->clear();
     if (riskyPieces)
         *riskyPieces = 0;
     if (simplifiedPieces)
@@ -2339,14 +2317,184 @@ Result<int> BrushReshape::carve(MapDraft& d, const BrushScene& scene, QPair<int,
         changes.insert(owner.span.begin, {owner.span, {}});
         removedOwners.insert(it.key());
     }
+    // Track replacements after all repartition and owner removal passes. A
+    // cutter before the wall changes both byte offsets and brush indices.
+    QList<CarveOutput> ranges;
+    if (output) {
+        QList<decltype(MapFace::points)> caps;
+        for (const auto& face : tool.faces) {
+            auto points = face.points;
+            std::swap(points[1],points[2]);
+            caps.append(points);
+        }
+        QHash<qsizetype,const SceneBrush*> sources;
+        for (const auto& b : scene.brushes) {
+            if (!overlaps(b)) continue;
+            sources.insert(sourceBrush(d,b).span.begin,&b);
+        }
+        qsizetype delta = 0;
+        for (const auto& [span,bytes] : std::as_const(changes)) {
+            const auto* b = sources.value(span.begin);
+            if (b && !bytes.isEmpty()) {
+                const auto start = span.begin + delta;
+                CarveOutput range{start,start+bytes.size(),b->low,b->high,b->axisAlignedBox && b->group.isNull()};
+                if (b->group.isNull()) {
+                    range.caps = caps;
+                    for (const auto& face : b->faces) range.limits.append({face.inward,face.distance});
+                }
+                ranges.append(std::move(range));
+            }
+            delta += bytes.size() - (span.end-span.begin);
+        }
+    }
     auto result = BrushSelection::commit(d, changes, "carve_brushes", removedOwners);
     if (!result)
         return result.error();
+    if (output) *output = std::move(ranges);
     if (riskyPieces)
         *riskyPieces = warnings;
     if (simplifiedPieces)
         *simplifiedPieces = simplified;
     return hits;
+}
+// Repair from the serialized fragments, never from estimated bounding boxes.
+// All edits are staged on a fork. Every source keeps its owner and index.
+std::optional<CarveRepair> BrushReshape::repairCarveShape(const MapDraft& d, const BrushScene& scene,
+                                                         const SceneBrush& selected, const CarveOutput& source) {
+    if (scene.omitted || !current(d,selected) || !selected.group.isNull() || source.limits.isEmpty() ||
+        selected.index<source.first || selected.index>source.last || selected.faces.size()>32) return {};
+    const auto& doc = d.document();
+    const auto& original = sourceBrush(d,selected);
+    const auto valid = [](const Fragment& part) {
+        return measureCarve(part.mesh).warning().isEmpty() && checkBrushInput(part.brush,0,0).isEmpty();
+    };
+    const auto stage = [&](const Fragment& a, const Fragment* b, const SceneBrush* neighbor,
+                           const QString& description) -> std::optional<CarveRepair> {
+        auto prepared = d.forkForBrushEdit();
+        MapReplacements changes;
+        QList<SceneBrush> pieces;
+        const auto add = [&](const SceneBrush& old,const Fragment& part) {
+            const auto span = sourceBrush(d,old).span;
+            changes.insert(span.begin,{span,part.doc.view(part.brush.span).toByteArray()});
+        };
+        add(selected,a);
+        if (neighbor) add(*neighbor,*b);
+        auto committed = BrushSelection::commit(*prepared,changes,"repair_carve");
+        if (!committed || !committed.value()) return {};
+        const int row = prepared->rowOfEntity(selected.entity);
+        const auto& updated = prepared->document().entities()[row].brushes;
+        if (updated.size()!=doc.entities()[row].brushes.size()) return {};
+        for (auto* old : {&selected,neighbor}) {
+            if (!old) continue;
+            SceneBrush mesh{old->entity,old->index};
+            const auto& brush = updated[old->index];
+            if (!SceneBrush::mesh(prepared->document(),brush,mesh) || !measureCarve(mesh).warning().isEmpty() ||
+                !checkBrushInput(brush,row,old->index).isEmpty()) return {};
+            pieces.append(std::move(mesh));
+        }
+        auto note = description;
+        const auto before = measureCarve(selected);
+        const auto after = measureCarve(pieces.first());
+        if (before.shortest<.5f)
+            note += QString("\n最短边 %1 → %2 单位。").arg(before.shortest,0,'g',4).arg(after.shortest,0,'g',4);
+        else if (before.minArea<.25f)
+            note += QString("\n最小面面积 %1 → %2 平方单位。").arg(before.minArea,0,'g',4).arg(after.minArea,0,'g',4);
+        return CarveRepair{std::move(prepared),std::move(pieces),note};
+    };
+
+    // First vary just the shared plane. moveDivider proves equal combined
+    // volume and equal oriented boundary or split union before accepting.
+    const auto bytes = doc.view(original.span).toByteArray();
+    const bool stamped = !verifiedStamp(bytes).isEmpty();
+    if (stamped && source.first!=source.last) {
+        int budget = 8;
+        for (const auto& other : scene.brushes) {
+            if (other.entity!=selected.entity || other.index==selected.index || other.index<source.first ||
+                other.index>source.last || !other.group.isNull() || other.faces.size()>32 || !current(d,other)) continue;
+            const auto& adjacent = sourceBrush(d,other);
+            if (verifiedStamp(doc.view(adjacent.span).toByteArray()).isEmpty()) continue;
+            for (int i=0;i<original.faces.size() && budget>0;++i) {
+                auto opposite = original.faces[i].points;
+                std::swap(opposite[1],opposite[2]);
+                for (int j=0;j<adjacent.faces.size();++j) {
+                    if (adjacent.faces[j].points!=opposite) continue;
+                    --budget;
+                    const Fragment left{doc,original,selected}, right{doc,adjacent,other};
+                    CarveQuality score;
+                    score.measure(selected,original,false);
+                    score.measure(other,adjacent,false);
+                    for (int mode=0;mode<6;++mode) {
+                        auto a=left, b=right;
+                        const bool reverse = mode%2;
+                        auto& x = reverse ? b : a;
+                        auto& y = reverse ? a : b;
+                        const int u = reverse ? j : i, v = reverse ? i : j;
+                        bool ok;
+                        if (mode<2) ok=exchangeDivider(x,y,u,v,score,CapPass::FirstCut);
+                        else if (mode<4) ok=tiltDivider(x,y,u,v,score,ClearanceCheck::Full);
+                        else ok=swingDivider(x,y,u,v,score);
+                        if (!ok || !valid(a) || !valid(b)) continue;
+                        return stage(a,&b,&other,QString("青色虚线显示固体 %1 和 %2 的新分界。切口外形与总体积保持不变。可一次撤销。")
+                                     .arg(selected.index).arg(other.index));
+                    }
+                    break;
+                }
+            }
+            if (!budget) break;
+        }
+    }
+    // Preserve the existing rectangular-slab path. Never move internal
+    // dividers independently or alter any of the original wall planes.
+    if (source.caps.isEmpty() || (source.box && selected.axisAlignedBox)) return {};
+    const auto before = convexBrushVolume(original);
+    if (!before) return {};
+    const auto oldCorners = brushCorners(selected);
+    for (float step : {.125f,.25f,.5f,.75f,1.f}) {
+        for (int i=0;i<original.faces.size();++i) {
+            const auto& cap=original.faces[i];
+            if (!source.caps.contains(cap.points)) continue;
+            const auto& plane = selected.faces[i];
+            const auto offset = -plane.inward*step;
+            QByteArray raw=bytes;
+            raw.replace(cap.span.begin-original.span.begin,cap.span.end-cap.span.begin,parallelFace(doc,cap,offset));
+            if (stamped) raw=restamp({doc,original,selected},std::move(raw));
+            Fragment candidate{doc,original,selected};
+            if (!candidate.load(raw) || candidate.mesh.faces.size()!=selected.faces.size() || !valid(candidate)) continue;
+            const auto vol=convexBrushVolume(candidate.brush);
+            if (!vol || *vol<=*before) continue;
+            // A small plane translation can send a shallow intersection a
+            // long way. Bound actual corner travel and check every original
+            // half-space, including slopes which a box test would miss.
+            QVector3D lo=plane.vertices.first(), hi=lo;
+            const auto include = [&](QVector3D p) {
+                for (int k=0;k<3;++k) {
+                    lo[k]=std::min(lo[k],p[k]);
+                    hi[k]=std::max(hi[k],p[k]);
+                }
+            };
+            for (auto p : plane.vertices) include(p);
+            const auto corners = brushCorners(candidate.mesh);
+            if (corners.size()!=oldCorners.size() || !std::all_of(corners.cbegin(),corners.cend(),[&](auto p){
+                for (const auto& wall : source.limits)
+                    if (dot(wall.inward,p)<wall.distance-.001f) return false;
+                if (dot(plane.inward,p)<=plane.distance+.001f) include(p);
+                return std::any_of(oldCorners.cbegin(),oldCorners.cend(),[&](auto q){return (p-q).length()<=2.f;});
+            })) continue;
+            const auto touches = [&](QVector3D low,QVector3D high) {
+                for (int k=0;k<3;++k) if (low[k]>hi[k]+.001f || high[k]<lo[k]-.001f) return false;
+                return true;
+            };
+            if (std::any_of(scene.brushes.cbegin(),scene.brushes.cend(),[&](const auto& b) {
+                    return (b.entity!=selected.entity || b.index!=selected.index) && touches(b.low,b.high);
+                }) || std::any_of(scene.points.cbegin(),scene.points.cend(),[&](const auto& p){
+                    return touches(p.position,p.position);
+                })) continue;
+            return stage(candidate,nullptr,nullptr,
+                         QString("青色虚线显示修复轮廓。新切面 %1 向切口内平移 %2 单位，切口会变窄。应用后可按 Ctrl+Z 撤销。")
+                         .arg(i).arg(step));
+        }
+    }
+    return {};
 }
 Result<BrushReshape> BrushReshape::cut(const MapDraft& draft, const SceneBrush& solid, QVector3D start,
                                        QVector3D end, QVector3D extrusion, ClipSide side) {
