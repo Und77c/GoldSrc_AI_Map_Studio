@@ -661,8 +661,9 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         else farField->setFocus();
     });
     auto* large = edits.toggle(options,uiText("大地图缓存"),"editor/render/largeCache",true);
-    auto* batch = edits.toggle(options,uiText("纹理合批"),"editor/render/batchTextures",true);
-    auto* spatial = edits.toggle(options,uiText("空间剔除"),"editor/render/spatialCulling",true);
+    auto* culling = row(perf);
+    auto* batch = edits.toggle(culling,uiText("纹理合批"),"editor/render/batchTextures",true);
+    auto* spatial = edits.toggle(culling,uiText("空间剔除"),"editor/render/spatialCulling",true);
     large->setToolTip(uiText("Vulkan 静态几何上限从 16 提高到 48 MiB"));
     batch->setToolTip(uiText("Vulkan 按原顺序合并最多 8 种纹理"));
     spatial->setToolTip(uiText("按三维包围盒筛选绘制分块和点选候选"));
@@ -676,7 +677,8 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     presetLine->addWidget(resetPerformance);
     auto* info = new QLabel(uiText("3D 窗口按 F3 查看性能"));
     info->setToolTip(uiText("显卡由 Qt 自动选择。离屏渲染无法单独设置垂直同步或呈现模式。当前不支持 MSAA、遮挡剔除和各向异性过滤。"));
-    presetLine->addWidget(info);
+    info->setWordWrap(true);
+    perf->addWidget(info);
     perf->addSpacing(10);
     auto* textures = row(perf);
     auto* filtering = edits.toggle(textures, uiText("纹理过滤"), "editor/render/filter");
@@ -695,7 +697,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* direct = edits.toggle(row(perf), uiText("Vulkan 直接呈现（测试）"), "editor/render/directPresent");
     direct->setToolTip(uiText("原生分辨率下让显卡直接显示 MAP 浏览画面。需要绘制编辑辅助线或使用超采样时，自动恢复常规合成。"));
 #endif
-    auto* aa = edits.toggle(quality, uiText("2×2 超采样抗锯齿"), "editor/render/antialias");
+    auto* aa = edits.toggle(row(perf), uiText("2×2 超采样抗锯齿"), "editor/render/antialias");
     preset->setCurrentIndex(qBound(0,settings.value("editor/render/preset",
         farField->value() == 0 && large->isChecked() && batch->isChecked() && spatial->isChecked() && !aa->isChecked() && !filtering->isChecked() ? 2 : 4).toInt(),4));
     edits.writes.append([this,preset] { settings.setValue("editor/render/preset",preset->currentIndex()); });

@@ -4091,9 +4091,12 @@ TEST_F(EditorLayoutTest, DenseGridSideZoomMatchesSerialDrawingAtEveryStep) {
     EXPECT_NE(reference.first(),reference.at(2));
     auto allocations = [&] { return side->property("gridWireAllocations").toInt(); };
     const int before = allocations();
+    const auto releases = [&] { return side->property("gridWireReleases").toInt(); };
+    const int released = releases();
     const auto parallel = zoom(side,4);
     EXPECT_EQ(allocations(),before+1);
-    QTest::qWait(200);
+    // Linked views can occupy the GUI thread past the 150 ms timer deadline.
+    ASSERT_TRUE(QTest::qWaitFor([&] { return releases() == released+1; }, 5000));
     EXPECT_EQ(zoom(side,4).last(),reference.last());
     EXPECT_EQ(allocations(),before+2);
     EXPECT_GT(side->property("gridWireSlices").toInt(),1);

@@ -1,5 +1,13 @@
 # 桌面视口回归
 
+## beta.20 设置与缩放回归
+
+MSVC 32 位版本为链接桌面模块的程序开启 `/LARGEADDRESSAWARE`，以便在 64 位 Windows 上使用更大的地址空间。复测纹理缓存时，需在同一进程中先跑密集网格和大场景测试，再跑 `VulkanLifetime.PressureEvictsUnusedTexturesBeforeReuploadingVisibleOnes`。单独跑纹理测试未复现之前的分配失败。
+
+3D 设置将纹理合批与空间剔除放在同一行，F3 提示允许换行。用 `LocalizedLayout.DesktopDialogsAndToolPages` 检查各语言和打开设置后切换语言的布局，用 `EditorLayoutTest.LanguageCatalogsCoverDesktopStringsAndCompilerHelp` 检查四种翻译是否齐全。
+
+开启 `GAMS_VIEW_TRACE` 时，`gridWireReleases` 记录缩放停下后定时器实际释放临时图层的次数。`DenseGridSideZoomMatchesSerialDrawingAtEveryStep` 等待这次释放，再核对下一次缩放的分配次数和逐帧像素。
+
 ## 复杂地形的 3D 线框和 F5 漫游
 
 Vulkan 线框只需要颜色时，使用独立的线段着色器。笔刷、模型和精灵线段只读取顶点位置，选中颜色按绘制范围设置。点实体标记仍用三角形。需要深度或单颜色管线不可用时，走原来的多附件路径。可见块按位记录，按编号从低到高合并，保持重叠面与选择顺序。

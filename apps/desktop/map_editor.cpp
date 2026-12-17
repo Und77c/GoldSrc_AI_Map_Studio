@@ -302,7 +302,10 @@ class MapViewport final : public QWidget {
         detailTimer.setTimerType(Qt::PreciseTimer);
         detailTimer.setInterval(150);
         connect(&detailTimer, &QTimer::timeout, this, [this] {
+            const bool hadLayers = !zoomLayers.empty();
             zoomLayers.clear();
+            if (traceFrames && hadLayers)
+                setProperty("gridWireReleases",property("gridWireReleases").toInt()+1);
             linkedPan = false;
             invalidateCameraBackdrop();
             // A zoom followed by a camera turn can leave three grid detail paints pending.

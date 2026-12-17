@@ -1,10 +1,10 @@
 # GoldSrc AI Map Studio
 
-本地测试版优化了 Vulkan 3D 线框和 F5 漫游。用 35,881 个笔刷的合成山地对照测试，1080p 线框全景绘制中位耗时从 2.01 降至 1.73 毫秒。实窗转向仍约每 8 毫秒重绘一次。[第十六轮测试与复现方法](docs/performance/VULKAN_ROUND16.md)
+**beta.20** 优化了 Vulkan 3D 线框和 F5 漫游。用 35,881 个笔刷的合成山地对照测试，1080p 线框全景绘制中位耗时从 2.03 降至 1.75 毫秒。实窗转向仍约每 8 毫秒重绘一次。[第十六轮测试与复现方法](docs/performance/VULKAN_ROUND16.md)
 
-本地测试版优化了 Vulkan 动画模型更新和大量精灵同时播放时的绘制。见[第十五轮原生 1080p 动画复测](docs/performance/VULKAN_ROUND15.md)、[第十四轮动画长测与显存记录](docs/performance/VULKAN_ROUND14.md)和[第十三轮动态 SPR 与 MDL 压力测试](docs/performance/VULKAN_ROUND13.md)。
+本版还优化了 Vulkan 动画模型更新和大量精灵同时播放时的绘制。见[第十五轮原生 1080p 动画复测](docs/performance/VULKAN_ROUND15.md)、[第十四轮动画长测与显存记录](docs/performance/VULKAN_ROUND14.md)和[第十三轮动态 SPR 与 MDL 压力测试](docs/performance/VULKAN_ROUND13.md)。
 
-本地测试版新增 [Vulkan 大地图性能报告](docs/performance/VULKAN_OPTIMIZATION_REPORT.md)、[第八轮 Cinema 实测](docs/performance/VULKAN_ROUND8.md)、[第九轮首帧与点实体](docs/performance/VULKAN_ROUND9.md)、[第十轮起步与贴图上传](docs/performance/VULKAN_ROUND10.md) 和 [复测方法](docs/performance/PERFORMANCE_TEST_GUIDE.md)。聚焦 Vulkan 3D 视口后用 F3 查看耗时。
+更多实测见 [Vulkan 大地图性能报告](docs/performance/VULKAN_OPTIMIZATION_REPORT.md)、[第八轮 Cinema 实测](docs/performance/VULKAN_ROUND8.md)、[第九轮首帧与点实体](docs/performance/VULKAN_ROUND9.md)、[第十轮起步与贴图上传](docs/performance/VULKAN_ROUND10.md) 和 [复测方法](docs/performance/PERFORMANCE_TEST_GUIDE.md)。聚焦 Vulkan 3D 视口后用 F3 查看耗时。
 
 **简体中文** · [English](README.en.md) · [Русский](README.ru.md)　|　[Wiki · 中文使用手册](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home) · [下载](#下载)
 
@@ -20,7 +20,7 @@
 
 按 **F2 → 常规 → 外观 → 语言** 切换界面。按 **F1** 打开[使用手册](docs/manual/getting-started.md)，用 **Ctrl+F** 搜索命令。用 **Ctrl+Shift+D** 测距。[快捷键速查](docs/manual/shortcuts.md)
 
-**测试版 · BSP 单一 3D 视图**　按 Ctrl+O 打开 GoldSrc BSP v30。BSP 和 MAP 共用窗口和标签栏，BSP 只显示一个 Vulkan 3D 视图。在「实体名称」旁调整显示距离，默认 512，输入 0 表示无限。墙后名称仍隐藏。双击列表、地图标记或名称就能定位。F11 隐藏工具栏和侧栏，按 F5 或点「自由浏览」即可穿墙飞行。WASD 移动，右键拖动转向，Q 降、E 升，Esc 返回环绕视角。默认显示内嵌贴图并自动查找外部 WAD。「纹理浏览器」可查看图片和来源，缺图时点「加载 WAD…」。[操作说明](docs/manual/objects.md#浏览-bsp-纹理和自由飞行)
+**BSP 单一 3D 视图**　按 Ctrl+O 打开 GoldSrc BSP v30。BSP 和 MAP 共用窗口和标签栏，BSP 只显示一个 Vulkan 3D 视图。在「实体名称」旁调整显示距离，默认 512，输入 0 表示无限。墙后名称仍隐藏。双击列表、地图标记或名称就能定位。F11 隐藏工具栏和侧栏，按 F5 或点「自由浏览」即可穿墙飞行。WASD 移动，右键拖动转向，Q 降、E 升，Esc 返回环绕视角。默认显示内嵌贴图并自动查找外部 WAD。「纹理浏览器」可查看图片和来源，缺图时点「加载 WAD…」。[操作说明](docs/manual/objects.md#浏览-bsp-纹理和自由飞行)
 
 **BSP 浏览性能**　右上角显示实时 FPS，按 F11 全屏时也能看到。选中实体后转动视角或按 F5 飞行时，可继续复用 Vulkan 地图数据和实体标注。键盘移动会根据显示器刷新率调整更新间隔。[测试场景与结果](docs/architecture/development.md#2026-12-16--bsp-浏览性能)
 
@@ -52,7 +52,7 @@
 
 **互动跟练**　打开「帮助 → 互动跟练」，在顶部选课。可以从画方块开始，接着把它做成滑动门、连接按钮，也可以单独练习放灯。没找到对应操作时点「我卡住了」。想直接试门，选「按钮控制滑动门 → F5 练习场」，跟着提示连接现成的按钮和门，再按 F5。[操作说明](apps/desktop/README.md#互动跟练)
 
-**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.19 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
+**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.20 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
 
 **M1 / M2 轻量版**　在右侧点「更多 → 选课 → 新开按钮练习场」。先点按钮，再按住 Ctrl 点门，按 Ctrl+K 连接。试试选反或按 Ctrl+Z 撤销，助手会根据草稿提示下一步。跟练由本机规则判断，不含模型和推理服务。[操作识别与测试](services/guidance/README.md)
 
@@ -147,7 +147,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 最新功能操作动图
 
-以下功能均已包含在 [beta.19 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.19) 中。
+以下功能均已包含在 [beta.20 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.20) 中。
 
 ### 沿笔画续建山体
 
@@ -250,7 +250,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.19** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.19/GAMS-0.1.0-beta.19-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.19/GAMS-0.1.0-beta.19-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.20** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.20/GAMS-0.1.0-beta.20-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.20/GAMS-0.1.0-beta.20-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 已有 x64 版可在「帮助 → 检查更新…」中下载，保存工作后选择「重启并安装更新」。
 
@@ -380,7 +380,7 @@ VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-从 GitHub [下载 beta.19 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.19)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
+从 GitHub [下载 beta.20 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.20)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
 
 在「帮助 → 检查更新…」点 SDHLT 或 HLTools 的「安装并使用」，GAMS 会下载官方 Windows 包、校验文件、测试四个阶段并在当前游戏配置启用。首次切换整套工具会清除旧的单阶段指定。默认开启「自动更新当前配置中由 GAMS 安装的工具组」，以后启动或每运行 6 小时发现新版会自动安装。后续自动升级保留单独设置的阶段。取消勾选即可改回手动安装。[更新服务维护说明](services/updates/README.md)
 

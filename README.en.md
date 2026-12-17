@@ -8,7 +8,7 @@ Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in fo
 
 Change the language under **F2 → General → Appearance → Language**. Open the [manual](docs/manual/en/getting-started.md) with **F1** and search with **Ctrl+F**. Press **Ctrl+Shift+D** to measure distances. [Keyboard shortcuts](docs/manual/en/shortcuts.md)
 
-**beta.19** · Stroke extensions split automatically into groups of up to 2,048 solids. Dragging a control point simplifies distant details until you release it. Search the F1 manual for F9 compiler parameters.
+**beta.20** · Vulkan draws dense 3D wireframes faster. F5 walking checks nearby groups of solids and keeps the speed display in sync with movement. Open a BSP v30 file with Ctrl+O and press F5 to fly through it.
 
 ## What’s new
 
@@ -19,7 +19,7 @@ Change the language under **F2 → General → Appearance → Language**. Open t
 
 ## Download
 
-**0.1.0-beta.19** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.19/GAMS-0.1.0-beta.19-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.19/GAMS-0.1.0-beta.19-win-x86.zip)
+**0.1.0-beta.20** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.20/GAMS-0.1.0-beta.20-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.20/GAMS-0.1.0-beta.20-win-x86.zip)
 
 The x64 ZIP includes SDHLT and HLTools. The x86 ZIP includes SDHLT. Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map. The sample room comes with the source code.
 
