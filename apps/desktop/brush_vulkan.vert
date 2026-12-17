@@ -16,11 +16,24 @@ layout(location=0) out vec2 diffuseCoord;
 layout(location=1) out vec2 lightCoord;
 layout(location=2) out vec4 color;
 layout(location=3) out vec4 gridCoord;
+layout(location=4) flat out int diffuseIndex;
+layout(location=5) flat out vec4 pickingId;
 void main() {
+    pickingId = camera.picking;
+    diffuseIndex = camera.tint.z > 0.0 ? int(lightUv.x) : 0;
     vec3 p = camera.lensFarWorld.w != 0.0 ? (camera.viewMatrix * vec4(position,1)).xyz : position;
+    if (camera.tint.y > 0.0 && lightUv.y > 0.5) {
+        // Each instance emits TL, TR, BR, TL, BR, BL, in the original order.
+        diffuseIndex = int(base.b);
+        if (gl_VertexIndex == 1 || gl_VertexIndex == 2 || gl_VertexIndex == 4) p.x = uv.x;
+        if (gl_VertexIndex == 2 || gl_VertexIndex >= 4) p.y = uv.y;
+    }
     gl_Position = vec4(p.xy * camera.lensFarWorld.xy, 1.0, p.z);
     diffuseCoord = uv;
     lightCoord = lightUv;
     color = base;
+    // Unlit static MAP faces use a white lightmap. Its unused second UV
+    // component stores the directional factor shared by edit and walk modes.
+    if (camera.tint.w > 0.0) color.rgb *= lightUv.y;
     gridCoord = grid;
 }

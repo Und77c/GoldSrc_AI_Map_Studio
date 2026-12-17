@@ -1,4 +1,5 @@
 #include "assistant_questions.h"
+#include "mountain_join.h"
 #include "ui_language.h"
 #ifdef GAMS_GEMINI_ASSISTANT
 #include "gemini_settings.h"
@@ -171,6 +172,25 @@ void AssistantQuestions::setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMe
     option("mapGuides","制图专题",0)->setMenu(guides);
     option("mapCourses","选课",1)->setMenu(courses);
     option("mapBasics","基础操作",2)->setMenu(findChild<QAction*>("questionBasics")->menu());
+    selectionButton = option("mapSelectionAction", "", 8, 2);
+    selectionButton->setMinimumHeight(34);
+    selectionButton->setStyleSheet("QPushButton { border: 1px solid palette(highlight); border-radius: 3px; }"
+                                  "QPushButton:hover { background: palette(highlight); color: palette(highlighted-text); }");
+    connect(selectionButton, &QPushButton::clicked, this, [this] {
+        const auto action = selectionAction;
+        const auto pair = linkPair;
+        const auto id = document;
+        const auto version = revision;
+        const auto keys = selectedBrushes;
+        const auto owner = selected;
+        sync();
+        if (!selectionButton->isVisible() || action != selectionAction || pair != linkPair ||
+            id != document || version != revision || keys != selectedBrushes || owner != selected) return;
+        if (action == SelectionAction::Mountains)
+            ask("将一个横向山体跟纵向山体连接起来");
+        else if (runSelectionAction)
+            runSelectionAction(action);
+    });
     mapRecheck = option("mapRecheck", "复查刚才的问题", 6, 2);
     connect(mapRecheck, &QPushButton::clicked, this, [this] {
         sync();
@@ -185,12 +205,42 @@ void AssistantQuestions::setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMe
     layout->addWidget(handoff);
 }
 
+void AssistantQuestions::updateSelectionAction(const QuestionContext& state) {
+    selectionReady = state.selectionScene != nullptr;
+    linkPair = state.linkPair;
+    selectionAction = SelectionAction::None;
+    if (!selectionReady || !state.draft || state.walking) return;
+    QString label;
+    if (worldBrush && language == "zh-CN" && openMountainDemo &&
+        isMountainPair(*state.draft, *state.selectionScene, selectedBrushes)) {
+        selectionAction = SelectionAction::Mountains;
+        label = "连接这两座山（练习副本）";
+    } else if (!runSelectionAction) {
+        return;
+    } else if (linkPair.first >= 0) {
+        selectionAction = SelectionAction::Link;
+        label = uiText("连接实体") + QString("  #%1 → #%2").arg(linkPair.first).arg(linkPair.second);
+    } else if (worldBrush && selectedBrushes.size() == 2) {
+        selectionAction = SelectionAction::Bend;
+        label = uiText("弯道连接");
+    } else if (worldBrush) {
+        selectionAction = SelectionAction::Extend;
+        label = uiText("沿笔画续建");
+    } else if (!multiple && selected >= 0 && state.draft->firstValue(selected,"classname") != "worldspawn") {
+        selectionAction = SelectionAction::Properties;
+        label = uiText("实体属性…");
+    }
+    selectionButton->setText(label);
+    selectionButton->setToolTip(label);
+}
+
 void AssistantQuestions::refreshMapOptions() {
     const bool hasSelection = selected >= 0 || multiple || !selectedBrushes.isEmpty();
     categories->setTabEnabled(Selection, hasSelection);
     const int section = categories->currentIndex();
     const bool brush = worldBrush;
     const bool entity = section == Selection && !brush && !multiple && hasSelection;
+    selectionButton->setVisible(section == Selection && selectionAction != SelectionAction::None);
     const auto show = [this](const char* name, bool visible) {
         mapOptions->findChild<QPushButton*>(name)->setVisible(visible);
     };

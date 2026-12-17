@@ -17,9 +17,8 @@
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
-#if defined(Q_OS_WIN) && !defined(GAMS_VIEWPORT_LAB)
-    gams::configureVulkanWidgetComposition();
-#endif
+    // Leave QWidget composition to Qt. Forcing a second Vulkan context here
+    // retains native handles across windows. The 3D backend is selected independently.
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/gams.png")));
     app.setApplicationVersion(QStringLiteral(GAMS_RELEASE_VERSION));
     QTemporaryDir smokeSettings;

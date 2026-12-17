@@ -9,6 +9,8 @@ struct BrushPolygon {
     float distance;
     QList<QVector3D> vertices;
 };
+// BSP partitions can include planes which touch only an edge or no longer bound the cell.
+bool meshBspCell(QList<BrushPolygon>& planes, QVector3D& low, QVector3D& high);
 bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3D& low, QVector3D& high);
 bool hasUnboundedBrushInterior(const MapBrush& brush);
 std::optional<double> convexBrushVolume(const MapBrush& brush);

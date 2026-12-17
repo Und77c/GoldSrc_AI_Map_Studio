@@ -5,7 +5,7 @@ from pathlib import Path
 import struct
 
 
-def make():
+def make(*, segments=24, blades=5, frames=9, fps=8):
     data = bytearray(244)
 
     def alloc(size):
@@ -39,17 +39,17 @@ def make():
     seq = alloc(176)
     put(164, '2i', 1, seq)
     name(seq, 'spin')
-    put(seq+32, 'fi', 8, 1)
-    put(seq+56, 'i', 9)
+    put(seq+32, 'fi', fps, 1)
+    put(seq+56, 'i', frames)
     put(seq+96, '6f', *bounds)
     group = alloc(104)
     name(group, 'main')
     put(172, '2i', 1, group)
     anim = alloc(24)
     put(seq+120, '2i', 1, anim)
-    rle = alloc(20)
+    rle = alloc(2+2*frames)
     put(anim+12+6, 'H', rle-(anim+12))
-    put(rle, '2B9h', 9, 9, *range(0, 361, 45))
+    put(rle, f'2B{frames}h', frames, frames, *(round(i*360/(frames-1)) for i in range(frames)))
 
     # Three independent indexed palettes include a lightly worn industrial finish.
     headers = alloc(3*80)
@@ -88,8 +88,8 @@ def make():
             face([corners[k] for k in ids], material)
 
     def wheel(x0, x1, outer, inner, material, bone, z):
-        for i in range(24):
-            a, b = [2*math.pi*j/24 for j in (i, i+1)]
+        for i in range(segments):
+            a, b = [2*math.pi*j/segments for j in (i, i+1)]
             def point(x, r, t):
                 return (x, r*math.cos(t), z+r*math.sin(t))
             face([point(x1,inner,a),point(x1,outer,a),point(x1,outer,b),point(x1,inner,b)],material,bone)
@@ -102,8 +102,8 @@ def make():
     block((-7,-4,6),(-2,4,37),0)
     wheel(-5,1,26,24,0,0,36)
     wheel(1,2,26,24.8,1,0,36)
-    for i in range(5):
-        angle = 2*math.pi*i/5
+    for i in range(blades):
+        angle = 2*math.pi*i/blades
         def blade(y,z):
             return (0,y*math.cos(angle)-z*math.sin(angle),y*math.sin(angle)+z*math.cos(angle))
         face([blade(3,-2),blade(10,-3),blade(21,1),blade(22,6),blade(16,7),blade(7,3)],0,1)

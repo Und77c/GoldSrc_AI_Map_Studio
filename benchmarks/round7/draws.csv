@@ -1,0 +1,5 @@
+version,sample,render_ms,record_ms,finish_ms,gpu_ms,draws,model_draws,overlay_draws,triangles,static_bytes,dynamic_bytes,texture_bytes,texture_uploads,read_bytes,chunks,culled
+overview,1,0.6887,0.3097,0.2039,0.051648,941,416,13,67704,0,459180,0,0,0,512,0
+overview,2,0.6439,0.2738,0.1973,0.051712,942,416,14,67704,0,459180,0,0,0,512,0
+base,1,1.612,0.2049,0.1864,0.088256,255,80,15,14590,0,462240,0,0,0,452,292
+final,1,1.5888,0.1779,0.1814,0.088512,255,80,15,14590,0,462240,0,0,0,452,292

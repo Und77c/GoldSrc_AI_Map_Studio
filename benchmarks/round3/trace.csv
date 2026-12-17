@@ -1,0 +1,4 @@
+run,frame,render_ms,record_ms,finish_ms,gpu_history_ms,draws,model_draws,overlays,triangles,geometry_bytes,model_bytes,texture_bytes,texture_uploads,read_bytes,total_chunks,culled_chunks
+old,20,30.1978,0.6874,4.9221,1.4984,402,80,163,12852,0,149580,0,0,24883200,452,292
+beforeTile,20,4.874,3.1305,0.2425,3.77011,1269,80,1029,14590,0,462240,0,0,0,452,292
+final,20,3.9226,2.1778,0.2289,2.89453,1269,80,1029,14590,0,462240,0,0,0,452,292

@@ -61,10 +61,12 @@ void FaceSmoothingGroups::update(const QList<SceneBrush>& brushes) {
     for (auto& [key, group] : groups) group = root(group);
 }
 int textureDisplayGroup(const QString& name) {
-    if(name=="NODRAW" || name=="NULL" || name=="SOLIDHINT") return NoDrawGroup;
-    if(name=="HINT" || name=="SKIP") return HintGroup;
-    if(name=="CLIP" || name=="PLAYERCLIP" || name=="MONSTERCLIP") return ClipGroup;
-    if(name=="AAATRIGGER" || name=="TRIGGER") return TriggerGroup;
+    // These comparisons also run on every visible transparent face.
+    const QStringView key(name);
+    if (key == u"NODRAW" || key == u"NULL" || key == u"SOLIDHINT") return NoDrawGroup;
+    if (key == u"HINT" || key == u"SKIP") return HintGroup;
+    if (key == u"CLIP" || key == u"PLAYERCLIP" || key == u"MONSTERCLIP") return ClipGroup;
+    if (key == u"AAATRIGGER" || key == u"TRIGGER") return TriggerGroup;
     return 0;
 }
 namespace {
@@ -131,8 +133,20 @@ bool jointCoversFace(const BrushSurface& face, const SceneBrush& adjacent) {
         });
     });
 }
-bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
-                      const QString& classname) {
+// Keys refer to the immutable draft only while building. Each worker has
+// its own bounded table. Returned names own their data and preserve case.
+using SurfaceNames = QHash<QByteArrayView,QString>;
+static QString surfaceName(QByteArrayView raw, SurfaceNames* names) {
+    if (names) {
+        const auto it = names->constFind(raw);
+        if (it != names->cend()) return *it;
+    }
+    auto text = QString::fromLatin1(raw);
+    if (names && names->size() < 4096) names->insert(raw,text);
+    return text;
+}
+static bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
+                      const QString& classname, SurfaceNames* names) {
     if (brush.region != MapRegion::Known || brush.faces.size() < 4 || brush.faces.size() > 128)
         return false;
     solid.sourceDigest = doc.sha256();
@@ -144,7 +158,7 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
         auto& polygon = polygons[i];
         const auto& face = brush.faces[i];
         solid.faces.append({polygon.inward, polygon.distance, std::move(polygon.vertices),
-                            QString::fromLatin1(doc.view(face.texture))});
+                            surfaceName(doc.view(face.texture),names)});
         solid.faces.last().setTextureMapping(face);
     }
     bool noDraw = true, clip = true, hint = false, hintOrSkip = true, trigger = true;
@@ -162,8 +176,21 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
                           (trigger || classname.startsWith("trigger_", Qt::CaseInsensitive) ? TriggerGroup : 0);
     return true;
 }
+bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
+                      const QString& classname) {
+    return meshSolid(doc,brush,solid,classname,nullptr);
+}
 BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
+    return build(draft,catalog,nullptr);
+}
+BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog, BrushMeshCache* cache) {
     BrushScene scene;
+    BrushMeshCache next;
+    SurfaceNames names;
+    if (cache) {
+        next.bytes = draft.document().originalBytes();
+        next.entries.reserve(cache->entries.size());
+    }
     int worldStep = 16;
     for (int row = 0; row < draft.document().entities().size(); ++row) {
         const int id = draft.entityIdAt(row);
@@ -187,13 +214,25 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
         const int mode = draft.firstValue(id, "rendermode").toInt();
         const int effect = draft.firstValue(id, "renderfx").toInt();
         const int step = draft.firstValue(id, "zhlt_texturestep").toInt();
-        auto buildBrush = [&](int index) {
+        const bool trigger = classname.startsWith("trigger_",Qt::CaseInsensitive);
+        const auto first = scene.brushes.size();
+        auto buildBrush = [&](int index, SurfaceNames& table) {
             SceneBrush brush{id, index};
+            const auto& source = entity.brushes[index];
+            if (cache && source.region == MapRegion::Known) {
+                const auto entry = cache->entries.constFind({id,index});
+                if (entry != cache->entries.cend() && entry->trigger == trigger &&
+                    QByteArrayView(cache->bytes).sliced(entry->source.begin,entry->source.end-entry->source.begin)
+                        == draft.document().view(source.span)) {
+                    brush = entry->brush;
+                    brush.sourceDigest = draft.document().sha256();
+                }
+            }
             brush.lightmapStep = step >= 2 && step <= 64 ? step : worldStep;
             brush.renderMode = mode;
             brush.renderAmount = opacity;
             brush.renderEffect = effect;
-            if (!SceneBrush::mesh(draft.document(), entity.brushes[index], brush, classname))
+            if (brush.faces.isEmpty() && !meshSolid(draft.document(), source, brush, classname, &table))
                 brush.index = -1;
             return brush;
         };
@@ -205,17 +244,27 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
             auto* output = scene.brushes.data() + base;
             constexpr std::array<int, 8> slices{0,1,2,3,4,5,6,7};
             QtConcurrent::blockingMap(slices.begin(), slices.end(), [&](int slice) {
+                SurfaceNames localNames;
                 for (int i = count * slice / 8; i < count * (slice + 1) / 8; ++i)
-                    output[i] = buildBrush(i);
+                    output[i] = buildBrush(i,localNames);
             });
             auto end = std::remove_if(output, output + count, [](const auto& b) { return b.index < 0; });
             scene.omitted += int(output + count - end);
             scene.brushes.resize(base + (end - output));
         } else {
             for (int i = 0; i < count; ++i) {
-                auto brush = buildBrush(i);
+                auto brush = buildBrush(i,names);
                 if (brush.index < 0) ++scene.omitted;
                 else scene.brushes.append(std::move(brush));
+            }
+        }
+        if (cache) {
+            for (qsizetype i=first; i<scene.brushes.size(); ++i) {
+                const auto& brush = scene.brushes.at(i);
+                const auto key = qMakePair(id,brush.index);
+                const auto before = cache->entries.constFind(key);
+                if (before != cache->entries.cend() && brush.faces.isSharedWith(before->brush.faces)) ++next.reused;
+                next.entries.insert(key,{brush,entity.brushes[brush.index].span,trigger});
             }
         }
         if (!entity.brushes.isEmpty())
@@ -232,6 +281,7 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
         }
         if (valid) scene.points << ScenePoint{id, position, classname, mode, opacity, effect};
     }
+    if (cache) *cache = std::move(next);
     if (catalog) scene.refreshTeleportDirections(draft, *catalog);
     return scene;
 }

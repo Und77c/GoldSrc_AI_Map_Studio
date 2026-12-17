@@ -1,5 +1,7 @@
 #include "ui_language.h"
 #include "map_import.h"
+#include "map_workspace.h"
+#include "entity_browser.h"
 #include "game_resources.h"
 #include "user_preferences.h"
 #include "core/map_core/source.h"
@@ -8,10 +10,17 @@
 #include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QMessageBox>
 #include <QProcess>
 #include <QProgressDialog>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFutureWatcher>
+#include <QScopeGuard>
+#include <QThreadPool>
+#include <QtConcurrentRun>
 
 namespace gams {
 static constexpr auto lastMapDirectoryKey = "editor/files/lastMapOpenDirectory";
@@ -32,9 +41,29 @@ void rememberOpenedMapDirectory(const QString& sourcePath) {
 }
 
 QString mapOpenFilters() {
-    return uiText("所有支持的地图 (*.jmf *.rmf *.map *.ent *.vmf);;J.A.C.K. 工程 (*.jmf);;Half-Life RMF (*.rmf);;"
-           "Half-Life MAP (*.map);;Half-Life ENT (*.ent);;Half-Life VMF (*.vmf);;"
+    return uiText("所有支持的地图 (*.jmf *.rmf *.map *.bsp *.ent *.vmf);;J.A.C.K. 工程 (*.jmf);;Half-Life RMF (*.rmf);;"
+           "Half-Life MAP (*.map);;GoldSrc BSP v30 (*.bsp);;Half-Life ENT (*.ent);;Half-Life VMF (*.vmf);;"
            "Quake II MAP (*.map);;Quake III MAP (*.map);;Quake MAP (*.map)");
+}
+
+bool openBspIfSelected(QWidget* parent, const QString& path) {
+    if (QFileInfo(path).suffix().compare("bsp", Qt::CaseInsensitive)) return false;
+    auto open = [&]() -> Result<bool> {
+        if (auto* workspace = dynamic_cast<MapWorkspace*>(parent->window())) {
+            const auto page = workspace->openBsp(path);
+            if (!page) return page.error();
+        } else {
+            const auto dialog = EntityBrowser::openBsp(parent->window(), path);
+            if (!dialog) return dialog.error();
+        }
+        return true;
+    };
+    const auto opened = open();
+    if (opened)
+        rememberOpenedMapDirectory(path);
+    else
+        QMessageBox::warning(parent, uiText("无法打开地图"), QFileInfo(path).fileName() + "\n" + opened.error().message);
+    return true;
 }
 
 static bool hasQuakeGeometry(const QByteArray& bytes) {
@@ -50,18 +79,55 @@ static bool hasQuakeGeometry(const QByteArray& bytes) {
            valveFlags.match(text).hasMatch();
 }
 
-Result<OpenedMap> readEditorMap(const QString& path, const QString& filter) {
+// A missing value means the file needs the existing external import path.
+// No window, live draft or renderer is accessed by the preparation thread.
+static std::optional<Result<OpenedMap>> readNative(const QString& path, bool forced, PreparedMapScene* out) {
+    QElapsedTimer clock;
+    clock.start();
+    auto native = MapDocument::read(path);
+    if (!native) return Result<OpenedMap>(native.error());
+    if (forced || (native.value().region() != MapRegion::Known &&
+                   hasQuakeGeometry(native.value().originalBytes()))) return std::nullopt;
+    if (out) {
+        const auto parsed = clock.nsecsElapsed()/1000;
+        // A fresh draft assigns entity IDs in the same order as the published draft.
+        const MapDraft snapshot(native.value());
+        out->scene = BrushScene::build(snapshot,nullptr,&out->cache);
+        out->built = true;
+        if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+            qInfo("worker parse_us=%lld mesh_us=%lld",parsed,clock.nsecsElapsed()/1000-parsed);
+    }
+    return Result<OpenedMap>(OpenedMap{native.value(),path,{}});
+}
+
+Result<OpenedMap> readEditorMap(const QString& path, const QString& filter, PreparedMapScene* prepared) {
     const QFileInfo original(path);
     const auto ext = original.suffix().toLower();
     auto fail = [&](QString message) { return Error{"map.import", std::move(message), path}; };
+    if (ext == "bsp")
+        return fail(uiText("BSP 仅供浏览和复制实体，请从“打开地图”进入。"));
     if (ext == "map" || (ext != "jmf" && ext != "rmf" && ext != "ent" && ext != "vmf")) {
-        auto native = MapDocument::read(path);
-        if (!native)
-            return native.error();
         const bool forced = filter.startsWith("Quake II ") || filter.startsWith("Quake III ");
-        if (!forced &&
-            (native.value().region() == MapRegion::Known || !hasQuakeGeometry(native.value().originalBytes())))
-            return OpenedMap{native.value(), path, {}};
+        if (prepared && !forced && original.size() >= 1024 * 1024) {
+            // Keep the synchronous open contract for project and tab callers. Let
+            // Windows paint and deliver timers, but queue user edits until commit.
+            // A dedicated coordinator leaves the global pool free for mesh slices.
+            QThreadPool coordinator;
+            coordinator.setMaxThreadCount(1);
+            QEventLoop loop;
+            QFutureWatcher<std::optional<Result<OpenedMap>>> watcher;
+            QObject::connect(&watcher,&QFutureWatcherBase::finished,&loop,&QEventLoop::quit);
+            QApplication::setOverrideCursor(Qt::BusyCursor);
+            const auto cursor = qScopeGuard([] { QApplication::restoreOverrideCursor(); });
+            watcher.setFuture(QtConcurrent::run(&coordinator,[path,prepared] {
+                return readNative(path,false,prepared);
+            }));
+            if (!watcher.isFinished()) loop.exec(QEventLoop::ExcludeUserInputEvents);
+            auto result = watcher.future().result();
+            if (result) return *result;
+        } else if (auto result = readNative(path,forced,nullptr)) {
+            return *result;
+        }
     }
     auto dir = std::make_shared<QTemporaryDir>();
     if (!dir->isValid())

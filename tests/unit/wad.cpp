@@ -41,9 +41,17 @@ TEST(Wad, ImageImportRoundTripsMaskedPixelsAndAllMips) {
     ASSERT_TRUE(archive);
     ASSERT_EQ(archive.value().entries().size(), 1);
     EXPECT_EQ(archive.value().entries().first().name, "{PANEL");
+    const auto& entry = archive.value().entries().first();
+    const auto raw = QByteArrayView(data.value()).sliced(entry.offset, entry.diskSize);
+    EXPECT_FALSE(gams::wad::decodeMip(raw.first(entry.mip.paletteOffset + 767)));
+    EXPECT_FALSE(gams::wad::decodeMip(raw, -1));
+    EXPECT_FALSE(gams::wad::decodeMip(raw, 4));
     for (int mip = 0; mip < 4; ++mip) {
         auto pixels = archive.value().image(0, mip);
         ASSERT_TRUE(pixels);
+        const auto embedded = gams::wad::decodeMip(raw, mip);
+        ASSERT_TRUE(embedded);
+        EXPECT_EQ(embedded.value(), pixels.value());
         EXPECT_EQ(pixels.value().size(), QSize(32 >> mip, 32 >> mip));
         EXPECT_EQ(qAlpha(pixels.value().pixel(0, 0)), 0);
         EXPECT_EQ(pixels.value().pixel(pixels.value().width()-1, 0), qRgb(20, 75, 125));

@@ -1,0 +1,4 @@
+run,loads,elapsed_ms,rss_bytes,private_bytes,handles
+r6nativeReuse,50,34741,562905088,995696640,1297
+r6finalReuse,50,34519,542035968,877936640,1289
+r6pingNewReuse,80,53496,548728832,925593600,1289

@@ -153,27 +153,37 @@ Result<int> Archive::previewableCount(const QString& path) {
     const auto& entries = result.value().items;
     return int(std::count_if(entries.cbegin(), entries.cend(), [](const auto& e) { return e.previewable(); }));
 }
-Result<QImage> Archive::image(int entry, int level, bool masked) const {
-    if (entry < 0 || entry >= items.size() || level < 0 || level > 3)
+static Result<QImage> indexedImage(View bytes, const Miptex& mip, int level, bool masked) {
+    if (level < 0 || level > 3)
         return invalid("Invalid entry or mip selection");
-    const auto& e = items[entry];
-    if (!e.previewable())
-        return invalid(e.problem);
-    const int w = e.mip.width >> level, h = e.mip.height >> level;
+    const int w = mip.width >> level, h = mip.height >> level;
     QImage result(w, h, QImage::Format_Indexed8);
     if (result.isNull())
         return invalid("Image allocation failed");
-    auto raw = reinterpret_cast<const uchar*>(bytes.constData() + e.offset);
-    auto pal = raw + e.mip.paletteOffset;
+    auto raw = reinterpret_cast<const uchar*>(bytes.data());
+    auto pal = raw + mip.paletteOffset;
     QList<QRgb> colors;
     colors.reserve(256);
     for (int i = 0; i < 256; ++i)
         colors.append(qRgba(pal[3 * i], pal[3 * i + 1], pal[3 * i + 2],
-                            masked && i == 255 && e.name.startsWith('{') ? 0 : 255));
+                            masked && i == 255 && bytes.front() == '{' ? 0 : 255));
     result.setColorTable(colors);
     for (int y = 0; y < h; ++y)
-        std::memcpy(result.scanLine(y), raw + e.mip.offsets[level] + y * w, size_t(w));
+        std::memcpy(result.scanLine(y), raw + mip.offsets[level] + y * w, size_t(w));
     return result;
+}
+Result<QImage> decodeMip(View bytes, int level, bool masked) {
+    const auto checked = inspectMip(bytes);
+    if (!checked) return checked.error();
+    return indexedImage(bytes, checked.value(), level, masked);
+}
+Result<QImage> Archive::image(int entry, int level, bool masked) const {
+    if (entry < 0 || entry >= items.size())
+        return invalid("Invalid entry or mip selection");
+    const auto& e = items[entry];
+    if (!e.previewable())
+        return invalid(e.problem);
+    return indexedImage(View(bytes).sliced(e.offset, e.diskSize), e.mip, level, masked);
 }
 QByteArray Archive::entryHash(int index) const {
     if (index < 0 || index >= items.size())

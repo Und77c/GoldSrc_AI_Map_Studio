@@ -14,6 +14,7 @@ class ViewportLayout final : public QMainWindow {
   public:
     using Factory = std::function<QWidget*(int)>;
     using ChangeMode = std::function<void(QWidget*, int)>;
+    ViewportLayout(QWidget* singleView, QWidget* parent);
     ViewportLayout(Factory create, ChangeMode changeMode, QWidget* parent);
     QList<QWidget*> allViews() const;
     QWidget* activeView() const;
@@ -27,6 +28,7 @@ class ViewportLayout final : public QMainWindow {
     void displayMapArea();
     void detachMapArea();
     void showFourViews() { if (independent && !previewing) setIndependent(false); }
+    void toggleMapWindow();
     std::function<void()> closeMap;
     void saveSession();
     void previewCamera(bool start);
@@ -42,7 +44,7 @@ class ViewportLayout final : public QMainWindow {
     QMdiArea* mapArea;
     QMdiSubWindow* documentWindow;
     QStackedWidget* pages;
-    QSplitter *rows, *upper, *lower;
+    QSplitter *rows{}, *upper{}, *lower{};
     QMdiArea* mdi;
     QList<QWidget*> fixed;
     int current{}, solo{-1}, priorSolo{-1}, priorCurrent{}, priorMode{};
@@ -63,6 +65,7 @@ class ViewportLayout final : public QMainWindow {
     QList<QWidget*> selectableViews() const;
     void setIndependent(bool on);
     QMdiSubWindow* addWindow(int mode);
+    void setupDocument(QWidget* content);
     void equalize();
     void tileInDirection(Qt::Orientation direction);
     QVariantMap layoutState() const;

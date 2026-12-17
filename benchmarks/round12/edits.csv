@@ -1,0 +1,13 @@
+source,brushes,i,elapsed_ms,geometry_bytes,rebuilds
+red2cpu.log,25000,0,323.561,524288,1
+red2cpu.log,25000,1,313.943,524288,1
+red2cpu.log,25000,2,318.122,524288,1
+red2cpu.log,25000,3,317.467,524288,1
+red2cpu.log,25000,4,316.672,524288,1
+red2cpu.log,25000,5,316.825,524288,1
+localtests.log,25000,0,9.5045,2160,0
+localtests.log,25000,1,1.3556,2160,0
+localtests.log,25000,2,0.9185,2160,0
+localtests.log,25000,3,0.5491,2160,0
+localtests.log,25000,4,0.6971,2160,0
+localtests.log,25000,5,0.7362,2160,0

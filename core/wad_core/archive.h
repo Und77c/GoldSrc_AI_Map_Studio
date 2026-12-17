@@ -22,6 +22,8 @@ struct Entry {
 // Locate a root-level WAD inside a read-only Quake PACK archive.
 Result<QByteArray> readPackedWad(const QString& pak, const QString& name);
 Result<Miptex> inspectMip(QByteArrayView bytes);
+// GoldSrc BSP embedded textures use the same indexed miptex and palette as WAD3.
+Result<QImage> decodeMip(QByteArrayView bytes, int level = 0, bool masked = true);
 Result<QList<Entry>> directory(QByteArrayView bytes);
 // Encode one editor image as a portable WAD3 with four mip levels and a shared palette.
 QSize imageTextureSize(QSize source);

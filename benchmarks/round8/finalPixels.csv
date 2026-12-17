@@ -1,0 +1,4 @@
+stage,width,height,max_error,changed,over2,over8
+start,1920,1080,1,39242,0,0
+forward,1920,1080,1,39211,0,0
+return,1920,1080,1,42395,0,0

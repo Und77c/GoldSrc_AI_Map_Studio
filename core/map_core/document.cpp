@@ -1,14 +1,33 @@
 #include "document.h"
+#include "document_edit.h"
 #include "source.h"
 #include <QCryptographicHash>
 #include <algorithm>
 #include <cmath>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <bcrypt.h>
+#endif
 
 namespace gams {
 namespace {
 bool horizontal(char c) { return c == ' ' || c == '\t' || c == '\v' || c == '\f'; }
 bool newline(char c) { return c == '\n' || c == '\r'; }
 MapRegion combine(MapRegion a, MapRegion b) { return std::max(a, b); }
+QString mapDigest(const QByteArray& bytes) {
+#ifdef Q_OS_WIN
+    // CNG's input parameter is read-only despite its non-const signature.
+    // Do not detach shared snapshots. All MAP inputs are bounded to 128 MiB.
+    if (bytes.size() >= 65536) {
+        QByteArray digest(32, Qt::Uninitialized);
+        auto* input = reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.constData()));
+        if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, input, ULONG(bytes.size()),
+                       reinterpret_cast<PUCHAR>(digest.data()), ULONG(digest.size())) >= 0)
+            return QString::fromLatin1(digest.toHex());
+    }
+#endif
+    return QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+}
 } // namespace
 
 Result<QByteArray> rewriteMapSpans(QByteArrayView source, qsizetype base, const MapReplacements& changes) {
@@ -39,6 +58,38 @@ class MapParser {
             text = text.first(nul);
         if (text.startsWith("\xef\xbb\xbf"))
             pos = 3;
+    }
+
+    static Result<MapDocument> parseAppend(const MapDocument& source, int row, QByteArray bytes) {
+        if (source.region_ != MapRegion::Known)
+            return MapDocument::parseOwned(std::move(bytes));
+        MapDocument edited;
+        edited.bytes_ = std::move(bytes);
+        MapParser parser(edited);
+        const auto& owner = source.entities_.at(row);
+        parser.pos = owner.span.end-1;
+        // Everything before the insertion is unchanged. Charge the original
+        // nodes against the same budget as run(), including the open owner.
+        edited.entities_.reserve(source.entities_.size());
+        for (int i=0;i<=row;++i) {
+            const auto& entity = source.entities_.at(i);
+            parser.nodes += 1 + entity.pairs.size() + entity.brushes.size();
+            for (const auto& brush : entity.brushes) parser.nodes += brush.faces.size();
+            edited.entities_.append(entity);
+        }
+        // Read the new block in the final byte buffer so offsets are absolute.
+        // Reparse following entities rather than relocating nested spans.
+        auto suffix = parser.readEntity(owner.span.begin);
+        if (parser.exhausted) return Error{"map.budget", "MAP syntax node budget exceeded", "MAP"};
+        if (suffix.region!=MapRegion::Known || !suffix.pairs.isEmpty() ||
+            suffix.span.end!=owner.span.end+(edited.bytes_.size()-source.bytes_.size()))
+            return Error{"brush.edit","固体改动无法重新读取。","MAP"};
+        auto& target = edited.entities_.last();
+        target.span.end = suffix.span.end;
+        target.brushes.append(std::move(suffix.brushes));
+        if (!parser.run()) return Error{"map.budget", "MAP syntax node budget exceeded", "MAP"};
+        edited.sha256_ = mapDigest(edited.bytes_);
+        return edited;
     }
 
     bool run() {
@@ -225,9 +276,38 @@ class MapParser {
     bool number(double& out) {
         spaces();
         const auto start = pos;
-        while (!done() && !horizontal(peek()) && !newline(peek()) &&
-               QByteArrayView("()[]{}\"").indexOf(peek()) < 0 && !comment())
+        // Common MAP coordinates and axes are short signed integers. Scan
+        // them once, accepting only a complete token. Up to 15 decimal
+        // digits fit exactly in a double, including the integer numerator
+        // and denominator of short fixed-point values.
+        const bool negative = take('-');
+        const auto digits = pos;
+        quint64 value = 0, divisor = 1;
+        while (pos - digits < 15 && peek() >= '0' && peek() <= '9') {
+            value = value * 10 + (peek() - '0');
             ++pos;
+        }
+        if (pos > digits && peek() == '.' && pos - digits < 15) {
+            ++pos;
+            while (pos - digits <= 15 && peek() >= '0' && peek() <= '9') {
+                value = value * 10 + (peek() - '0');
+                divisor *= 10;
+                ++pos;
+            }
+        }
+        auto delimiter = [&] {
+            const auto c = peek();
+            return done() || horizontal(c) || newline(c) || c == ')' || c == ']' ||
+                   c == '(' || c == '[' || c == '{' || c == '}' || c == '"' || comment();
+        };
+        if (pos > digits && delimiter()) {
+            out = divisor == 1 ? double(value) : double(value) / double(divisor);
+            if (negative) out = -out;
+            return true;
+        }
+        // Keep Qt's lexical and range checks for exponents, long or
+        // malformed tokens. Include the entire prefix scanned above.
+        while (!delimiter()) ++pos;
         if (pos == start || pos - start > 96)
             return false;
         bool ok = false;
@@ -307,6 +387,16 @@ class MapParser {
     }
 };
 
+Result<MapDocument> appendMapBrushes(const MapDocument& source, int row, const QByteArray& block) {
+    if (row<0 || row>=source.entities().size() || source.entities().at(row).region!=MapRegion::Known)
+        return Error{"brush.edit","无法编辑未解析的实体。","MAP"};
+    auto bytes = source.originalBytes();
+    if (block.size()>maxMapBytes-bytes.size()-2)
+        return Error{"source.size", "MAP exceeds 128 MiB inspection limit", "MAP"};
+    bytes.insert(source.entities().at(row).span.end-1, "\n"+block+"\n");
+    return MapParser::parseAppend(source,row,std::move(bytes));
+}
+
 QByteArrayView MapDocument::view(MapSpan span) const {
     if (span.begin < 0 || span.end < span.begin || span.end > bytes_.size())
         return {};
@@ -318,7 +408,7 @@ Result<MapDocument> MapDocument::parseOwned(QByteArray bytes) {
     doc.bytes_ = std::move(bytes);
     if (!MapParser(doc).run())
         return Error{"map.budget", "MAP syntax node budget exceeded", "MAP"};
-    doc.sha256_ = QString::fromLatin1(QCryptographicHash::hash(doc.bytes_, QCryptographicHash::Sha256).toHex());
+    doc.sha256_ = mapDigest(doc.bytes_);
     return doc;
 }
 

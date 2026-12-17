@@ -5,7 +5,6 @@
 #include <QSaveFile>
 #include <algorithm>
 namespace gams {
-namespace {
 QJsonObject describeEntities(const Bsp& bsp) {
     QJsonObject definitions;
     for (auto it = bsp.targetDefinitions.cbegin(); it != bsp.targetDefinitions.cend(); ++it) {
@@ -34,6 +33,7 @@ QJsonObject describeEntities(const Bsp& bsp) {
     }
     return {{"bsp_sha256", bsp.sha256}, {"records", records}, {"definitions", definitions}};
 }
+namespace {
 struct ReportLabels {
     const char *code, *title, *heading, *statistics, *entities, *definitions;
     QStringList findings, fields;

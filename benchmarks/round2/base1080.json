@@ -1,0 +1,172 @@
+{
+  "1930te_v2": [
+    {
+      "fixed": {
+        "n": 720,
+        "fps": 102.91102265813427,
+        "low1": 80.70585339378202,
+        "low01": 75.9503284851707,
+        "p50": 9.623850000000001,
+        "p95": 10.2828,
+        "p99": 12.0155,
+        "max": 13.1665,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "turn": {
+        "n": 240,
+        "fps": 131.20890086194407,
+        "low1": 82.62186725419994,
+        "low01": 77.8240398459084,
+        "p50": 7.4282,
+        "p95": 9.417,
+        "p99": 11.6061,
+        "max": 12.8495,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "click": {
+        "n": 100,
+        "fps": 2015.218933384923,
+        "low1": 689.6076132680505,
+        "low01": 689.6076132680505,
+        "p50": 0.46945,
+        "p95": 0.5902,
+        "p99": 0.6651,
+        "max": 1.4501,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "file_size": 2354001,
+      "settings": {
+        "api": "vulkan",
+        "native": true,
+        "compose": 1,
+        "trace": false,
+        "warm": 0,
+        "seconds": 0,
+        "route": false,
+        "largeCache": null,
+        "spatialCulling": null,
+        "batchTextures": null
+      },
+      "map_sha256": "b28c71432ab5f3150c096f6be0a4952db1db561fd4cdde712a34334d6fd7022e",
+      "png_sha256": "8aa7db1851baf49eb3f395ddc5b921b29ca3e5aa4b37bf1bab763ad173fbcfbb"
+    },
+    {
+      "fixed": {
+        "n": 720,
+        "fps": 104.36753945132853,
+        "low1": 74.79893112327424,
+        "low01": 65.02965352200604,
+        "p50": 9.557400000000001,
+        "p95": 10.4047,
+        "p99": 12.7237,
+        "max": 15.3776,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "turn": {
+        "n": 240,
+        "fps": 135.43784940496226,
+        "low1": 100.07939632108138,
+        "low01": 98.30135262661214,
+        "p50": 7.2803,
+        "p95": 7.8987,
+        "p99": 9.7809,
+        "max": 10.1728,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "click": {
+        "n": 100,
+        "fps": 2017.5404970816276,
+        "low1": 703.135986499789,
+        "low01": 703.135986499789,
+        "p50": 0.4699,
+        "p95": 0.5806,
+        "p99": 0.6386,
+        "max": 1.4222,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "file_size": 2354001,
+      "settings": {
+        "api": "vulkan",
+        "native": true,
+        "compose": 1,
+        "trace": false,
+        "warm": 0,
+        "seconds": 0,
+        "route": false,
+        "largeCache": null,
+        "spatialCulling": null,
+        "batchTextures": null
+      },
+      "map_sha256": "b28c71432ab5f3150c096f6be0a4952db1db561fd4cdde712a34334d6fd7022e",
+      "png_sha256": "8aa7db1851baf49eb3f395ddc5b921b29ca3e5aa4b37bf1bab763ad173fbcfbb"
+    },
+    {
+      "fixed": {
+        "n": 720,
+        "fps": 102.67296515872785,
+        "low1": 78.88441658071552,
+        "low01": 74.93218637133394,
+        "p50": 9.67795,
+        "p95": 10.3102,
+        "p99": 12.2191,
+        "max": 13.3454,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "turn": {
+        "n": 240,
+        "fps": 131.42394780892184,
+        "low1": 114.58472585604338,
+        "low01": 111.8881118881119,
+        "p50": 7.6008,
+        "p95": 8.1269,
+        "p99": 8.3933,
+        "max": 8.9375,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "click": {
+        "n": 100,
+        "fps": 1959.2553262356043,
+        "low1": 687.1435442864014,
+        "low01": 687.1435442864014,
+        "p50": 0.47905,
+        "p95": 0.6426,
+        "p99": 0.7947,
+        "max": 1.4553,
+        "over16": 0.0,
+        "over33": 0.0,
+        "over50": 0
+      },
+      "file_size": 2354001,
+      "settings": {
+        "api": "vulkan",
+        "native": true,
+        "compose": 1,
+        "trace": false,
+        "warm": 0,
+        "seconds": 0,
+        "route": false,
+        "largeCache": null,
+        "spatialCulling": null,
+        "batchTextures": null
+      },
+      "map_sha256": "b28c71432ab5f3150c096f6be0a4952db1db561fd4cdde712a34334d6fd7022e",
+      "png_sha256": "8aa7db1851baf49eb3f395ddc5b921b29ca3e5aa4b37bf1bab763ad173fbcfbb"
+    }
+  ]
+}

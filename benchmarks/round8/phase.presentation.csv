@@ -1,0 +1,5 @@
+run,gpu,api,resolution,initial_read,checked,fallback
+r8beforePhase,RTX 5070,Vulkan,1920x1080,0,901,0
+r8beforePhase2,RTX 5070,Vulkan,1920x1080,0,904,0
+r8newPhase,RTX 5070,Vulkan,1920x1080,0,904,0
+r8newPhase2,RTX 5070,Vulkan,1920x1080,0,902,0

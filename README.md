@@ -1,5 +1,11 @@
 # GoldSrc AI Map Studio
 
+本地测试版优化了 Vulkan 3D 线框和 F5 漫游。用 35,881 个笔刷的合成山地对照测试，1080p 线框全景绘制中位耗时从 2.01 降至 1.73 毫秒。实窗转向仍约每 8 毫秒重绘一次。[第十六轮测试与复现方法](docs/performance/VULKAN_ROUND16.md)
+
+本地测试版优化了 Vulkan 动画模型更新和大量精灵同时播放时的绘制。见[第十五轮原生 1080p 动画复测](docs/performance/VULKAN_ROUND15.md)、[第十四轮动画长测与显存记录](docs/performance/VULKAN_ROUND14.md)和[第十三轮动态 SPR 与 MDL 压力测试](docs/performance/VULKAN_ROUND13.md)。
+
+本地测试版新增 [Vulkan 大地图性能报告](docs/performance/VULKAN_OPTIMIZATION_REPORT.md)、[第八轮 Cinema 实测](docs/performance/VULKAN_ROUND8.md)、[第九轮首帧与点实体](docs/performance/VULKAN_ROUND9.md)、[第十轮起步与贴图上传](docs/performance/VULKAN_ROUND10.md) 和 [复测方法](docs/performance/PERFORMANCE_TEST_GUIDE.md)。聚焦 Vulkan 3D 视口后用 F3 查看耗时。
+
 **简体中文** · [English](README.en.md) · [Русский](README.ru.md)　|　[Wiki · 中文使用手册](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home) · [下载](#下载)
 
 在 Windows 上为《半条命》、CS 1.6 等 GoldSrc 游戏制作地图。用四视图编辑关卡，按 **F5** 试走，按 **F9** 打开编译设置，选好参数后点「开始编译」。
@@ -13,6 +19,14 @@
 [![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
 
 按 **F2 → 常规 → 外观 → 语言** 切换界面。按 **F1** 打开[使用手册](docs/manual/getting-started.md)，用 **Ctrl+F** 搜索命令。用 **Ctrl+Shift+D** 测距。[快捷键速查](docs/manual/shortcuts.md)
+
+**测试版 · BSP 单一 3D 视图**　按 Ctrl+O 打开 GoldSrc BSP v30。BSP 和 MAP 共用窗口和标签栏，BSP 只显示一个 Vulkan 3D 视图。在「实体名称」旁调整显示距离，默认 512，输入 0 表示无限。墙后名称仍隐藏。双击列表、地图标记或名称就能定位。F11 隐藏工具栏和侧栏，按 F5 或点「自由浏览」即可穿墙飞行。WASD 移动，右键拖动转向，Q 降、E 升，Esc 返回环绕视角。默认显示内嵌贴图并自动查找外部 WAD。「纹理浏览器」可查看图片和来源，缺图时点「加载 WAD…」。[操作说明](docs/manual/objects.md#浏览-bsp-纹理和自由飞行)
+
+**BSP 浏览性能**　右上角显示实时 FPS，按 F11 全屏时也能看到。选中实体后转动视角或按 F5 飞行时，可继续复用 Vulkan 地图数据和实体标注。键盘移动会根据显示器刷新率调整更新间隔。[测试场景与结果](docs/architecture/development.md#2026-12-16--bsp-浏览性能)
+
+**BSP 实体显示**　默认加载游戏和编译器的 FGD。资源路径正确时，点实体可显示 MDL 模型和 SPR 图标。勾选「触发区域」可查看触发器和它们指向的目标。墙体会挡住背后的触发框和标注。
+
+**从 BSP 复制实体**　在 BSP 的 3D 视图或右侧列表选中实体，按 Ctrl+C。切回目标 MAP 标签，按 Ctrl+V 即可在原坐标直接粘贴，按 Ctrl+Z 可整组撤销。视图会对准新粘贴的实体。可复制带坐标的点实体，也可复制能验证形状的门、触发区域等固体实体。[操作和限制](docs/manual/objects.md#从-bsp-复制实体到-map)
 
 **beta.19**　沿笔画续建超过 2,048 块固体时会自动分段。拖动控制点时简化远处的预览，松手后恢复完整细节。F1 编译器手册可按参数名查找 F9 选项。
 
@@ -28,7 +42,7 @@
 
 **检查笔画错误**　选中固体或实体，点「更多 → 更多工具 → 检查问题 → 检查笔画错误」。如果刚画完的线无法生成，先保留线条。点同一菜单的「修复笔画预览」可尝试反向续建、合并重合点或缩小手绘线宽。修正只更新预览，回到绘图视图按 Enter 确认或按 Esc 取消。[检查范围和处理方法](apps/desktop/README.md#检查笔画错误)
 
-**连接横纵山体**　点「更多 → 更多工具 → 检查问题 → 将一个横向山体跟纵向山体连接起来」。空图会打开示例。有两座合适的山时，助手会把它们复制到练习图，预览并生成 L 形转角。按 Ctrl+Z 可撤销连接。[山体要求和操作步骤](apps/desktop/README.md#连接横纵山体)
+**地图助手里的快捷操作**　选中对象后看右侧「当前选择」。选中两座一横一纵的山，点「连接这两座山（练习副本）」即可预览并生成 L 形转角，原图保持不变。选中两块普通固体可点「弯道连接」预览。先选按钮，按住 Ctrl 再选门，可点「连接实体」让按钮控制门。[山体要求和操作步骤](apps/desktop/README.md#连接横纵山体)
 
 **基础操作问答**　在中文界面打开「学习中心 → 基础操作」，从 88 项操作中选择一项。点「分步演示」逐步看。能在图里演示的回答会多一个「在练习图演示」入口。[问法与演示范围](apps/desktop/README.md#基础操作问答)
 
@@ -115,7 +129,7 @@
 
 在「地图属性 → skyname → 天空盒浏览…」中搜索天空盒，用十字展开图预览[六面天空贴图](docs/manual/objects.md#在地图属性中选择天空盒)。选用前会检查同一目录下的六个 TGA 文件，指出缺失或无法读取的面。
 
-主程序的 3D 地图视口和 F5 漫游统一使用 Vulkan。[主程序的转头与点选实测](docs/qa/main-viewport-vulkan.md) · [减少整帧传输后的视口实测](docs/qa/vulkan-readback-2026-12-12.md)
+主程序的 MAP 3D 视口、F5 漫游和 BSP 浏览使用 Vulkan。[减少整帧传输后的视口实测](docs/qa/vulkan-readback-2026-12-12.md)
 
 [与 J.A.C.K. 的流畅度对照](docs/qa/jack-viewport-fluidity.md) 使用同一份 `arte_drift.map` 副本，分别测量持续转头、前后移动和二维滚轮响应。
 
@@ -123,7 +137,7 @@
 
 [三个渲染后端的同画质实测](docs/qa/viewport-api-compare.md) 记录了合成地图上转头的桌面帧间隔和点击到选中面高亮的延迟。
 
-[带贴图、玻璃和动态模型的对照实验](docs/qa/viewport-api-rich.md) 提供同一张地图的增强测试副本，以及 Vulkan、OpenGL 和 D3D11 的复测结果。
+[带贴图、玻璃和动态模型的对照实验](docs/qa/viewport-api-rich.md) 提供同一张地图的增强测试副本，以及旧版 Vulkan、OpenGL 和 D3D11 的复测结果。
 
 Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机位查看 MAP 与 BSP、轮选遮挡对象、查看面属性、定位缺失实体引用，以及叠加 PRT 门户和泄漏线。
 
@@ -286,7 +300,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 | 系统 | 已在 Windows 10 22H2 x64（19045）验证原生 x64 版和通过 WoW64 运行的 x86 版。 |
 | 处理器 | x64，或支持 SSE2 的 x86。小地图估算需要双核处理器。 |
 | 内存 | 小地图估算需要 4 GB 系统内存。实测 x64 版空窗口启动时进程峰值约 279 MiB。 |
-| 显卡 | 主程序的 GPU 绘制需要 Vulkan 1.1。 |
+| 显卡 | MAP 视口、F5 漫游和 BSP 浏览使用 Vulkan 1.1。 |
 | 磁盘 | x86 压缩包约 94.7 MiB，解压后约 217.5 MiB。x64 分别约为 75.7 和 177.2 MiB。地图及编译文件需要额外空间。 |
 
 低配真机和原生 32 位 Windows 尚未验证。
@@ -436,7 +450,7 @@ CSG 选 SDHLT 或 HLTools 时，GAMS 会把找到的 `sdhlt.wad` 自动加入本
 
 光追预览转头时，新模型进入视野，墙面会继续使用已经准备好的材质。在同一张合成大图上做三次独立的首次转头测试，每次最长的停顿从 92–117 毫秒降至 26–33 毫秒。[同图帧时间对照](docs/qa/viewport-eight-modes-fps.md#首次转头的慢帧)
 
-普通透视窗口和 F5 使用 Vulkan。「消息」显示实际绘制方式和显卡名称。升级后会忽略旧版的渲染器选择。Vulkan 无法绘制时，编辑器使用软件绘制。独立视口对照版保留 OpenGL 和 Direct3D 11 的比较入口。
+所有 MAP 标签和 F5 漫游启动时使用 Vulkan。旧版保存的渲染器选项会被忽略，无需手动改设置。「消息」显示实际绘制方式和显卡名称。Vulkan 无法绘制时，MAP 视口使用软件绘制。Direct3D 11 仅供独立视口对照版使用。
 
 使用 Vulkan 时，可勾选 **扩展 → 缓存静态墙面（试验）**。在普通透视窗口浏览 MAP 或 RMF 时，显卡会保留静态墙面，转头时复用。首次使用时默认开启，已保存的开关选择继续生效。每个透视窗口的静态几何缓冲上限为 16 MiB。超出预算、显示选中固体或面、预览贴图修改，或场景含动画墙面纹理时，使用逐帧提交。[合成地图对照结果](docs/architecture/development.md#2026-11-30--静态墙面缓存试验)
 
@@ -788,7 +802,7 @@ P2.1 新增 C++ 只读 MAP 核心解析器，可按字节定位实体、重复�
 [2026-12-12 中文复审报告](docs/qa/p1-review-2026-12-12.md) 记录合成回归、Vulkan 视口和性能数据。Windows 的 CTest 桌面测试使用原生窗口插件。模块说明见 [项目目录](core/project/README.md)、[MAP](core/map_core/README.md)、[BSP](core/bsp_core/README.md)、[WAD](core/wad_core/README.md)、[FGD](core/fgd/README.md) 和 [桌面视口](apps/desktop/README.md)。
 
 GAMS-P1 · C++20 / Qt 6 Widgets / MSVC 2022 x64。当前架构和构建记录见 docs/architecture。
-构建 Vulkan 主视口需要 Qt 6.8 的 Gui 私有头文件、同版本 Qt Shader Tools 的 `qsb`，以及 Vulkan-Headers。CMake 可从 `VULKAN_SDK/Include` 和 Qt 的 bin 目录查找，也支持通过 `GAMS_VULKAN_HEADERS` 与 `GAMS_QSB` 指定路径。着色器在构建时嵌入主程序。
+构建主视口需要 Qt 6.8 的 Gui 私有头文件、同版本 Qt Shader Tools 的 `qsb`，以及 Vulkan-Headers。CMake 可从 `VULKAN_SDK/Include` 和 Qt 的 bin 目录查找，也支持通过 `GAMS_VULKAN_HEADERS` 与 `GAMS_QSB` 指定路径。着色器在构建时嵌入主程序。
 
 使用 CMake 3.24+。将 GAMS_QT_ROOT 设为 Qt MSVC x64 SDK 根目录，将 GAMS_GTEST_SOURCE 设为 GoogleTest 源目录（或提供已安装的 GTest CMake 包）。
 ```powershell

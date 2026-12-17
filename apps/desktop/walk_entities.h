@@ -1,5 +1,6 @@
 #pragma once
 #include "walk_lighting.h"
+#include "view_bvh.h"
 #include <memory>
 #include <QHash>
 #include <QMap>
@@ -10,6 +11,7 @@ class WalkEntities {
   public:
     WalkEntities(const MapDraft&, const BrushScene&, const QString& radPath = {}, WalkGame game = WalkGame::CounterStrike);
     WalkLighting& lighting() { return *lights; }
+    bool canCacheWorld() const { return doors.isEmpty() && !lights->hasSurfaceLighting(); }
     const BrushScene& scene() const { return solids; }
     struct JumpMeasurement {
         QPointF origin;
@@ -68,6 +70,11 @@ class WalkEntities {
         float delay{};
     };
     BrushScene solids;
+    // Consecutive groups preserve the original order for simultaneous contacts.
+    static constexpr int blockSize = 16;
+    std::vector<ViewBounds> collisionBlocks;
+    WalkerStep advancePlayer(QVector3D& origin, QVector3D& velocity, QVector3D direction, bool jump,
+                             float dt, bool slow, int maxSpeed, int airAcceleration, bool duck);
     WalkerState player;
     std::optional<JumpMeasurement> jumpMeasurement;
     std::unique_ptr<WalkLighting> lights;

@@ -67,10 +67,13 @@ int MapSprite::frameAt(double seconds) const {
     const auto phase = std::fmod(seconds, frameEnds.last());
     return int(std::upper_bound(frameEnds.cbegin(), frameEnds.cend(), phase) - frameEnds.cbegin());
 }
-QVector3D MapModels::rotationXYZ(const MapDraft& draft, int entity) const {
-    const auto angles = draft.firstValue(entity, "angles").simplified().split(' ');
-    if (angles.size() != 3) return {0,0,draft.firstValue(entity,"angle").toFloat()};
+static QVector3D modelRotation(const QString& rotation, const QString& angle, bool invertPitch) {
+    const auto angles = rotation.simplified().split(' ');
+    if (angles.size() != 3) return {0,0,angle.toFloat()};
     return {angles[2].toFloat(), (invertPitch ? -1 : 1)*angles[0].toFloat(), angles[1].toFloat()};
+}
+QVector3D MapModels::rotationXYZ(const MapDraft& draft, int entity) const {
+    return modelRotation(draft.firstValue(entity, "angles"), draft.firstValue(entity, "angle"), invertPitch);
 }
 void MapModels::preloadFgdAssets(const QStringList& fgdFiles) {
     bundledModels.clear();
@@ -168,22 +171,37 @@ QFuture<FgdAssetCache> MapModels::preloadLocalFgdAssets(const FgdCatalog& catalo
 }
 
 void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, const FgdCatalog& catalog) {
+    refreshInstances(draft.sourcePath(), points, catalog, [&](int id, const char* key) {
+        return draft.firstValue(id, key);
+    }, false);
+}
+void MapModels::refreshBsp(const QString& path, const QList<ScenePoint>& points, const FgdCatalog& catalog,
+                           const FieldLookup& field) {
+    refreshInstances(path, points, catalog, field, true);
+}
+void MapModels::refreshInstances(const QString& sourcePath, const QList<ScenePoint>& points,
+                                 const FgdCatalog& catalog, const FieldLookup& field, bool bsp) {
     instances.clear();
     sprites.clear();
+    spriteIds.clear();
+    sparseSpriteIds.clear();
+    timelines = 0;
+    QHash<QPair<const spr::Sprite*,double>,int> clocks;
     animatedSprites = false;
     loadPaths.clear();
     QHash<QString, std::shared_ptr<const mdl::Model>> retained;
     QHash<QString, std::shared_ptr<const spr::Sprite>> retainedSprites;
     const auto warm = localFgdAssets.isResultReadyAt(0) ? localFgdAssets.result() : FgdAssetCache{};
     QStringList directories = roots + installedRoots;
-    directories.prepend(QFileInfo(draft.sourcePath()).absolutePath());
+    directories.prepend(QFileInfo(sourcePath).absolutePath());
     directories.removeDuplicates();
     // Restrict hits and misses to this refresh so changes on disk are picked up on the next one.
     QHash<QPair<QString, QString>, QString> resolvedPaths;
     QHash<QString, QString> canonicalRoots;
     for (const auto& point : points) {
-        if (point.isTeleportDestination()) continue; // The editor draws its own marker and facing arrow.
-        auto name = draft.firstValue(point.entity, "model");
+        if (!bsp && point.isTeleportDestination()) continue; // The editor draws its own marker and facing arrow.
+        auto name = field(point.entity, "model");
+        if (bsp && name.isEmpty()) name = field(point.entity, "sprite");
         const auto cls = catalog.classes().constFind(point.classname.toLower());
         const auto* visual = cls != catalog.classes().cend() && cls->visual ? &*cls->visual : nullptr;
         const bool fromFgd = name.isEmpty() && visual;
@@ -191,7 +209,7 @@ void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, 
         name.replace('\\', '/');
         // Some FGDs declare studio() for classes whose model field also accepts sprites.
         const bool sprite = name.endsWith(".spr", Qt::CaseInsensitive) &&
-            (visual || point.classname.compare("env_sprite", Qt::CaseInsensitive) == 0);
+            (bsp || visual || point.classname.compare("env_sprite", Qt::CaseInsensitive) == 0);
         if (!sprite && !name.endsWith(".mdl", Qt::CaseInsensitive))
             continue;
         if (!fromFgd && !sprite && point.classname.compare("info_player_start", Qt::CaseInsensitive) != 0 &&
@@ -237,14 +255,31 @@ void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, 
             }
             const auto asset = path.isEmpty() ? bundledSprites.value(bundledKey) : retainedSprites.value(path);
             if (!asset) continue;
-            auto& preview = sprites[point.entity];
+            // Pack sprites in traversal order. Never size the lookup from an
+            // untrusted entity ID, which can be arbitrarily large or sparse.
+            if (spriteIds.isEmpty()) spriteIds.fill(-1,points.size()+1);
+            const int id = point.entity;
+            const int index = int(sprites.size());
+            if (id >= 0 && id < spriteIds.size()) spriteIds[id] = index;
+            else sparseSpriteIds.insert(id,index);
+            auto& preview = sprites.emplaceBack();
             preview.asset = asset;
             preview.editorIcon = fromFgd && visual->helper == "iconsprite";
-            const auto scale = draft.firstValue(point.entity, "scale").toFloat();
+            const auto scale = field(point.entity, "scale").toFloat();
             preview.scale = std::isfinite(scale) && scale > 0 ? std::clamp(scale, .01f, 100.f) : 1.f;
             bool ok = false;
-            double fps = draft.firstValue(point.entity, "framerate").toDouble(&ok);
+            double fps = field(point.entity, "framerate").toDouble(&ok);
             if (!ok || !std::isfinite(fps)) fps = 10;
+            const auto key = qMakePair(asset.get(),fps);
+            const auto clock = clocks.constFind(key);
+            if (clock != clocks.cend()) {
+                const auto& other = sprites.at(clock.value());
+                preview.timeline = other.timeline;
+                preview.frameEnds = other.frameEnds;
+                continue;
+            }
+            preview.timeline = timelines++;
+            clocks.insert(key,index);
             if (fps > 0 && asset->frames.size() > 1) {
                 double total = 0;
                 for (const auto& frame : asset->frames) {
@@ -273,16 +308,16 @@ void MapModels::refresh(const MapDraft& draft, const QList<ScenePoint>& points, 
         auto& model = instances[point.entity];
         model.mesh = mesh;
         model.transform.translate(point.position);
-        const auto xyz = rotationXYZ(draft,point.entity);
+        const auto xyz = modelRotation(field(point.entity, "angles"), field(point.entity, "angle"), invertPitch);
         model.transform.rotate(xyz.z(),0,0,1);
         model.transform.rotate(xyz.y(),0,1,0);
         model.transform.rotate(xyz.x(),1,0,0);
-        const auto scale = draft.firstValue(point.entity, "scale").toFloat();
+        const auto scale = field(point.entity, "scale").toFloat();
         model.scale = std::isfinite(scale) && scale > 0 ? qBound(0.01f, scale, 100.f) : 1.f;
         model.transform.scale(model.scale);
-        model.sequence = draft.firstValue(point.entity, "sequence").toInt();
-        model.skin = draft.firstValue(point.entity, "skin").toInt();
-        model.body = qMax(0, draft.firstValue(point.entity, "body").toInt());
+        model.sequence = field(point.entity, "sequence").toInt();
+        model.skin = field(point.entity, "skin").toInt();
+        model.body = qMax(0, field(point.entity, "body").toInt());
     }
     for (auto it = files.begin(); it != files.end();) {
         if (it.value().use_count() == 1)
@@ -417,14 +452,47 @@ const MapModel::GridMesh& MapModel::gridMesh() const {
     });
     return grid;
 }
-void MapModel::faces(double seconds, const DrawFace& draw) const {
+QList<QMatrix4x4> MapModel::poseAt(double seconds) const {
     float frame = 0;
     if (sequence >= 0 && sequence < mesh->sequences.size()) {
         const auto& seq = mesh->sequences[sequence];
         if (seq.frames > 1)
             frame = float(std::fmod(seconds * seq.fps, seq.frames));
     }
-    const auto bones = mdl::pose(*mesh, sequence, frame);
+    return mdl::pose(*mesh, sequence, frame);
+}
+mdl::Bounds MapModel::localPoseBounds(double seconds) const {
+    const auto bones = poseAt(seconds);
+    mdl::Bounds bounds{};
+    bool first = true;
+    // A pick needs a conservative box. Visit each posed vertex once without
+    // expanding triangles, resolving skins, or applying an instance transform.
+    visitBody(*this, [&](const mdl::PartModel& sub) {
+        for (qsizetype i = 0; i < sub.vertices.size(); ++i) {
+            const auto p = bones[sub.bones[i]].map(sub.vertices[i]);
+            if (first) bounds = {p,p};
+            else for (int axis=0; axis<3; ++axis) {
+                bounds.min[axis] = std::min(bounds.min[axis],p[axis]);
+                bounds.max[axis] = std::max(bounds.max[axis],p[axis]);
+            }
+            first = false;
+        }
+    });
+    return bounds;
+}
+std::vector<MapModel::BindVertex> MapModel::bindVertices() const {
+    // Match faces() corner order, including body group selection and UV seams.
+    std::vector<BindVertex> result;
+    result.reserve(size_t(triangleCount())*3);
+    visitBody(*this,[&](const mdl::PartModel& sub) {
+        for (const auto& tri : sub.triangles)
+            for (const auto& corner : tri.corners)
+                result.push_back({sub.vertices[corner.vertex],sub.bones[corner.vertex]});
+    });
+    return result;
+}
+void MapModel::faces(double seconds, const DrawFace& draw) const {
+    const auto bones = poseAt(seconds);
     visitBody(*this, [&](const mdl::PartModel& sub) {
         QList<QVector3D> points;
         points.reserve(sub.vertices.size());

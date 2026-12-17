@@ -48,16 +48,18 @@ const QList<int>& ViewportLayout::perspectiveModes() {
 QString ViewportLayout::modeTitle(int mode) { return uiText(titles.value(mode, {"", ""}).pane); }
 QString ViewportLayout::modeMenuTitle(int mode) { return uiText(titles.value(mode, {"", ""}).menu); }
 
-ViewportLayout::ViewportLayout(Factory factory, ChangeMode change, QWidget* parent)
-    : QMainWindow(parent, Qt::Widget), create(std::move(factory)), changeMode(std::move(change)) {
+ViewportLayout::ViewportLayout(QWidget* singleView, QWidget* parent)
+    : QMainWindow(parent, Qt::Widget) {
+    fixed << singleView;
+    setupDocument(singleView);
+}
+
+void ViewportLayout::setupDocument(QWidget* content) {
     setObjectName("editorWorkbench");
     setWindowFlags(Qt::Widget);
     setDockNestingEnabled(true);
     pages = new QStackedWidget;
     setCentralWidget(pages);
-    rows = new QSplitter(Qt::Vertical);
-    upper = new QSplitter(Qt::Horizontal);
-    lower = new QSplitter(Qt::Horizontal);
     gridPage = new QWidget;
     auto* gridLayout = new QVBoxLayout(gridPage);
     gridLayout->setContentsMargins(0, 0, 0, 0);
@@ -66,12 +68,26 @@ ViewportLayout::ViewportLayout(Factory factory, ChangeMode change, QWidget* pare
     gridLayout->addWidget(mapArea);
     gridPage->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     pages->addWidget(gridPage);
-    documentWindow = addViewSubWindow(mapArea, rows);
+    documentWindow = addViewSubWindow(mapArea, content);
     documentWindow->setObjectName("mapDocumentWindow");
     documentWindow->setAttribute(Qt::WA_DeleteOnClose, false);
     documentWindow->installEventFilter(this);
     documentWindow->resize(640, 360);
     documentWindow->showMaximized();
+    mdi = new QMdiArea;
+    mdi->setObjectName("independentViews");
+    mdi->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    mdi->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    mdi->setOption(QMdiArea::DontMaximizeSubWindowOnActivation);
+    pages->addWidget(mdi);
+}
+
+ViewportLayout::ViewportLayout(Factory factory, ChangeMode change, QWidget* parent)
+    : QMainWindow(parent, Qt::Widget), create(std::move(factory)), changeMode(std::move(change)) {
+    rows = new QSplitter(Qt::Vertical);
+    upper = new QSplitter(Qt::Horizontal);
+    lower = new QSplitter(Qt::Horizontal);
+    setupDocument(rows);
     rows->addWidget(upper);
     rows->addWidget(lower);
     for (auto* splitter : {rows, upper, lower})
@@ -86,12 +102,6 @@ ViewportLayout::ViewportLayout(Factory factory, ChangeMode change, QWidget* pare
     gridPage->setMinimumSize(rows->minimumSizeHint());
     connect(upper, &QSplitter::splitterMoved, this, [this] { lower->setSizes(upper->sizes()); });
     connect(lower, &QSplitter::splitterMoved, this, [this] { upper->setSizes(lower->sizes()); });
-    mdi = new QMdiArea;
-    mdi->setObjectName("independentViews");
-    mdi->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    mdi->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    mdi->setOption(QMdiArea::DontMaximizeSubWindowOnActivation);
-    pages->addWidget(mdi);
     equalize();
 }
 QList<QWidget*> ViewportLayout::allViews() const {
@@ -232,6 +242,14 @@ void ViewportLayout::setEditorActive(bool active) {
     editorActive = active;
     if (mapCommands) mapCommands->setEnabled(active && !previewing);
 }
+void ViewportLayout::toggleMapWindow() {
+    const bool restore = documentWindow->isMaximized() && !documentWindow->isMinimized() && !documentWindow->isHidden();
+    if (independent) setIndependent(false);
+    mapArea->setActiveSubWindow(documentWindow);
+    if (documentWindow->isMinimized() || restore) documentWindow->showNormal();
+    if (!restore) documentWindow->showMaximized();
+    fixed[current]->setFocus();
+}
 void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* outer) {
     mapCommands = new QActionGroup(this);
     mapCommands->setExclusive(false);
@@ -256,14 +274,7 @@ void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* 
     auto* previous = action(uiText("上一个窗口"), "previousView", [this] { cycleView(-1); });
     previous->setShortcuts({QKeySequence("Ctrl+Shift+Tab"), QKeySequence("Ctrl+Shift+F6")});
     menu->addSeparator();
-    action(uiText("最大化 / 还原地图窗口"), "toggleMapWindow", [this] {
-        const bool restore = documentWindow->isMaximized() && !documentWindow->isMinimized() && !documentWindow->isHidden();
-        setIndependent(false);
-        mapArea->setActiveSubWindow(documentWindow);
-        if (documentWindow->isMinimized() || restore) documentWindow->showNormal();
-        if (!restore) documentWindow->showMaximized();
-        fixed[current]->setFocus();
-    });
+    action(uiText("最大化 / 还原地图窗口"), "toggleMapWindow", [this] { toggleMapWindow(); });
     independentAction = action(uiText("独立视图窗口"), "independentLayout", [this](bool on) { setIndependent(on); });
     independentAction->setCheckable(true);
     auto* size = action(uiText("均分四视图"), "equalizeViews", [this] { setIndependent(false); equalize(); });

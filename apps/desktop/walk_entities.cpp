@@ -310,6 +310,14 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
         }
     }
     rest = solids.brushes;
+    if (rest.size() >= 128) {
+        collisionBlocks.reserve((rest.size()+blockSize-1)/blockSize);
+        for (qsizetype i=0; i<rest.size(); ++i) {
+            const auto& b = rest.at(i);
+            if (i%blockSize==0) collisionBlocks.push_back({b.low,b.high});
+            else collisionBlocks.back().include({b.low,b.high});
+        }
+    }
 }
 bool WalkEntities::activate(const QString& target, int caller, QString* feedback) {
     bool accepted = operateDoorsAndLights(target);
@@ -496,6 +504,13 @@ bool WalkEntities::moveDoor(const Door& door, float distance, QVector3D eye) {
         for (int i : door.members)
             translate(solids.brushes[i], rest.at(i), offset);
     }
+    // A door may move outside its original group. Enlarge only after a
+    // successful move. The narrow phase always sees the current panel.
+    if (!collisionBlocks.empty())
+        for (int i : door.members) {
+            const auto& panel = solids.brushes.at(i);
+            collisionBlocks[i/blockSize].include({panel.low,panel.high});
+        }
     return true;
 }
 bool WalkEntities::advanceDoors(QVector3D eye, float dt) {
@@ -555,7 +570,7 @@ bool WalkEntities::advance(QVector3D& eye, QVector3D& velocity, QVector3D direct
     if (end > previewTime)
         moved |= advanceDoors(eye, float(end - previewTime));
     previewTime = end;
-    const auto step = solids.advanceWalker(player, eye, velocity, direction, jump, dt, slow, maxSpeed, airAcceleration, wantCrouch);
+    const auto step = advancePlayer(eye, velocity, direction, jump, dt, slow, maxSpeed, airAcceleration, wantCrouch);
     if (step.takeoffSpeed)
         jumpMeasurement = JumpMeasurement{before.toPointF(), *step.takeoffSpeed};
     if (jumpMeasurement && !jumpMeasurement->landed) {

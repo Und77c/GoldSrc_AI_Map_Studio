@@ -231,6 +231,66 @@ TEST(WalkEntities, FullStepAcrossThinWallsMatchesNearestIndividualContact) {
     }
 }
 
+TEST(WalkEntities, LargeSessionMatchesLinearSweepsAcrossThinWallsAndStanceChanges) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-256,-256,-16},{256,256,0},"FLOOR"));
+    for (int x : {80,-66,41,-39})
+        ASSERT_TRUE(draft.addBox({float(x),-32,0},{float(x+1),32,160},"WALL"));
+    auto scene = BrushScene::build(draft);
+    for (int i=0; i<1024; ++i) {
+        SceneBrush far{0,i+5};
+        far.low = {float(i-512),512,0};
+        far.high = far.low + QVector3D(1,32,128);
+        scene.brushes.append(far);
+    }
+    for (float sign : {-1.f,1.f}) {
+        WalkEntities world(draft,scene);
+        ASSERT_EQ(world.scene().brushes.size(),scene.brushes.size());
+        WalkerState state;
+        QVector3D pos{0,0,64}, velocity{2000*sign,100,0};
+        auto expected = pos, speed = velocity;
+        for (int tick=0; tick<180; ++tick) {
+            SCOPED_TRACE(tick);
+            const QVector3D wish{(tick/30)%2 ? sign : -sign,0,0};
+            const bool jump = tick==100, duck = tick>=32 && tick<90;
+            const float dt = tick ? .01f : .05f;
+            scene.advanceWalker(state,expected,speed,wish,jump,dt,false,250,10,duck);
+            world.advance(pos,velocity,wish,jump,dt,false,250,10,duck);
+            EXPECT_EQ(pos,expected);
+            EXPECT_EQ(velocity,speed);
+            EXPECT_EQ(world.walker().grounded,state.grounded);
+            EXPECT_EQ(world.walker().hull.crouched,state.hull.crouched);
+            if (!tick) EXPECT_NEAR(pos.x(),sign*((sign>0 ? 25 : 22)-1.f/32),.001f);
+        }
+    }
+}
+
+TEST(WalkEntities, RotatedDoorBlocksWalkerBeyondItsOriginalCollisionGroup) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    int door = -1, button = -1;
+    ASSERT_NO_FATAL_FAILURE(room(draft,"func_button",door,button,true));
+    ASSERT_TRUE(draft.apply(draft.revision(),{{PairAction::Append,door,0,"speed","90"}}));
+    auto scene = BrushScene::build(draft);
+    // End the world on a group boundary. No world or button bounds cover
+    // the far end of the rotated door in the following group.
+    for (int i=1; i<128; ++i) {
+        SceneBrush far{0,i};
+        far.low = {float(-1024-i),512,0};
+        far.high = far.low+QVector3D(1,32,128);
+        scene.brushes.append(far);
+    }
+    WalkEntities world(draft,scene);
+    QVector3D eye{-50,0,36.02f}, velocity;
+    ASSERT_TRUE(world.use(eye));
+    for (int i=0; i<20; ++i) world.advance(eye,velocity,{},false,.05f);
+    ASSERT_TRUE(world.scene().blocksCamera({65,40,36}));
+    eye = {65,0,55};
+    velocity = {0,1600,0};
+    world.advance(eye,velocity,{},false,.05f);
+    EXPECT_NEAR(eye.y(),20.f-1.f/32,.001f);
+    EXPECT_EQ(velocity.y(),0);
+}
+
 TEST(WalkEntities, DistantBrushesPreserveTheLocalWalkingRoute) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({-256,-256,-16}, {256,256,0}, "FLOOR"));
@@ -319,6 +379,7 @@ TEST(WalkEntities, CrouchedWalkerPassesUnderRaisedTriggerUntilStanding) {
     ASSERT_TRUE(trigger);
     ASSERT_TRUE((DoorConnection{trigger.value().first, door}.apply(draft, draft.revision())));
     WalkEntities walk(draft, BrushScene::build(draft));
+    EXPECT_FALSE(walk.canCacheWorld());
     QVector3D eye{-120, 0, 36.015f}, velocity;
     for (int i = 0; i < 41; ++i)
         walk.advance(eye, velocity, {}, false, .01f, false, 240, 10, true);

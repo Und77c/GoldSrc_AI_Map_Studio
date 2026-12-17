@@ -1,0 +1,5 @@
+run,frame,render_ms,record_ms,finish_ms,gpu_history_ms,draws,triangles,geometry_bytes,model_bytes,texture_bytes,texture_uploads,read_bytes,total_chunks,culled_chunks
+oldTrace,20,7.78,0.211,4.9513,0.98112,278,58492,0,720,0,0,24883200,232,107
+oldTrace,800,4.6751,0.1852,2.945,0.757568,244,46942,0,720,0,0,16588800,232,134
+finalTrace,20,5.3009,0.1908,3.4088,0.672832,284,58528,0,7200,0,0,16588800,232,107
+finalTrace,800,1.8457,0.1023,1.6529,0.394176,249,46972,0,6120,0,0,8294400,232,134

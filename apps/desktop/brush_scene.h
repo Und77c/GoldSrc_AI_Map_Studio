@@ -83,12 +83,24 @@ struct WalkerStep {
     std::optional<float> takeoffSpeed;
     std::optional<QPointF> groundContact;
 };
+// One revision of immutable geometry. Never cache filtered or preview meshes.
+struct BrushMeshCache {
+    struct Entry {
+        SceneBrush brush;
+        MapSpan source;
+        bool trigger;
+    };
+    QByteArray bytes;
+    QHash<QPair<int,int>,Entry> entries;
+    int reused{};
+};
 struct BrushScene {
     QList<SceneBrush> brushes;
     QList<ScenePoint> points;
     int omitted{};
     QHash<int, QString> entityLabels;
     static BrushScene build(const MapDraft& draft, const FgdCatalog* catalog = nullptr);
+    static BrushScene build(const MapDraft& draft, const FgdCatalog* catalog, BrushMeshCache* cache);
     void refreshTeleportDirections(const MapDraft& draft, const FgdCatalog& catalog);
     bool blocksCamera(QVector3D origin, WalkerHull hull = {}) const;
     std::optional<float> standingOrigin(const SceneBrush&, QVector3D position, WalkerHull hull = {}) const;

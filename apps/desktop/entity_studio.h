@@ -21,6 +21,7 @@ class EntityStudio final : public QWidget {
   public:
     explicit EntityStudio(QWidget* parent = nullptr);
     MapDraft* activeDraft() { return draft_ ? &*draft_ : nullptr; }
+    bool takeOpeningScene(BrushScene& scene, BrushMeshCache& cache);
     void refreshDraft();
     void refreshLanguageLabels();
     void selectEntity(int id);
@@ -65,6 +66,7 @@ class EntityStudio final : public QWidget {
     void popout();
     QList<int> selected() const;
     void feedback(const Error& err);
+    PreparedMapScene* openingScene_{};
     std::optional<MapDraft> draft_;
     ai::RepairHistory repairHistory_;
     FgdCatalog fgd_;

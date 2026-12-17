@@ -10,6 +10,9 @@
 #include "point_plan_view.h"
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QScopeGuard>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHeaderView>
@@ -227,7 +230,7 @@ EntityStudio::EntityStudio(QWidget* parent) : QWidget(parent) {
         }
         QString filter;
         auto path = QFileDialog::getOpenFileName(this, uiText("打开地图"), mapOpenDirectory(path_), mapOpenFilters(), &filter);
-        if (!path.isEmpty() && openMap(path, filter))
+        if (!path.isEmpty() && !openBspIfSelected(this, path) && openMap(path, filter))
             rememberOpenedMapDirectory(path);
     });
     connect(import, &QPushButton::clicked, this, [this] {
@@ -286,9 +289,31 @@ bool EntityStudio::allowDiscard(QWidget* promptParent) {
                                  QMessageBox::Discard | QMessageBox::Cancel,
                                  QMessageBox::Cancel) == QMessageBox::Discard;
 }
+bool EntityStudio::takeOpeningScene(BrushScene& scene, BrushMeshCache& cache) {
+    if (!openingScene_ || !openingScene_->built || !draft_ ||
+        !openingScene_->cache.bytes.isSharedWith(draft_->document().originalBytes())) return false;
+    scene = std::move(openingScene_->scene);
+    cache = std::move(openingScene_->cache);
+    openingScene_->built = false;
+    return true;
+}
+
 bool EntityStudio::openMap(const QString& path, const QString& filter) {
+    if (openingScene_) return false;
+    QPointer<EntityStudio> self(this);
+    PreparedMapScene pending, ready;
+    // Only expose the worker result to refresh() after discard has been accepted.
+    openingScene_ = &pending;
+    const auto clear = qScopeGuard([self] { if (self) self->openingScene_ = nullptr; });
+    const auto previous = draft_ ? draft_->documentId() : QUuid{};
+    const auto revision = draft_ ? draft_->revision() : 0;
     openError_.clear();
-    auto result = readEditorMap(path, filter);
+    QElapsedTimer loadClock;
+    loadClock.start();
+    auto result = readEditorMap(path, filter, &ready);
+    if (!self || (draft_ && (draft_->documentId() != previous || draft_->revision() != revision)))
+        return false;
+    const auto readUs = loadClock.nsecsElapsed()/1000;
     if (!result) {
         openError_ = result.error().message;
         if (!openError_.isEmpty()) feedback(result.error());
@@ -296,6 +321,7 @@ bool EntityStudio::openMap(const QString& path, const QString& filter) {
     }
     if (!allowDiscard())
         return false;
+    openingScene_ = &ready;
     draft_.emplace(result.value().document, result.value().draftPath);
     importDirectory_ = result.value().imported;
     repairHistory_.clear();
@@ -308,7 +334,10 @@ bool EntityStudio::openMap(const QString& path, const QString& filter) {
         search_.clear();
         kind_.setCurrentIndex(userPreferences::index("editor/entities/kind", kind_.count(), 0));
     }
+    const auto readyUs = loadClock.nsecsElapsed()/1000;
     rebuild({0});
+    if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+        qInfo("load read_us=%lld index_us=%lld publish_us=%lld",readUs,readyUs-readUs,loadClock.nsecsElapsed()/1000-readyUs);
     return true;
 }
 void EntityStudio::refreshDraft() {

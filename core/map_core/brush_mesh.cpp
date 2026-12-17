@@ -83,6 +83,44 @@ std::array<std::array<double, 3>, 2> textureVectors(const MapFace& face, QVector
             component /= face.scale[k] == 0 ? 1 : face.scale[k];
     return axes;
 }
+bool meshBspCell(QList<BrushPolygon>& planes, QVector3D& low, QVector3D& high) {
+    if (planes.size() < 4 || planes.size() > 64) return false;
+    for (const auto& plane : std::as_const(planes))
+        if (!std::isfinite(plane.distance) || !std::isfinite(plane.inward.lengthSquared()) ||
+            std::abs(plane.inward.lengthSquared() - 1.f) > .00001f) return false;
+    QList<BrushPolygon> faces;
+    low = QVector3D(65536, 65536, 65536);
+    high = -low;
+    for (const auto& plane : std::as_const(planes)) {
+        BrushPolygon face{plane.inward, plane.distance, {}};
+        const auto vertices = faceVertices(plane, planes, 131072., .00001);
+        for (const auto& p : vertices) {
+            QVector3D vertex;
+            for (int i = 0; i < 3; ++i) {
+                if (!std::isfinite(p[i]) || std::abs(p[i]) > 32768.0005) return false;
+                // Snap BSP roundoff close to integer grid corners.
+                const auto grid = std::round(p[i]);
+                vertex[i] = float(std::abs(p[i] - grid) < .0005 ? grid : p[i]);
+            }
+            if (face.vertices.isEmpty() || (face.vertices.last() - vertex).lengthSquared() > 1e-8f)
+                face.vertices.append(vertex);
+        }
+        if (face.vertices.size() > 1 &&
+            (face.vertices.first() - face.vertices.last()).lengthSquared() < 1e-8f)
+            face.vertices.removeLast();
+        if (face.vertices.size() < 3) continue;
+        for (const auto& p : face.vertices)
+            for (int i = 0; i < 3; ++i) {
+                low[i] = std::min(low[i], p[i]);
+                high[i] = std::max(high[i], p[i]);
+            }
+        faces.append(std::move(face));
+    }
+    if (faces.size() < 4) return false;
+    planes = std::move(faces);
+    return true;
+}
+
 bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3D& low, QVector3D& high) {
     if (brush.region != MapRegion::Known || brush.faces.size() < 4 || brush.faces.size() > 128)
         return false;

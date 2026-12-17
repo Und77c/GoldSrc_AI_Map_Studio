@@ -1,5 +1,387 @@
 # 开发日志 · GAMS
 
+## 2026-12-17 · Vulkan 复杂地形线框与 F5 漫游
+
+**改动**　`brush_vulkan.cpp` 将只需要颜色的索引线段交给单颜色目标和专用着色器，保留多附件回退。需要深度时按原路径绘制。静态几何在 `walk_gpu.cpp` 按位收集可见块，再按源顺序合并。F5 在 `walk_entities.cpp` 建立分组包围盒，移动门扩大所在组的范围。`preview_walk.cpp` 用完整移动线段筛选，保持逐个笔刷检测的接触顺序。直出飞行原来会为导航和坐标显示分别请求重绘，现由同一次 Qt 更新处理。
+
+**实测**　RTX 5070，35,881 个合成笔刷。每版四轮，全景 720 帧，贴地 720 帧，线段数和 96 对抽查画面摘要全部一致。全景同步绘制中位数从 2.03 降至 1.75 毫秒，GPU 计时从 0.69 降至 0.43 毫秒。直出步行重绘间隔 P95 从 13.02 降至 10.86 毫秒。直出飞行两轮合计小于 5 毫秒的重绘间隔从 486 次降至零。普通窗口线框转向保持约 8 毫秒，点选 P95 从 1.64 增至 1.75 毫秒。[分组数据与测试方法](../performance/VULKAN_ROUND16.md)
+
+**回归**　测试版 `gams.exe --smoke-test` 返回 0。196 项定向 GoogleTest 中，首轮通过 191 项，4 项待指定合成素材，地形测试因复用了已有 CSV 文件名触发防覆盖检查。换用新路径并提供素材后补跑 5 项，全部通过。覆盖高速薄墙、蹲起、旋转门移出原包围盒、HUD、线框选中颜色和多附件回读、动画模型与精灵、BSP 可见性和旧渲染器配置。原有禁用项没有启用。
+
+**未验证**　没有测试真实地图、其他驱动、屏幕扫描输出或 OpenGL 互切。本轮没有修改地图结构或打包发布。
+
+## 2026-12-17 · MAP 和 F5 移除 OpenGL 渲染器
+
+主程序启动时选用 Vulkan，不再读取旧版主程序或对照版的渲染器偏好，也不改写这些配置。移除主程序的渲染器菜单、OpenGL 着色器、上下文、离屏缓冲、专用点选路径及 Qt OpenGL 模块依赖。MAP 保留软件绘制兜底，BSP 继续使用 Vulkan。独立 Windows 对照版保留 Direct3D 11。多纹理墙面顺序与过滤测试改用 Vulkan，旧选项测试检查菜单消失和实际渲染日志。
+
+**实测**　Windows、MSVC 2022 Release、RTX 5070。将旧测试目录中的 Qt6OpenGL.dll 移到备份目录，使用 `dumpbin /dependents` 和 Qt 部署清单确认主程序不依赖该模块。`gams.exe --smoke-test` 返回 0。测试期间 Windows 加载了系统 opengl32.dll，应用的 MAP 和 F5 日志均记录 Vulkan。空配置、auto、d3d11、opengl、software、vulkan 和未知值共七种配置都验证了主视口及 F5。使用合成场景的 72 项回归通过，原有固定房间计时测试仍禁用。8 张参考图的 RGB 像素一致。测试筛选见 [桌面模块说明](../../apps/desktop/README.md#map-和-f5-的-vulkan-渲染)。
+
+**未验证**　本轮未运行独立对照版、真实地图或无 Vulkan 驱动的硬件。仅构建测试版。
+
+## 2026-12-17 · 最大化前视图的密集线框
+
+**定位与改动**　「前视 · YZ」在代码中叫 `sideView`。对整图缩放分段计时，150% 下关闭顶点时仅线段绘制就约 14 毫秒，开启后顶点绘制约 5 毫秒。原来的两轮覆盖检查也要反复访问同一片像素。现在 `map_editor.cpp` 中的并行绘制只处理一次每条边和每个可见顶点。对单色不透明图层，`wire_raster.h` 按设备像素绘制内部细线和 4 × 4 顶点。跨界、退化线段、取整敏感的顶点及中心标记仍用 Qt。保持多色顺序、线宽、顶点数量和 32 MiB 临时图层上限。
+
+**实测条件**　沿用下节的 Windows 测试机、MSVC 2022 Release 和 35,881 个固体的合成场景。3D 窗格日志确认 Vulkan，2D 使用 CPU 绘制。分别以 `QT_SCALE_FACTOR=1.5` 和 `2` 启动，聚焦前视图并触发 `maximizeView`。实际绘制尺寸为 1031 × 618 和 732 × 662 设备像素，仅在同一比例内比较。每个版本每种组合各两轮，第二轮反向排列组合。每轮中心缩放和移动指针缩放各 120 步，连续放大 10 步后原路缩小 10 步。每步从发送滚轮事件计到处理完重绘，均确认窗格已重绘。表中耗时为毫秒，慢步按超过 1000/60 毫秒计。
+
+| 显示缩放 | 顶点 | 中位数，前 → 后 | P95，前 → 后 | 最慢一步，前 → 后 | 慢步数 / 480，前 → 后 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 150% | 关 | 17.31 → 7.50 | 20.37 → 8.83 | 22.72 → 10.58 | 287 → 0 |
+| 150% | 开 | 19.23 → 8.30 | 22.40 → 10.20 | 24.09 → 11.77 | 436 → 0 |
+| 200% | 关 | 13.76 → 5.92 | 17.88 → 8.01 | 20.13 → 8.69 | 100 → 0 |
+| 200% | 开 | 14.51 → 6.73 | 17.58 → 9.49 | 19.08 → 10.86 | 60 → 0 |
+
+**验证**　新增 `WireRasterTest.*`，对照 Qt 逐条检查单像素线、半像素附近的顶点，以及不能直接写图层的情况。`EditorLayoutTest.DenseGridSideZoomMatchesSerialDrawingAtEveryStep` 增加最大化前视图，在默认、150% 和 200% 下逐步比对单线程与多线程结果，顶点开关两种状态均通过。相关回归 66 项通过，原有 `VulkanReadback.DISABLED_FixedRoomTiming` 仍禁用。最大化前视图 168 张、常规布局三视图 504 张和其他回归 8 张与各自参考图逐像素对照，均无 RGB 差异。
+
+单独跑了一轮合成综合回归，旧版和新版均通过。联动平移间隔（398 / 400 个样本）中位数 8.00 → 8.00 毫秒，P95 8.70 → 8.88 毫秒。3D 线框点选（各 24 次）中位数 1.30 → 1.20 毫秒，P95 1.61 → 1.63 毫秒。这两项没有证实提速。
+
+**范围**　合成场景使用 Qt 缩放因子，未切换 Windows 桌面缩放。数据不含显示器实际出帧等待。未验证真实工程、其他硬件或更大的绘制尺寸。多色、半透明、超过图层预算的场景继续走 Qt 绘制，不能据此推算同样的提速。
+
+## 2026-12-17 · 高 DPI 下的三个 2D 视图
+
+**问题和改动**　同一窗格内，有些批次的大部分线段在画面外，有些批次集中在可见山体内。原先固定轮流分配，最后一层会拖慢整帧。现在每个工作线程画完一批再领取下一批。每轮绘制分别为边、顶点和中心标记计数，图像仍由各线程独占。连续缩放期间复用尺寸、设备像素比和数量一致的临时图层。只清空这次会合并的行，包括标记和画笔边缘。保留每窗格 32 MiB 临时图层上限，停顿后释放。
+
+**实测方法**　Windows、Ryzen 5 5600X、RTX 5070、MSVC 2022 Release。三维窗格确认 Vulkan，二维窗格由 Qt 绘制。合成地图含 35,881 个固体和 210,740 个面。用 `QT_SCALE_FACTOR=1.5` 和 `2` 分别模拟 150% 和 200%。按界面标题记录 XY 顶视、XZ 侧视和 YZ 前视。实际设备像素尺寸在 150% 下分别为 512 × 306、513 × 306、512 × 306，200% 下为 362 × 328、362 × 326、362 × 326。仅在相同窗格尺寸下比较前后。
+
+每个版本、每种设置两轮，每轮围绕中心和跟随指针各 120 步，每 10 步改变缩放方向。移动路线在缩小时沿原路径返回，防止长期偏离山体。每步从发送滚轮事件计时到处理完重绘请求，核对了目标窗格确实重绘。以下为两条路线合计 480 步的 P95，单位为毫秒。
+
+| 比例 | 顶点 | 顶视 XY | 侧视 XZ | 前视 YZ |
+| --- | --- | ---: | ---: | ---: |
+| 150% | 关 | 8.85 → 9.12 | 13.36 → 10.86 | 15.21 → 14.49 |
+| 150% | 开 | 9.10 → 8.82 | 11.88 → 9.82 | 14.51 → 12.17 |
+| 200% | 关 | 9.26 → 9.41 | 10.10 → 9.89 | 15.62 → 13.16 |
+| 200% | 开 | 9.37 → 9.64 | 12.85 → 10.72 | 14.44 → 12.51 |
+
+默认四视图每版共 5,760 步，中位数 / P95 从 8.13 / 13.61 降到 7.51 / 12.25 毫秒。最慢从 20.12 降为 15.88 毫秒，超过 16.67 毫秒的次数从 39 降为 0。顶视有三组 P95 略升。
+
+**最大化补测**　通过“最大化 / 还原当前视图”放大每个 2D 窗格。150% 时为 1,031 × 618 设备像素，200% 时为 732 × 662。每种设置中心和移动各 60 步。与已启用动态分批、尚未复用临时图层的中间版比较，共 1,440 步，超过 16.67 毫秒的次数从 497 降为 285。最大化 YZ 仍有明显慢帧，150% 关闭和开启顶点时 P95 分别为 20.75 和 22.20 毫秒，200% 时分别为 17.78 和 18.31 毫秒。
+
+**回归**　64 项桌面和 Vulkan 测试通过，原有 `DISABLED_FixedRoomTiming` 未运行。扩展 `EditorLayoutTest.DenseGridSideZoomMatchesSerialDrawingAtEveryStep`，在 150% 和 200% 下另行运行通过。112 座合成山体确保三种投影都触发并行路径，核对线程数改变前后的逐帧图像，以及连续缩放只申请一次临时图层、停顿后重新申请。504 张缩放截图和 8 张固定场景截图 RGB 差异为零。独立全流程中，联动平移间隔 398 次的中位数 / P95 从 8.00 / 8.64 变为 8.00 / 8.56 毫秒，3D 线框点选 24 次从 1.30 / 1.71 变为 1.20 / 1.69 毫秒。
+
+**限制**　这里记录应用内事件与绘制时间，未验证实际显示器出帧、物理高分屏、真实地图和多色线稿性能。仅构建测试版。
+
+## 2026-12-17 · 侧视图关闭顶点与 125% 显示缩放
+
+**定位**　35,881 个固体的合成图中，顶点关闭时缩小到整张地图会重绘密集的重合边。125% 下还存在图层合并开销。单独计时 120 步，开启顶点时，原先两次合并的中位耗时分别为 1.72 和 2.06 毫秒，直接合并设备像素的实验版为 0.33 和 0.36 毫秒。
+
+**改动**　关闭顶点且线稿密集时，每批先画约三分之一的边，合并后核对其余边和中心标记的覆盖范围。放大后线稿稀疏就直接绘制。并行线稿限定为同一种不透明颜色、无抗锯齿的透明底图层，按位或合并同位置像素，只遍历投影高度及画笔和标记需要的边缘。原有多色顺序、标记大小、拾取与 32 MiB 临时图像上限不变。
+
+**实测**　Windows、MSVC 2022 Release、Ryzen 5 5600X、RTX 5070，3D 确认 Vulkan。使用同一合成图、1600 × 940 窗口和默认 XZ 侧视。100% 与 125% 分别为 500 × 321、588 × 344 设备像素。每个版本、每种组合各 3 轮，每轮围绕中心缩放 120 步，再移动鼠标锚点缩放 120 步。每 10 步切换方向。沿用本轮交替对照的原版读数，最终版独立复测。表中为中心缩放，单位为毫秒，从发送滚轮事件计到处理完待重绘请求。
+
+| 显示比例 | 顶点 | 中位数 | P95 | 最慢 | 超过 16.67 毫秒的次数 / 360 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 100% | 关 | 9.55 → 8.48 | 17.42 → 10.91 | 21.24 → 13.57 | 20 → 0 |
+| 100% | 开 | 8.59 → 7.45 | 12.08 → 9.68 | 14.67 → 13.21 | 0 → 0 |
+| 125% | 关 | 11.69 → 9.63 | 17.43 → 14.13 | 21.07 → 16.33 | 25 → 0 |
+| 125% | 开 | 12.17 → 8.65 | 14.65 → 10.08 | 17.92 → 12.19 | 4 → 0 |
+
+移动锚点路线的 P95 按表中顺序分别从 11.20、9.06、11.24、11.75 降至 8.35、7.44、10.23、8.05 毫秒。两条路线合计每版 2,880 步，超过 16.67 毫秒的次数从 52 降到 0，每步都观测到目标窗格重绘。移动路线后段离开密集区域。
+
+**回归**　64 项桌面与 Vulkan 测试通过，原有 `DISABLED_FixedRoomTiming` 未运行。在 `DenseGridSideZoomMatchesSerialDrawingAtEveryStep` 中扩展关闭顶点的逐帧串行与并行画面对比，另设 `QT_SCALE_FACTOR=1.25` 单独运行通过。四种设置的 168 张缩放截图和 8 张固定场景截图 RGB 差异为零。独立全流程中联动平移间隔 398 次的中位数 / P95 从 8.00 / 8.61 变为 8.00 / 8.64 毫秒，3D 线框点选 24 次从 1.31 / 1.97 变为 1.30 / 1.71 毫秒。
+
+**限制**　这里只统计应用内重绘时间。未测显示器实际出帧、真实地图、其他显示比例或多色线稿性能。125% 通过 Qt 进程缩放模拟。仅构建测试版。
+
+## 2026-12-17 · 减少侧视图开启顶点后的重复绘制
+
+**改动**　缩小查看重叠山体时，顶点标记覆盖了大量同色线段。2D 同色线稿并行绘制时，先把可见顶点合并到现有透明图像中，各线程再读取合并结果。只有线段或中心标记的矩形范围连同画笔边缘都被完全覆盖时才跳过。各层仍由 Qt 按原尺寸绘制顶点，保持 32 MiB 的临时图像上限。中心标记按批绘制，减少临时分配。普通线稿和顶点绘制分开编译，关闭顶点后绘制循环不检查覆盖范围。单色线稿整体移出视口后，跳过空图层的生成与合并，追加固体时扩大投影范围。
+
+**测量**　Windows、Ryzen 5 5600X、RTX 5070、MSVC 2022 Release，3D 使用 Vulkan。XZ 侧视开启顶点显示，在 35,881 个固体的合成图上交替运行改动前和最终测试版，开关顶点各测 3 轮，每条路线每轮 120 步。每 10 步切换放大和缩小，中心固定或按同一条路径移动鼠标。移动路线后段逐渐离开山体，另列每轮前 20 步。记录滚轮事件到处理完待重绘请求的耗时，单位为毫秒。
+
+| XZ 路线 | 每版步数 | 中位数 | P95 | 最慢 | 超过 16.67 毫秒的次数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 中心，开启顶点 | 360 | 10.92 → 8.11 | 18.40 → 9.84 | 23.22 → 12.65 | 62 → 0 |
+| 移动锚点，开启顶点 | 360 | 2.31 → 1.19 | 13.71 → 9.03 | 26.96 → 12.48 | 8 → 0 |
+| 移动锚点前 20 步，开启顶点 | 60 | 11.40 → 8.03 | 18.90 → 10.96 | 26.96 → 12.48 | 8 → 0 |
+| 中心，关闭顶点 | 360 | 10.22 → 9.62 | 17.26 → 17.54 | 20.70 → 20.28 | 22 → 26 |
+| 移动锚点，关闭顶点 | 360 | 2.34 → 1.18 | 10.24 → 10.66 | 13.77 → 21.33 | 0 → 2 |
+| 125% 显示缩放，中心，开启顶点 | 120 | 12.84 → 12.37 | 18.75 → 15.45 | 22.20 → 17.22 | 26 → 2 |
+| 11,041 个固体，中心，开启顶点 | 120 | 5.62 → 4.76 | 9.43 → 5.58 | 10.06 → 6.06 | 0 → 0 |
+
+**限制**　关闭顶点时，移到空白区域后耗时下降，但中心缩放和移动锚点的 P95 略高于原版。125% 通过 Qt 进程缩放系数测试。上述计时不含显示器扫描输出。未验证真实地图、多色线稿性能或其他后端。仅构建测试版。
+
+**回归**　64 项桌面和 Vulkan 测试通过，原有 `DISABLED_FixedRoomTiming` 未运行。扩展 `DenseGridSideZoomMatchesSerialDrawingAtEveryStep`，核对切换顶点和移出地图后返回的画面。100% 与 125% 各 42 张缩放截图、8 张固定场景截图的 RGB 差异为零。独立全流程中，398 次联动平移间隔的中位数 / P95 从 8.00 / 8.84 变为 8.00 / 8.61 毫秒。3D 线框点选 24 次从 1.37 / 1.91 变为 1.31 / 1.97 毫秒，未见稳定变化。
+
+## 2026-12-17 · 2D 侧视缩放
+
+**视图名称更正**　默认布局中，`frontView` 显示「侧视 · XZ」，`sideView` 显示「前视 · YZ」。此前按对象名记录的 21.29 / 28.63 毫秒是前视 YZ，同轮侧视 XZ 为 12.76 / 16.86 毫秒。此处以界面标题和截图为准。
+
+**改动**　原先按连续区间分配线稿，放大时一座山体的可见线条容易集中到一个线程。现在同色线稿每 256 个元素轮换一次绘制层，最多用 12 层，沿用 32 MiB 临时图像上限。根据绘制范围反算投影边界，排除完全越界的线段和顶点。跨屏线段仍由 Qt 裁剪，缩放锚点、拾取、精度和多色顺序保持原逻辑。
+
+**实测**　Windows、Ryzen 5 5600X、RTX 5070、MSVC 2022 Release，3D 确认使用 Vulkan。35,881 个固体，四视图窗口 1600 × 940，XZ 窗格 500 × 321。每轮放大 10 步再缩小 10 步，重复 6 次。计时从发送滚轮事件到处理完待重绘请求，每一步都观测到目标窗格重绘。移动锚点路线后段会离开密集区域。下表每项为优化前 → 优化后，单位为毫秒。
+
+| XZ 路线 | 每版步数 | 中位数 | P95 | 最慢 | 超过 16.67 毫秒的次数 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 中心，关闭顶点 | 360 | 12.42 → 9.06 | 16.72 → 13.78 | 17.94 → 20.27 | 20 → 2 |
+| 移动锚点，关闭顶点 | 360 | 3.99 → 2.18 | 14.09 → 10.16 | 17.33 → 19.64 | 1 → 1 |
+| 中心，显示顶点 | 120 | 15.57 → 11.06 | 22.12 → 18.17 | 22.56 → 22.01 | 51 → 19 |
+| 移动锚点，显示顶点 | 120 | 5.81 → 2.49 | 18.06 → 16.16 | 22.41 → 21.45 | 12 → 6 |
+
+**回归**　64 项桌面和 Vulkan 测试通过，原有 `DISABLED_FixedRoomTiming` 未运行。新增 `DenseGridSideZoomMatchesSerialDrawingAtEveryStep` 逐帧核对单线程与并行绘图。合成压力图前后 XZ、YZ 各 84 张截图和 8 张固定场景截图 RGB 一致。独立全流程中，XZ 缩放 120 步从 12.76 / 16.86 降到 10.17 / 16.59 毫秒，YZ 从 21.29 / 28.63 降到 13.11 / 21.16 毫秒。联动平移间隔 398 次从 8.00 / 8.72 变为 8.00 / 8.84 毫秒，3D 线框点选 24 次从 1.33 / 1.59 变为 1.37 / 1.91 毫秒，后两项未见提升。
+
+**限制**　关闭顶点的最慢单步耗时增加，显示顶点时仍会超过 60 Hz 单帧预算。上述滚轮耗时不含显示器扫描输出。未测真实地图、高 DPI、多色线稿性能或其他后端。仅构建测试版。
+
+## 2026-12-17 · 大图连续建造时的解析和投影复用
+
+最大合成图追加山体时，原先完整解析约用 201 毫秒，计算整份 SHA-256 约用 174 毫秒。对完整解析过的 MAP，追加时沿用旧实体和固体的不可变数据，在最终字节串里读取新增固体和后续实体。保留旧节点计数、实体闭合位置和固体数量校验。Windows 上大于等于 64 KiB 的 MAP 使用 CNG 计算完整摘要，失败时用 Qt。2D 视图核对旧几何、边界、标签和分组，按原变换追加线稿。旧固体变动和删除时重建。
+
+**实测**　Windows、Ryzen 5 5600X、RTX 5070、MSVC 2022 Release，仅测 Vulkan。对照保留的第二轮测试程序，在同一张 35,881 固体的合成图中连续创建山体、岩石、巨型拱桥和岩壁各 3 次，最终 37,516 个固体。回车到重绘 12 次中位数从 645.45 降至 104.11 毫秒，最长从 665.48 降至 116.40 毫秒。12 次累计从 7.70 降至 1.26 秒。11,041 固体组中位数从第二轮的 240.44 降到 55.88 毫秒。几何压力组沿用缺失 GRID 材质时的显示路径。最大图四视图联动间隔中位数 / P95 前后均为 8.00 / 8.72 毫秒，线框点选事件 24 次从 1.31 / 1.77 变为 1.33 / 1.59 毫秒。侧视缩放 120 步从 20.93 / 28.38 变为 21.29 / 28.63 毫秒。
+
+**回归**　31 项核心测试、63 项桌面和 Vulkan 测试通过。8 张固定截图 RGB 差异为零。另检查追加后与完整重读的偏移、摘要和面数据一致，以及连续两次撤销恢复底图。载入 GRID 后 F5 横穿 29.6 秒，2,958 次位置更新间隔的中位数 / P95 为 10.01 / 10.91 毫秒，最长 11.94 毫秒。测试入口见 MAP Core 和桌面模块 README。
+
+**未验证**　原图有未知语法时仍完整解析。未测真实地图、批量删除耗时、长时间内存变化或游戏内性能。仅构建测试版。
+
+## 2026-12-17 · Vulkan 静态地图的模式切换与追加绘制
+
+贴图与明暗模式共享无光照贴图的 MAP 顶点。使用空闲的光照纹理坐标保存面亮度，切换时只改变世界几何的着色开关。材质表因使用次数变化而复制后，核对每个名称和像素缓存键。原网格及材质一致时，追加普通世界固体只构建新增几何，更新选择范围和空间索引。4～62 MiB 的完整驻留缓冲可多预留 2 MiB，保留原有分配失败回退及 64 MiB 驻留上限。
+
+**实测**　对照上一轮的合成地图，MSVC 2022 Release、Ryzen 5 5600X、RTX 5070。35,881 个固体的长测中从贴图视图进入 F5 由 189.54 降至 43.18 毫秒，11,041 个固体时由 77.65 降至 29.94 毫秒，分别为单次。最大图建造山体、岩石、巨型拱桥和岩壁各 3 次，确认至重绘中位数由 772、758、771、771 降至 637、622、641、637 毫秒。回车事件本身仍耗时约 450 毫秒。几何压力组沿用缺失 GRID 的材质显示方式。线框点选事件 24 次，中位数 / P95 由 1.23 / 1.60 变为 1.21 / 1.58 毫秒。
+
+**实测**　单独加载 GRID 后按相同方向飞行 29.6 秒。2,959 次位置更新的间隔中位数 / P95 为 10.01 / 10.88 毫秒，无超过 33.3 毫秒的间隔。线框转头中位数 8.02 毫秒。47 项回归通过，8 张固定截图 RGB 差异为零。2,400 个盒子追加 1 个盒子，几何上传从 5,186,160 降至 2,160 字节。测试还覆盖可见尾部、撤销、换贴图、选中着色、遮挡及 16～256 MiB 合成数据边界。
+
+**未验证**　按本轮范围仅测试 Vulkan。没有测试真实地图、游戏、长期内存变化或动态光照下的性能。仅生成测试构建，未打包。
+
+## 2026-12-17 · 大型合成地形的视图联动与建造预览
+
+在保留工作区改动的基线上，用 921、11,041 和 35,881 个固体的合成 MAP 重放相同操作。2D 窗格复用静态线稿，单色密集投影分片绘制。拖动时仅联动窗格的线稿取最近设备像素，静止后恢复精确位置。创建工具不再因上次选中结构而反复重画整个背景。Vulkan 把岩石预览放进当帧缓冲，大批几何页并行核对摘要。无门、无光源和发光材质的 F5 漫游可复用静态几何。
+
+**实测**　Windows、MSVC 2022、Release、Ryzen 5 5600X、RTX 5070。最大图四视图联动间隔中位数 / P95 从 124.33 / 222.00 降至 8.02 / 8.96 毫秒，样本从 23 增至 398。侧视缩放 120 步从 64.73 / 96.90 降至 21.87 / 29.02 毫秒。山体、岩石、巨型拱桥、岩壁各拖动 30 步，中位数分别从 374、403、366、371 降至 15、17、6、9 毫秒。每类确认 3 次，到重绘中位数从 1.76～1.85 秒降至 0.76～0.77 秒，仍有停顿。以上沿用缺失材质的几何压力基准。线框点选事件 24 次，中位数 / P95 从 1.09 / 1.33 变为 1.23 / 1.60 毫秒。进入 F5 单次从 93 变为 190 毫秒。
+
+**实测**　另载入合成 GRID 材质，沿 X 从 -5920 到 5916 飞行 29.6 秒。Vulkan 位置更新间隔从 10.68 / 52.93 降至 10.01 / 10.93 毫秒，超过 33.3 毫秒的次数从 243 降到 0。OpenGL 从 10.52 / 28.82 变为 10.31 / 27.64 毫秒，最长一次 44.70 毫秒。线框转头两者中位数均约 8 毫秒。8 组固定视图 RGB 像素相同。GoogleTest 覆盖缩放与联动、创建及取消、静态缓存开关、光照和门的回退、临时固体深度与移除。
+
+**未验证**　应用绘制间隔不等于显示器实际呈现时间。上述场景没有 BSP 叶区或 PVS，未估算 HINT 或 VIS 收益。未验证真实地图、动态照明场景提速、长时间内存变化和游戏帧率。仅构建测试版。
+
+## 2026-12-17 · 第十五轮 Vulkan 动画帧间隔
+
+沿用第十四轮 8,192 个动态模型与 32,768 个精灵的输入、分辨率和相机轨迹。相同播放速度和素材共享动画时间表。大批精灵并行投影和排序，透明混合仍保持等深度输入顺序。模型缓存按变化骨骼更新顶点块与包围盒。帧内复用材质绑定。Vulkan 视口在多时间表精灵或多帧模型播放期间提高静止视点的重绘频率，保留用户限帧和节能设置。
+
+**实测**　同步渲染中位数从 27.25 降至 13.46 毫秒，P95 从 30.84 降至 16.45 毫秒。192 对 Vulkan 图像逐像素相同。材质复用版直出 12 分钟完成 87,615 帧，最终版另跑 4 分钟完成 29,714 帧。两轮预热后的进程专用显存均为 255.42 MiB。编辑器原生 1080p 静止动画实测直出每秒重绘 99.68 次，回读 61.72 次，回读仍有超出 16.67 毫秒的间隔。
+
+**范围**　合成 MAP 完整文本超过节点上限。实窗测试保留 40,960 个实体，在测试场景内补充精灵混合字段。没有放宽解析限制。原有 CPU 与 GPU 混合差异仍在。只构建 QA 测试版。见[实测报告](../performance/VULKAN_ROUND15.md)与[复测步骤](../../benchmarks/round15/README.md)。
+
+## 2026-12-17 · 第十四轮 Vulkan 动画长测
+
+将合成阵列扩大至 8,192 个动态 MDL 和 32,768 个动态 SPR。原程序在 384 帧里出现 296 次额外深度回读。旧精灵帧占满缓存后，剩余透明图层落回 CPU。WalkGpu 现在按最近使用顺序替换旧纹理，保留当前提交需要的帧。精灵顶点改为每个实例一条记录，复用本帧投影，连续模型三角形复用相同的纹理编号。
+
+**实测**　同轨迹渲染 P95 从 286.63 毫秒降至 30.86 毫秒。十分钟 22,007 帧，首帧单独统计，后续没有超过 50 毫秒的间隔。专用显存预热后保持 204.83 MiB。独立的桌面直出采样平均每秒更新 44.15 次，极限阵列未达到稳定 60 帧。CPU 与 Vulkan 混合存在少量较大像素偏差，见[报告](../performance/VULKAN_ROUND14.md)与[复测命令和数据](../../benchmarks/round14/README.md)。
+
+在独立 QA 构建中完成 116 项相关测试，覆盖 Vulkan、OpenGL、切换、F5、精灵缓存、点选与合成大场景。未测试真实地图，未打包。
+
+## 2026-12-16 · 第十三轮 Vulkan 动画高负载
+
+先用合成旋转风扇与动态信标复现交错贴图、重复管线绑定和选中精灵时的整层 CPU 回退。Vulkan 按原顺序共用八个精灵贴图槽和模型实例缓冲，着色器在透明判断后处理精灵高亮。点选先排除不覆盖鼠标的精灵，再按当前姿态的顶点计算共享模型范围。保留原有画质、显示开关和 OpenGL 兼容路径。
+
+**实测**　1920×1080，三轮各 100 个样本。4,096 个 MDL 与 12,288 个 SPR 混合场景的渲染 P95 从 15.02 降到 10.29 毫秒，点选 P95 从 4.99 降到 2.09 毫秒。单独验证精灵高亮时，渲染 P95 从中间版的 140.97 降到 6.33 毫秒。六组点选结果全部一致。硬件混合的颜色取整差异和测量范围见[报告](../performance/VULKAN_ROUND13.md)与[逐帧记录](../../benchmarks/round13/README.md)。
+
+在 `build_qa/round13` 生成测试版。回归共 113 项通过，包含 Vulkan、OpenGL、切换、F5、动态模型与精灵交互、合成大场景和缓存边界。另有 BSP 路线未提供样例，OpenGL 跳过 Vulkan 专属光线查询。未打包，未启动游戏。
+
+## 2026-12-16 · 第十二轮 Vulkan 视口
+
+第十一轮验收、192 轮记录和 64 组结果核对完成后，以当时工作区直接建立基线。第十二轮只在 `build_qa/round12` 构建和测试。见[完整报告](../performance/VULKAN_ROUND12.md)与[数据和复测步骤](../../benchmarks/round12/README.md)。
+
+- 点选前校验上帧快照。普通 Vulkan 选择采用射线筛选并保留单像素深度测试。优先调度未限帧的透视反馈，静止世界选择复用正交视图背景。三种设置各 300 次点选，优化前后均全部命中并配对。默认设置高亮 P95 从 484.46 ms 降至 26.23 ms，开启直出从 489.18 ms 降至 14.72 ms。
+- 原生直出通过 GPU 对世界笔刷着色，支持平移虚线与 F5 顶部提示。保留默认开关、编辑辅助层和设备回退。Qt 交互视口只需颜色时可使用同一硬件混合，叠层取整与离屏整数参考存在差异，详见画面对照。
+- Vulkan 静态常驻区仅局部更新布局兼容的单一不透明笔刷。25,000 个笔刷的合成样例中每次上传从 524,288 B 降到 2,160 B。核验 14 个预算边界，30 分钟寿命测试通过。没有实体小显存设备验证。
+- Abyss 直出三轮平均有效更新 119.91 次/秒，1% Low 为 111.08，0.1% Low 为 80.94，尾部指标仍低于建议值。复测结果单列。已有形状菜单数量断言仍失败。未调整 OpenGL 性能、地图读取上限、正式程序或版本号。
+
+## 2026-12-16 · 第十一轮桌面采样复核
+
+八图续测已验收。[192 轮记录](../../benchmarks/round11/secondary_runs.csv)组成 [64 组对照](../../benchmarks/round11/secondary_comparison.csv)，复用八轮 Vulkan 纹理 control。Vulkan 纹理每秒有效变化 119.93～119.97 次，96 轮直出无回退。Reef 线框按 120 像素门槛为 101.94 次/秒，J.A.C.K. 为 113.99。用同一批桌面像素按 60 像素门槛复算，分别为 119.92 和 119.99。保留原统计，另交付[阈值复核](../../benchmarks/round11/reef_thresholds.csv)。续测工具 6 项测试、桌面采样工具 13 项测试和 check.py --secondary 均通过。
+
+复核 clean 版主回归 116 项通过、2 项跳过，编辑补测 38 项通过、1 项旧版同样失败。未改形状菜单断言。约 30 分钟的小场景稳定性复测完成 897 次切换。纹理点选的 89.69 ms 中位数仅含消息处理，点击到正确高亮可见的时间留待第十二轮实测。详见[完整记录](../performance/VULKAN_ROUND11.md)。
+
+按用户要求聚焦 Vulkan。八图续测仅保留 GAMS Vulkan 与 J.A.C.K. 对照，四种模式各测三轮，共 192 轮、64 组。两处续测入口使用同一队列，历史 GAMS OpenGL 数据保留。新增队列范围测试，连同原五项合成脚本测试一起运行。
+
+核对原始输入和画面采样，排除未完整发送输入的 oldgamstex1 及 906 条输入晚于最后采样的 oldjackwire1。Abyss 的 42 组正式移动记录没有使用这两次结果。在[复测工具](../../benchmarks/round11/README.md)增加八张对照图的断点续测、输入时序检查、后端和模式核验、独立汇总及空闲桌面保护。五项合成脚本测试覆盖已有结果复用、截断、延迟、错误路径及漏采。测试程序沿用本轮 clean 构建。
+
+## 2026-12-16 · 第十一轮大地图缓存与 GPU 线框
+
+在原工作区复现 48 MiB 整批失效、线框没有 GPU 输出、重复模型提交、局部编辑重传和互不覆盖的精灵未合批。先写失败用例，再为 Vulkan 加入最多 64 MiB 的常驻前段、可见尾段和局部上传。Vulkan 与 OpenGL 3.3 支持按笔刷去重的索引线段。Vulkan 复用相同模型姿态，连续单批模型按实例绘制。保留选择、辅助和漫游时的合成回退。
+
+Abyss 合成 MAP 原生 1080p、120 Hz，三个独立进程各连续移动 30 秒。桌面有效更新率，纹理从 39.00 到 119.87 次/秒，线框从软件的 1.99 到 Vulkan 的 119.97 次/秒。线框独立显存增加约 86 MiB。另测 60 秒直出、双后端四模式、点选、模型与透明层、30 分钟合成场景切换。普通地图和小显存硬件仍待验证。直出保持自选。只在 build_qa 下构建测试版。
+
+详见[本轮记录](../performance/VULKAN_ROUND11.md)、[线框](../performance/WIREFRAME_GPU_OPTIMIZATION.md)、[J.A.C.K. 对照](../performance/JACK_COMPARISON_ROUND11.md)和[复测入口](../../benchmarks/round11/README.md)。
+
+## 2026-12-16 · 第十轮 Cinema 起步和贴图批量上传
+
+Windows 主屏刷新周期为 8～10 毫秒时，从首步的刷新余量决定能否保持较早的绘制目标。Vulkan 静态场景缓存透明工具面的分类、平面和中心，逐帧重算朝向和顺序。绘制加快后，初版在两次长测的第 31～40 秒分别出现 74 和 66 个慢间隔。定时器跨过最后 1 毫秒时仍保持下一次刷新目标，避免交替立即绘制和等待。补充两项修复前失败的合成节奏用例。
+
+Vulkan 对至少 16 张、共 4～64 MiB 符合条件的新贴图尝试共用一个临时上传缓冲区，保留 QRhi 多级纹理和逐张回退。新增 64 张贴图释放源图、缩小采样、过滤切换和工具面缓存对照。性能工具细分录制成本，仍可读取旧日志。
+
+Cinema 原生 1080p 的首次 3D 绘制中位数从 67.41 降到 53.21 毫秒，WAD 本身未确认提速。两次 60 秒长测合并，1% Low 从 113.76 升至 115.52，0.1% Low 从 95.76 升至 107.34。12 次起步首秒慢间隔从 4 个降至 1 个。固定节奏单步慢 0.10 毫秒，错时单步快 0.46 毫秒。
+
+仅构建 build_qa/vk-perf-r10 测试版。核心 52 项、Windows 界面 154 项、离屏 BSP 5 项和性能工具 13 项通过，主程序冒烟通过。原始地图和 WAD 哈希不变，未打包。见[第十轮数据与局限](../performance/VULKAN_ROUND10.md)。
+
+## 2026-12-16 · 第九轮 Cinema 首帧和点实体
+
+用合成不透明图复测多级纹理判断，改为逐行汇总像素与首像素的差异，保留透明度和纯色判断。静态笔刷使用预算检查得出的顶点数预留上传空间。新增带填充行、纯色、局部透明以及不同宽度的像素测试。五个连续标记的绘制次数测试在修改前失败。Vulkan 无需编号图时按连续顶点、视图矩阵和选中状态合并相邻标记。选中中间标记时分三次绘制，请求编号时仍分五次，保留顺序和点选结果。
+
+第八轮与第九轮各 6 次独立进程，Cinema 原生 1920×1080。3D 首帧中位数从 83.49 降至 69.71 毫秒，自动取景下应用内旋转重绘吞吐提升 14.7%。同一位置的统计帧三角形数不变，绘制调用从 941 降至 534。两组 60 秒桌面长测的慢间隔仍为 3 个，12 次起步首秒仍有 4 个慢间隔。单步响应受输入时刻影响。四视图交替换图超过 200 毫秒的应答从 10 次降到 5 次，超过 150 毫秒的均为 18 次。
+
+仅在 build_qa/vk-perf-r9 构建 Release 测试版。核心 52 项、界面 150 项、离屏 BSP 5 项、性能工具 13 项通过，主程序冒烟通过。见[第九轮实测及限制](../performance/VULKAN_ROUND9.md)。未修改原始地图和 WAD，未打包。
+
+## 2026-12-16 · 第八轮 Cinema 起步与换图
+
+先用合成输入复现单次晚到 1.65 毫秒导致刷新目标来回切换的问题。Windows 主屏原生 Vulkan 直出根据消息间隔和刷新提前量识别抖动，已决定延后的帧为桌面合成留出余量。独立滚轮继续即时重画。用 12 次起步和提交时间对齐，发现三窗重画一次会占去约 25 毫秒。大地图普通绘制保留新背景，下一次相机标记联动可以直接使用。
+
+按原始纹理名合并重复计数，再解码名称。WAD 图片按原预算顺序分批并行解码，归档淘汰和结果发布留在界面线程。打开新文档时用只读场景预先计算三个平面投影，取景避免复制共享列表。新增刷新抖动、预算与透明色、大小写和撤销、密集线框及换图回归。桌面采样工具增加反复起步和首秒统计，静止时间不参与 Low。
+
+第七轮与最终版各两组 60 秒桌面实测，1% Low 从 101.21 升至 113.80，0.1% Low 从 59.84 升至 95.56。12 次起步首秒最长间隔从 41.59 降至 16.82 毫秒。每版 8 次原生 1080p 的首次平面和 3D 绘制合计从 188.74 降到 136.40 毫秒，3D 首帧本身仍有较大波动。错时单步改善，固定节奏单步略慢。
+
+仅在 build_qa/vk-perf-r8 构建 Release 测试版。使用 Cinema 副本对照第七轮和 J.A.C.K.，另测四视图交替换图，详见[第八轮报告](../performance/VULKAN_ROUND8.md)。未打包。
+
+## 2026-12-16 · 第七轮 Cinema 加载和桌面呈现
+
+原生大图由后台线程解析并准备场景和网格缓存。保留打开接口，等待期间仍处理绘制和系统消息，用户输入延后。短整数和短定点数直接转换，其余字段继续使用 Qt 检查。连续导航在原生 Vulkan 直出时缩小 Qt 背景的重绘区域，保留首个滚轮事件的完整同步重绘。加入 CPU 提交时间与桌面变化的对照，修复同工程重开后首帧设备信息缺失。
+
+Cinema 的打开调用中位数由 172.39 降到 112.36 毫秒，界面上的场景构建和刷新由 25.57 降到 3.48 毫秒。同窗交替打开 20 次的系统消息应答 P99 由 388.41 降到 287.82 毫秒，超过 200 毫秒的次数仍为 18。原生 1080p 两次 60 秒长测合并的 0.1% Low 从 54.39 升到 56.05，1% Low 从 97.32 降至 92.16。错时滚轮中位数为第六轮 6.63、第七轮 6.71、J.A.C.K. 5.08 毫秒。
+
+通过核心 52 项、原生窗口 119 项、离屏补跑 5 项、脚本 10 项及启动冒烟。另有 3 项窗口测试跳过。详见[第七轮实测、变体和限制](../performance/VULKAN_ROUND7.md)。仅构建测试版，未打包。
+
+## 2026-12-16 · 第六轮 Cinema 同窗换图和刷新调度
+
+Windows 完整 WAD 调色板的大图使用独立内存页，Vulkan 复用原生图像上传，省去直出帧的 CPU 颜色图。场景分片内共享同名材质，透明面复用临时空间。合并换图后的堆整理请求，避开导航并在后台执行。直出滚轮首步同步请求绘制，连续输入增加刷新漂移恢复和快速帧定时取整。合成测试覆盖内存页寿命、调色板、材质名大小写、读回、滚轮、计时边界和换图应答探针。
+
+同窗第 6 到 80 次，工作集净增 66.9 → 33.4 MiB，窗口应答 P99 从 430 降到 388 毫秒。私有内存终点仍高于对照。原生 1080p 三组短测 0.1% Low 从 72.08 降到 59.77，长测 60.12 → 60.04，单步响应收益随输入时刻变化。见[第六轮数据和限制](../performance/VULKAN_ROUND6.md)。仅构建 build_qa/vk-perf-r6，未打包。
+
+## 2026-12-16 · 第五轮 Cinema 慢帧和换图
+
+Vulkan 直接呈现使用最近五次绘制耗时中位数判断刷新边界，主屏连续移动最多请求延后 4 毫秒。更换文档时释放隐藏视口持有的旧场景和材质。重新装入材质后只移除旧图像。Windows 大地图切换或关窗后按默认堆空闲空间尝试合并回收。新增尖峰、缓存更换、纹理寿命和回收阈值合成测试。分析工具增加最长连续慢帧、一秒内最多慢帧、分组合并和长轮换图取样。
+
+三个指定起始时刻下的原生 1080p 桌面变化合并 1% Low 为 58.45 → 103.91，J.A.C.K. 为 87.64。关窗组第 6 至 50 次私有内存增量由 194.3 降至 11.6 MiB。同窗组第 50 次少 119.4 MiB，仍有预热后增长。见[第五轮数据、补充长测与限制](../performance/VULKAN_ROUND5.md)。仅构建 build_qa/vk-perf-r5，未打包。
+
+## 2026-12-16 · 第四轮 Cinema 连续移动
+
+普通 Vulkan 直接呈现用单颜色附件和预乘混合，合并连续同材质的透明面，保留拾取和抓图的精确路径。在主屏连续相机输入接近桌面刷新周期时平滑调度，孤立操作直接请求绘制。测试工具增加逐间隔导出、错时输入、指定初始刷新提前量和采样带匹配。三个测试进程合并后，超过 16.67 毫秒的间隔由 147 降至 50，1% Low 由 54.81 升至 57.66，J.A.C.K. 为 84.11。单次滚轮响应中位数由 13.25 降至 8.36 毫秒。见[实测、回归和残余波动](../performance/VULKAN_ROUND4.md)。只构建 build_qa/vk-perf-r4 测试版。
+
+## 2026-12-16 · 第三轮 Cinema 直接呈现
+
+在 build_qa/vk-perf-r3 的 Windows 原生 Release 构建中加入可选的 Vulkan 直接呈现。主视口在无需 CPU 合成的浏览帧里复用 MRT 颜色附件，通过交换链直接显示。加入透明标记、精灵的有序 GPU 混合及屏幕分块调度，保留叠加辅助线和混合渲染的回退。精灵动画测试另暴露解码帧复用问题，增加按资产与动画帧缓存及资产释放时的纹理回收。
+
+用户改用 cj_1937_Cinema.map 后，基线与两个编辑器全部改用该地图的测试副本。三轮 1080p 桌面测试中 GAMS 单次响应中位数从 39.09 降至 9.91 毫秒，J.A.C.K. 为 5.09 毫秒。GAMS 绘制开销向显卡转移，透明面有小范围像素差异。详见[实测和限制](../performance/VULKAN_ROUND3.md)。仅 QA 构建，未打包。
+
+## 2026-12-16 · 第二轮原生 1080p 与窗口句柄
+
+用 1930te_v2 测试副本，在相同的 1920×1080 GPU 输出上比较第一轮逻辑和本轮实现。增加可选的原生分辨率。Vulkan 大地图缓存路径将不透明点实体标记移至模型之后绘制，移动帧省去 8294400 字节的深度读回。颜色仍需同步读回。取消强制 Qt Vulkan 窗口合成，保留 Vulkan 主视口与 F5，以及 OpenGL 切换。
+
+复现每重建一个窗口增加两个进程句柄的现象。最终版相同进程 20 次交替加载，关窗采样保持 1203，复用窗口保持 1265。主动强制恢复旧窗口合成后，句柄断言再次检出 1222 → 1236 的增长。未判定长期内存走势。三轮内部转头重绘中位数从每秒 131.42 次升至 317.13 次。26 对截图逐像素一致。两款编辑器桌面变化率接近，GAMS 单次操作响应仍慢。见[对照结果、样本和局限](../performance/VULKAN_ROUND2.md)。仅编译 QA 版，未打包。
+
+## 2026-12-16 · Vulkan 大地图性能专项
+
+保留当前工作区作为比较起点。在独立 build_qa 的 MSVC Release 中对 4 张源图副本和 4 个合成场景做重复采样。补充 F3 历史时间戳与上传计数、分档缓存、相邻纹理合批、三维可见性查询、固体射线筛选、可选 BSP PVS 和跨草稿版本的固体网格复用。多模型图原先触发缓存失效，主测可将相机转动时的重复资源上传消除。独立测试过开关剔除、编辑缓存与完整重建的一致性。
+
+[结果与限制](../performance/VULKAN_OPTIMIZATION_REPORT.md) · [审计](../performance/VULKAN_PERFORMANCE_AUDIT.md) · [回归](../performance/PERFORMANCE_REGRESSION_CHECKLIST.md) · [J.A.C.K. 对比条件](../performance/JACK_COMPARISON.md)。屏幕呈现、跨产品达标与验证层结论尚未验证。仅构建本地测试版。
+
+## 2026-12-16 · 主程序可选 OpenGL 3.3
+
+按用户要求更新项目规则。主程序保留 Vulkan 默认值，在「扩展 → 3D 渲染器」增加 OpenGL，切换时同步 MAP 标签和 F5，独立对照版保留 D3D11。复用离屏 OpenGL，延迟创建上下文。OpenGL 光追预览使用 CPU 查询。BSP 视图不变。
+
+根据黑白格测试和同图基线，复用不透明纹理的多级过滤规则，静态墙面按原顺序每组最多使用八张纹理。静止后保留点实体编号，合成需要时才读回深度。实测合成图转头 174.9 → 443.5 FPS，点选中位数 10.60 → 1.33 毫秒。Vulkan 同条件为 356.7 FPS 和 1.23 毫秒。[配置、样本数、误差与复测步骤](../qa/opengl-vulkan-2026-12-16.md)
+
+在 MSVC 2022 x64 Release 环境执行 `cmake --build build_qa/renderer-choice-x64 --target gams gams_ui_tests -j 10`。Windows 原生平台上，`ctest --test-dir build_qa/renderer-choice-x64 -R ^desktop_start$ --output-on-failure` 通过。`gams_ui_tests --gtest_filter=EditorLayoutTest.*Renderer*:EditorLayoutTest.TexturedCameraKeepsDetail*:OpenGL*.*:VulkanFiltering.*:VulkanReadback.*:VulkanLifetime.*:VulkanToolTransparency.*:Hardware/BrushRendererTest.*:BspWorkspace.Vulkan*` 共 57 项，56 项通过，OpenGL 跳过 1 项 Vulkan 专用光追设备复用测试。两种后端的同图测试均通过。只测试合成数据，未打包。
+
+## 2026-12-16 · 地图助手随选区显示快捷操作
+
+用户截图中两座山合计 256 块固体，原先「当前选择」只报数量，需要展开多层菜单才能连接。[地图助手](../../apps/desktop/map_assistant.cpp) 现在按当前选区显示一个快捷按钮。普通世界固体沿用续建和弯道预览，单个实体沿用属性窗口，可连接的实体沿用 Ctrl+K 的方向和命令。普通触发方已有目标时不提供快捷连接。点击前再次核对文档、修订、选区及连接方向。
+
+[山体识别](../../apps/desktop/mountain_join.cpp) 与演示共用山体标记、完整组合、两块矩形底面、高度和朝向检查。选中时不复制地图或生成三角柱。点「连接这两座山（练习副本）」才检查端面、转角空间并创建练习图。保留「更多工具」入口，供查看示例或排查不符合条件的选区。
+
+**实测**　MSVC 2022、Qt 6、Windows x64 Release，运行 `ninja -C build_qa/selection-tools-x64 -j 9 gams gams_ui_tests`。设置 `QT_QPA_PLATFORM=windows`，在该目录执行 `gams_ui_tests --gtest_filter=MapAssistant.*:BeginnerGuide.Mountain*:EditorLayoutTest.SelectionCurve*:EntityLink.*:SelectionCurve.*:VulkanLifetime.StationaryBrushSelectionPreservesStaticPassUntilSceneChanges`，43 项全部通过。新增用例覆盖顶视图框选 256 块山体、新开副本且原图字节与修订不变、弯道预览取消、打开实体属性、连接按钮和门并撤销、拒绝过期点击、切换工具和漫游时隐藏入口。结果见测试目录的 `regression.xml`。只用合成数据，未验证真实地图，未打包。
+
+## 2026-12-16 · BSP 实体名称显示距离
+
+[实体浏览器](../../apps/desktop/entity_browser.cpp) 在「实体名称」旁增加「距离」输入框。默认 512 个地图单位，允许 0～65536，箭头步长 64。0 解除距离限制，遮挡检查保持生效。修改立即刷新当前视图的名称和选中坐标轴，清除旧标注的点击区域。通过 `userPreferences::rememberNumber` 记住数值，供新开的标签和独立浏览窗口使用。已经打开的其他视图保留当前设置。
+
+**实测**　MSVC 2022、Qt 6、Windows x64 Release 测试版。执行 `ninja -C build_qa/bsp-visibility-x64 -j 9 gams gams_ui_tests`。使用上一轮相同筛选器，Windows 原生 Vulkan 通过 29 项，offscreen 通过 56 项，去重后为 84 项。`BspWorkspace.VulkanLabelDistanceAppliesImmediatelyAndPersistsAcrossBrowsers` 验证默认值、键入 128、调到 1024 后原位显示、重新打开独立窗口恢复偏好和 0 值保存。`BspWorkspace.VulkanLabelsRequireNearbyUnobstructedEntitiesEvenWhenSelected` 验证无限距离仍受墙面遮挡。只使用合成数据，未在真实地图上测试，未打包。
+
+## 2026-12-16 · BSP 名称距离和墙体遮挡
+
+依据用户截图，BSP 名称、目标箭头和选中坐标轴按相机到实体中心的直线距离筛选，本轮采用 512 个地图单位。无论是否选中，都先检查中心是否可见，再排布文字和登记点选范围。右侧列表继续保留远处和墙后实体，支持双击定位。
+
+[BspView](../../apps/desktop/bsp_view.cpp) 在存在候选标注或触发框时请求当前画面的倒数深度。点实体需要区分自身遮挡时读取实体 ID，固体对照可见像素在自身表面的位置。对触发框逐段插值倒数深度，只画露出的线段，估算框中心被遮挡时也取消点击区域。保留原有 MAP 渲染行为。
+
+**构建与实测**　保留运行中的旧版。MSVC 2022、Qt 6、Windows x64 Release 测试版，执行 `ninja -C build_qa/bsp-visibility-x64 -j 9 gams gams_ui_tests`。使用上一条记录的 Windows 原生 Vulkan 和 offscreen 测试筛选器，分别通过 28 和 56 项，去重 83 项。新增 `BspWorkspace.VulkanLabelsRequireNearbyUnobstructedEntitiesEvenWhenSelected` 验证 480 与 544 单位处的名称变化、实体和触发框完全被挡时的像素一致性、墙面点选、只挡住半边的触发框。原命名实体定位测试的初始视点移入房间，保留单击、双击、飞行和全屏断言。
+
+**开销和限制**　使用 `BspWorkspace.DISABLED_VulkanBrowserTiming` 合成场景复测一轮，1280×720 每组 80 帧。自由浏览同步绘制中位数 / P95 为 5.299 / 6.196 毫秒，25 次点选为 0.825 / 1.022 毫秒。遮挡需要额外的深度读取，上一版自由浏览两轮中位数为 3.806 和 3.699 毫秒。较大实体可能只露出一角，中心被挡时名称仍然隐藏。未验证用户实际地图和桌面最终帧率，未打包。
+
+## 2026-12-16 · BSP 浏览器右上角实时帧率
+
+[BspView](../../apps/desktop/bsp_view.cpp) 在 Vulkan 图像和标注绘制成功后累计帧数。工作区在菜单栏右侧显示 FPS，避开地图窗口控制按钮。独立浏览器在工具栏右侧显示。用单调时钟每约 500 毫秒按实际经过时间采样。切换 BSP 时重新计数，切回 MAP 时隐藏并停止采样。F11 全屏保留。静止无动画且无重绘时显示 0 FPS，不为读数额外绘制地图。
+
+**实测**　用 MSVC 2022、Qt 6、Windows x64 Release 执行 `ninja -C build_qa/bsp-trigger-x64 -j 9 gams gams_ui_tests`。在 Windows 原生平台运行 `gams_ui_tests --gtest_filter=EditorLayoutTest.ClosingLastMap*:BspWorkspace.Vulkan*:BspTransfer.Vulkan*:VulkanReadback.*:VulkanFiltering.*:VulkanLifetime.*:VulkanToolTransparency.*:SoftwareOverlay.*:PointPicking.*`，27 项通过。新增 `BspWorkspace.VulkanFrameRateTracksVisibleBspAndSleepsWhenStill` 验证静止、移动、窗口按钮避让、全屏、切换 MAP 和重置采样。用上一轮相同的 offscreen 筛选器通过 56 项，两组去重后共 82 项。只用合成场景。
+
+**限制**　读数反映视图成功绘制的帧数。未测桌面合成后的实际呈现帧率和不同缩放比例的多屏环境。未打包。
+
+## 2026-12-16 · BSP 浏览性能
+
+基线为 `da5581d` 加工作区已有的 BSP 浏览器改动。首先对比开启和关闭标注与触发区域的耗时。标注重叠时，即便文字最终没有显示，原版也会反复测量文本宽度。选中实体或场景含 `+` 纹理还会绕过静态地图缓存。现在按需缓存标注和宽度，按选中固体及纹理模式复用静态几何。单像素点选在两次绘制前共用候选面。键盘飞行按屏幕刷新率调整更新间隔。
+
+**实测方法**　同一台电脑，MSVC 2022、Qt 6、Windows x64 Release 测试版。执行 `ninja -C build_qa/bsp-trigger-x64 -j 9 gams gams_ui_tests`。设 `QT_QPA_PLATFORM=windows`，运行 `gams_ui_tests --gtest_also_run_disabled_tests --gtest_filter=BspWorkspace.DISABLED_VulkanBrowserTiming`，检查每组 `vulkanFrame`。合成 BSP 场景为 1280×720、12,288 个面、256 个命名点实体、48 个触发区域。前后各运行两轮，每轮每组预热 8 帧，采集 80 次同步绘制和 25 次点选。视点、转动、滚轮移动和点选序列相同。每个单元格是两轮分别测得的中位数 / P95，单位为毫秒。静止组主动要求重绘。
+
+| 场景 | 优化前第 1 轮 | 优化后第 1 轮 | 优化前第 2 轮 | 优化后第 2 轮 |
+| --- | --- | --- | --- | --- |
+| 静止重绘 | 9.648 / 10.022 | 3.663 / 3.901 | 10.509 / 12.427 | 3.789 / 4.146 |
+| 环绕转动 | 9.893 / 11.098 | 3.838 / 4.346 | 9.462 / 9.971 | 3.790 / 4.244 |
+| 自由浏览 | 10.207 / 10.851 | 3.806 / 4.306 | 10.033 / 10.667 | 3.699 / 4.226 |
+| 选中固体 | 14.029 / 15.428 | 3.837 / 4.287 | 13.292 / 15.526 | 3.963 / 4.541 |
+| 选中点实体 | 13.839 / 15.815 | 3.848 / 4.479 | 13.394 / 14.752 | 3.842 / 4.501 |
+| 固定 + 纹理 | 12.995 / 13.850 | 3.682 / 4.212 | 14.035 / 16.971 | 3.802 / 4.406 |
+| 隐藏标注和触发区域 | 1.727 / 2.111 | 1.716 / 1.925 | 1.768 / 2.287 | 1.835 / 2.099 |
+| 自由浏览点选 | 6.447 / 6.838 | 0.823 / 1.091 | 6.444 / 6.716 | 0.829 / 1.060 |
+
+**回归与画面**　Windows 原生 `gams_ui_tests --gtest_filter=EditorLayoutTest.ClosingLastMap*:BspWorkspace.Vulkan*:BspTransfer.Vulkan*:VulkanReadback.*:VulkanFiltering.*:VulkanLifetime.*:VulkanToolTransparency.*:SoftwareOverlay.*:PointPicking.*` 通过 26 项。设 `QT_QPA_PLATFORM=offscreen`，`gams_ui_tests --gtest_filter=BspWorkspace.*:EditorLayoutTest.MapTabs*:EditorLayoutTest.NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap:EditorLayoutTest.ClosingLastMap*:EditorLayoutTest.ClosingTheWorkspace*:EditorLayoutTest.WindowMenuNavigates*:EditorLayoutTest.MapWindowCanBeRecovered*:EditorLayoutTest.FullscreenShortcut*:InstalledGameModels.*:WadBrowser.*:BspTransfer.*:MapImport.*:BrushClipboard.*:SpecialPaste.*:EntityLibrary.*:Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity:Desktop.OpensArchivedV1ReportAndNewEntityHistory-BspTransfer.Vulkan*:BspWorkspace.Vulkan*` 通过 56 项，去重后共 81 项。对照两个视点的 234 个点选位置，结果与完整几何检测一致。第一轮关闭标注和触发区域的截图逐像素一致。文字改为透明图像合成，边缘抗锯齿有细微差异。修改标记结构后，增量构建漏编依赖该头文件的测试，曾在首组结束后出现访问异常。重新编译所有引用该头文件的源文件后，两轮完整测试均通过。
+
+**限制**　单帧计时包含输入事件与同步重绘。未测桌面实际呈现帧率、真实地图及其他硬件。隐藏两层的基线已较快，未观察到稳定收益。本轮未修改真实地图，未启动游戏或打包。
+
+## 2026-12-16 · BSP 隐藏触发器、模型和固体复制
+
+录屏中的门在 BSP 中只剩五个渲染面，旧版只检查可见面能否闭合，因而没有生成剪贴板内容。[BspSource](../../apps/desktop/bsp_transfer.cpp) 现在利用子模型 Hull 0 的平面和实心叶恢复凸块。[meshBspCell](../../core/map_core/brush_mesh.cpp) 裁剪多余平面并检查范围。复制时复核每个凸块的面、顶点和面积，一项失败就拒绝整组。Ctrl+V 保持原坐标并居中选区。无可见面的触发器也支持显示、点选和双击定位，箭头标出目标。
+
+[BspAssets](../../apps/desktop/bsp_assets.cpp) 在后台读取游戏及编译器 FGD，复用 MAP 的模型、精灵和资源搜索逻辑。工具栏显示载入数量，属性表提示字段定义。独立浏览窗口在焦点切换时出现过一次 Esc 关闭窗口，改在对话框处理按键，飞行中先退出飞行。修复后 Windows 原生回归连续两轮通过。
+
+- **构建**　MSVC 2022、Qt 6、Windows x64 Release 测试版，`ninja -C build_qa/bsp-trigger-x64 -j 9 gams gams_ui_tests gams_tests`。未打包。
+- **实测 · 合成数据**　`gams_tests --gtest_filter=Wad.*:Qa.*:Bsp.*:MapDocument.*:VulkanMesh.*:SelectedBrush.*:PlayerClearance.*:MapDraft.*` 通过 63 项，已有禁用计时项未运行。设 `QT_QPA_PLATFORM=offscreen`，`gams_ui_tests --gtest_filter=BspWorkspace.*:EditorLayoutTest.MapTabs*:EditorLayoutTest.NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap:EditorLayoutTest.ClosingLastMap*:EditorLayoutTest.ClosingTheWorkspace*:EditorLayoutTest.WindowMenuNavigates*:EditorLayoutTest.MapWindowCanBeRecovered*:EditorLayoutTest.FullscreenShortcut*:InstalledGameModels.*:WadBrowser.*:BspTransfer.*:MapImport.*:BrushClipboard.*:SpecialPaste.*:EntityLibrary.*:Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity:Desktop.OpensArchivedV1ReportAndNewEntityHistory-BspTransfer.Vulkan*:BspWorkspace.Vulkan*` 通过 56 项。验证隔离剪贴板下跨标签复制粘贴缺面的门和无面的触发器，分离凸块保留空隙、整组撤销、无效形状拒绝复制。
+- **实测 · Vulkan**　设 `QT_QPA_PLATFORM=windows`，`gams_ui_tests --gtest_filter=EditorLayoutTest.ClosingLastMap*:BspWorkspace.Vulkan*:BspTransfer.Vulkan*:VulkanReadback.*:VulkanFiltering.*` 通过 14 项。验证触发区域开关、选择、定位、游戏与编译器 FGD、显式 MDL/SPR、缺失资源回退、飞行和纹理。跨平台重复一项，合计 132 个不同用例。
+- **实测 · 经授权只读检查**　对 `bhop_c21.bsp` 使用本地测试程序，逐项调用复制序列化、剪贴板解析、内存空 MAP 粘贴、重建场景和撤销，未使用系统剪贴板。138 个 func_door、76 个 func_illusionary、38 个 trigger_teleport、1 个 trigger_multiple 全部通过。#118 门、#273 门、#274 触发器均重建出六个面，#274 的 target 为 healingdoor。检查前后 BSP 的 SHA-256 一致。没有保存或安装真实地图。
+- **估算与未验证**　只有模型范围时用虚线提示，估算范围不写入 MAP。缺失材质用 NULL 或 AAATRIGGER，原始笔刷切分、丢失的材质和旋转中心不保证可还原。未测试其他真实地图、用户本机的全部资源路径、重新编译、游戏运行或 x86。
+
+## 2026-12-15 · BSP 实体标注、双击定位和直接粘贴
+
+按用户提供的 bspguy 截图调整只读 BSP 视图。Vulkan 绘制亮粉色点实体，地图叠加名称、红色选中标签和三色坐标轴。底栏同步显示相机位置、角度和选中实体。F11 临时收起工具栏、标签和侧栏。单击仅选择，双击列表行、名称或实体时对准点坐标或固体包围盒中心，飞行时也可定位。无有效位置的行会显示提示。[操作说明](../manual/objects.md#从-bsp-复制实体到-map)
+
+在 BSP 按 Ctrl+C，点目标 MAP 标签后直接按 Ctrl+V，按原坐标插入一组实体。MAP 自动聚焦当前视图，粘贴时重新校验 BSP 剪贴板内容，选中新对象并合并为一次撤销。Ctrl+Shift+V 保留特殊粘贴，普通 MAP 剪贴板仍在网格上放置。
+
+- **构建**　保留运行中的旧版，在 `build_qa/bsp-locate-x64` 以 MSVC 2022、Qt 6 和 Ninja 构建 Windows x64 Release 测试版，执行 `ninja -C build_qa/bsp-locate-x64 -j 9 gams gams_ui_tests gams_tests`。未打包。
+- **实测**　`gams_tests --gtest_filter=Wad.*:Qa.*:Bsp.*:MapDocument.*` 通过 52 项。设 `QT_QPA_PLATFORM=offscreen`，`gams_ui_tests --gtest_filter=BspWorkspace.*:EditorLayoutTest.MapTabs*:EditorLayoutTest.NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap:EditorLayoutTest.ClosingLastMap*:EditorLayoutTest.ClosingTheWorkspace*:EditorLayoutTest.WindowMenuNavigates*:EditorLayoutTest.MapWindowCanBeRecovered*:EditorLayoutTest.FullscreenShortcut*:WadBrowser.*:BspTransfer.*:MapImport.*:BrushClipboard.*:SpecialPaste.*:EntityLibrary.*:Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity:Desktop.OpensArchivedV1ReportAndNewEntityHistory-BspTransfer.Vulkan*:BspWorkspace.Vulkan*` 通过 45 项。用隔离剪贴板验证列表复制两个点实体、双击定位后从视图复制一扇门。只点标签再按 Ctrl+V 即检查草稿，核对小数坐标、目标引用、门的几何范围、撤销及源 BSP 内容。
+- **实测**　设 `QT_QPA_PLATFORM=windows`，`gams_ui_tests --gtest_filter=EditorLayoutTest.ClosingLastMap*:BspWorkspace.Vulkan*:BspTransfer.Vulkan*:VulkanReadback.*:VulkanFiltering.*` 通过 12 项。检查命名实体、中文标签、双击定位、飞行状态、无位置提示、F11 视图尺寸和布局恢复。首次运行中关闭最后一张 MAP 的测试有一次新建窗口数未达预期，单项重试和随后两轮原生测试均通过。两平台有一项重复，合计 108 个不同用例通过。
+- **未验证**　用户截图中的真实地图、外部 MDL 外观、烘焙光照、超大地图性能和 x86。点实体使用方块标记。未估算帧率，未执行两项默认禁用的计时基准。
+
+## 2026-12-15 · BSP 和 MAP 共用窗口，BSP 只显示 3D
+
+按 Ctrl+O 打开 BSP 后，主窗口新增只读标签。参考 [bspguy](https://github.com/wootguy/bspguy) 的三维浏览和实体查看方式，沿用本项目的地图子窗口、Vulkan 渲染和实体面板。BSP 只创建一个三维视图，F5 切换自由浏览，Esc 返回环绕。MAP 仍保留原有布局。见[操作说明](../manual/objects.md#浏览-bsp-纹理和自由飞行)。
+
+- **构建**　MSVC 2022、Qt 6、Windows x64 Release，执行 `ninja -C build_qa/bsp-workspace-x64 -j 9 gams gams_ui_tests gams_tests`，仅生成测试版。
+- **实测**　`gams_tests --gtest_filter=Wad.*:Qa.*:Bsp.*:MapDocument.*` 通过 52 项。设 `QT_QPA_PLATFORM=offscreen`，执行 `gams_ui_tests --gtest_filter=BspWorkspace.*:EditorLayoutTest.MapTabs*:EditorLayoutTest.NewMapKeepsDirtyDraftAndClosePromptsOnlyForItsOwnMap:EditorLayoutTest.ClosingLastMap*:EditorLayoutTest.ClosingTheWorkspace*:EditorLayoutTest.WindowMenuNavigates*:EditorLayoutTest.MapWindowCanBeRecovered*:EditorLayoutTest.FullscreenShortcut*:WadBrowser.*:BspTransfer.*:MapImport.*:BrushClipboard.*:SpecialPaste.*:EntityLibrary.*:Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity:Desktop.OpensArchivedV1ReportAndNewEntityHistory-BspTransfer.Vulkan*:BspWorkspace.Vulkan*` 通过 44 项。覆盖混合标签、同名文件、重复打开、关闭最后一张 MAP、复制两个实体并在未保存的 MAP 中粘贴与撤销。切回编辑器时刷新粘贴命令，避免在其他标签复制后 Ctrl+V 失效。
+- **实测**　设 `QT_QPA_PLATFORM=windows`，执行 `gams_ui_tests --gtest_filter=EditorLayoutTest.ClosingLastMap*:BspWorkspace.Vulkan*:BspTransfer.Vulkan*:VulkanReadback.*:VulkanFiltering.*` 通过 11 项。合成房间确认仅有一个 Vulkan 视图，可加载外部纹理、点选实体、切换飞行和跨标签恢复。关闭最后一张 MAP 后再打开文件的用例在两种平台各运行一次，合计 106 个不同用例通过。该用例此前在离屏平台取消选图后丢失焦点，上一测试版也能复现，已在离屏测试中重新激活主窗口，保留原断言。
+- **未验证**　真实地图、大图性能、x86 和游戏运行效果。两项默认禁用的计时基准未运行，未估算帧率。未打包。
+
+## 2026-12-15 · BSP 纹理浏览与自由飞行
+
+BSP 浏览器显示内嵌贴图，后台按名称和尺寸查找外部 WAD3。支持手动加载、搜索、预览和查看来源。自由浏览共用 Vulkan 渲染和点选，支持从出生点或选中实体附近出发、穿墙移动、右键转向、滚轮前进后退及 Esc 返回环绕。详见[使用手册](../manual/objects.md#浏览-bsp-纹理和自由飞行)。
+
+- **构建**　上一版测试程序运行中，保留该窗口，改用独立的 `build_qa/bsp-flight-x64`。MSVC 2022、Qt 6、Windows x64 Release，执行 `ninja -C build_qa/bsp-flight-x64 -j 9 gams gams_ui_tests gams_tests`，未打包。
+- **实测**　`gams_tests --gtest_filter=Wad.*:Qa.*:Bsp.*:MapDocument.*` 通过 52 项。设 `QT_QPA_PLATFORM=offscreen`，执行 `gams_ui_tests --gtest_filter=WadBrowser.*:BspTransfer.*:MapImport.*:BrushClipboard.*:SpecialPaste.*:EntityLibrary.*:Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity:Desktop.OpensArchivedV1ReportAndNewEntityHistory-BspTransfer.Vulkan*` 通过 34 项。覆盖四级 mip、透明色、截断调色板、外部 WAD 匹配顺序和手动替换、预览筛选及原有复制粘贴。
+- **实测**　设 `QT_QPA_PLATFORM=windows`，执行 `gams_ui_tests --gtest_filter=BspTransfer.Vulkan*:VulkanReadback.*:VulkanFiltering.*` 通过 9 项。用合成固体核对内嵌纹理开关前后像素以及恢复后的完整图像。用合成房间和外部 grid.wad 核实出生点起飞位置和 Vulkan 视口中的贴图，另测移动、转向、失焦停止和 Esc 退出。两项默认禁用的计时基准未运行。
+- **未验证**　真实地图、大图性能和 x86。未估算帧率。预览未还原 BSP 烘焙光照和游戏逻辑，加载的 WAD 不写入 MAP。
+
+## 2026-12-15 · 只读打开 BSP 并把选中实体复制到 MAP
+
+在 `da5581d` 基础上增加独立 BSP 浏览器，复用 BSP 校验、实体关系、Vulkan 绘制和 MAP 组合粘贴。源 BSP 与当前草稿分开，浏览不会替换文档。支持搜索、二维和三维点选、Ctrl 多选、网格放置和原位粘贴。[操作与限制](../manual/objects.md#从-bsp-复制实体到-map)
+
+- **实测**　MSVC 2022、Qt 6、CMake 和 Ninja，Windows x64 Release，独立目录 `build_qa/bsp-transfer-x64`。执行 `ninja -C build_qa/bsp-transfer-x64 -j 9 gams gams_ui_tests gams_tests`。首次增量编译遗漏了窗口头文件依赖，旧对象混用导致窗口用例异常。重新构建受影响的目标后复测通过。
+- **实测**　`gams_tests --gtest_filter=Bsp.*:Qa.*:MapDocument.*` 通过 42 项。设 `QT_QPA_PLATFORM=offscreen`，运行 `gams_ui_tests --gtest_filter=BspTransfer.*:MapImport.*:BrushClipboard.*:SpecialPaste.*:EntityLibrary.*:Desktop.EntityWarningDoubleClickPropertiesAndSnapshotIdentity:Desktop.OpensArchivedV1ReportAndNewEntityHistory-BspTransfer.Vulkan*` 通过 29 项。设 `QT_QPA_PLATFORM=windows`，运行 `gams_ui_tests --gtest_filter=BspTransfer.Vulkan*:VulkanReadback.*` 通过 4 项。两项默认禁用的计时基准未运行。
+- **实测**　合成房间的出生点、灯光写到独立 MAP 后重开，保留原坐标、亮度和目标地图设置。合成门移除原 BSP 模型号后生成六面固体，可和点实体一起移动、撤销。验证中文搜索、重复键、无效坐标、截断文件、越界模型、缺面和重复面。Windows 上核实 Vulkan 预览有实际画面，并在顶视图、三维视图中点选合成门。
+- **未验证**　真实地图、x86、游戏内行为和重新编译后的效果。未估算性能收益，未打包或改动真实地图。复杂或带旋转中心的模型需要原始 MAP。纹理、外部资源和未选中的引用对象不会随实体一并复制。
+
 ## 2026-12-15 · Windows 0.1.0-beta.19 发布验证
 
 按用户确认的发布范围，构建 Windows x64 与 x86 便携版，发布序号 19。GitHub 提供两版，自动更新服务分发相同的 x64 ZIP。[下载、校验值和升级说明](../../services/updates/README.md#现有发布流程)

@@ -1,5 +1,7 @@
 # WAD3 纹理读取与浏览
 
+`decodeMip` 校验 BSP 内嵌的单个 miptex，和 `Archive::image` 共用四级索引图像解码及 256 色调色板。名称以 `{` 开头的贴图默认将索引 255 设为透明。单元测试 `Wad.ImageImportRoundTripsMaskedPixelsAndAllMips` 比较两条路径的像素，并覆盖调色板截断和非法层级。
+
 游戏配置页用 `Archive::previewableCount` 统计可预览条目。它与 `Archive::open` 共用文件大小、目录、图像和调色板检查，统计后丢弃数据，省去整包 SHA256 计算。编辑器加载和重新打开快照时仍计算完整 SHA256。Windows 优先使用系统 CNG，计算失败时使用 Qt。见[大批量 WAD 实测](../../docs/qa/wad-performance-2026-12-12.md)。
 
 `readPackedWad` 检查 PAK 内 WAD 的起止字节。即使成员没有超出整个文件，只要与 PAK 目录重叠也会返回 `pak.wad`。边界恰好相接仍然合法，见 `Wad.PackedWadUsesBoundedRootEntry`。

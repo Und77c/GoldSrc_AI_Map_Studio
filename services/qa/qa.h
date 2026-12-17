@@ -14,6 +14,7 @@ struct Report {
     QString html(bool includeEntityDetails = true, ReportLanguage language = ReportLanguage::English) const;
     Result<bool> save(const QString& dir) const;
 };
+QJsonObject describeEntities(const Bsp& bsp);
 Report evaluate(const Result<Bsp>& result);
 Finding missingPlayerSpawn();
 Result<bool> writeFile(const QString& path, const QByteArray& data);

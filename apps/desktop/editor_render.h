@@ -27,6 +27,7 @@ struct EditorCamera {
     int animationFrame{-1}, gridStep{};
     bool uvGrid{}, dynamicSky{}, entityOpacity{}, cacheStaticBrushes{};
     bool transparentToolTextures{};
+    bool largeCache{}, spatialCulling{true}, batchTextures{true}, profile{};
     const MapModels* models{};
     const EditorSky* sky{};
     WalkLighting* lighting{};
@@ -36,6 +37,8 @@ struct EditorCamera {
     QImage* pointIds{}; // Per-pixel 3D picking, zero for background/brushes, entity ID + 1 otherwise.
     const SurfacePreview* surfacePreview{};
     QList<QPair<QVector3D,QVector3D>> targetLinks;
+    // One opaque world-space primitive, valid only for the current GPU draw.
+    const SceneBrush* previewBrush{};
     QVector3D forward() const;
     QVector3D right() const;
 };
@@ -55,7 +58,7 @@ int pickMapPoint(const BrushScene&, EditorCamera, QSize viewport, QPoint pixel, 
                  int hiddenGroups, RenderStyle, const BrushKeys& moved = {}, QVector3D offset = {});
 QImage renderMapGpu(WalkGpu& gpu, const BrushScene& scene, const EditorCamera& camera, QSize size,
                         const QHash<QString, QImage>& textures, int entity, int brush, const BrushKeys& selection,
-                        QVector3D delta, RenderStyle style, bool highlight, int hiddenGroups = 0, const QList<FaceKey>* faces = nullptr, bool faceMask = false, bool* gpuFrame = nullptr);
+                        QVector3D delta, RenderStyle style, bool highlight, int hiddenGroups = 0, const QList<FaceKey>* faces = nullptr, bool faceMask = false);
 QImage renderShapeThumbnail(const BrushScene& scene, const EditorCamera& camera, QSize size, std::stop_token stop);
 QImage renderMap(const BrushScene& scene, const EditorCamera& camera, QSize size,
                  const QHash<QString, QImage>& textures, int entity, int brush, int hiddenGroups = 0,

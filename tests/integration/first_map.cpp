@@ -339,15 +339,18 @@ TEST(BeginnerGuide, MountainProfilesHandleMirrorsAndGroupedSelections) {
             BrushKeys group;
             for (const auto& b : scene.brushes)
                 if ((b.index<64)==first) group.insert({b.entity,b.index});
+            EXPECT_FALSE(isMountainPair(d,scene,group));
             EXPECT_FALSE(planMountainJoin(d,scene,group));
             ASSERT_TRUE(BrushSelection::setGroup(d,scene,group,QUuid::createUuid()));
             scene = BrushScene::build(d);
             all.unite(group);
         }
+        EXPECT_TRUE(isMountainPair(d,scene,all));
         const auto joined = planMountainJoin(d,scene,all);
         ASSERT_TRUE(joined) << joined.error().message.toStdString();
         EXPECT_GT(joined.value().count,5);
         for (int i=0;i<8;++i) all.remove({d.entityIdAt(0),i});
+        EXPECT_FALSE(isMountainPair(d,scene,all));
         EXPECT_FALSE(planMountainJoin(d,scene,all));
     }
     MapDraft parallel(empty.value());

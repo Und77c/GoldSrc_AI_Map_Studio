@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "window": "cameraView",
+  "start": "MapEditor::frame",
+  "modePickerData": 6,
+  "gridRichExtraWheelSteps": 380,
+  "sensitivity": 10,
+  "turn": {
+    "frames": 240,
+    "rightDragXPixels": "2 * (30 - abs(i % 60 - 30))",
+    "indexStart": 1
+  },
+  "click": {
+    "count": 100,
+    "resetCamera": true,
+    "even": [
+      0.5,
+      0.5
+    ],
+    "odd": [
+      0.25,
+      0.5
+    ],
+    "richOddPixels": [
+      480,
+      337
+    ]
+  },
+  "optionalRoutes": {
+    "option": "--route",
+    "resetBetweenStages": true,
+    "framesPerStage": 240,
+    "screenshotEvery": 60,
+    "spin": "rightDragX = round(i*360/(240*0.35))",
+    "forward": "one positive wheel step per frame",
+    "climb": "rightDragY = -500 then three positive wheel steps per frame",
+    "unitsPerStep": 24
+  }
+}

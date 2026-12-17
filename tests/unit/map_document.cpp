@@ -1,9 +1,11 @@
 #include "core/map_core/document.h"
+#include "core/map_core/draft.h"
 #include "core/map_core/source.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QTemporaryDir>
 #include <gtest/gtest.h>
+#include <cmath>
 
 using namespace gams;
 namespace {
@@ -15,6 +17,132 @@ void expectRoundtrip(const MapDocument& doc, const QByteArray& input) {
     EXPECT_EQ(doc.sha256(), digest(input));
 }
 } // namespace
+
+TEST(MapDocument, BrushAppendSharesUnchangedFacesAndMatchesFullReparse) {
+    const QByteArray source = "\xef\xbb\xbf// header\r\n{ \"classname\" \"worldspawn\"\r\n"
+        "\"mapversion\" \"220\" /* } */ }\r\n{\"classname\" \"info_player_start\" \"origin\" \"20 0 0\"}\r\n";
+    MapDraft draft(MapDocument::parse(source).value());
+    ASSERT_TRUE(draft.addBox({0,0,0},{32,32,32},"GRID"));
+    const auto original = draft.document();
+    const auto& oldBrush = original.entities().first().brushes.first();
+    ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Mountain,{-256,-256,0},{256,256,128},2,24,"GRID",false,false,1.,42));
+    const auto edited = draft.document();
+    EXPECT_TRUE(edited.entities().first().brushes.first().faces.isSharedWith(oldBrush.faces));
+    const auto bytes = edited.originalBytes();
+    expectRoundtrip(edited,bytes);
+    const auto parsed = MapDocument::parse(bytes);
+    ASSERT_TRUE(parsed);
+    const auto& reference = parsed.value();
+    ASSERT_EQ(edited.region(),MapRegion::Known);
+    ASSERT_EQ(edited.entities().size(),reference.entities().size());
+    auto same = [&](MapSpan a,MapSpan b) {
+        EXPECT_EQ(a.begin,b.begin);
+        EXPECT_EQ(a.end,b.end);
+        EXPECT_EQ(edited.view(a),reference.view(b));
+    };
+    for (int i=0;i<edited.entities().size();++i) {
+        const auto& a = edited.entities().at(i);
+        const auto& b = reference.entities().at(i);
+        same(a.span,b.span);
+        ASSERT_EQ(a.pairs.size(),b.pairs.size());
+        for (int j=0;j<a.pairs.size();++j) {
+            same(a.pairs[j].key,b.pairs[j].key);
+            same(a.pairs[j].value,b.pairs[j].value);
+        }
+        ASSERT_EQ(a.brushes.size(),b.brushes.size());
+        for (int j=0;j<a.brushes.size();++j) {
+            same(a.brushes[j].span,b.brushes[j].span);
+            const auto& faces = a.brushes[j].faces;
+            const auto& other = b.brushes[j].faces;
+            ASSERT_EQ(faces.size(),other.size());
+            for (int k=0;k<faces.size();++k) {
+                same(faces[k].span,other[k].span);
+                same(faces[k].texture,other[k].texture);
+                EXPECT_EQ(faces[k].points,other[k].points);
+                EXPECT_EQ(faces[k].axes,other[k].axes);
+            }
+        }
+    }
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(1),"origin"),"20 0 0");
+    ASSERT_TRUE(draft.undo());
+    expectRoundtrip(draft.document(),original.originalBytes());
+    ASSERT_TRUE(draft.redo());
+    expectRoundtrip(draft.document(),bytes);
+}
+
+TEST(MapDocument, AppendingHonoursNodeBudgetAndRejectsMalformedInputAtomically) {
+    const auto input = QByteArray("{\"classname\" \"worldspawn\"\n")+QByteArray("{}\n").repeated(maxMapNodes-3)+"}";
+    const auto doc = MapDocument::parse(input);
+    ASSERT_TRUE(doc);
+    MapDraft draft(doc.value());
+    auto add = [&](QByteArray block) {
+        return draft.appendGeneratedBrushes(draft.documentId(),draft.revision(),draft.entityIdAt(0),block,1);
+    };
+    ASSERT_TRUE(add("{}"));
+    const auto full = draft.document().originalBytes();
+    auto over = add("{}");
+    ASSERT_FALSE(over);
+    EXPECT_EQ(over.error().code,"map.budget");
+    EXPECT_EQ(draft.revision(),1u);
+    expectRoundtrip(draft.document(),full);
+    MapDraft clean(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (auto text : {"{","{ ( bad ) }","{ /* broken","{} } {","{ } { }","{} \"extra\" \"pair\""}) {
+        EXPECT_FALSE(clean.appendGeneratedBrushes(clean.documentId(),0,0,text,1));
+        EXPECT_EQ(clean.revision(),0u);
+        EXPECT_FALSE(clean.canUndo());
+    }
+}
+
+TEST(MapDocument, AppendToMiddleOwnerKeepsFollowingBrushOffsetsAndOpaqueDiagnostics) {
+    const QByteArray prefix = "{\"classname\" \"worldspawn\"}\n{\"classname\" \"func_wall\"}\n";
+    const QByteArray face = "( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) GRID 0 0 0 1 1";
+    const auto block = "{\r\n"+face+"\r\n}";
+    for (bool opaque : {false,true}) {
+        const QByteArray trailer = opaque ? "\nunsupported { x }\n" : "\n";
+        const auto input = prefix+"{\"classname\" \"func_illusionary\"\n"+block+"}"+trailer;
+        auto parsed = MapDocument::parse(input);
+        ASSERT_TRUE(parsed);
+        MapDraft draft(parsed.value());
+        ASSERT_TRUE(draft.appendGeneratedBrushes(draft.documentId(),0,draft.entityIdAt(1),block,1));
+        auto expected = input;
+        expected.insert(prefix.lastIndexOf('}'),"\n"+block+"\n");
+        const auto& result = draft.document();
+        expectRoundtrip(result,expected);
+        ASSERT_EQ(result.entities().size(),3);
+        for (int i : {1,2}) {
+            const auto& brushes = result.entities().at(i).brushes;
+            ASSERT_EQ(brushes.size(),1);
+            ASSERT_EQ(brushes.first().faces.size(),1);
+            EXPECT_EQ(result.view(brushes.first().span),block);
+            EXPECT_EQ(result.view(brushes.first().faces.first().span),face);
+            EXPECT_EQ(result.view(brushes.first().faces.first().texture),"GRID");
+        }
+        ASSERT_EQ(result.diagnostics().size(),opaque ? 1 : 0);
+        if (opaque) EXPECT_EQ(result.view(result.diagnostics().first().span),"unsupported { x }");
+    }
+}
+
+TEST(MapDocument, CommonAndExceptionalNumbersMatchQtIncludingNegativeZero) {
+    auto parse = [](const QByteArray& number) {
+        return MapDocument::parse("{\n{\n( "+number+" 0 0 ) ( 1 0 0 ) ( 0 1 0 ) GRID 0 0 0 1 1\n}\n}\n");
+    };
+    for (const auto* token : {"0","-0","-0.000","123456789012345","-1048576","12.015625","-.25",
+                             "+1.5","1.","00100","0.00000000000001","999999999999999.75","1.023e-6"}) {
+        SCOPED_TRACE(token);
+        auto result = parse(token);
+        ASSERT_TRUE(result);
+        ASSERT_EQ(result.value().region(),MapRegion::Known);
+        const double expected = QByteArrayView(token).toDouble();
+        const double actual = result.value().entities().first().brushes.first().faces.first().points[0][0];
+        EXPECT_EQ(actual,expected);
+        EXPECT_EQ(std::signbit(actual),std::signbit(expected));
+    }
+    for (const auto* token : {"-","1.2.3","--3","1e999","42junk","NaN","-inf","+"}) {
+        auto result = parse(token);
+        ASSERT_TRUE(result);
+        EXPECT_NE(result.value().region(),MapRegion::Known) << token;
+    }
+}
 
 TEST(MapDocument, ReadsEntireSyntheticRoomAndProjectsAxes) {
     const QString path = QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map");

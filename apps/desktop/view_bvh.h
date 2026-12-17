@@ -1,0 +1,129 @@
+#pragma once
+#include <QMatrix4x4>
+#include <algorithm>
+#include <array>
+#include <vector>
+
+namespace gams {
+struct ViewBounds {
+    QVector3D lo, hi;
+    void include(const ViewBounds& b) {
+        for (int k = 0; k < 3; ++k) {
+            lo[k] = std::min(lo[k], b.lo[k]);
+            hi[k] = std::max(hi[k], b.hi[k]);
+        }
+    }
+    bool intersects(const ViewBounds& b) const {
+        for (int k = 0; k < 3; ++k)
+            if (lo[k] > b.hi[k] || hi[k] < b.lo[k]) return false;
+        return true;
+    }
+    bool ray(QVector3D eye, QVector3D direction, float end) const {
+        float start = 0;
+        for (int k = 0; k < 3; ++k) {
+            // Keep grazes at the rounded edges of reconstructed brush polygons.
+            const float a = lo[k] - .25f - eye[k], b = hi[k] + .25f - eye[k];
+            if (!direction[k]) {
+                if (a > 0 || b < 0) return false;
+            } else {
+                const float u = a / direction[k], v = b / direction[k];
+                start = std::max(start, std::min(u,v));
+                end = std::min(end, std::max(u,v));
+                if (start > end) return false;
+            }
+        }
+        return true;
+    }
+};
+
+class ViewFrustum {
+    std::array<QVector4D,6> planes;
+  public:
+    // brush_vulkan.vert emits (lensX*x, lensY*y, 1, z). Depth is reversed.
+    ViewFrustum(const QMatrix4x4& view, float lensX, float lensY, float farClip) {
+        const auto z = view.row(2), x = view.row(0)*lensX, y = view.row(1)*lensY;
+        planes = {z+x, z-x, z+y, z-y, z-QVector4D(0,0,0,1),
+                  farClip > 0 ? QVector4D(0,0,0,farClip)-z : QVector4D{}};
+    }
+    bool operator()(const ViewBounds& b) const {
+        for (const auto& p : planes) {
+            const QVector3D extreme(p.x() < 0 ? b.lo.x() : b.hi.x(), p.y() < 0 ? b.lo.y() : b.hi.y(),
+                                    p.z() < 0 ? b.lo.z() : b.hi.z());
+            if (p.x()*extreme.x()+p.y()*extreme.y()+p.z()*extreme.z()+p.w() < -.25f)
+                return false;
+        }
+        return true;
+    }
+};
+
+// Stable input indices let callers retain draw order and equal-distance picking ties.
+class ViewBvh {
+    struct Node {
+        ViewBounds bounds;
+        int parent, left = -1, right = -1, item = -1;
+    };
+    std::vector<Node> nodes;
+    std::vector<int> leaves;
+    struct Item { ViewBounds bounds; int id; };
+    int split(Item* begin, Item* end, int parent) {
+        const int index = int(nodes.size());
+        auto box = begin->bounds;
+        for (auto it = begin+1; it < end; ++it) box.include(it->bounds);
+        nodes.push_back({box, parent});
+        if (end-begin == 1) {
+            leaves[begin->id] = index;
+            nodes[index].item = begin->id;
+        } else {
+            const auto span = box.hi - box.lo;
+            int k = span.x() > span.y() ? 0 : 1;
+            if (span.z() > span[k]) k = 2;
+            auto mid = begin + (end-begin)/2;
+            std::nth_element(begin, mid, end, [k](const Item& a, const Item& b) {
+                return a.bounds.lo[k]+a.bounds.hi[k] < b.bounds.lo[k]+b.bounds.hi[k];
+            });
+            nodes[index].left = split(begin,mid,index);
+            nodes[index].right = split(mid,end,index);
+        }
+        return index;
+    }
+    template<class Test, class Visit>
+    void query(int i, const Test& test, const Visit& visit) const {
+        const auto& n = nodes[i];
+        if (!test(n.bounds)) return;
+        if (n.item >= 0) visit(n.item);
+        else {
+            query(n.left,test,visit);
+            query(n.right,test,visit);
+        }
+    }
+  public:
+    template<class Bounds> void build(int count, Bounds bounds) {
+        nodes.clear();
+        leaves.resize(count);
+        if (!count) return;
+        nodes.reserve(2*count);
+        std::vector<Item> items;
+        items.reserve(count);
+        for (int i=0; i<count; ++i) items.push_back({bounds(i), i});
+        split(items.data(), items.data()+count, -1);
+    }
+    void extend(int item, const ViewBounds& added) {
+        auto box = nodes[leaves.at(item)].bounds;
+        box.include(added);
+        refit(item,box);
+    }
+    ViewBounds bounds(int item) const { return nodes[leaves.at(item)].bounds; }
+    void refit(int item, ViewBounds box) {
+        const int leaf = leaves.at(item);
+        nodes[leaf].bounds = box;
+        for (int i = nodes[leaf].parent; i >= 0; i = nodes[i].parent) {
+            auto& n = nodes[i];
+            n.bounds = nodes[n.left].bounds;
+            n.bounds.include(nodes[n.right].bounds);
+        }
+    }
+    template<class Test, class Visit> void query(const Test& test, const Visit& visit) const {
+        if (!nodes.empty()) query(0,test,visit);
+    }
+};
+} // namespace gams

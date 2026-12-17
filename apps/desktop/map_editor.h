@@ -59,6 +59,7 @@ class DistanceTool;
 class MapEditor final : public QWidget {
   public:
     explicit MapEditor(EntityStudio& studio, QWidget* parent = nullptr, QString shapeLibraryDirectory = {});
+    ~MapEditor() override;
     int selectedEntity() const;
     const BrushScene& brushScene() const { return scene; }
     void showEntityGuide();
@@ -109,6 +110,7 @@ class MapEditor final : public QWidget {
     void selectMaterial(const QString& name);
     void setPreviewRadPath(const QString& path) { previewRadPath = path; }
     void frame();
+    void setPerspectivePose(QVector3D eye, float yaw, float pitch, float horizontalFov);
     void setModelRoots(const QStringList& roots, const QStringList& installedRoots);
     void rememberPickedAsset(int entity, const QString& reference, const QString& path);
     void locateEntity(int id, bool centerViews);
@@ -149,6 +151,7 @@ class MapEditor final : public QWidget {
     EntityStudio& studio;
     const QString shapeLibraryDirectory_;
     BrushScene scene;
+    BrushMeshCache meshCache;
     DistanceTool* ruler{};
     BrushScene* preparedBrushScene{};
     template<class Edit> auto runBrushEdit(const QString& label, Edit edit) -> std::invoke_result_t<Edit, MapDraft&>;
@@ -157,7 +160,7 @@ class MapEditor final : public QWidget {
     QString previewRadPath;
     std::optional<QHash<QString, QVector3D>> liveTextureLights;
     int texturePreviewBounces{1};
-    ViewRenderer viewRenderer{ViewRenderer::Automatic};
+    ViewRenderer viewRenderer{ViewRenderer::Vulkan};
     bool staticBrushCacheEnabled{};
     MapModels models;
     QFutureWatcher<FgdAssetCache> fgdPreload;
@@ -255,7 +258,7 @@ class MapEditor final : public QWidget {
     bool rotatePointAngles{true}, preserveMissingAngles{}, relinkClones{};
     bool viewScrollbars{}, tabletPen{}, fixedRotation{}, autoConfirmSelection{true};
     bool snapSelection{true}, escapeClears{}, arrowNudge{}, resizeAfterCreate{}, mouseNavigation{true};
-    bool textureAnimation{}, powerSaving{}, supersample{}, dragSelection{true};
+    bool textureAnimation{}, powerSaving{}, nativePixels{}, supersample{}, dragSelection{true};
     int historyLevels{64}, maxFps{};
     int hiddenGroups{};
     struct Bounds {

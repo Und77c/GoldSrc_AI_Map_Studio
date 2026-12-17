@@ -1,4 +1,8 @@
 #include "map_workspace.h"
+#include "bsp_page.h"
+#include "bsp_assets.h"
+#include "bsp_transfer.h"
+#include "bsp_view.h"
 #include "map_editor.h"
 #include "map_import.h"
 #include "user_preferences.h"
@@ -37,6 +41,11 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
     strip->setSpacing(6);
     column->addLayout(strip);
     column->addWidget(pages, 1);
+    auto* fps = new BspFrameRate(menuBar());
+    connect(pages, &QStackedWidget::currentChanged, fps, [this, fps] {
+        auto* page = activeBsp();
+        fps->track(page ? page->perspective : nullptr);
+    });
     mapList = new QToolButton;
     mapList->setObjectName("mapDocumentList");
     mapList->setPopupMode(QToolButton::InstantPopup);
@@ -47,7 +56,7 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
     auto* menu = new QMenu(mapList);
     mapList->setMenu(menu);
     connect(menu, &QMenu::aboutToShow, this, [this, menu] {
-        if (auto* current = activeDocument()) current->populateMapMenu(menu);
+        populateMapMenu(menu);
     });
     strip->addWidget(mapList);
     tabs = new QTabBar;
@@ -65,16 +74,16 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
                         "border-bottom-color: palette(highlight); font-weight: bold; }");
     strip->addWidget(tabs, 1);
     connect(tabs, &QTabBar::currentChanged, this, [this](int i) {
-        if (auto* page = static_cast<Window*>(pages->widget(i))) activate(page);
+        if (auto* page = pageAt(i)) activatePage(page);
     });
     connect(tabs, &QTabBar::tabBarClicked, this, [this](int i) {
         // Clicking the already selected tab does not emit currentChanged.
-        auto* page = activeDocument();
-        if (page && i == pages->currentIndex() && page->editor->viewportLayout()->mapWindow()->isMinimized())
-            activate(page);
+        auto* page = pageAt(i);
+        if (page && i == pages->currentIndex() && views(page)->mapWindow()->isMinimized())
+            activatePage(page);
     });
     connect(tabs, &QTabBar::tabCloseRequested, this, [this](int i) {
-        if (auto* page = static_cast<Window*>(pages->widget(i))) requestClose(page);
+        if (auto* page = pageAt(i)) closePage(page);
     });
     area->setObjectName("mapWindowArea");
     area->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
@@ -95,6 +104,7 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
                 current->showMapFile(path, filter, false);
                 continue;
             }
+            if (openBspIfSelected(this, path)) continue;
             const auto result = open([&](Window& target) { return target.loadMapFile(path, filter); });
             if (result) rememberOpenedMapDirectory(path);
             else if (!result.error().message.isEmpty())
@@ -103,9 +113,9 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
     });
     connect(area, &QMdiArea::subWindowActivated, this, [this](QMdiSubWindow* sub) {
         if (!sub || switching) return;
-        if (auto* page = documentFor(sub); page && page != activeDocument()) {
-            page->editor->viewportLayout()->showFourViews();
-            activate(page);
+        if (auto* page = documentFor(sub); page && page != pages->currentWidget()) {
+            views(page)->showFourViews();
+            activatePage(page);
         }
     });
     open([](Window&) -> Result<bool> { return true; });
@@ -117,8 +127,21 @@ void MapWorkspace::showEvent(QShowEvent* event) {
     QMainWindow::showEvent(event);
     if (firstShow) {
         firstShow = false;
-        if (auto* current = activeDocument()) current->editor->viewportLayout()->mapWindow()->showMaximized();
+        if (auto* current = pageAt(pages->currentIndex())) views(current)->mapWindow()->showMaximized();
     }
+}
+
+void MapWorkspace::changeEvent(QEvent* event) {
+    QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::WindowStateChange) updateBspLayout();
+}
+
+void MapWorkspace::updateBspLayout() {
+    auto* bsp = activeBsp();
+    const bool compact = bsp && isFullScreen();
+    tabs->setVisible(!compact);
+    mapList->setVisible(!compact);
+    if (bsp) bsp->setCompact(compact);
 }
 
 void MapWorkspace::offerBeginnerGuide() {
@@ -132,26 +155,39 @@ void MapWorkspace::offerBeginnerGuide() {
 
 MapWorkspace::~MapWorkspace() {
     switching = true;
-    for (auto* doc : documents()) {
-        doc->editor->viewportLayout()->detachMapArea();
-    }
+    for (int i = 0; i < pages->count(); ++i) views(pageAt(i))->detachMapArea();
     area->setParent(this);
 }
 
 Window* MapWorkspace::activeDocument() const {
-    return static_cast<Window*>(pages->currentWidget());
+    return dynamic_cast<Window*>(pages->currentWidget());
+}
+BspPage* MapWorkspace::activeBsp() const {
+    return dynamic_cast<BspPage*>(pages->currentWidget());
+}
+QMainWindow* MapWorkspace::pageAt(int index) const {
+    return qobject_cast<QMainWindow*>(pages->widget(index));
+}
+ViewportLayout* MapWorkspace::views(QMainWindow* page) {
+    if (auto* bsp = dynamic_cast<BspPage*>(page)) return bsp->layout;
+    return static_cast<Window*>(page)->editor->viewportLayout();
+}
+QString MapWorkspace::pagePath(QMainWindow* page) {
+    if (auto* bsp = dynamic_cast<BspPage*>(page)) return bsp->path;
+    return static_cast<Window*>(page)->studio.openedPath();
 }
 
 QList<Window*> MapWorkspace::documents() const {
+    // Editing, compilation and discard checks apply only to MAP drafts.
     QList<Window*> result;
     for (int index = 0; index < pages->count(); ++index)
-        result << static_cast<Window*>(pages->widget(index));
+        if (auto* doc = dynamic_cast<Window*>(pageAt(index))) result << doc;
     return result;
 }
 
-Window* MapWorkspace::documentFor(QMdiSubWindow* sub) const {
-    for (auto* page : documents())
-        if (page->editor->viewportLayout()->mapWindow() == sub) return page;
+QMainWindow* MapWorkspace::documentFor(QMdiSubWindow* sub) const {
+    for (int i = 0; i < pages->count(); ++i)
+        if (views(pageAt(i))->mapWindow() == sub) return pageAt(i);
     return nullptr;
 }
 
@@ -184,22 +220,37 @@ void MapWorkspace::reuse(Window* document, const Project& requested) {
     document->statusBar()->showMessage(message, 6000);
 }
 
+void MapWorkspace::populateMapMenu(QMenu* menu) {
+    menu->clear();
+    for (int i = 0; i < pages->count(); ++i) {
+        auto* page = pageAt(i);
+        auto* doc = dynamic_cast<Window*>(page);
+        const auto path = pagePath(page);
+        auto name = doc && doc->untitledMapPath == path ? QFileInfo(path).fileName() : QDir::toNativeSeparators(path);
+        if (doc && doc->mapDirty) name += " *";
+        auto* item = menu->addAction(name.replace('&', "&&"));
+        item->setCheckable(true);
+        item->setChecked(page == pages->currentWidget());
+        connect(item, &QAction::triggered, page, [this, page] { activatePage(page); });
+    }
+}
+
 void MapWorkspace::refreshTabs() {
     const QSignalBlocker block(tabs);
-    const auto docs = documents();
-    mapList->setText(uiText("已打开 %1 张地图").arg(docs.size()));
+    const int count = pages->count();
+    mapList->setText(uiText("已打开 %1 张地图").arg(count));
     mapList->setToolTip(uiText("已打开的地图"));
-    mapList->setEnabled(!docs.isEmpty());
+    mapList->setEnabled(count > 0);
     tabs->setAccessibleName(uiText("已打开的地图"));
-    while (tabs->count() > docs.size()) tabs->removeTab(tabs->count() - 1);
+    while (tabs->count() > count) tabs->removeTab(tabs->count() - 1);
     QHash<QString, QStringList> folders;
-    for (auto* doc : docs) {
-        const QFileInfo file(doc->studio.openedPath());
+    for (int i = 0; i < count; ++i) {
+        const QFileInfo file(pagePath(pageAt(i)));
         folders[file.fileName().toCaseFolded()].append(file.absolutePath());
     }
-    for (int i = 0; i < docs.size(); ++i) {
-        const auto* doc = docs[i];
-        const auto path = doc->studio.openedPath();
+    for (int i = 0; i < count; ++i) {
+        const auto* doc = dynamic_cast<Window*>(pageAt(i));
+        const auto path = pagePath(pageAt(i));
         const QFileInfo file(path);
         auto label = file.fileName();
         const auto& group = folders.value(label.toCaseFolded());
@@ -212,21 +263,19 @@ void MapWorkspace::refreshTabs() {
             })) ++depth;
             label += "  ·  " + QDir::toNativeSeparators(parent.section('/', -depth));
         }
-        if (doc->mapDirty) label.prepend("* ");
+        if (doc && doc->mapDirty) label.prepend("* ");
         label.replace('&', "&&");
         if (i == tabs->count()) tabs->addTab(label);
         else tabs->setTabText(i, label);
         tabs->setTabData(i, path);
-        const auto location = path == doc->untitledMapPath ? file.fileName() : QDir::toNativeSeparators(path);
-        tabs->setTabToolTip(i, location + (doc->mapDirty ? "\n" + uiText("有未保存的改动") : QString()));
+        const auto location = doc && path == doc->untitledMapPath ? file.fileName() : QDir::toNativeSeparators(path);
+        tabs->setTabToolTip(i, location + (doc && doc->mapDirty ? "\n" + uiText("有未保存的改动") : QString()));
     }
     tabs->setCurrentIndex(pages->currentIndex());
 }
 
 Result<Window*> MapWorkspace::open(const std::function<Result<bool>(Window&)>& load) {
     QScopedValueRollback guard(switching, true);
-    auto* previous = activeDocument();
-    auto* previousSub = previous ? previous->editor->viewportLayout()->mapWindow() : nullptr;
     auto page = std::make_unique<Window>(this);
     auto loaded = load(*page);
     if (!loaded) return loaded.error();
@@ -234,26 +283,64 @@ Result<Window*> MapWorkspace::open(const std::function<Result<bool>(Window&)>& l
         reuse(existing, page->project);
         return existing;
     }
+    auto* document = page.release();
+    addPage(document);
+    return document;
+}
+
+Result<BspPage*> MapWorkspace::openBsp(const QString& path) {
+    const QFileInfo file(path);
+    for (int i = 0; i < pages->count(); ++i) {
+        auto* bsp = dynamic_cast<BspPage*>(pageAt(i));
+        if (bsp && QFileInfo(bsp->path) == file) {
+            activatePage(bsp);
+            return bsp;
+        }
+    }
+    const auto loaded = BspSource::read(path);
+    if (!loaded) return loaded.error();
+    QScopedValueRollback guard(switching, true);
+    auto profile=BspProfile::configured();
+    auto* editor=activeDocument();
+    if (!editor) editor=documents().value(0);
+    if (editor) {
+        profile.catalog=editor->studio.catalog();
+        profile.fgds=editor->studio.fgdPaths();
+        profile.compilerFgds=editor->toolResources.fgds;
+        profile.wads=editor->toolResources.wads;
+        profile.roots=editor->editorAssetRoots;
+    }
+    auto* bsp = new BspPage(file.absoluteFilePath(), loaded.value(), profile, this);
+    auto* maps = bsp->menuBar()->addMenu(uiText("已打开的地图"));
+    connect(maps, &QMenu::aboutToShow, this, [this, maps] { populateMapMenu(maps); });
+    addPage(bsp);
+    return bsp;
+}
+
+void MapWorkspace::addPage(QMainWindow* document) {
+    auto* previous = pageAt(pages->currentIndex());
+    auto* previousSub = previous ? views(previous)->mapWindow() : nullptr;
     QRect previousRect;
-    if (previousSub) {
+    // Keep the editor's maximized layout when opening a read-only reference beside it.
+    const bool cascade = previousSub && dynamic_cast<Window*>(previous) && dynamic_cast<Window*>(document);
+    if (cascade) {
         if (previousSub->isMaximized()) previousSub->showNormal();
         previousRect = previousSub->isMinimized() ? previousSub->property("normalViewRect").toRect()
                                                   : previousSub->geometry();
         if (!previousRect.isValid()) previousRect = QRect(0, 0, 640, 360);
     }
-    auto* document = page.release();
     pages->addWidget(document);
     document->menuBar()->hide();
-    auto* layout = document->editor->viewportLayout();
+    auto* layout = views(document);
     auto* sub = layout->mapWindow();
     layout->attachMapArea(area);
-    layout->closeMap = [this, document] { requestClose(document); };
+    layout->closeMap = [this, document] { closePage(document); };
     connect(document, &QWidget::windowTitleChanged, this, [this, document] {
-        if (activeDocument() == document) setWindowTitle(document->windowTitle());
+        if (pages->currentWidget() == document) setWindowTitle(document->windowTitle());
     });
     display(document);
     refreshTabs();
-    if (previousSub) {
+    if (cascade) {
         sub->showNormal();
         auto rect = previousRect.translated(24, 24);
         if (!area->viewport()->rect().contains(rect)) rect.moveTopLeft(QPoint(0, 0));
@@ -261,47 +348,63 @@ Result<Window*> MapWorkspace::open(const std::function<Result<bool>(Window&)>& l
     } else if (isVisible()) {
         sub->showMaximized();
     }
-    return document;
 }
 
-void MapWorkspace::display(Window* document) {
+void MapWorkspace::display(QMainWindow* document) {
+    const bool fromBsp = activeBsp() != nullptr;
     if (auto* old = activeDocument(); old && old != document) old->editor->interruptHeldGestures();
-    auto* layout = document->editor->viewportLayout();
+    auto* layout = views(document);
     layout->displayMapArea();
     pages->setCurrentWidget(document);
+    updateBspLayout();
     const QSignalBlocker block(tabs);
     tabs->setCurrentIndex(pages->currentIndex());
     auto* bar = menuBar();
     for (auto* action : bar->actions()) bar->removeAction(action);
+    if (activeBsp()) bar->addMenu(emptyFileMenu);
     bar->addActions(document->menuBar()->actions());
     setWindowTitle(document->windowTitle());
-    setWindowModified(document->mapDirty);
+    setWindowModified(activeDocument() && activeDocument()->mapDirty);
     layout->revealDocument();
     area->setActiveSubWindow(layout->mapWindow());
+    // Paste is bound to a map viewport. A tab click must be enough to receive Ctrl+V.
+    if (fromBsp && activeDocument()) {
+        if (auto* pane = layout->activeView(); pane && pane->isVisible())
+            pane->setFocus(Qt::OtherFocusReason);
+    }
 }
 
 void MapWorkspace::activate(Window* document) {
+    activatePage(document);
+}
+void MapWorkspace::activatePage(QMainWindow* document) {
     if (switching || pages->indexOf(document) < 0) return;
     QScopedValueRollback guard(switching, true);
     display(document);
 }
 
 void MapWorkspace::requestClose(Window* document) {
+    closePage(document);
+}
+void MapWorkspace::closePage(QMainWindow* document) {
     if (closing) {
         QTimer::singleShot(0, this, &QWidget::close);
         return;
     }
     if (pages->indexOf(document) < 0) return;
-    if (document->busy()) {
-        document->closePending_ = true;
-        if (document->adapter) document->adapter->cancel();
+    auto* draft = dynamic_cast<Window*>(document);
+    if (draft && draft->busy()) {
+        draft->closePending_ = true;
+        if (draft->adapter) draft->adapter->cancel();
         return;
     }
-    activate(document);
-    document->closePending_ = false;
-    if (!document->studio.allowDiscard()) return;
+    activatePage(document);
+    if (draft) {
+        draft->closePending_ = false;
+        if (!draft->studio.allowDiscard()) return;
+    }
     QScopedValueRollback guard(switching, true);
-    auto* sub = document->editor->viewportLayout()->mapWindow();
+    auto* sub = views(document)->mapWindow();
     const auto order = area->subWindowList(QMdiArea::ActivationHistoryOrder);
     for (auto it = order.crbegin(); it != order.crend(); ++it) {
         auto* candidate = *it;
@@ -311,8 +414,8 @@ void MapWorkspace::requestClose(Window* document) {
             break;
         }
     }
+    if (draft && documents().size() == 1) draft->editor->saveSessionLayout();
     if (pages->count() == 1) {
-        document->editor->saveSessionLayout();
         // The shared MDI area must outlive the last page that displayed it.
         area->setParent(this);
         menuBar()->clear();
@@ -321,8 +424,9 @@ void MapWorkspace::requestClose(Window* document) {
         setWindowTitle((QStringLiteral("GoldSrc AI Map Studio ") + QCoreApplication::applicationVersion()).trimmed());
     }
     pages->removeWidget(document);
+    updateBspLayout();
     refreshTabs();
-    document->editor->viewportLayout()->detachMapArea();
+    views(document)->detachMapArea();
     document->deleteLater();
 }
 
@@ -403,7 +507,14 @@ void MapWorkspace::closeEvent(QCloseEvent* event) {
     }
     exitApproved = false;
     userPreferences::store().setValue("editor/layout/windowGeometry", saveGeometry());
-    if (auto* current = activeDocument()) current->editor->saveSessionLayout();
+    // When a BSP is in front, retain the most recently used MAP layout.
+    const auto order = area->subWindowList(QMdiArea::ActivationHistoryOrder);
+    for (auto it = order.crbegin(); it != order.crend(); ++it) {
+        if (auto* draft = dynamic_cast<Window*>(documentFor(*it))) {
+            draft->editor->saveSessionLayout();
+            break;
+        }
+    }
     event->accept();
 }
 }

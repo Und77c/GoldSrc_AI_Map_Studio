@@ -1,0 +1,7 @@
+tag,desktop_ms,gap_ms,dxgi_frames,input_events,recent_late_ms,observation
+vk6_Abyss_base_30_3_move_try0,769.7803,16.5992,2,2,0.5835,below_change_threshold
+vk6_Abyss_final_30_2_trace_try0,1254.4804,16.6117,1,2,0.8132,no_intermediate_present
+vk6_Abyss_final_30_2_trace_try0,2763.2732,25.1106,2,3,1.0159,below_change_threshold
+vk6_Abyss_final_30_2_trace_try0,2796.6712,16.7912,1,2,0.9764,no_intermediate_present
+vk6_Abyss_final_30_2_trace_try0,2838.3014,16.632,1,2,0.9815,no_intermediate_present
+vk6_Abyss_final_30_2_trace_try0,3296.796,16.8288,1,2,0.7495,no_intermediate_present

@@ -104,9 +104,8 @@ Result<QByteArray> textured(const MapDocument& doc, const MapBrush& brush, const
     for (const auto& face : brush.faces) changes.insert(face.texture.begin,{face.texture,texture});
     return rewriteMapSpans(doc.view(brush.span),brush.span.begin,changes);
 }
-} // namespace
-
-Result<MountainJoin> planMountainJoin(const MapDraft& draft, const BrushScene& scene, const BrushKeys& selected) {
+struct RidgePair { Ridge x, y; };
+Result<RidgePair> findRidges(const MapDraft& draft, const BrushScene& scene, const BrushKeys& selected) {
     const auto& doc = draft.document();
     Pieces mountains;
     QSet<QUuid> groups;
@@ -140,6 +139,26 @@ Result<MountainJoin> planMountainJoin(const MapDraft& draft, const BrushScene& s
     if (x.hi.x()-x.lo.x() < x.hi.y()-x.lo.y()) std::swap(x,y);
     if (x.hi.x()-x.lo.x() <= x.hi.y()-x.lo.y() || y.hi.y()-y.lo.y() <= y.hi.x()-y.lo.x())
         return invalid("这次需要一座沿 X 轴、另一座沿 Y 轴的山体。");
+    return RidgePair{x,y};
+}
+} // namespace
+
+bool isMountainPair(const MapDraft& draft, const BrushScene& scene, const BrushKeys& selected) {
+    if (scene.omitted || selected.size() < 2 || selected.size() > 2048) return false;
+    // Reject ordinary selections before scanning the scene for complete groups.
+    const auto [owner,index] = *selected.cbegin();
+    const auto row = draft.rowOfEntity(owner);
+    const auto& doc = draft.document();
+    if (row < 0 || index < 0 || index >= doc.entities()[row].brushes.size() ||
+        !doc.view(doc.entities()[row].brushes[index].span).contains(mountainTag)) return false;
+    return bool(findRidges(draft,scene,selected));
+}
+
+Result<MountainJoin> planMountainJoin(const MapDraft& draft, const BrushScene& scene, const BrushKeys& selected) {
+    const auto pair = findRidges(draft,scene,selected);
+    if (!pair) return pair.error();
+    const auto& [x,y] = pair.value();
+    const auto& doc = draft.document();
     MountainJoin result;
     result.horizontal = int(x.pieces.size());
     result.vertical = int(y.pieces.size());

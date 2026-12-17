@@ -1,0 +1,4 @@
+left,right,stage,width,height,max_error,pixels_changed,over2,over8,mean_max_error,bbox
+r6snapold,r6snapnew,start,1920,1080,1,50325,0,0,0.024269386574074073,"(526, 0, 924, 244)"
+r6snapold,r6snapnew,forward,1920,1080,1,49212,0,0,0.02373263888888889,"(517, 0, 923, 236)"
+r6snapold,r6snapnew,return,1920,1080,1,51598,0,0,0.02488329475308642,"(525, 0, 924, 244)"

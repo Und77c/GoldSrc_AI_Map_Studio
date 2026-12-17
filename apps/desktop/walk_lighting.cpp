@@ -527,7 +527,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests) {
     };
     for (auto& request : requests) {
         request.result = {};
-        if (!request.brush || (sources.isEmpty() && emission.isEmpty())) continue;
+        if (!request.brush || !hasSurfaceLighting()) continue;
         if (auto* tile = cachedSurface(*request.brush, request.faceIndex)) {
             request.result = resolve(*tile);
             continue;
@@ -585,7 +585,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests) {
 }
 
 const WalkLightmap* WalkLighting::surface(const SceneBrush& brush, int index, int axis) {
-    if (sources.isEmpty() && emission.isEmpty()) return nullptr;
+    if (!hasSurfaceLighting()) return nullptr;
     if (auto* tile = cachedSurface(brush, index)) return &resolve(*tile);
     SurfaceRequest request{&brush, index, axis, {}};
     sampleSurfaces({&request, 1});

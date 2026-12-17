@@ -31,6 +31,7 @@ namespace guidance { class Session; }
 struct FirstMapProgress;
 class MapDraft;
 class MapEditor;
+struct BrushScene;
 class FgdCatalog;
 class TutorModel;
 class ToolGuide;
@@ -86,6 +87,8 @@ struct QuestionContext {
     QAction* lessonTool{};
     const guidance::Session* practice{};
     QSet<QPair<int,int>> brushes;
+    const BrushScene* selectionScene{};
+    QPair<int,int> linkPair{-1,-1};
     QString helpText() const { return readHelp ? readHelp() : lessonHelp; }
 };
 
@@ -141,6 +144,8 @@ QString doorConnections(const MapDraft& draft, int id, bool upstream);
 
 class AssistantQuestions final : public QDockWidget {
   public:
+    enum class SelectionAction { None, Mountains, Bend, Extend, Properties, Link };
+    std::function<void(SelectionAction)> runSelectionAction;
     explicit AssistantQuestions(QWidget* parent, std::function<QuestionContext()> capture,
                                 QNetworkAccessManager* transport = nullptr);
     enum class ApiState { Disabled, Enabled, Unavailable };
@@ -177,6 +182,11 @@ class AssistantQuestions final : public QDockWidget {
   private:
     void setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMenu* courses);
     void refreshMapOptions();
+    void updateSelectionAction(const QuestionContext&);
+    SelectionAction selectionAction = SelectionAction::None;
+    QPushButton* selectionButton{};
+    bool selectionReady{};
+    QPair<int,int> linkPair{-1,-1};
     void updateAssistantMode();
     bool inChat() const;
     QString brushSummary(const QuestionContext& state) const;

@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "editor_materials.h"
+#include "map_memory.h"
 #include "missing_texture.h"
 #include "zhlt_texture_help.h"
 #include <QFileInfo>
@@ -127,6 +128,21 @@ void EditorMaterials::setBrightness(int percent) {
 int EditorMaterials::rowCount(const QModelIndex& parent) const {
     return parent.isValid() ? 0 : int(rows.size());
 }
+static QImage decodeImage(const wad::Archive& archive, int entry, int mip, int brightness) {
+    auto result = archive.image(entry, mip);
+    if (!result) return {};
+    if (brightness == 100) return result.value();
+    auto pixels = result.value().convertToFormat(QImage::Format_ARGB32);
+    auto channel = [brightness](int value) { return qMin(255, (value * brightness + 50) / 100); };
+    for (int y = 0; y < pixels.height(); ++y) {
+        auto* line = reinterpret_cast<QRgb*>(pixels.scanLine(y));
+        for (int x = 0; x < pixels.width(); ++x) {
+            const auto p = line[x];
+            line[x] = qRgba(channel(qRed(p)), channel(qGreen(p)), channel(qBlue(p)), qAlpha(p));
+        }
+    }
+    return pixels;
+}
 QImage EditorMaterials::image(int row, int mip) const {
     const auto& m = rows[row];
     const auto& s = sources[m.source];
@@ -139,19 +155,7 @@ QImage EditorMaterials::image(int row, int mip) const {
         if (!archives.insert(m.source, archive, archiveCost(*archive)))
             return {};
     }
-    auto result = archive->image(m.entry, mip);
-    if (!result) return {};
-    if (brightness_ == 100) return result.value();
-    auto pixels = result.value().convertToFormat(QImage::Format_ARGB32);
-    auto channel = [this](int value) { return qMin(255, (value * brightness_ + 50) / 100); };
-    for (int y = 0; y < pixels.height(); ++y) {
-        auto* line = reinterpret_cast<QRgb*>(pixels.scanLine(y));
-        for (int x = 0; x < pixels.width(); ++x) {
-            const auto p = line[x];
-            line[x] = qRgba(channel(qRed(p)), channel(qGreen(p)), channel(qBlue(p)), qAlpha(p));
-        }
-    }
-    return pixels;
+    return decodeImage(*archive,m.entry,mip,brightness_);
 }
 QPixmap EditorMaterials::thumbnail(int row) const {
     if (row < 0 || row >= rows.size())
@@ -336,17 +340,54 @@ void EditorMaterials::updateUsed(QHash<QString, int> counts) {
             if (find(key) == i && !wanted.contains(key) && !textures.contains(key)) needed << i;
         }
     }
-    for (int row : needed) {
-        const auto& m = rows[row];
-        if (qint64(m.size.width()) * m.size.height() * 4 > budget)
-            continue;
-        auto pixels = image(row, 0).convertToFormat(QImage::Format_ARGB32);
-        if (pixels.isNull()) {
-            if (wanted.contains(m.name.toUpper())) textures.insert(m.name.toUpper(), missingMapTexture());
-            continue;
+    // Reserve bytes in palette order before dispatch. Workers only read
+    // immutable archives. QCache lookups, eviction and publication stay here.
+    struct Decode {
+        int row;
+        const wad::Archive* archive;
+        int entry;
+        QImage pixels;
+    };
+    QList<Decode> batch;
+    for (qsizetype next = 0; next < needed.size();) {
+        batch.clear();
+        qsizetype reserved = 0;
+        while (next < needed.size() && batch.size() < 128 && reserved < 16*1024*1024) {
+            const int row = needed[next];
+            const auto& m = rows[row];
+            const auto bytes = qsizetype(m.size.width()) * m.size.height() * 4;
+            if (bytes > budget - reserved) {
+                if (!batch.isEmpty()) break;
+                ++next;
+                continue;
+            }
+            const auto* archive = archives.object(m.source);
+            if (!archive) break; // Reopening can evict a pending source.
+            batch.append({row,archive,m.entry,{}});
+            reserved += bytes;
+            ++next;
         }
-        budget -= pixels.sizeInBytes();
-        textures.insert(m.name.toUpper(), std::move(pixels));
+        auto decode = [brightness = brightness_](Decode& job) {
+            job.pixels = mapMemory::renderPixels(decodeImage(*job.archive,job.entry,0,brightness));
+        };
+        if (batch.isEmpty()) {
+            if (next == needed.size()) break;
+            const int row = needed[next++];
+            batch.append({row,nullptr,0,mapMemory::renderPixels(image(row,0))});
+        } else if (batch.size() > 1 && reserved >= 1024*1024) {
+            QtConcurrent::blockingMap(batch,decode);
+        } else {
+            for (auto& job : batch) decode(job);
+        }
+        for (auto& job : batch) {
+            const auto key = rows[job.row].name.toUpper();
+            if (job.pixels.isNull()) {
+                if (wanted.contains(key)) textures.insert(key, missingMapTexture());
+                continue;
+            }
+            budget -= job.pixels.sizeInBytes();
+            textures.insert(key,std::move(job.pixels));
+        }
     }
     if (changed && !rows.isEmpty())
         emit dataChanged(index(0), index(rowCount() - 1), {UsedRole, Qt::ToolTipRole});

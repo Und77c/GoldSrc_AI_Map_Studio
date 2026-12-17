@@ -6,6 +6,7 @@
 #include <QMatrix4x4>
 #include <QFuture>
 #include <memory>
+#include <vector>
 
 namespace gams {
 struct EditorCamera;
@@ -27,10 +28,14 @@ struct MapModel {
     int sequence{}, skin{}, body{};
     float scale{1};
     mdl::Bounds localBounds() const;
+    mdl::Bounds localPoseBounds(double seconds) const;
     qint64 triangleCount() const;
     float hitDistance(QVector3D eye, QVector3D ray, float nearest, double seconds, float wireTolerance = 0) const;
     using DrawFace = std::function<void(const std::array<QVector3D, 3>&, const mdl::Triangle&, const QImage*)>;
     void faces(double seconds, const DrawFace& draw) const;
+    struct BindVertex { QVector3D position; int bone; };
+    std::vector<BindVertex> bindVertices() const;
+    QList<QMatrix4x4> poseAt(double seconds) const;
     struct GridMesh {
         QList<std::array<QVector3D, 3>> triangles;
         QVector3D low, high;
@@ -44,6 +49,7 @@ struct MapSprite {
     bool editorIcon{};
     QList<double> frameEnds;
     float scale{1};
+    int timeline{-1}; // Shared asset and rate within this refresh.
     int frameAt(double seconds) const;
 };
 enum class FgdAssetState { Loaded, Missing, Failed };
@@ -75,22 +81,33 @@ class MapModels {
     void preloadFgdAssets(const QStringList& fgdFiles);
     QFuture<FgdAssetCache> preloadLocalFgdAssets(const FgdCatalog&);
     void refresh(const MapDraft&, const QList<ScenePoint>&, const FgdCatalog& = {});
+    using FieldLookup = std::function<QString(int, const char*)>;
+    void refreshBsp(const QString& sourcePath, const QList<ScenePoint>& points, const FgdCatalog& catalog,
+                    const FieldLookup& field);
     ModelLoadReport loadReport(const EditorCamera* camera = nullptr, QSize viewport = {}) const;
     const MapModel* get(int id) const {
         const auto it = instances.constFind(id);
         return it == instances.cend() ? nullptr : &it.value();
     }
     const MapSprite* sprite(int id) const {
-        const auto it = sprites.constFind(id);
-        return it == sprites.cend() ? nullptr : &it.value();
+        if (sprites.isEmpty()) return nullptr;
+        const int index = id >= 0 && id < spriteIds.size() ? spriteIds[id] : sparseSpriteIds.value(id,-1);
+        return index < 0 ? nullptr : &sprites[index];
     }
+    int spriteTimelines() const { return timelines; }
+    qsizetype spriteCount() const { return sprites.size(); }
 
   private:
+    void refreshInstances(const QString& sourcePath, const QList<ScenePoint>& points,
+                          const FgdCatalog& catalog, const FieldLookup& field, bool bsp);
     QHash<int, MapModel> instances;
     QHash<int, QString> loadPaths;
     QHash<QString, std::shared_ptr<const mdl::Model>> files;
     QFuture<FgdAssetCache> localFgdAssets;
-    QHash<int, MapSprite> sprites;
+    QList<MapSprite> sprites;
+    QList<int> spriteIds;
+    QHash<int,int> sparseSpriteIds;
+    int timelines{};
     QHash<QString, std::shared_ptr<const spr::Sprite>> spriteFiles;
     QHash<QString, std::shared_ptr<const mdl::Model>> bundledModels;
     QHash<QString, std::shared_ptr<const spr::Sprite>> bundledSprites;

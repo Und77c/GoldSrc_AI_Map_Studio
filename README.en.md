@@ -57,7 +57,7 @@ Press **F9** to choose which stages to run. In expert mode, enter `-threads 2` f
 | Operating system | Tested on Windows 10 22H2 x64 (build 19045), with native x64 and with x86 under WoW64. |
 | Processor | x64, or x86 with SSE2. Two cores are an estimate for small maps. |
 | Memory | Allow an estimated 4 GB of system RAM for small maps. The x64 editor peaked at about 279 MiB when starting with an empty window. |
-| Graphics | The main editor uses Vulkan 1.1 for GPU rendering in the 3D viewport and F5 walkthrough. |
+| Graphics | MAP views, F5 walkthroughs and the BSP viewer use Vulkan 1.1. The editor ignores saved renderer choices from older versions. |
 | Storage | The x86 ZIP is 94.7 MiB, or 217.5 MiB extracted. The x64 ZIP is 75.7 MiB, or 177.2 MiB extracted. Allow extra space for maps and build output. |
 
 Low-end hardware and native 32-bit Windows have not been tested.

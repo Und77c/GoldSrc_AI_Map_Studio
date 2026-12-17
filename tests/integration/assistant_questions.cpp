@@ -2758,6 +2758,141 @@ TEST(MapAssistant, LocalizedRecheckUsesCurrentDataAndFitsTheDock) {
     }
 }
 
+TEST(MapAssistant, SelectionActionOffersMountainPracticeFor256Brushes) {
+    MapWorkspace host;
+    host.resize(1420,870);
+    host.show();
+    host.activateWindow();
+    auto* source = host.activeDocument();
+    auto* editor = static_cast<MapEditor*>(source->centralWidget());
+    auto* studio = static_cast<EntityStudio*>(source->findChild<QWidget*>("mapStudio"));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Mountain,{-320,0,0},{-64,96,80},2,16,"BRICK_OXIDE",false,false,1.,37));
+    ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Mountain,{0,-320,0},{96,-64,80},2,16,"BRICK_OXIDE",false,false,1.,73));
+    studio->refreshDraft();
+    editor->showQuestions();
+    QTest::qWait(200);
+    editor->frame();
+    auto* dock = source->findChild<QDockWidget*>("assistantQuestions");
+    auto* action = dock->findChild<QPushButton*>("mapSelectionAction");
+    auto* top = editor->viewportLayout()->mapWindow()->findChild<QWidget*>("topView");
+    ASSERT_TRUE(action && top && !action->isVisible());
+    ASSERT_EQ(editor->brushScene().brushes.size(),256);
+    const auto before = d.document().originalBytes();
+    const auto revision = d.revision();
+    const auto bounds = top->rect().adjusted(8,8,-8,-8);
+    QTest::mousePress(top,Qt::LeftButton,{},bounds.topLeft());
+    QTest::mouseMove(top,bounds.bottomRight());
+    QTest::mouseRelease(top,Qt::LeftButton,{},bounds.bottomRight());
+    QTest::qWait(150);
+    ASSERT_TRUE(action->isVisible());
+    EXPECT_TRUE(action->text().contains("连接这两座山"));
+    EXPECT_TRUE(action->text().contains("练习副本"));
+    EXPECT_FALSE(dock->findChild<QPushButton*>("questionOptions")->isChecked());
+    const auto capture = qEnvironmentVariable("GAMS_GUIDE_CAPTURE");
+    if (!capture.isEmpty()) ASSERT_TRUE(dock->grab().save(capture + "/mountain-action.png"));
+    QTest::mouseClick(action,Qt::LeftButton);
+    ASSERT_NE(host.activeDocument(),source);
+    QTest::qWait(150);
+    EXPECT_TRUE(host.activeDocument()->findChild<QPushButton*>("pauseMountainDemo"));
+    EXPECT_EQ(d.revision(),revision);
+    EXPECT_EQ(d.document().originalBytes(),before);
+}
+
+TEST(MapAssistant, SelectionActionSwitchesBetweenExtensionBendAndEntityLink) {
+    Window w;
+    w.resize(1440,900);
+    w.show();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addBox({-48,-40,0},{48,-24,16},"GRID"));
+    ASSERT_TRUE(d.addBox({-48,24,0},{48,40,16},"GRID"));
+    studio->refreshDraft();
+    editor->showQuestions();
+    QTest::qWait(150);
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* action = w.findChild<QPushButton*>("mapSelectionAction");
+    auto* tabs = w.findChild<QTabBar*>("mapSections");
+    ASSERT_TRUE(top && action && tabs);
+    const auto pick = [&](int y, Qt::KeyboardModifiers mods) {
+        editor->frame();
+        const double scale = std::min(2.,.82*std::min(top->width()/256.,top->height()/128.));
+        QTest::mouseClick(top,Qt::LeftButton,mods,{top->width()/2,qRound(top->height()*.5-y*scale)});
+        QTest::qWait(100);
+    };
+    const auto before = d.revision();
+    pick(-32,{});
+    ASSERT_TRUE(action->isVisible());
+    EXPECT_EQ(action->text(),"沿笔画续建");
+    tabs->setCurrentIndex(1);
+    EXPECT_FALSE(action->isVisible());
+    pick(32,Qt::ControlModifier);
+    ASSERT_TRUE(action->isVisible());
+    ASSERT_EQ(action->text(),"弯道连接");
+    action->click();
+    ASSERT_TRUE(editor->pendingCurveBrushes());
+    EXPECT_FALSE(editor->pendingCurveBrushes().value().isEmpty());
+    EXPECT_EQ(d.revision(),before);
+    QTest::keyClick(top, Qt::Key_Escape);
+    ASSERT_TRUE(editor->pendingCurveBrushes().value().isEmpty());
+    editor->locateEntity(-1,false);
+    auto from = d.convertBrush(0,0,"func_button");
+    auto to = d.convertBrush(0,0,"func_door");
+    ASSERT_TRUE(from && to);
+    studio->refreshDraft();
+    const auto bytes = d.document().originalBytes();
+    pick(-32,{});
+    ASSERT_TRUE(action->isVisible());
+    EXPECT_EQ(action->text(),"实体属性…");
+    int opened = -1;
+    editor->properties = [&] { opened = editor->selectedEntity(); };
+    action->click();
+    EXPECT_EQ(opened,from.value().first);
+    pick(32,Qt::ControlModifier);
+    ASSERT_TRUE(action->isVisible());
+    ASSERT_TRUE(action->text().contains("连接实体"));
+    EXPECT_EQ(d.document().originalBytes(),bytes);
+    action->click();
+    const auto name = d.firstValue(to.value().first,"targetname");
+    EXPECT_FALSE(name.isEmpty());
+    EXPECT_EQ(d.firstValue(from.value().first,"target"),name);
+    EXPECT_FALSE(action->isVisible());
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(),bytes);
+}
+
+TEST(MapAssistant, SelectionActionRejectsStaleClicksAndHidesWhenBusy) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({0,0,0},{64,16,8},"GRID"));
+    ASSERT_TRUE(draft.addBox({100,0,0},{132,16,8},"GRID"));
+    const auto scene = BrushScene::build(draft);
+    QuestionContext state{&draft};
+    state.selected = draft.entityIdAt(0);
+    state.selectionScene = &scene;
+    state.brushes = {{state.selected,0}};
+    AssistantQuestions dock(nullptr,[&] { return state; });
+    int runs = 0;
+    dock.runSelectionAction = [&](auto) { ++runs; };
+    dock.show();
+    auto* action = dock.findChild<QPushButton*>("mapSelectionAction");
+    ASSERT_TRUE(action && action->isVisible());
+    state.brushes = {{state.selected,1}};
+    action->click();
+    EXPECT_EQ(runs,0);
+    action->click();
+    EXPECT_EQ(runs,1);
+    state.selectionScene = nullptr;
+    dock.sync();
+    EXPECT_FALSE(action->isVisible());
+    state.selectionScene = &scene;
+    dock.sync();
+    EXPECT_TRUE(action->isVisible());
+    state.walking = true;
+    dock.sync();
+    EXPECT_FALSE(action->isVisible());
+}
+
 TEST(MapAssistant, LocalBrushSelectionSwitchesWithinWorldAndClearsOldFindings) {
     auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
     ASSERT_TRUE(parsed);

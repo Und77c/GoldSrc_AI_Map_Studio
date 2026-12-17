@@ -1,4 +1,5 @@
-#include "brush_scene.h"
+#include "walk_entities.h"
+#include <span>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -55,24 +56,37 @@ Trace sweepBrush(const SceneBrush& brush, QVector3D a, QVector3D b, QVector3D si
     return {inside ? 0.f : safe, normal, inside};
 }
 
-Trace sweep(const BrushScene& scene, QVector3D a, QVector3D b, WalkerHull hull) {
+struct CollisionWorld {
+    const BrushScene& scene;
+    std::span<const ViewBounds> blocks;
+    int stride;
+};
+
+Trace sweep(const CollisionWorld& world, QVector3D a, QVector3D b, WalkerHull hull) {
     Trace best;
     const auto size = hull.extents();
     const QVector3D low = QVector3D(std::min(a.x(), b.x()), std::min(a.y(), b.y()), std::min(a.z(), b.z())) - size;
     const QVector3D high = QVector3D(std::max(a.x(), b.x()), std::max(a.y(), b.y()), std::max(a.z(), b.z())) + size;
-    for (const auto& brush : scene.brushes) {
-        // Use the entire movement segment so a fast walker cannot skip a thin wall.
-        if (brush.low.x() > high.x() || brush.high.x() < low.x() ||
-            brush.low.y() > high.y() || brush.high.y() < low.y() ||
-            brush.low.z() > high.z() || brush.high.z() < low.z()) continue;
-        auto hit = sweepBrush(brush, a, b, size);
-        if (hit.solid) return hit;
-        if (hit.fraction < best.fraction) best = hit;
+    // Both levels cover the entire segment, including one-unit walls between endpoints.
+    const ViewBounds swept{low,high};
+    const auto& brushes = world.scene.brushes;
+    const auto count = brushes.size();
+    const qsizetype stride = world.blocks.empty() ? count : world.stride;
+    for (qsizetype first=0, block=0; first<count; first+=stride, ++block) {
+        if (!world.blocks.empty() && !world.blocks[block].intersects(swept)) continue;
+        const auto end = std::min(first+stride,count);
+        for (auto i=first; i<end; ++i) {
+            const auto& brush = brushes[i];
+            if (!swept.intersects({brush.low,brush.high})) continue;
+            const auto hit = sweepBrush(brush, a, b, size);
+            if (hit.solid) return hit;
+            if (hit.fraction < best.fraction) best = hit;
+        }
     }
     return best;
 }
 
-bool categorize(const BrushScene& scene, QVector3D& origin, float vz, WalkerHull hull) {
+bool categorize(const CollisionWorld& scene, QVector3D& origin, float vz, WalkerHull hull) {
     if (vz > 180) return false;
     const auto below = origin - 2 * up;
     const auto hit = sweep(scene, origin, below, hull);
@@ -93,7 +107,7 @@ struct Move {
     bool blocked{};
     std::optional<QPointF> landing;
 };
-Move slide(const BrushScene& scene, QVector3D start, QVector3D velocity, WalkerHull hull, float dt, bool airborne = false) {
+Move slide(const CollisionWorld& scene, QVector3D start, QVector3D velocity, WalkerHull hull, float dt, bool airborne = false) {
     Move m{start, velocity};
     QVector3D original = velocity;
     std::array<QVector3D, 4> planes;
@@ -139,7 +153,7 @@ Move slide(const BrushScene& scene, QVector3D start, QVector3D velocity, WalkerH
     if (!advanced) m.vel = {};
     return m;
 }
-Move walkMove(const BrushScene& scene, QVector3D origin, QVector3D velocity, WalkerHull hull, float dt) {
+Move walkMove(const CollisionWorld& scene, QVector3D origin, QVector3D velocity, WalkerHull hull, float dt) {
     auto flat = slide(scene, origin, velocity, hull, dt);
     if (!flat.blocked) return flat;
     const auto above = origin + up * stepHeight;
@@ -155,7 +169,7 @@ Move walkMove(const BrushScene& scene, QVector3D origin, QVector3D velocity, Wal
     return raised;
 }
 
-void stance(const BrushScene& scene, WalkerState& s, QVector3D& origin, bool duck, float dt, float vz) {
+void stance(const CollisionWorld& scene, WalkerState& s, QVector3D& origin, bool duck, float dt, float vz) {
     s.duckMs = duck ? (s.duckHeld ? std::min(400.f, s.duckMs + dt * 1000) : 0.f) : 0.f;
     if (duck && !s.duckHeld && !s.hull.crouched) s.duckTransition = true;
     s.duckHeld = duck;
@@ -164,7 +178,7 @@ void stance(const BrushScene& scene, WalkerState& s, QVector3D& origin, bool duc
         WalkerHull next{wantHull};
         // Classic PM_UnDuck attempts an 18-unit rise even on an early ground release.
         const auto dest = origin + up * (s.grounded ? (wantHull ? -18.f : 18.f) : 0.f);
-        if (!scene.blocksCamera(dest, next) && (wantHull || !scene.blocksCamera(dest, s.hull))) {
+        if (!sweep(scene,dest,dest,next).solid && (wantHull || !sweep(scene,dest,dest,s.hull).solid)) {
             s.hull = next;
             origin = dest;
             s.duckTransition = false;
@@ -190,17 +204,18 @@ std::optional<float> BrushScene::standingOrigin(const SceneBrush& brush, QVector
     return hit.end(p, below).z();
 }
 
-WalkerStep BrushScene::advanceWalker(WalkerState& s, QVector3D& origin, QVector3D& velocity,
-    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck) const {
+namespace {
+WalkerStep movePlayer(const CollisionWorld& world, WalkerState& s, QVector3D& origin, QVector3D& velocity,
+    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck) {
     dt = std::clamp(dt, 0.f, .05f);
     WalkerStep step;
     const bool halfLife = s.game == WalkGame::HalfLife;
-    if (maxSpeed <= 0) maxSpeed = halfLife ? halfLifeWalkSpeed : defaultWalkSpeed;
+    if (maxSpeed <= 0) maxSpeed = halfLife ? BrushScene::halfLifeWalkSpeed : BrushScene::defaultWalkSpeed;
     s.staminaMs = halfLife ? 0.f : std::max(0.f, s.staminaMs - 1000 * dt);
-    s.grounded = categorize(*this, origin, velocity.z(), s.hull);
+    s.grounded = categorize(world, origin, velocity.z(), s.hull);
     // HL's PM_Duck scales input only when already in the short hull.
     const bool cropDuck = s.hull.crouched || (!halfLife && (duck || s.duckTransition));
-    stance(*this, s, origin, duck, dt, velocity.z());
+    stance(world, s, origin, duck, dt, velocity.z());
     const float recovery = 1.f - s.staminaMs * .00019f;
     velocity.setZ(velocity.z() - 400 * dt);
     if (jump && !s.jumpHeld && s.grounded) {
@@ -220,7 +235,7 @@ WalkerStep BrushScene::advanceWalker(WalkerState& s, QVector3D& origin, QVector3
         float speed = horizontal(velocity);
         if (speed >= .1f) {
             const auto ahead = origin + velocity * (16 / speed) - up * s.hull.halfHeight();
-            const auto edge = sweep(*this, ahead, ahead - 34 * up, s.hull);
+            const auto edge = sweep(world, ahead, ahead - 34 * up, s.hull);
             float friction = edge.fraction == 1 ? 8.f : 4.f;
             velocity *= std::max(0.f, speed - std::max(speed, 75.f) * friction * dt) / speed;
         }
@@ -238,13 +253,24 @@ WalkerStep BrushScene::advanceWalker(WalkerState& s, QVector3D& origin, QVector3
         velocity += direction * std::min(available, (s.grounded ? 10 : airAcceleration) * wish * dt);
     if (s.grounded && horizontal(velocity) < 1) velocity = {};
     for (int axis = 0; axis < 3; ++axis) velocity[axis] = std::clamp(velocity[axis], -2000.f, 2000.f);
-    const auto moved = s.grounded ? walkMove(*this, origin, velocity, s.hull, dt)
-                                  : slide(*this, origin, velocity, s.hull, dt, true);
+    const auto moved = s.grounded ? walkMove(world, origin, velocity, s.hull, dt)
+                                  : slide(world, origin, velocity, s.hull, dt, true);
     origin = moved.pos;
     velocity = moved.vel;
-    s.grounded = categorize(*this, origin, velocity.z(), s.hull);
+    s.grounded = categorize(world, origin, velocity.z(), s.hull);
     velocity.setZ(s.grounded ? 0.f : std::max(-2000.f, velocity.z() - 400 * dt));
     if (s.grounded) step.groundContact = moved.landing.value_or(origin.toPointF());
     return step;
+}
+} // namespace
+
+WalkerStep BrushScene::advanceWalker(WalkerState& s, QVector3D& origin, QVector3D& velocity,
+    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck) const {
+    return movePlayer({*this,{},0},s,origin,velocity,direction,jump,dt,slow,maxSpeed,airAcceleration,duck);
+}
+
+WalkerStep WalkEntities::advancePlayer(QVector3D& origin, QVector3D& velocity,
+    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck) {
+    return movePlayer({solids,collisionBlocks,blockSize},player,origin,velocity,direction,jump,dt,slow,maxSpeed,airAcceleration,duck);
 }
 } // namespace gams

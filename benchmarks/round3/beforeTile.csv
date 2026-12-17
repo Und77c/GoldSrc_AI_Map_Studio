@@ -1,0 +1,4 @@
+left,right,stage,width,height,max_error,pixels_changed,over8,over32,mean_max_error,bbox
+checkNew,finalCheck,start,1920,1080,1,38266,0,0,0.01845,"(527, 0, 924, 244)"
+checkNew,finalCheck,forward,1920,1080,1,37452,0,0,0.01806,"(518, 0, 923, 236)"
+checkNew,finalCheck,return,1920,1080,1,40748,0,0,0.01965,"(525, 0, 924, 244)"

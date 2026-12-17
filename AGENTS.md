@@ -5,7 +5,7 @@
 仅在项目下独立 build_qa 或 build_release 工作区中编译。默认仅测试合成数据。不得改写或安装真实地图、启动游戏或 HLDS、下载或替换 GoldSrc 编译器、导入第三方编译器源码。
 P1 不包含地图编辑、AI 调用和 Godot 预览器。报告必须区分实测、估算与未验证。
 
-本地及发布主程序的 3D 地图视口和 F5 漫游只使用 Vulkan 作为 GPU 后端，主视口测试使用 Vulkan。OpenGL 和 D3D11 仅在独立的视口对照构建中保留。
+本地及发布主程序的 MAP 3D 视口和 F5 漫游默认使用 Vulkan，用户可在「扩展 → 3D 渲染器」切换到 OpenGL 3.3。主视口测试默认使用 Vulkan，另测 OpenGL 和两者切换。D3D11 仅在独立的视口对照构建中保留。
 
 为用户设计或优化地图方案时，先按需求检索 resources/tutorials/catalog.json 的制图主题，用 resources/tutorials/reading.json 的 URL 和哈希找到本机教程原文，阅读相关段落后再拟定做法。将教程经验与当前地图的实际证据分别说明，注明所用文章和验证方法。原文缓存位置和离线复现方法见 services/tutorials/README.md。
 

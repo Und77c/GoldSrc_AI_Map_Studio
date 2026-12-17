@@ -1,4 +1,5 @@
 #include "draft.h"
+#include "document_edit.h"
 #include "core/map_core/brush_group.h"
 #include "visibility_members.h"
 #include "freehand.h"
@@ -675,17 +676,17 @@ Result<bool> MapDraft::patchBrush(int id, int index, const QByteArray& replaceme
     if (entity.region != MapRegion::Known || index >= entity.brushes.size() || replaceCount<1 ||
         (index>=0 && replaceCount>entity.brushes.size()-index))
         return invalid("无法编辑未解析的实体。");
-    auto bytes = document().originalBytes();
-    if (index < 0)
-        bytes.insert(entity.span.end - 1, "\n" + replacement + "\n");
-    else {
+    auto parseEdit = [&]() {
+        if (index<0) return appendMapBrushes(document(),row,replacement);
+        auto bytes = document().originalBytes();
         auto span = entity.brushes[index].span;
         bytes.replace(span.begin, entity.brushes[index+replaceCount-1].span.end-span.begin, replacement);
-    }
-    auto parsed = MapDocument::parse(bytes);
+        return MapDocument::parse(bytes);
+    };
+    auto parsed = parseEdit();
     if (!parsed)
         return parsed.error();
-    const int count = int(entity.brushes.size()) + extraBrushes +
+    const auto count = entity.brushes.size() + extraBrushes +
                       (index < 0               ? 1
                        : replacement.isEmpty() ? -1
                                                : 0);

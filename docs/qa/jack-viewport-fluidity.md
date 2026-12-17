@@ -1,5 +1,7 @@
 # J.A.C.K. 与 GAMS 的编辑视口流畅度
 
+本文保留 arte_drift 当时的四视图配置。第二轮已撤销强制 Vulkan 窗口合成，另见 [1930te_v2 单视口对照](../performance/VULKAN_ROUND2.md)。
+
 在同一台 Ryzen 5 5600X、RTX 5070、120 Hz 的 Windows 电脑上，两款编辑器打开同一份 `arte_drift.map`，以四视图布局运行。在所测视点，GAMS 连续转头的帧间隔已经接近 J.A.C.K.，二维滚轮和前后移动也达到对照水平。单次小幅转头仍慢约一次屏幕刷新。
 
 ## 桌面实测

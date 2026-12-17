@@ -360,12 +360,13 @@ struct PreferenceEdits {
         writes.append([this, key, widget] { settings.setValue(key, widget->value()); });
         return widget;
     }
-    void range(QVBoxLayout* page, const QString& title, const QString& key, int initial, int low, int high) {
+    QSpinBox* range(QVBoxLayout* page, const QString& title, const QString& key, int initial, int low, int high) {
         auto* widget = sliderField(page, title, key, low, high, settings.value(key, initial).toInt());
         writes.append([this, key, widget] {
             widget->interpretText();
             settings.setValue(key, widget->value());
         });
+        return widget;
     }
 };
 std::function<bool()> miscPage(QVBoxLayout* page, PreferenceEdits& edits) {
@@ -644,10 +645,41 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             keyBoxes[i]->setKeys(WalkControls::defaults[i]);
     });
     auto* perf = group(three, uiText("性能表现"), 5);
-    edits.range(perf, uiText("剪裁距离（0 为无限）"), "editor/render/farClip", 0, 0, 50000);
+    auto* farField = edits.range(perf, uiText("剪裁距离（0 为无限）"), "editor/render/farClip", 0, 0, 50000);
+    auto* options = row(perf);
+    auto* distances = new QComboBox;
+    distances->setObjectName("renderDistancePreset");
+    distances->addItem(uiText("自定义"),-1);
+    distances->addItem(uiText("无限"),0);
+    for (int i=512; i<=32768; i*=2) distances->addItem(QString::number(i),i);
+    options->addWidget(distances);
+    auto syncDistance = [distances](int v) { distances->setCurrentIndex(std::max(0,distances->findData(v))); };
+    syncDistance(farField->value());
+    connect(farField,&QSpinBox::valueChanged,distances,syncDistance);
+    connect(distances,&QComboBox::activated,farField,[=](int i) {
+        if (i) farField->setValue(distances->itemData(i).toInt());
+        else farField->setFocus();
+    });
+    auto* large = edits.toggle(options,uiText("大地图缓存"),"editor/render/largeCache",true);
+    auto* batch = edits.toggle(options,uiText("纹理合批"),"editor/render/batchTextures",true);
+    auto* spatial = edits.toggle(options,uiText("空间剔除"),"editor/render/spatialCulling",true);
+    large->setToolTip(uiText("Vulkan 静态几何上限从 16 提高到 48 MiB"));
+    batch->setToolTip(uiText("Vulkan 按原顺序合并最多 8 种纹理"));
+    spatial->setToolTip(uiText("按三维包围盒筛选绘制分块和点选候选"));
+    auto* presetLine = row(perf);
+    auto* preset = new QComboBox;
+    preset->setObjectName("performancePreset");
+    preset->addItems({uiText("兼容"),uiText("性能"),uiText("均衡"),uiText("高画质"),uiText("自定义")});
+    presetLine->addWidget(preset);
+    auto* resetPerformance = new QPushButton(uiText("恢复默认值"));
+    resetPerformance->setAutoDefault(false);
+    presetLine->addWidget(resetPerformance);
+    auto* info = new QLabel(uiText("3D 窗口按 F3 查看性能"));
+    info->setToolTip(uiText("显卡由 Qt 自动选择。离屏渲染无法单独设置垂直同步或呈现模式。当前不支持 MSAA、遮挡剔除和各向异性过滤。"));
+    presetLine->addWidget(info);
     perf->addSpacing(10);
     auto* textures = row(perf);
-    edits.toggle(textures, uiText("纹理过滤"), "editor/render/filter");
+    auto* filtering = edits.toggle(textures, uiText("纹理过滤"), "editor/render/filter");
     edits.toggle(textures, uiText("动画纹理"), "editor/render/animateTextures");
     auto* models = row(perf);
     edits.toggle(models, uiText("Alpha 透明纹理"), "editor/render/alpha", true);
@@ -657,7 +689,32 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     perf->addStretch();
     auto* quality = row(perf);
     edits.toggle(quality, uiText("节能模式"), "editor/render/powerSaving");
-    edits.toggle(quality, uiText("2×2 超采样抗锯齿"), "editor/render/antialias");
+    auto* native = edits.toggle(quality, uiText("原生分辨率"), "editor/render/nativePixels");
+    native->setToolTip(uiText("按视口尺寸渲染，单边上限 4096。节能模式优先。高分辨率会增加显存占用。"));
+#ifdef Q_OS_WIN
+    auto* direct = edits.toggle(row(perf), uiText("Vulkan 直接呈现（测试）"), "editor/render/directPresent");
+    direct->setToolTip(uiText("原生分辨率下让显卡直接显示 MAP 浏览画面。需要绘制编辑辅助线或使用超采样时，自动恢复常规合成。"));
+#endif
+    auto* aa = edits.toggle(quality, uiText("2×2 超采样抗锯齿"), "editor/render/antialias");
+    preset->setCurrentIndex(qBound(0,settings.value("editor/render/preset",
+        farField->value() == 0 && large->isChecked() && batch->isChecked() && spatial->isChecked() && !aa->isChecked() && !filtering->isChecked() ? 2 : 4).toInt(),4));
+    edits.writes.append([this,preset] { settings.setValue("editor/render/preset",preset->currentIndex()); });
+    for (auto* box : {large,batch,spatial,filtering,aa})
+        connect(box,&QCheckBox::clicked,preset,[preset]{ preset->setCurrentIndex(4); });
+    auto applyPerformance = [=](int index) {
+        if (index == 4) return;
+        large->setChecked(index != 0);
+        batch->setChecked(index != 0);
+        spatial->setChecked(index != 0);
+        aa->setChecked(index == 3);
+        filtering->setChecked(index == 3);
+        if (index == 1) farField->setValue(8192);
+        else farField->setValue(0);
+        preset->setCurrentIndex(index);
+    };
+    connect(farField,&QSpinBox::valueChanged,preset,[preset]{ preset->setCurrentIndex(4); });
+    connect(preset,&QComboBox::activated,&dialog,applyPerformance);
+    connect(resetPerformance,&QPushButton::clicked,&dialog,[applyPerformance]{ applyPerformance(2); });
     auto* fps = row(perf);
     auto* limit = edits.toggle(fps, uiText("限制帧率"), "editor/render/limitFps");
     limit->setMinimumWidth(194);

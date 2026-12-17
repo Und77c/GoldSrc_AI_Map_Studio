@@ -945,6 +945,7 @@ Result<bool> Window::loadMapFile(const QString& path, const QString& filter) {
 }
 
 Window* Window::showMapFile(const QString& path, const QString& filter, bool entityPage) {
+    if (openBspIfSelected(this, path)) return nullptr;
     const QFileInfo source(path);
     Window* targetWindow = mapWorkspace ? mapWorkspace->findDocument(path) : nullptr;
     if (targetWindow) {
@@ -968,6 +969,7 @@ Window* Window::showMapFile(const QString& path, const QString& filter, bool ent
 }
 
 void Window::populateMapMenu(QMenu* menu) {
+    if (mapWorkspace) return mapWorkspace->populateMapMenu(menu);
     menu->clear();
     for (auto* window : mapWindows()) {
         const auto source = window->studio.openedPath();
@@ -1249,7 +1251,8 @@ void Window::setupEditor(QMenu* file) {
 #ifdef GAMS_VIEWPORT_LAB
     auto* rendererMenu = extensions->addMenu(uiText("3D 渲染器"));
     auto* renderers = new QActionGroup(rendererMenu);
-    const auto preferred = settings.value("extensions/viewRenderer", "auto").toString();
+    const QString rendererKey = "extensions/viewRenderer";
+    const auto preferred = settings.value(rendererKey, "auto").toString();
     auto addRenderer = [&](const QString& label, const QString& id, ViewRenderer mode) {
         auto* action = rendererMenu->addAction(label);
         action->setObjectName("renderer_" + id);
@@ -1259,9 +1262,13 @@ void Window::setupEditor(QMenu* file) {
             action->setChecked(true);
             editor->setViewRenderer(mode);
         }
-        connect(action, &QAction::triggered, this, [this, mode, id] {
-            settings.setValue("extensions/viewRenderer", id);
-            editor->setViewRenderer(mode);
+        connect(action, &QAction::triggered, this, [this, mode, id, rendererKey] {
+            settings.setValue(rendererKey, id);
+            for (auto* document : mapWindows()) {
+                document->editor->setViewRenderer(mode);
+                if (auto* choice = document->findChild<QAction*>("renderer_" + id))
+                    choice->setChecked(true);
+            }
         });
         return action;
     };
@@ -1270,7 +1277,6 @@ void Window::setupEditor(QMenu* file) {
 #ifdef Q_OS_WIN
     addRenderer("Direct3D 11", "d3d11", ViewRenderer::Direct3D11);
 #endif
-    addRenderer("OpenGL 3.3", "opengl", ViewRenderer::OpenGL);
     if (!renderers->checkedAction())
         automatic->trigger();
 #endif

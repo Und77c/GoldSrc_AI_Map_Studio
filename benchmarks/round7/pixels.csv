@@ -1,0 +1,4 @@
+left,right,stage,width,height,max_error,pixels_changed,over2,over8,mean_max_error,bbox
+r7snapOld,r7snapNew,start,1920,1080,1,42800,0,0,0.020640432098765434,"(525, 0, 924, 244)"
+r7snapOld,r7snapNew,forward,1920,1080,1,42339,0,0,0.020418113425925925,"(513, 0, 923, 236)"
+r7snapOld,r7snapNew,return,1920,1080,1,44675,0,0,0.02154465663580247,"(525, 0, 924, 244)"

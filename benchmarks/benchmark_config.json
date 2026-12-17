@@ -1,0 +1,144 @@
+{
+  "base": "da5581d135ea6e7dfa5abc1b0fedf6c3f83c4d3e + pre-existing working changes",
+  "platform": "Windows 10 Pro x64",
+  "cpu": "AMD Ryzen 5 5600X",
+  "ramKiB": 33463760,
+  "gpu": "GeForce RTX 5070",
+  "driver": "576.88",
+  "vramMiB": 12227,
+  "build": "MSVC 2022 x64 Release Qt 6.8.1",
+  "api": "Vulkan",
+  "vulkanInstance": "1.2",
+  "validation": false,
+  "vsync": null,
+  "presentMode": null,
+  "staticBrushCache": true,
+  "filter": true,
+  "modelDistance": 0,
+  "farClip": 0,
+  "animateTextures": false,
+  "animateModels": false,
+  "limitFps": false,
+  "supersampling": false,
+  "mainRepetitions": 3,
+  "warmFrames": 30,
+  "fixedFrames": 720,
+  "turnFrames": 240,
+  "clicks": 100,
+  "cameraPath": "camera_paths/editor.json",
+  "sampleFrame800": "Supplementary trace before near-marker patch. render_ms followed by labeled counters. Concurrent soak. Not part of primary timed runs.",
+  "scenes": {
+    "arte_drift": {
+      "synthetic": false,
+      "bytes": 3671123,
+      "sha256": "2ff24dadffcfd98cad2535e3b1dae2f03c9dae29d5ceda3da0f3fceaaaca3185",
+      "widgetPixels": [
+        896,
+        504
+      ],
+      "renderPixels": [
+        896,
+        504
+      ],
+      "sampleFrame800": "3.5209 record 0.1585 finish 0.7961 gpu 0.186112 draws 180 models 0 overlays 0 triangles 32675 uploads 0 0 0 0 read 3612672 chunks 303 111 vram 314920960 11776843776 textureCache 39022072 modelInstances 0 0"
+    },
+    "cj_1937_Cinema": {
+      "synthetic": false,
+      "bytes": 4578292,
+      "sha256": "18052380abfcf30a5571053b606f448388da508af50af2a6909d193b402f5d82",
+      "widgetPixels": [
+        896,
+        504
+      ],
+      "renderPixels": [
+        896,
+        504
+      ],
+      "sampleFrame800": "2.7911 record 0.298 finish 0.7669 gpu 0.152992 draws 518 models 7 overlays 0 triangles 65219 uploads 0 0 0 0 read 3612672 chunks 512 0 vram 314986496 11776843776 textureCache 59522640 modelInstances 1 1"
+    },
+    "1930te_v2": {
+      "synthetic": false,
+      "bytes": 2354001,
+      "sha256": "b28c71432ab5f3150c096f6be0a4952db1db561fd4cdde712a34334d6fd7022e",
+      "widgetPixels": [
+        896,
+        504
+      ],
+      "renderPixels": [
+        896,
+        504
+      ],
+      "sampleFrame800": "1.4506 record 0.1474 finish 0.8403 gpu 0.156608 draws 238 models 151 overlays 0 triangles 45479 uploads 0 0 0 0 read 3612672 chunks 232 136 vram 506589184 11747508224 textureCache 176078968 modelInstances 37 210"
+    },
+    "arte_dela": {
+      "synthetic": false,
+      "bytes": 2027815,
+      "sha256": "7dbb09df47a105c8e50f58bde45d8d32282187b288028d64a4f66a5eed432f6e",
+      "widgetPixels": [
+        896,
+        504
+      ],
+      "renderPixels": [
+        896,
+        504
+      ],
+      "sampleFrame800": "1.2868 record 0.1211 finish 0.8428 gpu 0.162432 draws 33 models 0 overlays 0 triangles 12846 uploads 0 0 0 0 read 3612672 chunks 166 95 vram 247812096 11776843776 textureCache 4277584 modelInstances 0 0"
+    },
+    "grid14400": {
+      "synthetic": true,
+      "bytes": 6656833,
+      "sha256": "c9fefa39f57763e95f6998db78d3031a6fd432a18c98396e4766036287fb2888",
+      "widgetPixels": [
+        896,
+        504
+      ],
+      "renderPixels": [
+        896,
+        504
+      ],
+      "sampleFrame800": "0.6361 record 0.0236 finish 0.5566 gpu 0.14352 draws 1 models 0 overlays 0 triangles 172800 uploads 0 0 0 0 read 1806336 chunks 900 0 vram 314920960 11776843776 textureCache 88400 modelInstances 0 0"
+    },
+    "grid-rich": {
+      "synthetic": true,
+      "bytes": 2814951,
+      "sha256": "895cabd8d4a1d85fc29d9a7011437ef9a7268bf144222cb6122e41ffc76db52a",
+      "widgetPixels": [
+        960,
+        540
+      ],
+      "renderPixels": [
+        900,
+        506
+      ],
+      "sampleFrame800": "0.5761 record 0.0578 finish 0.4603 gpu 0.101472 draws 195 models 66 overlays 0 triangles 39068 uploads 0 0 0 0 read 1821600 chunks 404 272 vram 219762688 11804893184 textureCache 186704 modelInstances 22 82"
+    },
+    "grid2400": {
+      "synthetic": true,
+      "bytes": 1143637,
+      "sha256": "e20ae7aeb7400f1d677ba706071bfa6918ca598111abb8561d3c52ccdeeb7159",
+      "widgetPixels": [
+        896,
+        504
+      ],
+      "renderPixels": [
+        896,
+        504
+      ],
+      "sampleFrame800": "0.6538 record 0.0301 finish 0.5886 gpu 0.07632 draws 1 models 0 overlays 0 triangles 28800 uploads 0 0 0 0 read 1806336 chunks 150 0 vram 219762688 11804893184 textureCache 88400 modelInstances 0 0"
+    },
+    "grid100": {
+      "synthetic": true,
+      "bytes": 47766,
+      "sha256": "0c00ebcf5f80a7d1c65621230333d0b4f29fbc273f0df89dc9ff96546f587e79",
+      "widgetPixels": [
+        896,
+        504
+      ],
+      "renderPixels": [
+        896,
+        504
+      ],
+      "sampleFrame800": "0.6052 record 0.0447 finish 0.5225 gpu 0.07104 draws 1 models 0 overlays 0 triangles 1200 uploads 0 0 0 0 read 1806336 chunks 7 0 vram 219762688 11804893184 textureCache 88400 modelInstances 0 0"
+    }
+  }
+}

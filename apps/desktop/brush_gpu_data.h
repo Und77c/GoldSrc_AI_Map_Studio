@@ -3,6 +3,7 @@
 #include <QRect>
 #include <QVector4D>
 #include <vector>
+#include <array>
 namespace gams {
 struct BrushGpuVertex {
     float x, y, z, u, v, s, t, r, g, b, tint, planeX, planeY, texelU, texelV;
@@ -11,15 +12,25 @@ struct BrushGpuBatch {
     unsigned diffuse, light;
     int first, count;
     bool sky{};
+    std::array<unsigned,7> extra{};
+    bool highlighted{};
+    bool streamed{}; // World-space vertices in the transient actor buffer.
+    bool sprite{};   // first/count address quad instances instead of triangle vertices.
 };
 struct ModelGpuDraw {
     QMatrix4x4 view;
     QVector4D pickingColor;
     float selectionTint;
     int firstBatch, endBatch;
+    bool marker{};
 };
 // Geometry is shared by all instances with the same model, body, skin and pose in this frame.
 struct ModelGpuFrame {
+    int worldPatchFirst{-1}; // First vertex in an existing Vulkan world buffer.
+    bool displayBlending{}; // Interactive color readback may use the same blend pass as direct presentation.
+    bool wire{};
+    bool shadeWorld{}; // Apply the static face shade to Vulkan world draws only.
+    std::vector<quint32> wallIndices, actorIndices;
     std::vector<BrushGpuVertex> vertices;
     std::vector<BrushGpuBatch> batches;
     std::vector<ModelGpuDraw> draws;
@@ -27,8 +38,13 @@ struct ModelGpuFrame {
     struct Overlay {
         BrushGpuBatch batch;
         QRect bounds;
+        bool batchSprite{};
     };
     std::vector<Overlay> overlays;
-    size_t uploadedVertices{}; // Unchanged prefix from the last successful submission.
+    // Keep the requested ID attachment even when all instances fail the broad phase.
+    bool hasInstances{};
+    size_t uploadedVertices{}; // Resident prefix from the last successful submission.
+    struct Patch { size_t first, end; };
+    std::vector<Patch> posePatches; // Changes inside the previously uploaded prefix.
 };
 }

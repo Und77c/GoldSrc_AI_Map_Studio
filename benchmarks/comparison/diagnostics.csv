@@ -1,0 +1,31 @@
+variant,scene,api,turn_fps,turn_low1,turn_p95,turn_p99,sample_800
+abLegacy,1930te_v2,Vulkan,17.3138,16.43877,59.1131,60.0334,"(896, 504) render 58.3065 record 9.0839 finish 4.1383 gpu 2.67203 draws 6443 models 606 overlays 0 triangles 207679 uploads 7069320 8059680 31980544 81 read 3612672 chunks 5880 0"
+abCache,1930te_v2,Vulkan,268.39375,210.34328,3.938,4.3138,"(896, 504) render 2.5908 record 1.2157 finish 0.9964 gpu 0.22256 draws 6443 models 606 overlays 0 triangles 207679 uploads 0 0 0 0 read 3612672 chunks 5880 0"
+abCache,arte_drift,Vulkan,179.81462,159.9599,5.824,6.0565,"(896, 504) render 4.566 record 1.5754 finish 1.0333 gpu 0.21456 draws 9436 models 0 overlays 0 triangles 52839 uploads 0 0 0 0 read 3612672 chunks 9464 0"
+abCache,grid14400,Vulkan,241.76717,188.77185,4.4047,4.8881,"(896, 504) render 2.8124 record 2.1331 finish 0.6227 gpu 0.191904 draws 14400 models 0 overlays 0 triangles 172800 uploads 0 0 0 0 read 1806336 chunks 14400 0"
+batchOnly,1930te_v2,Vulkan,373.32186,196.71744,4.5715,5.0417,"(896, 504) render 1.4683 record 0.28 finish 0.8081 gpu 0.200704 draws 788 models 606 overlays 0 triangles 207679 uploads 0 0 0 0 read 3612672 chunks 232 0"
+batchOnly,grid14400,Vulkan,587.36907,322.6778,2.8087,3.0343,"(896, 504) render 0.6711 record 0.0227 finish 0.6213 gpu 0.120032 draws 1 models 0 overlays 0 triangles 172800 uploads 0 0 0 0 read 1806336 chunks 900 0"
+batchOnly,arte_drift,Vulkan,246.27226,148.88411,5.659,6.2974,"(896, 504) render 2.9746 record 0.1688 finish 0.8674 gpu 0.185824 draws 280 models 0 overlays 0 triangles 52839 uploads 0 0 0 0 read 3612672 chunks 303 0"
+trace,1930te_v2,Vulkan,351.36757,245.49115,3.2884,3.7863,"(896, 504) render 1.668 record 0.2281 finish 0.9484 gpu 0.195328 draws 693 models 606 overlays 0 triangles 184544 uploads 0 0 0 0 read 3612672 chunks 232 136"
+trace,arte_drift,Vulkan,243.92101,208.37675,4.4769,4.7484,"(896, 504) render 2.9672 record 0.1065 finish 0.9869 gpu 0.184736 draws 180 models 0 overlays 0 triangles 32675 uploads 0 0 0 0 read 3612672 chunks 303 111"
+trace,grid14400,Vulkan,519.64192,329.57617,2.2012,2.8012,"(896, 504) render 0.7159 record 0.0586 finish 0.6115 gpu 0.118464 draws 1 models 0 overlays 0 triangles 172800 uploads 0 0 0 0 read 1806336 chunks 900 0"
+trace,grid-rich,Vulkan,507.49357,393.70595,2.1805,2.4509,"(900, 506) render 0.7216 record 0.1183 finish 0.5665 gpu 0.105248 draws 375 models 246 overlays 0 triangles 76988 uploads 0 0 0 0 read 1821600 chunks 404 272"
+telemetry,arte_drift,Vulkan,226.03736,180.99548,5.0313,5.3482,"(896, 504) render 3.5209 record 0.1585 finish 0.7961 gpu 0.186112 draws 180 models 0 overlays 0 triangles 32675 uploads 0 0 0 0 read 3612672 chunks 303 111 vram 314920960 11776843776 textureCache 39022072 modelInstances 0 0"
+telemetry,cj_1937_Cinema,Vulkan,246.49996,193.78969,4.6699,5.0638,"(896, 504) render 2.7911 record 0.298 finish 0.7669 gpu 0.152992 draws 518 models 7 overlays 0 triangles 65219 uploads 0 0 0 0 read 3612672 chunks 512 0 vram 314986496 11776843776 textureCache 59522640 modelInstances 1 1"
+telemetry,1930te_v2,Vulkan,385.7941,272.75455,3.0789,3.4525,"(896, 504) render 1.4506 record 0.1474 finish 0.8403 gpu 0.156608 draws 238 models 151 overlays 0 triangles 45479 uploads 0 0 0 0 read 3612672 chunks 232 136 vram 506589184 11747508224 textureCache 176078968 modelInstances 37 210"
+telemetry,arte_dela,Vulkan,420.2022,312.97598,2.8764,3.1678,"(896, 504) render 1.2868 record 0.1211 finish 0.8428 gpu 0.162432 draws 33 models 0 overlays 0 triangles 12846 uploads 0 0 0 0 read 3612672 chunks 166 95 vram 247812096 11776843776 textureCache 4277584 modelInstances 0 0"
+telemetry,grid14400,Vulkan,546.93774,393.75246,2.1648,2.4056,"(896, 504) render 0.6361 record 0.0236 finish 0.5566 gpu 0.14352 draws 1 models 0 overlays 0 triangles 172800 uploads 0 0 0 0 read 1806336 chunks 900 0 vram 314920960 11776843776 textureCache 88400 modelInstances 0 0"
+telemetry,grid-rich,Vulkan,484.98771,334.86254,2.4871,2.8668,"(900, 506) render 0.5761 record 0.0578 finish 0.4603 gpu 0.101472 draws 195 models 66 overlays 0 triangles 39068 uploads 0 0 0 0 read 1821600 chunks 404 272 vram 219762688 11804893184 textureCache 186704 modelInstances 22 82"
+telemetry,grid2400,Vulkan,547.03423,362.66925,2.2639,2.5968,"(896, 504) render 0.6538 record 0.0301 finish 0.5886 gpu 0.07632 draws 1 models 0 overlays 0 triangles 28800 uploads 0 0 0 0 read 1806336 chunks 150 0 vram 219762688 11804893184 textureCache 88400 modelInstances 0 0"
+telemetry,grid100,Vulkan,465.67997,350.04609,2.5933,2.7791,"(896, 504) render 0.6052 record 0.0447 finish 0.5225 gpu 0.07104 draws 1 models 0 overlays 0 triangles 1200 uploads 0 0 0 0 read 1806336 chunks 7 0 vram 219762688 11804893184 textureCache 88400 modelInstances 0 0"
+controlA,arte_drift,Vulkan,207.76796,127.99235,6.4936,7.4506,N/A
+controlA,grid2400,Vulkan,546.71472,292.48603,3.0398,3.3191,N/A
+controlA,arte_dela,Vulkan,407.88628,228.89231,4.1011,4.3456,N/A
+controlB,arte_drift,Vulkan,249.19039,165.19915,5.5845,6.0337,N/A
+controlB,grid2400,Vulkan,601.64535,309.12538,2.8967,3.1865,N/A
+controlB,arte_dela,Vulkan,401.34793,222.59321,4.121,4.3486,N/A
+controlTrace,arte_drift,Vulkan,253.6073,169.37382,4.9112,5.7152,"(896, 504) render 3.2255 record 0.1123 finish 0.8625 gpu 0.184896 draws 180 models 0 overlays 0 triangles 32675 uploads 0 0 0 0 read 3612672 chunks 303 111"
+controlTrace,grid2400,Vulkan,583.62438,292.64581,2.8468,3.2822,"(896, 504) render 0.6186 record 0.0519 finish 0.5399 gpu 0.07696 draws 1 models 0 overlays 0 triangles 28800 uploads 0 0 0 0 read 1806336 chunks 150 0"
+controlTrace,arte_dela,Vulkan,411.09202,223.11136,4.0683,4.446,"(896, 504) render 1.2914 record 0.031 finish 0.9384 gpu 0.19728 draws 33 models 0 overlays 0 triangles 12846 uploads 0 0 0 0 read 3612672 chunks 166 95"
+glcheck,arte_drift,OpenGL,251.67339,198.97594,4.5401,4.9536,N/A
+glcheck,1930te_v2,OpenGL,4.87602,4.43891,212.0789,222.9863,N/A

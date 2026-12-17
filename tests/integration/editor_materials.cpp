@@ -832,6 +832,60 @@ TEST(EditorMaterials, SurfacePropertiesShowMissingPreviewWithoutRenamingTheTextu
     EXPECT_TRUE(std::any_of(labels.begin(), labels.end(), [](auto* label) { return label->text() == "128 × 96"; }));
 }
 
+TEST(EditorMaterials, FaceCountsMergeCaseVariantsAcrossReloadAndUndo) {
+    Window window;
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(editor && studio && studio->activeDraft());
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({0,0,0},{32,32,32},"GAMS_RELAY"));
+    ASSERT_TRUE(draft.addBox({64,0,0},{96,32,32},"gams_relay"));
+    studio->refreshDraft();
+    ASSERT_TRUE(editor->setWads({sample("workshop.wad")}).isEmpty());
+    EditorMaterials* model = nullptr;
+    for (auto* child : editor->children())
+        if ((model = dynamic_cast<EditorMaterials*>(child))) break;
+    ASSERT_TRUE(model);
+    const auto usage = [&] {
+        return model->index(model->find("GAMS_RELAY")).data(EditorMaterials::UsedRole).toInt();
+    };
+    EXPECT_EQ(usage(),12);
+    ASSERT_TRUE(draft.undo());
+    studio->refreshDraft();
+    EXPECT_EQ(usage(),6);
+}
+
+TEST(EditorMaterials, LargeDecodePreservesBudgetOrderAndMaskedPixels) {
+    QTemporaryDir dir;
+    QStringList paths;
+    QHash<QString,int> used;
+    for (int i = 0; i < 6; ++i) {
+        QImage image(512,512,QImage::Format_ARGB32);
+        image.fill(qRgb(25+i,60,110));
+        image.setPixel(8,8,qRgba(0,0,255,0));
+        const auto name = QString("{TILE%1").arg(i);
+        const auto bytes = wad::fromImage(image,name);
+        ASSERT_TRUE(bytes);
+        paths << dir.filePath(name+".wad");
+        ASSERT_TRUE(writeFile(paths.last(),bytes.value()));
+        used.insert(name,1);
+    }
+    EditorMaterials model;
+    model.setCacheOptions(4,true,false);
+    ASSERT_TRUE(model.load(paths).isEmpty());
+    model.updateUsed(used);
+    ASSERT_EQ(model.renderImages().size(),4);
+    for (int i = 0; i < 4; ++i) {
+        const auto name = QString("{TILE%1").arg(i);
+        const auto pixels = model.renderImages().value(name);
+        ASSERT_EQ(pixels.size(),QSize(512,512));
+        EXPECT_EQ(qAlpha(pixels.pixel(8,8)),0);
+        EXPECT_EQ(pixels.pixel(0,0),qRgb(25+i,60,110));
+    }
+    model.setBrightness(50);
+    EXPECT_EQ(model.renderImages().value("{TILE0").pixel(0,0),qRgb(13,30,55));
+    EXPECT_EQ(qAlpha(model.renderImages().value("{TILE0").pixel(8,8)),0);
+}
 TEST(EditorMaterials, NamesRespectWadOrderAndOnlyUsedFacesOccupyRenderCache) {
     EditorMaterials model;
     auto primary = sample("workshop.wad"), secondary = sample("alternate.wad");

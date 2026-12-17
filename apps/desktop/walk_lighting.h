@@ -25,6 +25,7 @@ class WalkLighting {
     static constexpr int maxPreviewBounces = maxTextureLightBounces;
     void setPreviewBounces(int count);
     bool hardwareShadows() const { return bool(hardware); }
+    bool hasSurfaceLighting() const { return !sources.isEmpty() || !emission.isEmpty(); }
     bool matchesEmissionFile(const QString& path) const;
     bool hasTarget(const QString& name) const;
     bool toggle(const QString& name);

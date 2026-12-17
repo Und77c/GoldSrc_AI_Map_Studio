@@ -1,5 +1,17 @@
 # MAP Core
 
+## 在实体末尾追加固体
+
+`MapDraft::patchBrush` 在追加时通过 `appendMapBrushes` 生成新快照。若原 MAP 已完整解析，沿用插入点之前的实体、键值和固体，旧节点仍计入总数。新固体和后续实体在新字节串中解析，保证面、材质和字段的偏移正确。追加块必须在原实体的结束括号处收束，不能夹带字段。原图有未知语法或诊断时回到完整解析。替换、删除仍走完整解析。发布前继续检查实体和固体数量。
+
+所有快照均对完整字节串计算 SHA-256。Windows 上大小达到 64 KiB 时优先用系统 CNG 实现，调用失败和其他平台使用 Qt。128 MiB 文件上限和 262,144 个语法节点上限保持不变。
+
+运行 `gams_tests --gtest_filter=MapDocument.*:MapDraft.*:DraftHistory.*:MapCopy.*`。追加测试比较完整重读的字节范围、面坐标、纹理轴和摘要，覆盖中间实体、未知语法、节点上限、撤销重做和无效输入。
+
+MapParser::number 在完整分隔符前对最多 15 位的常见整数或定点数累加十进制数字。整数分子和十进制分母均可用 double 精确表示，除法后恢复符号，包括负零。其他形式继续由 Qt 对原始完整字段执行转换和有限性检查，保留长度和原字节范围限制。MapDocument.CommonAndExceptionalNumbersMatchQtIncludingNegativeZero 检查负零、长数、小数、科学计数法及非法结尾。
+
+`meshBspCell` 将 BSP Hull 0 的一组朝内平面裁成凸多面体，丢弃没有实际面的冗余分割平面。最多接受 64 个单位法向量平面。拒绝非有限值、超出编辑范围或未封闭的结果。只在离整数网格不足 0.0005 个地图单位时消除顶点舍入误差。桌面复制另行验证重建的 MAP 面和模型范围。回归见 `BspTransfer.HullClipsRedundantPlanesAndRejectsUnboundedCells` 和 `BspTransfer.SplitTriggerKeepsBothVolumesAndTheGapInOneEntity`。
+
 `DoorConnection::plan` 接受只读草稿与期望版本，返回计划使用的目标名和待改字段。它与既有连接命令共用类型、同名冲突、重复键、自动命名和定时输出规则。预览不会提交或写入撤销记录。执行原有连接命令时 `DoorConnection::apply` 按当前草稿重新计算计划，校验版本后由原事务提交。计划只描述字段变化，实际写入仍受草稿校验约束。用 `EntityLink.*` 和 `DoorGuidance*.*` 检查保留字段 ID、空字符串、占用名称跳号、旧版本拒绝、撤销重做及预览一致性。
 
 `carve_stamp.h` 供桌面雕刻和编译服务共同使用。标记覆盖单个世界或实体笔刷。实体标记用于编译时识别切口，薄片清理仍仅适用于世界笔刷，校验时去掉末尾的 GAMS-CARVED 注释再比较 SHA-256。修改几何、材质或其他原始字节会使该笔刷的标记失效。读取时不补写标记。用 `BrushCarve.CompiledSeamsCloseAndKeepCollisionAndTextureData` 验证去除标记后跳过重建。

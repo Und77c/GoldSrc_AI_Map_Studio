@@ -1,0 +1,2 @@
+tag,group,scene,task,seconds,changes,updates_s,intervals,low1,low01,p50,p95,p99,max_ms,over16_67,over33_33,over50,raw_hash_changes,unique_hashes,missed,late_ms,cpu,gpu,privateMiB,vramMiB,open_ms,paint_ms,draws,triangles,lines,brushBytes,actorBytes,textureBytes,readBytes,directFallback,steps,inputP50,inputP95,over8_33,over12_5
+vk6_Abyss_diagnostic_30_0_trace_try0,vk6,Abyss,move,30,3599,119.967,3598,116.12,114.37,8.333,8.474,8.547,8.813,0,0,0,3598,41,0,1.414,1.51,6.16,667.72,217.65,419.317,459.128,1339,526087,0,0,655656,0,0,0,0,N/A,N/A,1869,0

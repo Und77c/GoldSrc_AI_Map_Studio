@@ -11,7 +11,9 @@ layout(std140,binding=0) uniform Camera {
     vec4 tint;
     vec4 sky;
 } camera;
-layout(binding=1) uniform sampler2D diffuse;
+layout(location=4) flat in int diffuseIndex;
+layout(location=5) flat in vec4 pickingId;
+layout(binding=1) uniform sampler2D diffuse[8];
 layout(binding=2) uniform sampler2D lightmap;
 layout(location=0) out vec4 result;
 layout(location=1) out vec4 entityId;
@@ -19,15 +21,71 @@ bool onLine(float coordinate, float stepSize, float footprint) {
     return footprint < stepSize*.42 && abs(coordinate-stepSize*round(coordinate/stepSize)) <= min(stepSize*.22, footprint*.7);
 }
 layout(location=2) out float reciprocalDepth;
+ivec4 spritePixel(sampler2D frame, ivec2 texel) {
+    if (any(lessThan(texel,ivec2(0))) || any(greaterThanEqual(texel,textureSize(frame,0)))) discard;
+    return ivec4(round(texelFetch(frame,texel,0)*255.0));
+}
 void main() {
     float invZ = gl_FragCoord.w;
     if (camera.lensFarWorld.z > 0.0 && invZ * camera.lensFarWorld.z < 1.0) discard;
-    vec4 sampleColor = texture(diffuse,diffuseCoord);
+    // For an overlay, lightCoord.y distinguishes a tool face (0) from
+    // indexed sprite pixels (1 normal, 2 additive). Never filter a palette index.
+    if (camera.tint.y > 0.0 && lightCoord.y > 0.5) {
+        ivec2 texel = ivec2(floor((gl_FragCoord.xy - gridCoord.xy) * gridCoord.zw));
+        // Each animated frame can have its own dimensions. Use constant
+        // sampler indices just as for brush textures below.
+        ivec4 pixel;
+        switch (diffuseIndex) {
+        case 1: pixel = spritePixel(diffuse[1],texel); break;
+        case 2: pixel = spritePixel(diffuse[2],texel); break;
+        case 3: pixel = spritePixel(diffuse[3],texel); break;
+        case 4: pixel = spritePixel(diffuse[4],texel); break;
+        case 5: pixel = spritePixel(diffuse[5],texel); break;
+        case 6: pixel = spritePixel(diffuse[6],texel); break;
+        case 7: pixel = spritePixel(diffuse[7],texel); break;
+        default: pixel = spritePixel(diffuse[0],texel); break;
+        }
+        int alpha = int(round(lightCoord.x))*pixel.a/255;
+        bool additive = lightCoord.y > 1.5;
+        if (alpha == 0 || (additive && all(equal(pixel.rgb,ivec3(0))))) discard;
+        // Match the editor's integer selection tint after testing holes and
+        // black additive texels so highlighting cannot fill a transparent area.
+        if (color.a > 0.5) pixel.rgb = (pixel.rgb + ivec3(510,0,0))/3;
+        if (camera.tint.y > 1.5) {
+            // Premultiplied color. Zero source alpha adds without attenuating
+            // the background. Keep integer truncation for additive sprites.
+            float a = float(alpha)/255.0;
+            result = additive ? vec4(vec3(alpha*pixel.rgb/255)/255.0,0.0)
+                              : vec4(vec3(pixel.rgb)/255.0*a,a);
+            return;
+        }
+        vec4 behind = texelFetch(lightmap,ivec2(gl_FragCoord.xy),0);
+        ivec3 dst = behind.a == 0.0 ? ivec3(28,34,41) : ivec3(round(behind.rgb*255.0));
+        ivec3 blended = additive ? min(ivec3(255),dst+alpha*pixel.rgb/255)
+                                 : (alpha*pixel.rgb+(255-alpha)*dst)/255;
+        result = vec4(vec3(blended)/255.0,1);
+        entityId = vec4(0);
+        reciprocalDepth = invZ;
+        return;
+    }
+    // Constant array indices also work without sampledImageArrayDynamicIndexing.
+    vec2 dx = dFdx(diffuseCoord), dy = dFdy(diffuseCoord);
+    vec4 sampleColor;
+    switch (diffuseIndex) {
+    case 1: sampleColor = textureGrad(diffuse[1],diffuseCoord,dx,dy); break;
+    case 2: sampleColor = textureGrad(diffuse[2],diffuseCoord,dx,dy); break;
+    case 3: sampleColor = textureGrad(diffuse[3],diffuseCoord,dx,dy); break;
+    case 4: sampleColor = textureGrad(diffuse[4],diffuseCoord,dx,dy); break;
+    case 5: sampleColor = textureGrad(diffuse[5],diffuseCoord,dx,dy); break;
+    case 6: sampleColor = textureGrad(diffuse[6],diffuseCoord,dx,dy); break;
+    case 7: sampleColor = textureGrad(diffuse[7],diffuseCoord,dx,dy); break;
+    default: sampleColor = textureGrad(diffuse[0],diffuseCoord,dx,dy); break;
+    }
     if (camera.focalGridMask.w != 0.0 && sampleColor.a < .5) discard;
     bool overlay = camera.tint.y > 0.0;
     vec3 light = overlay ? vec3(1) : texture(lightmap,lightCoord).rgb;
     vec3 rgb = clamp(sampleColor.rgb * color.rgb * light,0.0,1.0);
-    rgb = mix(rgb,vec3(1,0,0),max(color.a,camera.tint.x));
+    rgb = camera.tint.x == 1.0 ? vec3(255,69,69)/255.0 : mix(rgb,vec3(1,0,0),max(color.a,camera.tint.x));
     if (camera.sky.x > 0.0) {
         vec2 pixel = gl_FragCoord.xy - vec2(.5);
         float height = clamp(.5 - (pixel.y - camera.sky.y*.5)/camera.focalGridMask.x + camera.sky.z, 0.0, 1.0);
@@ -45,6 +103,11 @@ void main() {
     }
     if (camera.tint.x < 0.0 && max(abs(diffuseCoord.x), abs(diffuseCoord.y)) > .92)
         rgb = vec3(255,69,69)/255.0;
+    if (camera.tint.y > 1.5) {
+        float a = round(lightCoord.x)/255.0;
+        result = vec4(round(rgb*255.0)/255.0*a,a);
+        return;
+    }
     if (overlay) {
         // Binding 2 holds the previous layer instead of a lightmap. Use the
         // editor's integer division so stacked faces retain its rounding.
@@ -55,6 +118,6 @@ void main() {
         rgb = vec3((alpha * src + (255-alpha) * dst) / 255) / 255.0;
     }
     result = vec4(rgb,1);
-    entityId = camera.picking;
+    entityId = pickingId;
     reciprocalDepth = invZ;
 }

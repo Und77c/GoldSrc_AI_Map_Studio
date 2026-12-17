@@ -919,7 +919,13 @@ void AssistantQuestions::sync(bool force) {
         document == doc && revision == rev && language == uiLanguage() && lesson == c.lesson;
     const bool newSelection = document != doc || selection != c.selection || selected != c.selected ||
                               multiple != c.multiple || selectedBrushes != c.brushes;
-    if (!newSelection && sameLesson && walking == c.walking && linkHint == c.linkHint) return;
+    if (!newSelection && sameLesson && walking == c.walking && linkHint == c.linkHint && linkPair == c.linkPair) {
+        if (selectionReady != bool(c.selectionScene)) {
+            updateSelectionAction(c);
+            refreshMapOptions();
+        }
+        return;
+    }
     const bool resetFocus = force || doc.isNull() || document != doc || language != uiLanguage() ||
                             course != c.course || roomPlan != c.roomPlan || paused != c.paused || walking != c.walking ||
                             (chatProgress < 0) != (c.chatProgress < 0);
@@ -992,6 +998,7 @@ void AssistantQuestions::sync(bool force) {
     const auto key = !multiple && c.draft && selected >= 0
         ? c.draft->firstValue(selected, "classname").left(60) : QString();
     worldBrush = key == "worldspawn" && !selectedBrushes.isEmpty();
+    updateSelectionAction(c);
     const auto articleId = guideArticle(key.toLower());
     auto* article = findChild<QAction*>("questionGuide_" + articleId);
     auto* related = mapOptions->findChild<QPushButton*>("mapRelated");
@@ -1035,7 +1042,9 @@ void AssistantQuestions::sync(bool force) {
     }
     QString greeting;
     if (worldBrush) {
-        greeting = brushSummary(c);
+        greeting = selectionAction == SelectionAction::Mountains
+            ? QStringLiteral("选中了一横一纵两座山。助手会在练习副本里补上 L 形转角，原图保持不变。")
+            : brushSummary(c);
     } else if (!key.isEmpty()) {
         greeting = uiText("你选中了 %1。").arg(key);
         const auto purpose = guidePurpose(key.toLower());
