@@ -1,12 +1,20 @@
-# GAMS 更新服务
+# GAMS 更新与 GitHub 发布
 
-客户端在启动约 2.5 秒后检查一次，随后每 6 小时检查，也可以从「帮助 → 检查更新…」立即查看。软件按发布序号和已安装序号比较。编译器栏展示上游发布动态，每个家族单独记忆已提醒的序号，并链接到该版本的官方说明。离线时仍可正常编辑。首次安装和从 beta.1 升级需要手动取得 beta.2 或更新的便携包。
+从 Beta 21 起，Windows x64 和 x86 统一使用[项目发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/latest)。Beta 20 及更早的程序仍指向原来的服务，请手动下载适合系统的 ZIP，完整解压到新的可写目录并启动一次。
 
-公开目录为 `/usr/share/nginx/html/gams/updates/`。入口是[签名清单](http://114.55.10.104/gams/updates/latest.json)。外层 JSON 的 `payload` 和 `signature` 都是 Base64。Windows 客户端用内置的 RSA-3072 公钥验证原始 payload 的 PKCS#1 v1.5 / SHA-256 签名，随后解释其中的软件版本、发布序号、长度、摘要以及编译器发布条目。
+启动约 2.5 秒后检查一次，此后每 6 小时检查，也可从「帮助 → 检查更新…」手动检查。离线时可照常编辑。客户端从 [GitHub 最新正式发布的 latest.json](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/latest/download/latest.json) 获取清单，允许最多五次 HTTPS 重定向。清单不超过 64 KiB。`payload` 和 `signature` 均为 Base64，Windows 客户端用内置的 RSA-3072 公钥验证原始 payload 的 PKCS#1 v1.5 / SHA-256 签名。程序按自身位数选择 `app` 的 x64 摘要或 `app.x86` 的 x86 摘要，再从同一仓库的 `v版本号` 标签下载对应 ZIP。缺少 x86 摘要时拒绝更新。
 
-### x64 便携版原地更新
+## 发布 Beta 21 及后续版本
 
-从「帮助 → 检查更新」下载软件更新。校验完成后，可先保存打开的地图，再点击「重启并安装更新」。编辑器沿用正常的退出确认。取消退出后可以继续编辑并稍后重试。已经发布的 beta.8 及之前版本只会保存 ZIP，首次切换到带此功能的版本需手动解压。
+1. 用户明确要求更新版本后，递增根 `CMakeLists.txt` 的 `GAMS_RELEASE_REVISION`，更新变更记录、手册及下载链接。构建和验证两种位数的便携包，命名为 `GAMS-版本号-win-x64.zip` 和 `GAMS-版本号-win-x86.zip`。把两个 ZIP 放在同一发布目录。
+2. 核对 [compilers.json](compilers.json) 中的官方发布地址、长度、摘要与序号。Beta 21 沿用上次发布的编译器条目，只有确认上游变更时才更新对应条目并递增其序号。编译器公告随 GitHub 清单分发。旧服务器定时任务和上传脚本不再参与发布。
+3. 用签名账户在 PowerShell 7 中执行 `./services/updates/sign_github.ps1 -Directory build_release/publish-beta21`，后续版本替换目录名。脚本从当前 Windows 用户的 CNG 密钥库打开 `GAMS.GitHub.Releases.Und77c.v1`，先与 `feed.cpp` 公钥匹配，再签发 `latest.json`。私钥不进 Git 或发布包。更换机器前应安全迁移签名密钥，丢失密钥会影响旧版的自动升级。
+4. 将 `GAMS_TEST_RELEASE_MANIFEST` 设为清单的绝对路径，分别运行 x64 和 x86 的 `gams_update_tests.exe`，核验签名、架构和实际 ZIP。测试便携启动、安装回滚、地图保留和相关编辑器功能。
+5. 推送已验证的源码提交和对应 `v版本号` 标签，在该标签下创建 GitHub Release 草稿。上传两个 ZIP 和 `latest.json`，核对三个附件的大小及 SHA-256 后发布并设为 Latest。通过公开地址回读清单和附件，核对版本及摘要。不要把发布标记为预发布，否则最新发布入口无法使用它。
+
+### 便携版原地更新
+
+从「帮助 → 检查更新」下载软件更新。校验完成后，可先保存打开的地图，再点击「重启并安装更新」。编辑器沿用正常的退出确认。取消退出后可以继续编辑并稍后重试。
 
 更新程序随编辑器内置，在编辑器退出后读取同一次确认对应的更新包，复核 SHA-256 后把文件解压到安装目录内的临时工作区。安装按包内路径逐项替换，保留额外文件，最后替换主程序并从原路径启动。遇到文件占用或写入失败时，按相反顺序恢复已替换文件。整个操作使用当前用户的权限。
 
@@ -35,7 +43,7 @@ python services/updates/share_dotnet.py build_release/update-beta7/GAMS-0.1.0-be
 
 可运行 `python tests/integration/shared_dotnet_package.py 原版解压目录 瘦身包解压目录` 复验，两个目录都应直接包含 `gams.exe`。实测桌面启动、四份合成 JMF/RMF/VMF 导入结果比对、MCP HTTP 初始化、列出工具、调用地图检查以及停止服务均通过。启动日志确认两套工具使用候选包中的同一份 CoreCLR。在单独的候选包副本中运行导入与 MCP 界面 GoogleTest，9 项通过。该次比较使用 beta.7 原包和本机 x64 候选包。
 
-### 现有发布流程
+### 旧版本发布记录（仅供查阅）
 
 #### 2026-12-17 · 0.1.0-beta.20
 
@@ -144,47 +152,9 @@ Windows **0.1.0-beta.9** 使用软件发布序号 **9**。两个便携包均在 
 
 Windows **0.1.0-beta.8** 使用软件发布序号 **8**。x64 便携包共用 .NET 运行库，ZIP 为 71,626,993 字节，SHA-256 为 `d9786e8b166f19a7f445760d0ef93a623bec9db01dcf05b169e5af0e9443348a`。桌面端通过签名清单发现 x64 ZIP，x86 包从 GitHub Release 下载。[beta.8 发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.8)
 
-2026-12-04 已发布 Windows x64 便携版 **0.1.0-beta.7**，软件序号 **7**。本版包含 F9 专家命令表、多地图窗口及实体标志等桌面更新。已从公开地址完整下载并校验签名清单、104,805,248 字节的 ZIP 和 SHA-256 `55c2546773546924342f46b945f65a05a0f87b5c7a94ea4076359dc7f37b95fe`。[下载 beta.7](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.7-win-x64.zip)
+2026-12-04 已发布 Windows x64 便携版 **0.1.0-beta.7**，软件序号 **7**。本版包含 F9 专家命令表、多地图窗口及实体标志等桌面更新。已从公开地址完整下载并校验签名清单、104,805,248 字节的 ZIP 和 SHA-256 `55c2546773546924342f46b945f65a05a0f87b5c7a94ea4076359dc7f37b95fe`。
 
-2026-12-03 已发布 Windows x64 便携版 0.1.0-beta.6，软件发布序号为 6。已实测完整解压启动、合成 RMF 导入及 MCP 初始化。公网回读的签名清单和完整 ZIP 校验通过，包大小为 104,645,242 字节，SHA-256 为 `7a8f1f8b8cf9d994c1b8822e5c583c99257cfe1228e4db0eba0ec65b3ade6d82`。[下载 beta.6](http://114.55.10.104/gams/updates/GAMS-0.1.0-beta.6-win-x64.zip)
-
-1. 在根 CMakeLists.txt 提高 `GAMS_RELEASE_REVISION`（跨版本保持递增），确认 `GAMS_RELEASE_VERSION` 与准备发布的 ZIP 版本相同。构建 Windows x64 便携包，验证完整解压后能启动。
-2. 在本机以 `Get-FileHash -Algorithm SHA256` 取得 ZIP 摘要。通过 SSH/SFTP 将 ZIP 上传到服务器私有目录 `/var/lib/gams-updates/`，例如 `incoming.zip`。使用现有 SSH 登录方式，凭据保存在发布环境。
-3. 在服务器执行以下命令，将示例中的版本、序号和摘要替换为本次实值。程序会核对上传内容，在发布新清单前就位版本化 ZIP，并拒绝同名异内容的文件。相同参数可重试。
-
-```sh
-cd /var/lib/gams-updates
-python3 publish.py app --zip incoming.zip --version 0.1.0-beta.3 --revision 3 --sha256 "$sha256"
-```
-
-发布成功后可删除本次私有暂存 ZIP，通过公网回读清单和 ZIP 核对摘要。已安装客户端下次检查时会提示。源文件的未发布修改不会触发通知。
-
-本机发布公钥现可通过受限 SSH 命令上传软件 ZIP 并调用同一个签名发布器。服务端接收程序见 [receive_app.py](receive_app.py)。公钥在服务器的 authorized_keys 中使用 `restrict` 并固定执行此程序。`gams-release-check` 检查授权，`gams-release VERSION REVISION SHA256 BYTES` 从标准输入接收 ZIP 原始字节。在 Windows 上可用 Python 以二进制文件句柄连接 SSH 的标准输入。示例中的版本和序号仅适用于本次发布。
-
-```python
-import hashlib
-from pathlib import Path
-import subprocess
-
-version, revision = '0.1.0-beta.5', '5'
-package = Path(f'GAMS-{version}-win-x64.zip')
-with package.open('rb') as stream:
-    digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-    stream.seek(0)
-    subprocess.run(['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
-                    'root@114.55.10.104', 'gams-release', version, revision, digest,
-                    str(package.stat().st_size)], stdin=stream, check=True)
-```
-
-## 编译器发布监控
-
-beta.3 的发布器从 GitHub Release 资产元数据中选取官方 SDHLT ZIP 或 HLTools Windows x64 ZIP，把 HTTPS 下载地址、长度和 SHA-256 加入签名清单。缺少可校验的 Windows 包时仅提供公告。客户端在 `gams.exe` 旁的 `compiler-toolsets` 目录准备新副本，检测通过后保存当前配置、目录和发布序号。旧版装在 AppData 的工具可通过「安装并使用」重新安装同版本。自动更新仅跟踪此配置当前启用的托管工具组，用户可在更新窗口关闭。源码变更、Linux 包和未签名的下载地址不会触发安装。
-
-`gams-compiler-releases.timer` 按服务器时间每日 00:15、06:15、12:15、18:15 运行。服务只查询 SDHLT 与 HLTools 官方 GitHub Releases 的最新稳定版本。新标签会更新对应家族的序号。查询某个上游失败时保留该家族此前的记录，下一轮重试。可用 `systemctl list-timers gams-compiler-releases.timer` 查看下一次运行，用 `journalctl -u gams-compiler-releases.service` 查看结果。
-
-其他编译器家族可由维护者在核对官方发布说明后手动发布。例如将 `tag` 和 `release_url` 设为对应版本及官方 HTTPS 公告地址，执行 `python3 publish.py compiler --name VHLT --version "$tag" --url "$release_url"`。相同公告可重试，自动检查会保留手动发布的记录。
-
-私有目录中的 `publish.py` 对软件发布和编译器刷新共用文件锁。备份服务器时应一并保管私有目录的 `signing.pem` 与 `state.json`。生产私钥仅供发布服务签名，客户端内置公钥位于 feed.cpp。更换密钥需要先安排现有客户端的信任迁移。
+2026-12-03 已发布 Windows x64 便携版 0.1.0-beta.6，软件发布序号为 6。已实测完整解压启动、合成 RMF 导入及 MCP 初始化。公网回读的签名清单和完整 ZIP 校验通过，包大小为 104,645,242 字节，SHA-256 为 `7a8f1f8b8cf9d994c1b8822e5c583c99257cfe1228e4db0eba0ec65b3ade6d82`。
 
 ## 2026-12-01 编译器自动安装验证
 

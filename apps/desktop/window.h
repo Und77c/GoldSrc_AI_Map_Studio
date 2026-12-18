@@ -92,7 +92,7 @@ class Window final : public QMainWindow {
     Result<QString> storeTextureImage(const QByteArray& bytes, const QString& name, const QString& directory);
     void syncEditorWads(bool reload=false);
     QUuid wadDocument;
-    bool saveEditorCopy(bool repeat=false);
+    bool saveEditorCopy(bool repeat=false, bool shortcut=false);
     void buildEditor();
     void startBuild(BuildRequest req, std::optional<GamePlaytest> playtest = {});
     QMap<Stage, StageBackend> selectedStageBackends() const;

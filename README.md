@@ -1,8 +1,10 @@
 # GoldSrc AI Map Studio
 
+**beta.21** 支持选中固体后右键转换为 MDL，模型先存入项目，BSP 成功生成后随地图交付。大地图的多选、移动和 F5 漫游也有改进。[转换说明与测试](docs/qa/brush-mdl.md)
+
 **beta.20** 优化了 Vulkan 3D 线框和 F5 漫游。用 35,881 个笔刷的合成山地对照测试，1080p 线框全景绘制中位耗时从 2.03 降至 1.75 毫秒。实窗转向仍约每 8 毫秒重绘一次。[第十六轮测试与复现方法](docs/performance/VULKAN_ROUND16.md)
 
-本版还优化了 Vulkan 动画模型更新和大量精灵同时播放时的绘制。见[第十五轮原生 1080p 动画复测](docs/performance/VULKAN_ROUND15.md)、[第十四轮动画长测与显存记录](docs/performance/VULKAN_ROUND14.md)和[第十三轮动态 SPR 与 MDL 压力测试](docs/performance/VULKAN_ROUND13.md)。
+此前还优化了 Vulkan 动画模型更新和大量精灵同时播放时的绘制。见[第十五轮原生 1080p 动画复测](docs/performance/VULKAN_ROUND15.md)、[第十四轮动画长测与显存记录](docs/performance/VULKAN_ROUND14.md)和[第十三轮动态 SPR 与 MDL 压力测试](docs/performance/VULKAN_ROUND13.md)。
 
 更多实测见 [Vulkan 大地图性能报告](docs/performance/VULKAN_OPTIMIZATION_REPORT.md)、[第八轮 Cinema 实测](docs/performance/VULKAN_ROUND8.md)、[第九轮首帧与点实体](docs/performance/VULKAN_ROUND9.md)、[第十轮起步与贴图上传](docs/performance/VULKAN_ROUND10.md) 和 [复测方法](docs/performance/PERFORMANCE_TEST_GUIDE.md)。聚焦 Vulkan 3D 视口后用 F3 查看耗时。
 
@@ -52,7 +54,7 @@
 
 **互动跟练**　打开「帮助 → 互动跟练」，在顶部选课。可以从画方块开始，接着把它做成滑动门、连接按钮，也可以单独练习放灯。没找到对应操作时点「我卡住了」。想直接试门，选「按钮控制滑动门 → F5 练习场」，跟着提示连接现成的按钮和门，再按 F5。[操作说明](apps/desktop/README.md#互动跟练)
 
-**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.20 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
+**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.21 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
 
 **M1 / M2 轻量版**　在右侧点「更多 → 选课 → 新开按钮练习场」。先点按钮，再按住 Ctrl 点门，按 Ctrl+K 连接。试试选反或按 Ctrl+Z 撤销，助手会根据草稿提示下一步。跟练由本机规则判断，不含模型和推理服务。[操作识别与测试](services/guidance/README.md)
 
@@ -147,7 +149,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 最新功能操作动图
 
-以下功能均已包含在 [beta.20 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.20) 中。
+以下功能均已包含在 [beta.21 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.21) 中。
 
 ### 沿笔画续建山体
 
@@ -241,7 +243,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 - 二维视图框选多个固体后，拖外框方块可一起拉伸。轻点任意选中成员，四角切换成旋转圆点。指针移到圆点上会显示弯箭头，拖动即可旋转。再轻点一次进入倾斜模式，边中点会显示两支错开的反向箭头，指示可拖动的方向。第三次轻点回到拉伸。
 
 - 在顶视、正视或侧视图里，从空白处拖框，框线扫过的固体边会被选中。需要按中心筛选时可启用工具栏的「中心点」。
-- Windows x64 便携版在「帮助 → 检查更新」下载新版后，可点「重启并安装更新」原地升级。使用 beta.8 或更早版本的用户需手动解压一次。
+- Beta 21 起，Windows x64 和 x86 均可在「帮助 → 检查更新」从 GitHub Releases 获取更新。
 
 
 - 在 F9 专家模式选中一条命令，即可插入地图名、目录或编译参数，也能调整 VIS 与 LIGHT 的顺序。
@@ -250,9 +252,9 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.20** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.20/GAMS-0.1.0-beta.20-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.20/GAMS-0.1.0-beta.20-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.21** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.21/GAMS-0.1.0-beta.21-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.21/GAMS-0.1.0-beta.21-win-x86.zip) · [更新日志](CHANGELOG.md)
 
-已有 x64 版可在「帮助 → 检查更新…」中下载，保存工作后选择「重启并安装更新」。
+**Beta 20 及更早版本需从上方 GitHub 链接手动升级一次。** Beta 21 起，两种位数均可在「帮助 → 检查更新…」中下载后续版本，保存工作后选择「重启并安装更新」。
 
 64 位 Windows 建议下载 x64 版，内含 SDHLT 和 HLTools。32 位 Windows 请下载 x86 版，内含 SDHLT。完整解压 ZIP 后打开 `gams.exe`。第一次使用可按[手册中的步骤](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Home)打开自己的地图。示例房间随源码提供。
 
@@ -376,13 +378,13 @@ GAMS 的桌面图标是一扇关卡入口。左半边是青色地图线框，右
 
 VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的地形分层编译（VHLT）」。本次编译副本保留生成地形的世界底层，上部用实心细节层。适用于上部无需封图或遮挡 VIS 的地面。原 MAP 和编辑草稿保持原样。
 
-在「工具 → Map2Prop」启用后，编辑器会自动加载实体定义，F9 会把标记的固体转成模型并随地图打包。[设置与输出位置](services/compiler/README.md)
+选中一个或多个固体，右键选择「转换成 MDL…」。模型先写入工程的 `models/gams/`，BSP 编译成功后随地图复制到 `package/models/gams/`。[转换步骤和注意事项](docs/manual/compiler.md#把固体转成模型并打包)
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-从 GitHub [下载 beta.20 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.20)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
+从 GitHub [下载 beta.21 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.21)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
 
-在「帮助 → 检查更新…」点 SDHLT 或 HLTools 的「安装并使用」，GAMS 会下载官方 Windows 包、校验文件、测试四个阶段并在当前游戏配置启用。首次切换整套工具会清除旧的单阶段指定。默认开启「自动更新当前配置中由 GAMS 安装的工具组」，以后启动或每运行 6 小时发现新版会自动安装。后续自动升级保留单独设置的阶段。取消勾选即可改回手动安装。[更新服务维护说明](services/updates/README.md)
+在「帮助 → 检查更新…」点 SDHLT 或 HLTools 的「安装并使用」，GAMS 会下载官方 Windows 包、校验文件、测试四个阶段并在当前游戏配置启用。首次切换整套工具会清除旧的单阶段指定。默认开启「自动更新当前配置中由 GAMS 安装的工具组」，启动或每运行 6 小时检查 GitHub 发布清单，清单列出的工具组有新版时自动安装。后续自动升级保留单独设置的阶段。取消勾选即可改回手动安装。[更新服务维护说明](services/updates/README.md)
 
 编译器装在 `gams.exe` 旁的 `compiler-toolsets` 目录。旧版装在 AppData 的工具可在更新窗口再次点「安装并使用」，校验成功后切换到 GAMS 目录里的副本。
 

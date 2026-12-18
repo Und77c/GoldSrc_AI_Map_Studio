@@ -36,7 +36,9 @@ namespace {
 QNetworkRequest request(const QUrl& url) {
     QNetworkRequest r(url);
     r.setTransferTimeout(30000);
-    r.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    r.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    r.setMaximumRedirectsAllowed(5);
+    r.setRawHeader("User-Agent", "GAMS-Updater");
     r.setAttribute(QNetworkRequest::CacheLoadControlAttribute, QNetworkRequest::AlwaysNetwork);
     return r;
 }
@@ -191,7 +193,7 @@ class UpdateChecks final : public QObject {
         if (byUser) window->statusBar()->showMessage(uiText("正在检查更新…"), 30000);
         if (fetching) return;
         fetching = true;
-        auto* reply = network.get(request(QUrl(QString::fromLatin1(updates::baseUrl) + "latest.json")));
+        auto* reply = network.get(request(QUrl(QString::fromLatin1(updates::manifestUrl))));
         reply->setReadBufferSize(65537);
         connect(reply, &QIODevice::readyRead, reply, [reply] {
             if (reply->bytesAvailable() > 65536) reply->abort();
@@ -218,9 +220,7 @@ class UpdateChecks final : public QObject {
 
     void show(const updates::Feed& feed, bool requested) {
         const auto seen = [&](const updates::Release& r) { return settings.value("updates/seen/" + r.name).toInt(); };
-        // The signed software feed currently distributes the Windows x64 package.
-        constexpr bool acceptsAppPackage = sizeof(void*) == 8;
-        const bool newApp = acceptsAppPackage && updates::shouldNotify(feed.app.revision, GAMS_RELEASE_REVISION, seen(feed.app));
+        const bool newApp = updates::shouldNotify(feed.app.revision, GAMS_RELEASE_REVISION, seen(feed.app));
         QPointer<Window> owner = dynamic_cast<Window*>(window.data());
         const auto context = owner ? owner->compilerUpdateContext() : QVariantMap{};
         const auto profile = context.value("profile").toString();
@@ -246,11 +246,10 @@ class UpdateChecks final : public QObject {
         panel->setAttribute(Qt::WA_DeleteOnClose);
         panel->setWindowTitle(uiText("软件和编译器更新"));
         auto* layout = new QVBoxLayout(panel);
-        if (acceptsAppPackage && feed.app.revision > GAMS_RELEASE_REVISION) {
+        if (feed.app.revision > GAMS_RELEASE_REVISION) {
             addAppUpdateControls(*panel, *layout, network, feed.app);
         } else if (requested) {
-            layout->addWidget(new QLabel(acceptsAppPackage ? uiText("GAMS 已是当前发布版本。")
-                                                          : uiText("请从项目发布页下载 Windows x86 更新包。")));
+            layout->addWidget(new QLabel(uiText("GAMS 已是当前发布版本。")));
         }
         auto* tools = new QWidget;
         auto* rows = new QVBoxLayout(tools);

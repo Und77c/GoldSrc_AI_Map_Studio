@@ -1011,9 +1011,9 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
     const QString oldPath = tools->text();
     const QString oldGrid = grid->currentText();
     const QString newGrid = oldGrid == "32" ? "16" : "32";
-    QStringList names{"常规", "2D视图", "3D视图", "游戏配置", "杂项", "Map2Prop"};
+    QStringList names{"常规", "2D视图", "3D视图", "游戏配置", "杂项"};
     QList<QStringList> groups{{"编辑器窗口", "显示与纹理", "选择与编辑", "内存使用量"}, {"选项", "网格"},
-                                    {"性能表现", "相机", "导航"}, {"配置设置"}, {"备份"}, {"Map2Prop"}};
+                                    {"性能表现", "相机", "导航"}, {"配置设置"}, {"备份"}};
 #ifdef GAMS_GEMINI_ASSISTANT
     names << "AI 接口";
     groups.append(QStringList{"Google Gemini"});

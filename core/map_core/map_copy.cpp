@@ -12,6 +12,7 @@
 #ifdef Q_OS_WIN
 #include <io.h>
 #include <windows.h>
+#include <bcrypt.h>
 #else
 #include <unistd.h>
 #endif
@@ -71,15 +72,22 @@ Result<bool> publishExclusive(const QString& temp, const QString& target, const 
         (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
         info.nFileSizeHigh || info.nFileSizeLow > maxMapBytes)
         return Error{"copy.verify", "Temporary MAP is no longer a regular bounded file.", temp};
-    QCryptographicHash digest(QCryptographicHash::Sha256);
+    // Stream from the same locked handle used for the exclusive rename.
+    BCRYPT_HASH_HANDLE sha{};
+    if (BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE,&sha,nullptr,0,nullptr,0,0)<0)
+        return Error{"copy.verify", "Could not initialize SHA256.", temp};
+    const auto release = qScopeGuard([&] { BCryptDestroyHash(sha); });
     std::array<char, 64 * 1024> buffer;
     DWORD count{};
     do {
         if (!ReadFile(raw, buffer.data(), DWORD(buffer.size()), &count, nullptr))
             return Error{"copy.verify", "Could not read the complete temporary MAP.", temp};
-        digest.addData(QByteArrayView(buffer.data(), count));
+        if (count && BCryptHashData(sha,reinterpret_cast<PUCHAR>(buffer.data()),count,0)<0)
+            return Error{"copy.verify", "Could not verify the complete temporary MAP.", temp};
     } while (count);
-    if (QString::fromLatin1(digest.result().toHex()) != hash)
+    QByteArray digest(32,Qt::Uninitialized);
+    if (BCryptFinishHash(sha,reinterpret_cast<PUCHAR>(digest.data()),32,0)<0 ||
+        QString::fromLatin1(digest.toHex()) != hash)
         return Error{"copy.verify", "Temporary MAP failed SHA256 verification.", temp};
     const QString native = QDir::toNativeSeparators(target);
     const auto length = native.size() * sizeof(wchar_t);
@@ -122,6 +130,12 @@ Result<DiskSource> inspectDiskSource(const QString& path) {
     auto bytes = readMapBytes(path);
     if (!bytes)
         return bytes.error();
+#ifdef Q_OS_WIN
+    QByteArray digest(32,Qt::Uninitialized);
+    if (BCryptHash(BCRYPT_SHA256_ALG_HANDLE,nullptr,0,reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.value().constData())),
+                   ULONG(bytes.value().size()),reinterpret_cast<PUCHAR>(digest.data()),32)>=0)
+        return DiskSource{QString::fromLatin1(digest.toHex()),bytes.value()};
+#endif
     return DiskSource{
         QString::fromLatin1(QCryptographicHash::hash(bytes.value(), QCryptographicHash::Sha256).toHex()),
         bytes.value()};
@@ -206,6 +220,11 @@ Result<bool> PendingMapCopy::publish(MapDraft& draft, QString reviewedSourceFing
     if (QFile::remove(temporary_))
         temporary_.clear();
 #endif
+    published_ = true;
+    return recordPublication(draft);
+}
+bool PendingMapCopy::recordPublication(MapDraft& draft) const {
+    if (!published_ || draft.documentId()!=documentId_) return false;
     draft.savedHash_ = hash_;
     draft.savedRevision_ = revision_;
     draft.lastCopy_ = target_;

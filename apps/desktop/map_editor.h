@@ -79,6 +79,8 @@ class MapEditor final : public QWidget {
     unsigned currentRoomPlan() const;
     void populateCommandBar(QToolBar*, QMenu* windows, QAction* build);
     void addBrushActions(QMenu*);
+    bool hasPendingEdit() const { return bool(pendingSelection); }
+    void saveSelectionSnapshot(std::function<void(std::shared_ptr<MapDraft>)>);
     QAction* distanceAction() const;
     void installLayoutMenu(QMenu*, QSettings&, QMainWindow*);
     void saveSessionLayout();
@@ -95,6 +97,7 @@ class MapEditor final : public QWidget {
     void refresh();
     Result<MapDocument> visibleCompileMap() const;
     Result<QByteArray> pendingCurveBrushes() const;
+    std::function<QString()> mdlProjectRoot;
     std::function<void()> requestWads;
     std::function<void(const QString&)> editTextureLight;
     QWidget* beginTextureLightPreview();
@@ -153,7 +156,14 @@ class MapEditor final : public QWidget {
     BrushScene scene;
     BrushMeshCache meshCache;
     DistanceTool* ruler{};
+    struct SelectionRefresh;
+    SelectionRefresh* selectionRefresh{};
     BrushScene* preparedBrushScene{};
+    bool preparingSelection{};
+    QPointer<QFutureWatcherBase> pendingSelection;
+    QVector3D queuedNudge;
+    using SelectionEdit = std::function<Result<PastedSelection>(MapDraft&, const BrushScene&, BrushScene&)>;
+    void startSelectionEdit(QVector3D delta, bool copy, SelectionEdit edit);
     template<class Edit> auto runBrushEdit(const QString& label, Edit edit) -> std::invoke_result_t<Edit, MapDraft&>;
     QElapsedTimer editNavigationClock;
     bool lastNavigationInCamera{};
@@ -405,6 +415,7 @@ class MapEditor final : public QWidget {
     void previewSelectionCurve();
     void pruneCurves(const MapDraft&);
     QMenu* selectionMenu{};
+    void convertToMdl();
     void openSelectionMenu(const QPoint& globalPosition, MapViewport* pane);
     void openSelectionProperties();
     void goToBrush();
@@ -478,6 +489,6 @@ class MapEditor final : public QWidget {
     bool commitShape();
     void choose(int id, int index);
     void changed(const Result<bool>& result);
-    void updateViews();
+    void updateViews(bool movingBoundsOnly = false);
 };
 } // namespace gams

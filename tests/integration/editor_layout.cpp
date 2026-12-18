@@ -226,52 +226,24 @@ TEST_F(EditorLayoutTest, MapWindowCanBeRecoveredAndRestoresSavedGeometry) {
     EXPECT_TRUE(child->isMaximized());
 }
 
-TEST_F(EditorLayoutTest, MappingToolOptionsLoadFgdAcrossWindowsAndKeepManualFiles) {
+TEST_F(EditorLayoutTest, RetiredToolSettingsDoNotInjectAnFgd) {
     QTemporaryDir temp;
     const auto fgd = temp.filePath("map2prop.fgd");
     ASSERT_TRUE(writeFile(fgd, "@SolidClass = func_map2prop [outname(string)]"));
     const auto base = temp.filePath("base.fgd");
     ASSERT_TRUE(writeFile(base, "@PointClass = custom_point []"));
     prefs.setValue("editor/game/fgds", QStringList{base});
-    Window first, second;
+    prefs.setValue("editor/build/useMap2Prop", true);
+    prefs.setValue("editor/tools/map2PropFgd", fgd);
+    Window first;
+    EXPECT_FALSE(first.findChild<QAction*>("configureMap2Prop"));
     auto* studio = dynamic_cast<EntityStudio*>(first.findChild<QWidget*>("mapStudio"));
-    auto* other = dynamic_cast<EntityStudio*>(second.findChild<QWidget*>("mapStudio"));
-    ASSERT_TRUE(studio && other);
-    inspectDialog(first, "configureMap2Prop", [&](QDialog& d) {
-        auto* tabs = d.findChild<QTabWidget*>("configurationTabs");
-        EXPECT_EQ(tabs->tabText(tabs->currentIndex()), "Map2Prop");
-        auto* toggle = d.findChild<QCheckBox*>("useMap2Prop");
-        EXPECT_FALSE(toggle->isChecked());
-        toggle->click();
-        d.findChild<QLineEdit*>("map2PropProgram")->setText(temp.filePath("map2prop.exe"));
-        auto* field = d.findChild<QLineEdit*>("map2PropFgd");
-        EXPECT_EQ(field->placeholderText(), fgd);
-        field->setText(temp.filePath("missing.fgd"));
-        auto* apply = d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply);
-        apply->click();
-        EXPECT_FALSE(prefs.value("editor/build/useMap2Prop").toBool());
-        EXPECT_FALSE(d.findChild<QLabel*>("map2PropStatus")->text().isEmpty());
-        field->clear();
-        apply->click();
-        EXPECT_TRUE(studio->catalog().field("func_map2prop", "outname"));
-        EXPECT_TRUE(other->catalog().field("func_map2prop", "outname"));
-        EXPECT_EQ(studio->gameFgdPaths(), QStringList{base});
-        toggle->click(); // Cancel this edit after the successful Apply.
-    });
-    Window reopened;
-    auto* persisted = dynamic_cast<EntityStudio*>(reopened.findChild<QWidget*>("mapStudio"));
-    EXPECT_TRUE(persisted->catalog().field("func_map2prop", "outname"));
-    ASSERT_TRUE(other->importFgds({base, fgd}));
-    inspectDialog(first, "configureMap2Prop", [&](QDialog& d) {
-        d.findChild<QCheckBox*>("useMap2Prop")->setChecked(false);
-        d.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
-    });
+    ASSERT_TRUE(studio);
     EXPECT_FALSE(studio->catalog().classes().contains("func_map2prop"));
     EXPECT_LT(first.findChild<QComboBox*>("editorBrushClass")->findText("func_map2prop"), 0);
     EXPECT_TRUE(studio->catalog().classes().contains("custom_point"));
-    EXPECT_FALSE(persisted->catalog().classes().contains("func_map2prop"));
-    EXPECT_EQ(other->fgdPaths().count(fgd), 1);
-    EXPECT_TRUE(other->catalog().field("func_map2prop", "outname"));
+    ASSERT_TRUE(studio->importFgds({base, fgd}));
+    EXPECT_TRUE(studio->catalog().field("func_map2prop", "outname"));
 }
 TEST(SelectionCurve, RingSeamMatchesSourceCornersInBothDirections) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());

@@ -1,5 +1,6 @@
 #include "brush_mesh.h"
 #include <QtMath>
+#include <QVarLengthArray>
 #include <algorithm>
 #include <cmath>
 #include <numeric>
@@ -8,14 +9,17 @@ namespace gams {
 namespace {
 // Clip one face against the inward half-space of every other MAP plane.
 using MeshPoint = std::array<double, 3>;
+// Most faces have four vertices. Reuse two small buffers across all cuts,
+// with automatic growth for complex faces.
+using Polygon = QVarLengthArray<MeshPoint, 12>;
 template<class Plane>
-QList<MeshPoint> clip(const QList<MeshPoint>& polygon, const Plane& plane, double epsilon) {
-    QList<MeshPoint> out;
+void clip(const Polygon& polygon, const Plane& plane, double epsilon, Polygon& out) {
+    out.clear();
     auto distance = [&](const MeshPoint& p) {
         return plane.inward[0] * p[0] + plane.inward[1] * p[1] + plane.inward[2] * p[2] - plane.distance;
     };
     if (polygon.isEmpty())
-        return out;
+        return;
     auto a = polygon.last();
     double da = distance(a);
     for (auto b : polygon) {
@@ -25,35 +29,38 @@ QList<MeshPoint> clip(const QList<MeshPoint>& polygon, const Plane& plane, doubl
             MeshPoint p{};
             for (int i = 0; i < 3; ++i)
                 p[i] = a[i] + (b[i] - a[i]) * t;
-            out << p;
+            out.append(p);
         }
         if (db >= -epsilon)
-            out << b;
+            out.append(b);
         a = b;
         da = db;
     }
-    return out;
 }
 template<class Plane>
-QList<MeshPoint> faceVertices(const Plane& face, const QList<Plane>& planes, double radius, double epsilon) {
+Polygon faceVertices(const Plane& face, const QList<Plane>& planes, double radius, double epsilon) {
     const auto n = face.inward;
     const double x = n[0], y = n[1], z = n[2], n2 = x * x + y * y + z * z;
     MeshPoint u = std::abs(z) < 0.8 ? MeshPoint{y, -x, 0} : MeshPoint{0, z, -y};
     const auto factor = radius / std::hypot(u[0], u[1], u[2]);
     for (auto& component : u) component *= factor;
     const MeshPoint v{y * u[2] - z * u[1], z * u[0] - x * u[2], x * u[1] - y * u[0]};
-    QList<MeshPoint> vertices;
+    Polygon vertices, scratch;
     for (auto signs : {std::pair{-1, -1}, {1, -1}, {1, 1}, {-1, 1}}) {
         MeshPoint p{};
         for (int i = 0; i < 3; ++i)
             p[i] = n[i] * double(face.distance) / n2 + signs.first * u[i] + signs.second * v[i];
         vertices.append(p);
     }
+    auto* current = &vertices;
+    auto* next = &scratch;
     for (const auto& other : planes) {
-        if (&other != &face) vertices = clip(vertices, other, epsilon);
-        if (vertices.isEmpty()) break;
+        if (&other == &face) continue;
+        clip(*current, other, epsilon, *next);
+        std::swap(current,next);
+        if (current->isEmpty()) break;
     }
-    return vertices;
+    return std::move(*current);
 }
 MeshPoint difference(const MeshPoint& a, const MeshPoint& b) {
     return {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
@@ -125,6 +132,7 @@ bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3
     if (brush.region != MapRegion::Known || brush.faces.size() < 4 || brush.faces.size() > 128)
         return false;
     faces.clear();
+    faces.reserve(brush.faces.size());
     for (const auto& face : brush.faces) {
         auto vertex = [&](int i) {
             const auto& p = face.points[i];
@@ -141,6 +149,7 @@ bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3
         const auto vertices = faceVertices(face, faces, 131072., 0.00001);
         if (vertices.size() < 3)
             return false;
+        face.vertices.reserve(vertices.size());
         for (const auto& p : vertices)
             for (int i = 0; i < 3; ++i) {
                 if (!std::isfinite(p[i]) || std::abs(p[i]) > 65535)

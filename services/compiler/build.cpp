@@ -2,7 +2,6 @@
 #include "carve_seams.h"
 #include "bsp_precision.h"
 #include "history.h"
-#include "map2prop.h"
 #include "map2curve.h"
 #include "map_diagnostics.h"
 #include "map_leak.h"
@@ -541,9 +540,6 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
                                       {"embed_textures", req.embedTextures},
                                       {"repair_carved_surfaces", req.repairCarvedSurfaces},
                                       {"package_for_playtest", req.packageForPlaytest},
-                                      {"use_map2prop", req.useMap2Prop},
-                                      {"map2prop_program", req.map2PropProgram},
-                                      {"studiomdl_program", req.studioMdlProgram},
                                       {"full_vis", req.options.fullVis},
                                       {"fast_vis", req.options.fastVis},
                                       {"extra_rad", req.options.extraRad},
@@ -592,7 +588,6 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             prerequisite = Stage::CSG;
         const auto seedRecord = prerequisite ? readSeedRecord(req, adapter) : Result<SeedRecord>{SeedRecord{}};
         const auto* previousInputs = seedRecord && seedRecord.value().references ? &*seedRecord.value().references : nullptr;
-        const QString pendingModels = req.useMap2Prop ? QStringLiteral("models/map2prop/") : QString();
         QString compilerWad;
         if (req.snapshotBuild.isEmpty()) {
             const auto alternate = overrideFor(req, Stage::CSG);
@@ -605,8 +600,8 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             }
         }
         auto captured = req.snapshotBuild.isEmpty()
-            ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, pendingModels, compilerWad)
-            : reuseSnapshot(req.project, req.snapshotBuild, dir, req.expectedSnapshotId, req.fgd, problems, previousInputs, pendingModels);
+            ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, {}, compilerWad)
+            : reuseSnapshot(req.project, req.snapshotBuild, dir, req.expectedSnapshotId, req.fgd, problems, previousInputs);
         if (!captured)
             return captured.error();
         snapshot = captured.value();
@@ -636,7 +631,11 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         if (copied && snapshot->identity.contains("automatic_compiler_wad"))
             line(QStringLiteral("自动载入工具 WAD：") + snapshot->identity["automatic_compiler_wad"].toString());
         auto resources = snapshot->archivedResources(dir);
-        const bool packageOutput = (req.embedTextures || req.useMap2Prop || req.packageForPlaytest) &&
+        const bool generatedModels = std::any_of(resources.cbegin(), resources.cend(), [](const auto& file) {
+            return file.gamePath.startsWith("models/gams/", Qt::CaseInsensitive) &&
+                   file.gamePath.endsWith(".mdl", Qt::CaseInsensitive);
+        });
+        const bool packageOutput = (req.embedTextures || req.packageForPlaytest || generatedModels) &&
                                    (plan != QList<Stage>{Stage::CSG} || req.options.onlyEntities);
         for (const auto value : snapshot->files) {
             const auto file = value.toObject();
@@ -647,11 +646,11 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         }
         // When resource errors prevent BSP from running, trace the air around the MAP brushes.
         const bool checkOpening = !problems.isEmpty() && plan.contains(Stage::BSP) &&
-                                  !req.useMap2Prop && !req.map2Curve && !prerequisite;
+                                  !req.map2Curve && !prerequisite;
         QList<Finding> sourceFindings;
         QHash<QString, QByteArray> smallCarves;
         QHash<int, QByteArray> smallRows;
-        auto* trackCarves = req.repairCarvedSurfaces && !req.map2Curve && !req.useMap2Prop &&
+        auto* trackCarves = req.repairCarvedSurfaces && !req.map2Curve &&
                             req.smallBrushVolume == defaultSmallBrushVolume ? &smallCarves : nullptr;
         if (req.draft) {
             sourceFindings = checkMapInput(req.draft->map, checkOpening, req.fgd, req.smallBrushVolume, trackCarves);
@@ -692,8 +691,8 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         }
         if (prerequisite) {
             if (!seedRecord) return seedRecord.error();
-            if (seedRecord.value().manifest["options"].toObject()["use_map2prop"].toBool() != req.useMap2Prop)
-                return Error{"build.seed", "Map2Prop 选项与前次构建不同，请重新运行正常 CSG。", req.seedDirectory};
+            if (seedRecord.value().manifest["options"].toObject()["use_map2prop"].toBool())
+                return Error{"build.seed", "旧构建使用了已移除的模型转换工具，请重新运行正常 CSG。", req.seedDirectory};
             auto seeded = seed(req, retained ? QDir(retained->path()) : dir, *snapshot, adapter, *prerequisite,
                                plan == QList<Stage>{Stage::RAD}, *prerequisite == Stage::BSP && plan.contains(Stage::VIS),
                                seedRecord.value(), manifest);
@@ -707,6 +706,8 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             if (!file.open(QIODevice::ReadOnly) || file.size() > 4 * 1024 * 1024)
                 return Error{"build.snapshot", "无法读取历史构建清单。", req.snapshotBuild};
             replayManifest = QJsonDocument::fromJson(file.readAll()).object();
+            if (replayManifest["options"].toObject()["use_map2prop"].toBool())
+                return Error{"build.snapshot", "旧构建使用了已移除的模型转换工具，请重新运行 CSG。", req.snapshotBuild};
             if (replayManifest.isEmpty()) return Error{"build.snapshot", "历史构建清单无效。", req.snapshotBuild};
         }
         const auto curveSettings = manifest["options"].toObject().value("map2curve");
@@ -736,27 +737,6 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             manifest["map2curve"] = generated.value();
             manifest["staged_map_sha256"] = generated.value()["map_sha256"];
             line(QString("Map2Curve · 已在编译副本中生成 %1 个弯道笔刷。").arg(generated.value()["brush_count"].toInt()));
-        }
-        if (req.useMap2Prop) {
-            QString previous;
-            QJsonObject prior;
-            const auto rawHash = manifest["staged_map_sha256"].toString();
-            if (replay) {
-                previous = req.snapshotBuild;
-                prior = replayManifest["map2prop"].toObject();
-            } else if (prerequisite) {
-                prior = seedRecord.value().manifest["map2prop"].toObject();
-                if (!req.options.onlyEntities || prior["input_sha256"] == rawHash) previous = req.seedDirectory;
-            }
-            const auto converted = prepareMap2Prop(req, adapter, dir, mapWads, rawHash, previous, prior, resources, line);
-            if (!converted) return converted.error();
-            manifest["map2prop"] = converted.value();
-            if (!converted.value()["skipped"].toBool()) {
-                manifest["staged_map_sha256"] = converted.value()["map_sha256"];
-                if (req.options.onlyEntities && !sameBrushEntities(QDir(req.seedDirectory).filePath("level.map"),
-                                                                  dir.filePath("level.map")))
-                    return Error{"build.seed", "转换后的固体已变化，请重新运行正常 CSG。", req.seedDirectory};
-            }
         }
         QList<Command> commands;
         for (const Stage s : plan) {

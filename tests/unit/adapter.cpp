@@ -180,6 +180,21 @@ TEST(Adapter, DiagnosticSeverityComesFromPrefix) {
     EXPECT_FALSE(adapter.parseOutput("Label: !!! LEAK - map is not sealed", "line"));
 }
 
+TEST(Adapter, RecognizesCsgBrushLimitWithoutGuessingTheToolVersion) {
+    SDHLTAdapter adapter;
+    const QString line = "Error: Exceeded MAX_MAP_BRUSHES";
+    auto finding = adapter.parseOutput(line, "csg.log:4", Stage::CSG);
+    ASSERT_TRUE(finding);
+    EXPECT_EQ(finding->rule_id,"compiler.brush_limit");
+    EXPECT_EQ(finding->severity,"ERROR");
+    EXPECT_TRUE(finding->description.contains(line));
+    for (const QString other : {"Warning: Exceeded MAX_MAP_BRUSHES","Error: Exceeded MAX_MAP_BRUSHES_EXTRA",
+                                "Error: file named MAX_MAP_BRUSHES"}) {
+        auto result = adapter.parseOutput(other,"log",Stage::CSG);
+        EXPECT_TRUE(!result || result->rule_id!="compiler.brush_limit");
+    }
+}
+
 TEST(Adapter, OnlyExplicitRadStyleOverflowProducesTheDedicatedFinding) {
     SDHLTAdapter adapter;
     for (const QString line : {"Warning: Too many light styles on a face at (0, 0, 64)",

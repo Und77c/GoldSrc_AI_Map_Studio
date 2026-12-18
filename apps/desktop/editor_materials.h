@@ -32,6 +32,7 @@ class EditorMaterials final : public QAbstractListModel {
     const QHash<QString, QImage>& renderImages() const { return textures; }
     QSize textureSize(const QString& name) const { const int row = find(name); return row < 0 ? QSize{} : rows[row].size; }
     int find(const QString& name) const;
+    QImage originalImage(const QString& name) const;
     const QString& nameAt(int row) const { return rows.at(row).name; }
     int captionWidth(int row, const QFontMetrics& metrics) const;
     QStringList unavailableUsedTextures() const;
@@ -75,6 +76,6 @@ class EditorMaterials final : public QAbstractListModel {
     mutable QCache<int, QPixmap> gallery{32768};
     mutable std::optional<QFontMetrics> captionMetrics;
     mutable QList<int> captionWidths;
-    QImage image(int row, int mip) const;
+    QImage image(int row, int mip, bool original = false) const;
 };
 } // namespace gams

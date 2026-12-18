@@ -21,7 +21,7 @@ void BuildEvidence::begin(const BuildRequest& request) {
     document = QUuid(input.documentId);
     revision = input.revision;
     mapHash = input.map.sha256();
-    derived = request.useMap2Prop || request.map2Curve.has_value() ||
+    derived = request.map2Curve.has_value() ||
               !input.unfilteredMapHash.isEmpty() || !input.preTerrainLayerMapHash.isEmpty();
     if (request.options.onlyEntities) scope = Scope::Entities;
     else if (request.single || !request.includeCsg || !request.includeBsp || !request.includeVis || !request.includeRad)

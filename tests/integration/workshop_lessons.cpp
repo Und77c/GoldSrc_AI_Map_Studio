@@ -334,7 +334,7 @@ TEST(WorkshopLessons, BuildResultNeedsCurrentFullDraftAndCleanReport) {
     EXPECT_EQ(evidence.state(draft), BuildEvidence::State::Stale);
     EXPECT_LT(dialog->completedSteps(), 4);
     req.draft = BuildMapRevision::capture(draft);
-    req.useMap2Prop = true;
+    req.map2Curve.emplace();
     evidence.begin(req);
     evidence.finish("synthetic", "succeeded", {});
     editor->refreshBuildAnswers();

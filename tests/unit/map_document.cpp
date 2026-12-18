@@ -1,4 +1,6 @@
 #include "core/map_core/document.h"
+#include "core/map_core/brush_mesh.h"
+#include "core/map_core/document_edit.h"
 #include "core/map_core/draft.h"
 #include "core/map_core/source.h"
 #include <QCryptographicHash>
@@ -6,6 +8,7 @@
 #include <QTemporaryDir>
 #include <gtest/gtest.h>
 #include <cmath>
+#include <numbers>
 
 using namespace gams;
 namespace {
@@ -17,6 +20,55 @@ void expectRoundtrip(const MapDocument& doc, const QByteArray& input) {
     EXPECT_EQ(doc.sha256(), digest(input));
 }
 } // namespace
+
+TEST(MapDocument, TranslatedSlicesPreserveTriviaSpansAndUnselectedFaces) {
+    const QByteArray head = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n";
+    MapDraft seed(MapDocument::parse(head+"}").value());
+    ASSERT_TRUE(seed.addBox({-64,-32,0},{32,32,80},"GRID"));
+    const auto& doc = seed.document();
+    auto box = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    box.replace("GRID","\"GRID space\"");
+    const auto raw = head+(box+" // keep\n").repeated(4)+"}\n{\"classname\" \"light\"}\n";
+    auto src = MapDocument::parse(raw);
+    ASSERT_TRUE(src);
+    const QByteArray mask = QByteArray::fromHex("01000100");
+    for (bool lock : {false,true}) {
+        const QVector3D delta(13.812345f,-2.125f,5.125f);
+        auto a = translateMapBlock(src.value(),0,2,delta,lock,false,mask,{});
+        auto b = translateMapBlock(src.value(),2,4,delta,lock,false,mask,{});
+        ASSERT_TRUE(a && b);
+        auto result = joinMapBrushes(src.value(),{a.value(),b.value()},false);
+        ASSERT_TRUE(result);
+        const auto& moved = result.value();
+        ASSERT_EQ(moved.originalBytes().count("// keep"),4);
+        auto parsed = MapDocument::parse(moved.originalBytes());
+        ASSERT_TRUE(parsed);
+        ASSERT_EQ(parsed.value().region(),MapRegion::Known);
+        ASSERT_EQ(parsed.value().sha256(),moved.sha256());
+        for (int i=0;i<4;++i) {
+            const auto& l = moved.entities().first().brushes[i];
+            const auto& r = parsed.value().entities().first().brushes[i];
+            ASSERT_EQ(l.faces.size(),r.faces.size());
+            EXPECT_EQ(moved.view(l.span),parsed.value().view(r.span));
+            if (!mask[i]) EXPECT_EQ(moved.view(l.span),QByteArrayView(box));
+            for (int j=0;j<l.faces.size();++j) {
+                const auto& f = l.faces[j];
+                const auto& g = r.faces[j];
+                EXPECT_EQ(f.points,g.points);
+                EXPECT_EQ(f.shift,g.shift);
+                EXPECT_EQ(f.axes,g.axes);
+                EXPECT_EQ(f.scale,g.scale);
+                EXPECT_EQ(f.rotation,g.rotation);
+                EXPECT_EQ(moved.view(f.span),parsed.value().view(g.span));
+                EXPECT_EQ(moved.view(f.texture),QByteArrayView("GRID space"));
+            }
+        }
+    }
+    EXPECT_FALSE(translateMapBlock(src.value(),-1,2,{},false,false,mask,{}));
+    EXPECT_FALSE(translateMapBlock(src.value(),0,5,{},false,false,mask,{}));
+    EXPECT_FALSE(translateMapBlock(src.value(),0,2,{},false,false,"x",{}));
+    EXPECT_FALSE(translateMapBlock(src.value(),0,2,{INFINITY,0,0},true,false,mask,{}));
+}
 
 TEST(MapDocument, BrushAppendSharesUnchangedFacesAndMatchesFullReparse) {
     const QByteArray source = "\xef\xbb\xbf// header\r\n{ \"classname\" \"worldspawn\"\r\n"
@@ -68,6 +120,40 @@ TEST(MapDocument, BrushAppendSharesUnchangedFacesAndMatchesFullReparse) {
     expectRoundtrip(draft.document(),original.originalBytes());
     ASSERT_TRUE(draft.redo());
     expectRoundtrip(draft.document(),bytes);
+}
+
+TEST(MapDocument, ClippingGrowsBeyondSmallPolygonStorage) {
+    QList<BrushPolygon> planes{{{0,0,1},0,{}},{{0,0,-1},-16,{}}};
+    for (int i=0; i<32; ++i) {
+        const double angle = i*std::numbers::pi/16;
+        planes.append({{float(std::cos(angle)),float(std::sin(angle)),0},-64,{}});
+    }
+    QVector3D low, high;
+    ASSERT_TRUE(meshBspCell(planes,low,high));
+    ASSERT_EQ(planes.size(),34);
+    EXPECT_EQ(planes[0].vertices.size(),32);
+    EXPECT_EQ(planes[1].vertices.size(),32);
+    EXPECT_EQ(low,QVector3D(-64,-64,0));
+    EXPECT_EQ(high,QVector3D(64,64,16));
+}
+
+TEST(MapDocument, LargeBrushFacesHaveBoundedHeadroomOnReadAndAppend) {
+    const QByteArray face = "( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) GRID 0 0 0 1 1\n";
+    const QByteArray box = "{\n" + face.repeated(6) + "}\n";
+    // Syntax only. The independent editor workload checks actual closed meshes.
+    const auto input = "{\n" + box.repeated(1171456) + "}";
+    auto doc = MapDocument::parse(input);
+    ASSERT_TRUE(doc);
+    ASSERT_EQ(doc.value().entities().first().brushes.size(),1171456);
+    auto append = appendMapBrushes(doc.value(),0,box);
+    ASSERT_TRUE(append);
+    EXPECT_EQ(append.value().entities().first().brushes.size(),1171457);
+    const auto extra = box.repeated(32000);
+    auto block = MapDocument::parse("{"+extra+"}");
+    ASSERT_TRUE(block);
+    EXPECT_FALSE(joinMapBrushes(doc.value(),{block.value()},true));
+    EXPECT_FALSE(appendMapBrushes(doc.value(),0,extra));
+    EXPECT_FALSE(MapDocument::parse(input.left(input.size()-1)+extra+"}"));
 }
 
 TEST(MapDocument, AppendingHonoursNodeBudgetAndRejectsMalformedInputAtomically) {
@@ -333,7 +419,7 @@ TEST(MapDocument, MissingFileAndOversizedStructureAreErrors) {
     EXPECT_EQ(limit.error().code, "map.budget");
     QFile large(dir.filePath("too-large.map"));
     ASSERT_TRUE(large.open(QIODevice::WriteOnly));
-    ASSERT_TRUE(large.resize(128LL * 1024 * 1024 + 1));
+    ASSERT_TRUE(large.resize(768LL * 1024 * 1024 + 1));
     large.close();
     auto oversized = MapDocument::read(large.fileName());
     ASSERT_FALSE(oversized);

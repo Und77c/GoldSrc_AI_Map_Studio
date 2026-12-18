@@ -77,9 +77,7 @@ Result<HistoricalBuild> readHistoricalBuild(const QJsonObject& m) {
             curve.contains("angle") ? curve["angle"].toDouble(0.) : 90., curve["turn_right"].toBool()};
         if (!req.map2Curve->valid()) return incomplete;
     }
-    req.useMap2Prop = options["use_map2prop"].toBool();
-    req.map2PropProgram = options["map2prop_program"].toString();
-    req.studioMdlProgram = options["studiomdl_program"].toString();
+    if (options["use_map2prop"].toBool()) return Error{"build.history", "旧构建使用了已移除的模型转换工具，请重新运行 CSG。", {}};
     restored.visibleOnly = m["map_revision"].toObject()["visible_only"].toBool();
 
     const auto plan = m["planned_stages"].toArray();

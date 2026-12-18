@@ -21,7 +21,11 @@ class PendingMapCopy {
     // By default the on-disk source must still match the opening fingerprint.
     Result<bool> publish(MapDraft& draft, QString reviewedSourceFingerprint = {}, bool backupSource = false);
 
+    // Transfer only a successful export's metadata from a background fork.
+    bool recordPublication(MapDraft& draft) const;
+
   private:
+    bool published_{};
     PendingMapCopy() = default;
     QString target_, temporary_, hash_;
     QUuid documentId_;

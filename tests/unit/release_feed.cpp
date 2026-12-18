@@ -1,5 +1,8 @@
 #include "services/updates/feed.h"
+#include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonDocument>
 #include <gtest/gtest.h>
 
@@ -23,9 +26,36 @@ TEST_F(ReleaseFeed, ChecksSignatureAndParsesBothChannels) {
     ASSERT_TRUE(result);
     EXPECT_EQ(result.value().app.revision, 8);
     EXPECT_EQ(result.value().app.url.fileName(), "GAMS-1.2-win-x64.zip");
+    EXPECT_EQ(result.value().app.url, QUrl("https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/"
+                                         "v1.2/GAMS-1.2-win-x64.zip"));
+    EXPECT_FALSE(readFeed(envelope("valid"), modulus, WindowsArch::X86));
     ASSERT_EQ(result.value().compilers.size(), 1);
     EXPECT_EQ(result.value().compilers.first().version, "v1.2");
     EXPECT_FALSE(readFeed(envelope("valid"))); // An independently signed feed is rejected in production.
+}
+TEST(GitHubRelease, UsesProjectReleaseAsset) {
+    EXPECT_EQ(QUrl(manifestUrl), QUrl("https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/latest/download/latest.json"));
+}
+TEST(GitHubRelease, ChecksSignedManifestAgainstLocalPackage) {
+    const auto path = qEnvironmentVariable("GAMS_TEST_RELEASE_MANIFEST");
+    if (path.isEmpty()) GTEST_SKIP() << "Set GAMS_TEST_RELEASE_MANIFEST to validate a staged release";
+    QFile input(path);
+    ASSERT_TRUE(input.open(QIODevice::ReadOnly));
+    const auto bytes = input.readAll();
+    const auto feed = readFeed(bytes);
+    ASSERT_TRUE(feed);
+    const auto& app = feed.value().app;
+    const QString suffix = sizeof(void*) == 8 ? "-win-x64.zip" : "-win-x86.zip";
+    EXPECT_EQ(app.url.fileName(), "GAMS-" + app.version + suffix);
+    QFile archive(QFileInfo(input).dir().filePath(app.url.fileName()));
+    ASSERT_TRUE(archive.open(QIODevice::ReadOnly));
+    EXPECT_EQ(archive.size(), app.bytes);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    ASSERT_TRUE(hash.addData(&archive));
+    EXPECT_EQ(hash.result().toHex(), app.sha256);
+    auto bad = QJsonDocument::fromJson(bytes).object();
+    bad["signature"] = "";
+    EXPECT_FALSE(readFeed(QJsonDocument(bad).toJson()));
 }
 TEST_F(ReleaseFeed, RejectsTamperingAndOversize) {
     for (const auto* key : {"signature", "payload"}) {

@@ -1,0 +1,11 @@
+version,metric,n,median,p95,maximum
+before,pick_ms,180,10.5302,11.0242,13.1953
+before,dispatch_ms,180,0.2091,0.3817,3.0742
+before,paint_ms,180,14.0888,17.7529,21.1637
+before,highlight_ms,180,23.3699,28.4169,31.8757
+before,navigation_ms,537,9.9651,10.9179,13.9266
+after,pick_ms,180,0.3802,0.4483,0.6744
+after,dispatch_ms,180,0.2098,0.3783,4.2636
+after,paint_ms,180,3.8802,7.3631,7.8118
+after,highlight_ms,180,12.4811,16.2363,20.4347
+after,navigation_ms,537,10.0057,10.8956,13.7562

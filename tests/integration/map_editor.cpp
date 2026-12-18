@@ -9,6 +9,8 @@
 #include "core/map_core/brush_group.h"
 #include "apps/desktop/compile_options.h"
 #include "apps/desktop/brush_scene.h"
+#include "apps/desktop/brush_mdl.h"
+#include "apps/desktop/editor_materials.h"
 #include "apps/desktop/brush_reshape.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/editor_render.h"
@@ -5372,7 +5374,7 @@ TEST(MapEditor, FileRunBuildsVisibleSnapshotAndLeavesDraftIntact) {
     EXPECT_EQ(hashFile(output.filePath("level.bsp")).value(), oldBsp.value());
     EXPECT_EQ(hashFile(project.map).value(), diskHash);
 }
-TEST(MapEditor, F9PackagesMap2PropModelFromCurrentDraft) {
+TEST(MapEditor, F9IgnoresLegacyConverterSettings) {
     QTemporaryDir tmp;
     Project project;
     project.root = tmp.path();
@@ -5394,44 +5396,25 @@ TEST(MapEditor, F9PackagesMap2PropModelFromCurrentDraft) {
         for (auto it = previous.cbegin(); it != previous.cend(); ++it) prefs.setValue(it.key(), it.value());
     });
     prefs.clear();
+    prefs.setValue("editor/build/useMap2Prop", true);
+    prefs.setValue("editor/build/embedTextures", false);
     Window window;
     ASSERT_TRUE(window.createProject(project));
-    const auto native = qEnvironmentVariable("GAMS_TEST_MAP2PROP_ZHLT");
-    window.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::ZHLT));
-    window.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
-    const auto mock = MockAdapter().resolveProgram(Stage::CSG, MOCK_DIR);
-    const auto program = qEnvironmentVariable("GAMS_TEST_MAP2PROP", tmp.filePath("map2prop.exe"));
-    if (!qEnvironmentVariableIsSet("GAMS_TEST_MAP2PROP")) {
-        ASSERT_TRUE(QFile::copy(mock, program));
-        ASSERT_TRUE(writeFile(tmp.filePath("map2prop.fgd"), "@SolidClass = func_map2prop [outname(string)]"));
-    }
-    QTimer::singleShot(0, &window, [&] {
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-        ASSERT_TRUE(dialog);
-        const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
-        dialog->findChild<QCheckBox*>("useMap2Prop")->setChecked(true);
-        dialog->findChild<QLineEdit*>("map2PropProgram")->setText(program);
-        dialog->findChild<QLineEdit*>("studioMdlProgram")->setText(qEnvironmentVariable("GAMS_TEST_STUDIOMDL", mock));
-        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
-        EXPECT_EQ(dialog->result(), QDialog::Accepted) << dialog->findChild<QLabel*>("map2PropStatus")->text().toStdString();
-    });
-    window.findChild<QAction*>("configureMap2Prop")->trigger();
-    auto* studio = dynamic_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
-    ASSERT_TRUE(studio && studio->catalog().field("func_map2prop", "outname"));
-    ASSERT_GE(window.findChild<QComboBox*>("editorBrushClass")->findText("func_map2prop"), 0);
-    auto* draft = studio->activeDraft();
-    ASSERT_TRUE(draft);
-    const auto prop = draft->convertBrush(draft->entityIdAt(0), int(world.brushes.size()), "func_map2prop");
-    ASSERT_TRUE(prop);
-    ASSERT_TRUE(draft->apply(draft->revision(), {{PairAction::Append, prop.value().first, 0, "outname", "fan"}}));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    EditorMaterials materials;
+    ASSERT_TRUE(materials.load(project.wads).isEmpty());
+    auto files = convertBrushesToMdl(draft, BrushScene::build(draft),
+        {{draft.entityIdAt(0), int(world.brushes.size())}}, project.root, "fan", false,
+        [&](const QString& key) { return materials.originalImage(key); });
+    ASSERT_TRUE(files) << qPrintable(files.error().message);
     studio->refreshDraft();
-    // The options dialog also applies the current game profile; select the test compiler for this build.
-    window.findChild<QComboBox*>("family")->setCurrentIndex(int(native.isEmpty() ? Family::Mock : Family::ZHLT));
-    window.findChild<QLineEdit*>("toolDir")->setText(native.isEmpty() ? QString(MOCK_DIR) : native);
+    window.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    window.findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
     QTimer::singleShot(0, &window, [&] {
         auto* dialog = QApplication::activeModalWidget();
         ASSERT_TRUE(dialog);
-        EXPECT_TRUE(dialog->findChild<QLabel*>("editorBuildPlan")->text().startsWith("Map2Prop → CSG"));
+        EXPECT_TRUE(dialog->findChild<QLabel*>("editorBuildPlan")->text().startsWith("CSG"));
         dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     });
     window.findChild<QAction*>("compileEditorDraft")->trigger();
@@ -5445,18 +5428,20 @@ TEST(MapEditor, F9PackagesMap2PropModelFromCurrentDraft) {
     ASSERT_EQ(result["status"], "succeeded") << log.readAll().toStdString();
     EXPECT_EQ(result["stages"].toArray().size(), 4);
     EXPECT_EQ(result["input_kind"], "draft");
-    EXPECT_TRUE(result["package_files"].toObject().contains("models/map2prop/fan.mdl"));
+    EXPECT_FALSE(result.contains("map2prop"));
+    EXPECT_TRUE(result["package_files"].toObject().contains("models/gams/fan.mdl"));
+    EXPECT_TRUE(mdl::open(output.filePath("package/models/gams/fan.mdl")));
     EXPECT_TRUE(QFileInfo::exists(output.filePath("package.zip")));
     EXPECT_EQ(MapDocument::read(project.map).value().originalBytes(), input);
 }
-TEST(CompileOptions, ProfilesRespectMap2PropToolSetting) {
+TEST(CompileOptions, ProfilesIgnoreLegacyToolSetting) {
     QTemporaryDir dir;
     QSettings prefs(dir.filePath("map2prop.ini"), QSettings::IniFormat);
     for (const bool enabled : {false, true}) {
         prefs.setValue("editor/build/useMap2Prop", enabled);
         CompileOptions dialog(prefs, "normal", "normal", nullptr);
         dialog.findChild<QComboBox*>("compileProfiles")->setCurrentIndex(1);
-        EXPECT_EQ(dialog.findChild<QLabel*>("editorBuildPlan")->text().startsWith("Map2Prop → CSG"), enabled);
+        EXPECT_TRUE(dialog.findChild<QLabel*>("editorBuildPlan")->text().startsWith("CSG"));
         dialog.accept();
         EXPECT_EQ(prefs.value("editor/build/useMap2Prop").toBool(), enabled);
     }

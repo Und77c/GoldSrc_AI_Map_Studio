@@ -149,7 +149,11 @@ Result<bool> captureResources(BuildSnapshot& snapshot, const QDir& staging, cons
     return true;
 }
 QStringList resourceRoots(const Project& project, const BuildSnapshot& snapshot) {
-    if (!project.assetRoots.isEmpty()) return project.assetRoots;
+    if (!project.assetRoots.isEmpty()) {
+        auto roots = project.assetRoots;
+        if (QDir(project.root).exists("models/gams") && !roots.contains(project.root)) roots.append(project.root);
+        return roots;
+    }
     QStringList roots{project.root, QFileInfo(snapshot.files.first().toObject()["source"].toString()).absolutePath()};
     roots.removeDuplicates();
     return roots;

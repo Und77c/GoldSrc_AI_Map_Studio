@@ -60,6 +60,8 @@ class BrushBackend {
     virtual unsigned colorTexture(const QImage& rgba) = 0;
     virtual qsizetype mipBytes(unsigned) const { return 0; }
     virtual unsigned lightTexture(const WalkLightmap&) = 0;
+    virtual unsigned lightArray(std::span<const WalkLightmap* const>) { return 0; }
+    virtual bool updateLightLayer(unsigned, int, const WalkLightmap&) { return false; }
     virtual void releaseTexture(unsigned id) = 0;
     virtual BrushTextureStats textureStats() const { return {}; }
     virtual bool render(std::span<const BrushGpuVertex>, std::span<const BrushGpuBatch>, WalkGpu::BrushPass,

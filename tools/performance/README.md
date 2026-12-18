@@ -1,5 +1,72 @@
 # 本机视口测试
 
+## 复测 10 万固体从松手到画面更新完成的时间
+
+使用同一张 `terrain_100000.map` 和同样的 Release 构建。每个场景独立启动三次 `gams_ui_tests.exe --gtest_filter=BrushSelection.StressGrid*`。先清空 `GAMS_BRUSH_ACTION`、`GAMS_BRUSH_HANDOFF`、`GAMS_BRUSH_RESUME`、`GAMS_LOAD_TRACE` 和 `GAMS_BRUSH_PIXELS`。Windows 原生窗口开启 `GAMS_BRUSH_NAVIGATION=1`，核对 Vulkan 和显卡名。单次看 `release`，紧接第二次拖动、滚轮和方向键时设 `GAMS_BRUSH_RESUME=on` 并看 `resumeAll`，连续移动时改为 `stream`。粘贴用下节的独立剪贴板步骤，核对 `actionDone`。每次切换场景前清理上个场景的变量。
+
+诊断时单独开启 `GAMS_LOAD_TRACE=1`。同一视图可输出多条分块计时，2D、3D 和索引也会重叠，不能直接相加。用 `GAMS_BRUSH_PIXELS=1` 对照完整重绘，再加 `GAMS_BRUSH_LATE_VIEW=1` 测试更新途中调整视点和窗口大小。
+
+[本机对照报告](../../docs/performance/SELECTION_SPEED.md) · [逐次记录](../../benchmarks/selection_terrain/speed_100k.csv)
+
+## 复测全选移动后的粘贴、删除和另存为
+
+沿用下方 100,000 固体示例。不要同时设置 `GAMS_BRUSH_HANDOFF` 或 `GAMS_BRUSH_RESUME`。在运行测试前选择一种 `GAMS_BRUSH_ACTION`，结束时清除。测试只操作合成 MAP，另存为目标由 `QTemporaryDir` 创建。保存测试用 Qt 文件对话框自动选择新路径。
+
+- 原生 Windows + Vulkan 设置 `$env:GAMS_BRUSH_ACTION = "delete"` 或 `"save"`。另有 `deleteSave` 连续删除、保存，`deleteUndo` 在提交前撤回删除。
+- 复制粘贴只在独立的 Qt 剪贴板测试。设置 `$env:QT_QPA_PLATFORM = "offscreen"`、`$env:GAMS_BRUSH_NAVIGATION = $null`、`$env:GAMS_BRUSH_ACTION = "paste"`，执行同一测试。用 `pasteSerial` 等待移动完成再粘贴，`pastePrior` 拖动前先复制，`pasteHold` 持续预览到移动完成，`pasteCancel` 取消预览，`pasteUndo` 在已点击放置后撤销，`pasteSave` 点击放置后立即另存为。运行完恢复原平台环境。
+- 计时均从松手事件返回后开始。`copyReady`、`pasteReady`、`placeReturn` 是累计用时。`saveDialog` 是发现对话框的时刻，`saveFile` 是新文件出现的时刻，`actionDone` 还包括等待剩余后台工作。不要把失败操作的返回时间当成响应速度。
+
+[压力对比、验证范围与数据](../../docs/performance/SELECTION_ACTIONS.md)
+
+## 复测松手后换工具、框选和复制
+
+在下方 10 万地形固体的 PowerShell 示例中，启动测试前设置 `$env:GAMS_BRUSH_HANDOFF = "on"`，在 `finally` 中清除该变量。和 `GAMS_BRUSH_RESUME` 分开跑，每次一个进程。可选模式如下。
+
+- `on` 在第一次松手后立即按 Shift+B，用工具栏回到选择，框选左上区域再按上箭头。检查新选区位移和撤销重做。用 `serial` 测等待第一次完成后再执行相同操作。
+- `box` 切到方块工具并画出预览，等移动完成后按 Esc，检查能单独取消预览。`idle` 在移动完成后切到方块工具，等待详细画面更新，再切回选择并比较顶视图像素。
+- `copy` 仅在隔离环境中运行。用 `$env:QT_QPA_PLATFORM = "offscreen"` 和 `$env:GAMS_BRUSH_NAVIGATION = $null`，单独启动测试进程。检查 Ctrl+C 宣告格式、读取完整片段和每个固体原文。结束后恢复原平台设置。
+- 跨批次测试单独设置 `$env:GAMS_BRUSH_RESUME = "retarget"`。连续拖四次、换选区再微调，校验第四次仍移动全图，第五步只移动新选区。
+
+`handoff` 从第一次松手返回计至微调输入处理完，`handoffAll` 计至全部提交。分段计时 `boxSelect` 从框选移动后计起，`copyRead` 从复制命令返回后计起。见[同图对比和原始数据](../../docs/performance/SELECTION_HANDOFF.md)。
+
+## 复测松手后立即拖动
+
+在下文 10 万固体的 PowerShell 示例中，执行测试前设置 `$env:GAMS_BRUSH_RESUME = "on"`，并在 `finally` 中清除该变量。保留 `GAMS_BRUSH_NAVIGATION=1`。每次只运行一个测试窗口并保持前台焦点。测单次松手耗时时不设置 `GAMS_BRUSH_RESUME`。
+
+- `on` 立即再拖，滚轮放大和缩回，按上箭头。检查三次独立编辑、逐面坐标、重画和撤销重做。
+- `serial` 等第一次更新完成再拖，其余操作相同，便于对比旧版。
+- `stream` 按住第二次拖动，间隔约 12 毫秒发送 72 次往返移动，分别记录事件处理时间和两次处理之间的间隔。
+- `more` 连续拖动四次再微调。另有 `hold` 测第二次按住 1.8 秒，`cancel` 测 Esc，`invalid` 测第二次位移越界。
+- `undo` 和 `inflight` 分别在微调还在排队和已经进入校验时发送 Ctrl+Z。
+
+`resumeVisible` 从第一次松手后开始，计至第二次按下、移动并处理 Qt 事件，包含一次初始画面截取。结合后续像素和位移断言判断操作是否生效。`resumeAll` 计至两次拖动和一次微调全部完成。[压力测试对比](../../docs/performance/SELECTION_RESUME.md)
+
+## 复现全选 41,472 或 100,000 个地形固体时的卡顿
+
+`selection_terrain.py` 在 `build_qa/brush_stress` 新建 Valve 220 MAP，已有同名文件时拒绝覆盖。只引用仓库里的合成 GRID 纹理。此图只供编辑器压力测试，未封闭。用测试版打开后按「全图」，从顶视图空白处框住整片地形，确认选中数量与文件名相同。滚轮缩放，中键平移，左键从选区中间向右拖动，再试 3D 线框和带阴影纹理。
+
+以下命令使用本轮 QA 构建目录。自动测试在内存中移动后撤销。普通方块网格的微调和复制回归保持原用法，运行时不要设置 `GAMS_BRUSH_NAVIGATION`。
+
+```powershell
+$bin = "$PWD/build_qa/terrain1218/bin"
+$env:QT_PLUGIN_PATH = "$PWD/.deps/plugins"
+$env:QT_QPA_PLATFORM = "windows"
+$env:QT_FORCE_STDERR_LOGGING = "1"
+$count = 100000 # 也可以填 41472，省略生成器参数时默认 41472
+$env:GAMS_BRUSH_GRID = "$PWD/build_qa/brush_stress/terrain_$count.map"
+if (!(Test-Path -LiteralPath $env:GAMS_BRUSH_GRID)) {
+    python -B tools/performance/selection_terrain.py $count
+}
+$env:GAMS_BRUSH_NAVIGATION = "1"
+try {
+    & "$bin/gams_ui_tests.exe" '--gtest_filter=BrushSelection.StressGrid*'
+} finally {
+    $env:GAMS_BRUSH_NAVIGATION = $env:GAMS_BRUSH_GRID = $null
+}
+```
+
+每种操作输出 `grid-ms` 计时，`grid-image` 记录静止画面的 SHA-256。可把 `GAMS_BRUSH_IMAGES` 设为已有的空测试目录来保存四幅 PNG，重复使用目录会更新同名截图。设置 `GAMS_BRUSH_PIXELS=1` 可以在松手后检查四个视图，并在首次转动后与重建的 Vulkan 视图对照。另加 `GAMS_BRUSH_LATE_VIEW=1` 可测后台重绘期间切换视角和调整窗口。详见[10 万固体的测试结果](../../docs/performance/SELECTION_100K.md)和[首轮 41,472 固体记录](../../docs/performance/SELECTION_TERRAIN.md)。
+
 使用 [测试指南](../../docs/performance/PERFORMANCE_TEST_GUIDE.md) 设置原生 Qt 环境和独立的 build_qa 目录。脚本只处理已经准备好的测试副本。测试数据中不分发地图、贴图或模型。
 
 - viewport.py 用独立进程运行 GoogleTest 的 FixedCameraViewportBenchmark。每轮保存逐帧纳秒 CSV、日志、固定图像、校验值和汇总。--trace 只在第 20 和第 800 次绘制记录诊断计数。--route 增加 3 段相机操作。每个开关均可传 0 或 1，包括 --largeCache、--batchTextures 和 --spatialCulling。

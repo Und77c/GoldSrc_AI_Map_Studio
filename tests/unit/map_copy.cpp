@@ -128,6 +128,29 @@ TEST(MapCopy, ExportPinsRevisionAndRejectsOtherSessionsAndStaleReview) {
     ASSERT_TRUE(d.redo());
     EXPECT_TRUE(d.dirty());
 }
+TEST(MapCopy, OnlyCompletedForkExportUpdatesTheSameSessionAndLeavesNewEditsDirty) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("base.map"), out = dir.filePath("snapshot.map");
+    ASSERT_TRUE(write(path,links));
+    const auto base = MapDocument::read(path).value();
+    MapDraft d(base,path), other(base,path);
+    auto fork = d.forkForBrushEdit();
+    const auto pair = d.pairId(0,1);
+    ASSERT_TRUE(fork->apply(0,{{PairAction::Set,0,pair,"target","snapshot"}}));
+    auto copy = PendingMapCopy::prepare(*fork,1,out);
+    ASSERT_TRUE(copy);
+    EXPECT_FALSE(copy.value()->recordPublication(d));
+    ASSERT_TRUE(copy.value()->publish(*fork));
+    EXPECT_FALSE(copy.value()->recordPublication(other));
+    ASSERT_TRUE(d.commitBrushEdit(0,*fork));
+    ASSERT_TRUE(d.apply(1,{{PairAction::Set,0,pair,"target","newer"}}));
+    ASSERT_TRUE(copy.value()->recordPublication(d));
+    EXPECT_EQ(d.savedRevision(),1);
+    EXPECT_TRUE(d.dirty());
+    ASSERT_TRUE(d.undo());
+    EXPECT_FALSE(d.dirty());
+    EXPECT_EQ(hashFile(out).value(),d.document().sha256());
+}
 TEST(MapCopy, RefusesExistingSourceAliasesAndGameTree) {
     QTemporaryDir dir;
     const auto source = dir.filePath("source.map");

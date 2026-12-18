@@ -16,6 +16,4 @@ QStringList bundledGameFgds(const QString& profile);
 QVariantMap gameProfiles(const QSettings& settings);
 Family profileCompilerFamily(const QString& profile, const QVariantMap& saved);
 QStringList activeGameFgds(const QSettings& settings);
-QString map2PropDefinition(const QString& program, const QString& overrideFile);
-QString configuredMap2PropDefinition(const QSettings& settings);
 }

@@ -1,5 +1,8 @@
 #include "document.h"
 #include "document_edit.h"
+#include "brush_group.h"
+#include "brush_mesh.h"
+#include <charconv>
 #include "source.h"
 #include <QCryptographicHash>
 #include <algorithm>
@@ -11,13 +14,32 @@
 
 namespace gams {
 namespace {
+// Nearby faces repeat the same fractional coordinates and locked texture
+// shifts. Cache the original 17-digit spelling per worker, never round it.
+using DecimalCache = QHash<double,QByteArray>;
+void appendNumber(QByteArray& out, double x, DecimalCache& decimals) {
+    if (std::abs(x) <= 1.e15 && std::trunc(x)==x) {
+        char buffer[24];
+        const auto end = std::to_chars(buffer,buffer+sizeof(buffer),qint64(x)).ptr;
+        out.append(buffer,end-buffer);
+    } else {
+        const auto it = decimals.constFind(x);
+        if (it!=decimals.cend()) {
+            out.append(it.value());
+            return;
+        }
+        const auto text = QByteArray::number(x,'g',17);
+        if (decimals.size()<4096 && std::isfinite(x)) decimals.insert(x,text);
+        out.append(text);
+    }
+}
 bool horizontal(char c) { return c == ' ' || c == '\t' || c == '\v' || c == '\f'; }
 bool newline(char c) { return c == '\n' || c == '\r'; }
 MapRegion combine(MapRegion a, MapRegion b) { return std::max(a, b); }
 QString mapDigest(const QByteArray& bytes) {
 #ifdef Q_OS_WIN
     // CNG's input parameter is read-only despite its non-const signature.
-    // Do not detach shared snapshots. All MAP inputs are bounded to 128 MiB.
+    // Do not detach shared snapshots. All MAP inputs are bounded to 768 MiB.
     if (bytes.size() >= 65536) {
         QByteArray digest(32, Qt::Uninitialized);
         auto* input = reinterpret_cast<PUCHAR>(const_cast<char*>(bytes.constData()));
@@ -73,8 +95,7 @@ class MapParser {
         edited.entities_.reserve(source.entities_.size());
         for (int i=0;i<=row;++i) {
             const auto& entity = source.entities_.at(i);
-            parser.nodes += 1 + entity.pairs.size() + entity.brushes.size();
-            for (const auto& brush : entity.brushes) parser.nodes += brush.faces.size();
+            parser.chargeEntity(entity);
             edited.entities_.append(entity);
         }
         // Read the new block in the final byte buffer so offsets are absolute.
@@ -89,6 +110,166 @@ class MapParser {
         target.brushes.append(std::move(suffix.brushes));
         if (!parser.run()) return Error{"map.budget", "MAP syntax node budget exceeded", "MAP"};
         edited.sha256_ = mapDigest(edited.bytes_);
+        return edited;
+    }
+
+    static Result<MapDocument> translateBlock(const MapDocument& source, qsizetype begin, qsizetype end,
+                                               QVector3D delta, bool lock, bool append, QByteArrayView mask,
+                                               const QHash<QUuid,QUuid>& groups) {
+        const Error invalid{"brush.edit","无法安全平移此组固体。","MAP"};
+        if (source.region_!=MapRegion::Known || source.entities_.isEmpty()) return invalid;
+        const auto& world = source.entities_.first();
+        const auto& input = world.brushes;
+        if (begin<0 || end<=begin || end>input.size() || (!mask.isEmpty() && mask.size()!=input.size()) ||
+            (!append && !world.pairs.isEmpty() && world.pairs.last().span.end>input.first().span.begin))
+            return invalid;
+        for (int axis=0;axis<3;++axis) if (!std::isfinite(delta[axis])) return invalid;
+        MapDocument result;
+        auto& bytes = result.bytes_;
+        bytes.reserve(input[end-1].span.end-input[begin].span.begin+32);
+        bytes.append('{');
+        MapEntity entity;
+        entity.brushes.reserve(end-begin);
+        DecimalCache decimals;
+        for (auto i=begin;i<end;++i) {
+            const auto& brush = input[i];
+            if (append) bytes.append('\n');
+            else if (i) bytes.append(source.view({input[i-1].span.end,brush.span.begin}));
+            MapBrush next;
+            next.span.begin = bytes.size();
+            if (!mask.isEmpty() && !mask[i]) {
+                bytes.append(source.view(brush.span));
+                const auto shift = next.span.begin-brush.span.begin;
+                next.faces = brush.faces;
+                if (shift) for (auto& f : next.faces) {
+                    f.span.begin+=shift;
+                    f.span.end+=shift;
+                    f.texture.begin+=shift;
+                    f.texture.end+=shift;
+                }
+            } else {
+                if (brush.faces.size()<4 || brush.faces.size()>128) return invalid;
+                auto from = brush.span.begin;
+                if (append) {
+                    const auto group = brushGroup(source.view(brush.span));
+                    if (!group.isNull() && groups.contains(group)) {
+                        bytes.append(withBrushGroup(source.view({from,brush.faces.first().span.begin}).toByteArray(),groups.value(group)));
+                        from = brush.faces.first().span.begin;
+                    }
+                }
+                next.faces.reserve(brush.faces.size());
+                // Preserve every delimiter outside the rewritten numeric fields.
+                // Record spans while writing the same round-trip decimals that
+                // will be saved, instead of tokenising the entire slice again.
+                for (const auto& f : brush.faces) {
+                    if (f.projection!=MapProjection::Valve220) return invalid;
+                    bytes.append(source.view({from,f.span.begin}));
+                    auto face = f;
+                    face.span.begin = bytes.size();
+                    for (auto& point : face.points) {
+                        bytes.append("( ");
+                        for (int axis=0;axis<3;++axis) {
+                            point[axis] += delta[axis];
+                            if (!std::isfinite(point[axis])) return invalid;
+                            appendNumber(bytes,point[axis],decimals);
+                            bytes.append(' ');
+                        }
+                        bytes.append(") ");
+                    }
+                    auto token = f.texture;
+                    if (source.bytes_.at(token.begin-1)=='"') { --token.begin; ++token.end; }
+                    const auto shift = bytes.size()-token.begin;
+                    face.texture.begin+=shift;
+                    face.texture.end+=shift;
+                    if (!lock) bytes.append(source.view({token.begin,f.span.end}));
+                    else {
+                        bytes.append(source.view(token));
+                        const auto uv = textureVectors(f,{});
+                        for (int k=0;k<2;++k) {
+                            bytes.append(" [ ");
+                            for (double component : f.axes[k]) {
+                                appendNumber(bytes,component,decimals);
+                                bytes.append(' ');
+                            }
+                            face.shift[k] -= uv[k][0]*delta.x()+uv[k][1]*delta.y()+uv[k][2]*delta.z();
+                            if (!std::isfinite(face.shift[k])) return invalid;
+                            appendNumber(bytes,face.shift[k],decimals);
+                            bytes.append(" ]");
+                        }
+                        for (double value : {f.rotation,f.scale[0],f.scale[1]}) {
+                            bytes.append(' ');
+                            appendNumber(bytes,value,decimals);
+                        }
+                    }
+                    face.span.end = bytes.size();
+                    next.faces.append(face);
+                    from = f.span.end;
+                }
+                bytes.append(source.view({from,brush.span.end}));
+            }
+            if (bytes.size()>maxMapBytes-2) return invalid;
+            next.span.end = bytes.size();
+            entity.brushes.append(std::move(next));
+        }
+        if (append && end==input.size()) bytes.append('\n');
+        bytes.append('}');
+        entity.span = {0,bytes.size()};
+        result.entities_.append(std::move(entity));
+        result.sha256_ = mapDigest(bytes);
+        return result;
+    }
+
+    static Result<MapDocument> joinBrushes(const MapDocument& source, QList<MapDocument> blocks, bool append) {
+        const Error invalid{"brush.edit","固体改动无法重新读取。","MAP"};
+        if (source.region_ != MapRegion::Known || source.entities_.isEmpty() || blocks.isEmpty()) return invalid;
+        const auto& owner = source.entities_.first();
+        if (!append && (owner.brushes.isEmpty() || (!owner.pairs.isEmpty() &&
+            owner.pairs.last().span.end > owner.brushes.first().span.begin))) return invalid;
+        const auto begin = append ? owner.span.end-1 : owner.brushes.first().span.begin;
+        const auto end = append ? begin : owner.brushes.last().span.end;
+        qsizetype size = source.bytes_.size() - (end-begin);
+        qsizetype count = 0;
+        for (const auto& block : std::as_const(blocks)) {
+            if (block.region_ != MapRegion::Known || block.entities_.size()!=1 ||
+                !block.entities_.first().pairs.isEmpty() || block.entities_.first().brushes.isEmpty())
+                return invalid;
+            const auto span = block.entities_.first().span;
+            size += span.end-span.begin-2;
+            if (size > maxMapBytes) return Error{"source.size","结果超出 MAP 大小限制。","MAP"};
+            count += block.entities_.first().brushes.size();
+        }
+        if (!append && count != owner.brushes.size()) return invalid;
+        MapDocument edited;
+        auto& bytes = edited.bytes_;
+        bytes.reserve(size);
+        bytes.append(source.bytes_.constData(),begin);
+        MapEntity world = owner;
+        if (!append) world.brushes = {};
+        world.brushes.reserve(world.brushes.size()+count);
+        for (auto& block : blocks) {
+            auto& entity = block.entities_.first();
+            const auto offset = bytes.size()-entity.span.begin-1;
+            bytes.append(block.view({entity.span.begin+1,entity.span.end-1}));
+            auto shift = [offset](MapSpan& span) { span.begin+=offset; span.end+=offset; };
+            for (auto& brush : entity.brushes) {
+                shift(brush.span);
+                for (auto& face : brush.faces) {
+                    shift(face.span);
+                    shift(face.texture);
+                }
+                world.brushes.append(std::move(brush));
+            }
+        }
+        bytes.append(source.bytes_.constData()+end,source.bytes_.size()-end);
+        world.span.end += size-source.bytes_.size();
+        MapParser parser(edited);
+        parser.pos = world.span.end;
+        parser.chargeEntity(world);
+        edited.entities_.append(std::move(world));
+        if (parser.overBudget() || !parser.run())
+            return Error{"map.budget","地图的固体或面过多，请缩小选区。","MAP"};
+        if (edited.region_!=MapRegion::Known || edited.entities_.size()!=source.entities_.size()) return invalid;
+        edited.sha256_ = mapDigest(bytes);
         return edited;
     }
 
@@ -119,7 +300,7 @@ class MapParser {
   private:
     MapDocument& doc;
     QByteArrayView text;
-    qsizetype pos{}, nodes{};
+    qsizetype pos{}, nodes{}, denseBrushes{}, faces{};
     bool exhausted{};
     bool done() const { return pos >= text.size(); }
     char peek() const { return done() ? '\0' : text[pos]; }
@@ -129,8 +310,27 @@ class MapParser {
         ++pos;
         return true;
     }
-    bool reserveNode() {
-        exhausted = ++nodes > maxMapNodes;
+    void chargeBrush(const MapBrush& brush) {
+        if (brush.faces.size() >= 4) ++denseBrushes;
+        else ++nodes;
+    }
+    void chargeEntity(const MapEntity& entity) {
+        nodes += 1 + entity.pairs.size();
+        for (const auto& brush : entity.brushes) {
+            chargeBrush(brush);
+            faces += brush.faces.size();
+        }
+    }
+    bool overBudget() const {
+        // Additional structural capacity is reserved for populated brushes.
+        // Empty braces, entities, diagnostics and fields retain the old cap.
+        return nodes > maxMapNodes || nodes + denseBrushes > maxMapNodes * 5 ||
+               nodes + denseBrushes + faces > 32 * maxMapNodes;
+    }
+    bool reserveNode(bool face = false) {
+        if (face) ++faces;
+        else ++nodes;
+        exhausted = overBudget();
         return !exhausted;
     }
     void spaces() {
@@ -236,9 +436,9 @@ class MapParser {
         while (!done() && peek() != '}' && !exhausted) {
             const auto begin = pos;
             if (take('{')) {
-                if (!reserveNode())
-                    break;
                 auto brush = readBrush(begin);
+                chargeBrush(brush);
+                if (overBudget()) { exhausted = true; break; }
                 entity.region = combine(entity.region, brush.region);
                 entity.brushes.append(std::move(brush));
             } else if (peek() == '"') {
@@ -371,7 +571,10 @@ class MapParser {
                     spaces();
                     if (!done() && !newline(peek()) && peek() != '}' && !comment()) {
                         brush.region = combine(brush.region, unknown(begin));
-                    } else if (reserveNode()) {
+                    } else if (reserveNode(true)) {
+                        // A typical solid has six planes. Avoid growing past six
+                        // for every box, without reserving for empty fragments.
+                        if (brush.faces.size()==3) brush.faces.reserve(6);
                         brush.faces.append(parsed);
                     }
                 }
@@ -387,12 +590,22 @@ class MapParser {
     }
 };
 
+Result<MapDocument> translateMapBlock(const MapDocument& source, qsizetype begin, qsizetype end,
+                                      QVector3D delta, bool lock, bool append,
+                                      QByteArrayView mask, const QHash<QUuid,QUuid>& groups) {
+    return MapParser::translateBlock(source,begin,end,delta,lock,append,mask,groups);
+}
+
+Result<MapDocument> joinMapBrushes(const MapDocument& source, QList<MapDocument> blocks, bool append) {
+    return MapParser::joinBrushes(source,std::move(blocks),append);
+}
+
 Result<MapDocument> appendMapBrushes(const MapDocument& source, int row, const QByteArray& block) {
     if (row<0 || row>=source.entities().size() || source.entities().at(row).region!=MapRegion::Known)
         return Error{"brush.edit","无法编辑未解析的实体。","MAP"};
     auto bytes = source.originalBytes();
     if (block.size()>maxMapBytes-bytes.size()-2)
-        return Error{"source.size", "MAP exceeds 128 MiB inspection limit", "MAP"};
+        return Error{"source.size", "MAP exceeds 768 MiB inspection limit", "MAP"};
     bytes.insert(source.entities().at(row).span.end-1, "\n"+block+"\n");
     return MapParser::parseAppend(source,row,std::move(bytes));
 }
@@ -414,7 +627,7 @@ Result<MapDocument> MapDocument::parseOwned(QByteArray bytes) {
 
 Result<MapDocument> MapDocument::parse(QByteArrayView bytes) {
     if (bytes.size() > maxMapBytes)
-        return Error{"source.size", "MAP exceeds 128 MiB inspection limit", "MAP"};
+        return Error{"source.size", "MAP exceeds 768 MiB inspection limit", "MAP"};
     return parseOwned(QByteArray(bytes.data(), bytes.size()));
 }
 

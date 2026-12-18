@@ -1,4 +1,18 @@
 #include "apps/desktop/brush_selection.h"
+#include "core/map_core/map_copy.h"
+#include <QTemporaryDir>
+#include <QFileDialog>
+#include <QToolBar>
+#include <QClipboard>
+#include <QMimeData>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QElapsedTimer>
+#include <QMouseEvent>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QTimer>
 #include <QGroupBox>
 #include <QDoubleSpinBox>
 #include <QDialogButtonBox>
@@ -15,6 +29,979 @@
 
 namespace gams {
 namespace {
+TEST(BrushSelection, DenseWorldMatchesSingleTranslationAndKeepsCommentsGroupsAndTail) {
+    const QByteArray header = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n";
+    MapDraft seed(MapDocument::parse(header+"}").value());
+    ASSERT_TRUE(seed.addBox({-32,-11,2},{16,27,42},"GRID"));
+    const auto& doc = seed.document();
+    auto box = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    box.replace("GRID","\"GRID\"");
+    box.insert(1," // GAMS-GROUP 12345678-1234-1234-1234-123456789abc\n");
+    const QByteArray tail = "}\n{\"classname\" \"info_target\" \"origin\" \"1 2 3\"}\n";
+    const auto input = header + (box+" // keep\n").repeated(521) + tail;
+    for (bool lock : {false,true}) {
+        MapDraft small(MapDocument::parse(header+box+"\n}").value());
+        MapDraft large(MapDocument::parse(input).value());
+        BrushKeys keys;
+        for (int i=0;i<521;++i) keys.insert({0,i});
+        const QVector3D delta(120.5f,-32,4);
+        ASSERT_TRUE(BrushSelection::transform(small,BrushScene::build(small),{{0,0}},delta,0,1,0,lock));
+        const auto expected = small.document().view(small.document().entities().first().brushes.first().span);
+        ASSERT_TRUE(BrushSelection::transform(large,BrushScene::build(large),keys,delta,0,1,0,lock));
+        const auto& moved = large.document();
+        EXPECT_EQ(moved.originalBytes().count("// keep"),521);
+        for (const auto& b : moved.entities().first().brushes)
+            ASSERT_EQ(moved.view(b.span),expected);
+        ASSERT_EQ(large.firstValue(1,"origin"),"1 2 3");
+        const auto copy = BrushSelection::translateWorld(large,moved,&keys,delta,true,true);
+        ASSERT_TRUE(copy && copy.value());
+        const auto& edited = large.document();
+        auto parsed = MapDocument::parse(edited.originalBytes());
+        ASSERT_TRUE(parsed);
+        EXPECT_EQ(edited.sha256(),parsed.value().sha256());
+        EXPECT_EQ(large.firstValue(1,"origin"),"1 2 3");
+        ASSERT_EQ(edited.entities().first().brushes.size(),1042);
+        for (int i=0;i<1042;++i) {
+            const auto& a = edited.entities().first().brushes[i];
+            const auto& b = parsed.value().entities().first().brushes[i];
+            ASSERT_EQ(a.span.begin,b.span.begin);
+            ASSERT_EQ(a.span.end,b.span.end);
+            for (int j=0;j<6;++j) {
+                ASSERT_EQ(a.faces[j].span.begin,b.faces[j].span.begin);
+                ASSERT_EQ(a.faces[j].texture.begin,b.faces[j].texture.begin);
+                ASSERT_EQ(a.faces[j].shift,b.faces[j].shift);
+            }
+        }
+        const auto scene = BrushScene::build(large);
+        ASSERT_EQ(scene.brushes.size(),1042);
+        EXPECT_FALSE(scene.brushes.last().group.isNull());
+        EXPECT_NE(scene.brushes.first().group,scene.brushes.last().group);
+        EXPECT_EQ(scene.brushes[521].group,scene.brushes.last().group);
+        ASSERT_TRUE(large.undo());
+        ASSERT_TRUE(large.undo());
+        EXPECT_EQ(large.document().originalBytes(),input);
+    }
+}
+
+TEST(BrushSelection, WholeWorldDeletionPreservesCommentsPropertiesAndUndo) {
+    const QByteArray head = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n";
+    MapDraft seed(MapDocument::parse(head+"}").value());
+    ASSERT_TRUE(seed.addBox({-32,0,0},{-16,16,16},"A"));
+    const auto& doc = seed.document();
+    const auto box = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    const QByteArray trivia = " // keep\r\n";
+    const auto input = head + (box+trivia).repeated(512) + "}\n";
+    MapDraft draft(MapDocument::parse(input).value());
+    BrushKeys keys;
+    for (int i=0;i<512;++i) keys.insert({0,i});
+    auto scene = BrushScene::build(draft);
+    ASSERT_TRUE(BrushSelection::erase(draft,scene,keys));
+    EXPECT_EQ(draft.document().originalBytes(),head+trivia.repeated(512)+"}\n");
+    EXPECT_FALSE(BrushSelection::erase(draft,scene,keys));
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),input);
+}
+
+TEST(BrushSelection, PreparedWorldMatchesRebuiltGeometryAndRejectsStaleInput) {
+    const QByteArray header = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n";
+    MapDraft seed(MapDocument::parse(header+"}").value());
+    ASSERT_TRUE(seed.addBox({-32,0,0},{-16,16,16},"BRICK"));
+    const auto& doc = seed.document();
+    const auto raw = doc.view(doc.entities().first().brushes.first().span).toByteArray()+'\n';
+    constexpr int count = 32768;
+    MapDraft draft(MapDocument::parse(header+raw.repeated(count)+"}").value());
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(),count);
+    BrushKeys keys{{0,0},{0,count/2},{0,count-1}};
+    BrushScene prepared;
+    ASSERT_TRUE(BrushSelection::transform(draft,scene,keys,{16,-4,0},0,1,0,true,&prepared));
+    ASSERT_EQ(prepared.brushes.size(),count);
+    const auto rebuilt = BrushScene::build(draft);
+    ASSERT_EQ(rebuilt.brushes.size(),count);
+    for (int i : {0,1,count/2,count-2,count-1}) {
+        const auto& actual = prepared.brushes.at(i);
+        const auto& expected = rebuilt.brushes.at(i);
+        EXPECT_EQ(actual.sourceDigest,expected.sourceDigest);
+        EXPECT_EQ(actual.low,expected.low);
+        EXPECT_EQ(actual.high,expected.high);
+        EXPECT_EQ(actual.index,expected.index);
+        EXPECT_EQ(actual.group,expected.group);
+        EXPECT_EQ(actual.lightmapStep,expected.lightmapStep);
+        ASSERT_EQ(actual.faces.size(),expected.faces.size());
+        for (qsizetype j=0;j<actual.faces.size();++j) {
+            EXPECT_EQ(actual.faces[j].vertices,expected.faces[j].vertices);
+            EXPECT_EQ(actual.faces[j].texture,expected.faces[j].texture);
+            EXPECT_EQ(actual.faces[j].shift,expected.faces[j].shift);
+            EXPECT_EQ(actual.faces[j].u,expected.faces[j].u);
+            EXPECT_EQ(actual.faces[j].v,expected.faces[j].v);
+        }
+    }
+    BrushScene failed;
+    EXPECT_FALSE(BrushSelection::transform(draft,prepared,keys,{65536,0,0},0,1,0,true,&failed));
+    EXPECT_TRUE(failed.brushes.isEmpty());
+    EXPECT_FALSE(BrushSelection::transform(draft,scene,keys,{1,0,0},0,1,0,true,&failed));
+    EXPECT_TRUE(failed.brushes.isEmpty());
+}
+
+TEST(BrushSelection, ParallelMoveAndPasteRejectLastOutOfRangeMemberAtomically) {
+    MapDraft seed(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(seed.addBox({-32,0,0},{-16,16,16},"A"));
+    ASSERT_TRUE(seed.addBox({32736,0,0},{32752,16,16},"B"));
+    const auto& doc = seed.document();
+    auto raw = [&](int i) { return doc.view(doc.entities().first().brushes[i].span).toByteArray()+'\n'; };
+    const auto bytes = "{\n\"classname\" \"worldspawn\"\n"+raw(0).repeated(519)+raw(1)+"}";
+    MapDraft draft(MapDocument::parse(bytes).value());
+    BrushKeys keys;
+    for (int i=0;i<520;++i) keys.insert({0,i});
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(),520);
+    ASSERT_FALSE(BrushSelection::transform(draft,scene,keys,{32,0,0},0,1,0));
+    auto clip = BrushClipboard::capture(draft,keys);
+    ASSERT_TRUE(clip);
+    EXPECT_EQ(clip.value().halfSize(),QVector3D(16392,8,8));
+    EXPECT_FALSE(clip.value().paste(draft,{32,0,0}));
+    EXPECT_EQ(draft.document().originalBytes(),bytes);
+    EXPECT_FALSE(draft.canUndo());
+    auto copy = clip.value().paste(draft,{-32,0,0});
+    ASSERT_TRUE(copy);
+    EXPECT_EQ(copy.value().size(),520);
+    const auto result = BrushScene::build(draft);
+    ASSERT_EQ(result.brushes.size(),1040);
+    for (int i=0;i<520;++i) {
+        EXPECT_TRUE(copy.value().contains({0,i+520}));
+        EXPECT_EQ(result.brushes[i+520].low,scene.brushes[i].low-QVector3D(32,0,0));
+    }
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),bytes);
+}
+
+// One input per widget paint, including linked views processed in the same
+// event loop turn. This does not measure monitor presentation.
+static void navigateSelection(MapEditor& editor, QWidget& top) {
+    auto* camera = editor.findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(camera);
+    auto* mode = camera->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(mode);
+    struct PaintProbe : QObject {
+        int paints{};
+        bool eventFilter(QObject*, QEvent* event) override {
+            if (event->type()==QEvent::Paint) ++paints;
+            return false;
+        }
+    } probe;
+    auto measure = [&](QWidget& pane, const char* name, auto input) {
+        QTest::qWait(200);
+        const auto before = pane.grab().toImage();
+        pane.installEventFilter(&probe);
+        QList<double> samples;
+        for (int i=1;i<=32;++i) {
+            QElapsedTimer clock;
+            probe.paints = 0;
+            clock.start();
+            input(i<=16 ? i : 32-i);
+            do {
+                QApplication::processEvents();
+                if (!probe.paints) QTest::qSleep(1);
+            } while (!probe.paints && clock.elapsed()<3000);
+            samples.append(clock.nsecsElapsed()/1.e6);
+            ASSERT_GT(probe.paints,0) << name;
+            if (i==16) {
+                const auto active = pane.grab().toImage();
+                EXPECT_NE(before,active) << name;
+                if (&pane==&top) {
+                    int marked = 0;
+                    for (int y=0;y<active.height();++y)
+                        for (int x=0;x<active.width();++x)
+                            marked += active.pixel(x,y)==qRgb(255,69,69);
+                    EXPECT_GT(marked,100) << name;
+                }
+            }
+        }
+        pane.removeEventFilter(&probe);
+        for (double ms : samples) qInfo() << "grid-ms" << name << ms;
+        QTest::qWait(200);
+        const auto after = pane.grab().toImage();
+        editor.refreshLanguageLabels();
+        QApplication::processEvents();
+        EXPECT_EQ(after,pane.grab().toImage()) << name;
+        const auto output = qEnvironmentVariable("GAMS_BRUSH_IMAGES");
+        if (!output.isEmpty()) ASSERT_TRUE(after.save(QDir(output).filePath(QString(name)+".png")));
+        qInfo() << "grid-image" << name << QCryptographicHash::hash(
+            QByteArrayView(reinterpret_cast<const char*>(after.constBits()),after.sizeInBytes()),
+            QCryptographicHash::Sha256).toHex();
+    };
+    const auto center = top.rect().center();
+    const auto anchor = center+QPoint(24,12);
+    int previous = 0;
+    measure(top,"zoom",[&](int step) {
+        QWheelEvent wheel(anchor,top.mapToGlobal(anchor),{},QPoint(0,120*(step-previous)),
+                          Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QApplication::sendEvent(&top,&wheel);
+        previous = step;
+    });
+    bool pressing = true;
+    measure(top,"pan",[&](int step) {
+        if (pressing) {
+            QTest::mousePress(&top,Qt::MiddleButton,{},center);
+            pressing = false;
+        }
+        const auto pos = center+QPoint(4*step,2*step);
+        QMouseEvent move(QEvent::MouseMove,pos,top.mapToGlobal(pos),Qt::NoButton,Qt::MiddleButton,{});
+        QApplication::sendEvent(&top,&move);
+    });
+    QTest::mouseRelease(&top,Qt::MiddleButton,{},center);
+    auto pose = [&](int step) { editor.setPerspectivePose({-2300,-1650,1600},25+step,-30,85); };
+    for (int id : {4,0}) {
+        mode->activated(mode->findData(id));
+        pose(0);
+        ASSERT_EQ(camera->property("viewMode").toInt(),id);
+        measure(*camera,id==4 ? "wire" : "shaded",pose);
+    }
+    editor.frame();
+    top.setFocus();
+    QTest::qWait(200);
+}
+
+// Opt in with a grid generated by brush_stress.py or selection_terrain.py.
+TEST(BrushSelection, StressGridDragNudgeAndDuplicate) {
+    const auto path = qEnvironmentVariable("GAMS_BRUSH_GRID");
+    if (path.isEmpty()) GTEST_SKIP();
+    QString renderer;
+    Window w;
+    w.resize(1440,900);
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    editor->reportWalkRenderer = [&](const QString& value) { renderer = value; };
+    w.show();
+    QApplication::processEvents();
+    ASSERT_TRUE(studio->openMap(path));
+    auto& draft = *studio->activeDraft();
+    auto* top = editor->findChild<QWidget*>("topView");
+    ASSERT_TRUE(top);
+    editor->frame();
+    top->setFocus();
+    QApplication::processEvents();
+    const auto count = draft.document().entities().first().brushes.size();
+    ASSERT_EQ(editor->brushScene().brushes.size(),count);
+    ASSERT_GT(count,0);
+    const auto start = draft.document().originalBytes();
+    const auto original = editor->brushScene().brushes.first().low;
+    QList<QVector3D> origins;
+    for (const auto& brush : editor->brushScene().brushes) origins.append(brush.low);
+    const auto revision = draft.revision();
+    const bool clipboard = QApplication::platformName()=="offscreen";
+    qInfo() << "grid" << count << renderer << top->size();
+    if (!clipboard) ASSERT_TRUE(renderer.contains("Vulkan"));
+    QElapsedTimer clock;
+    auto report = [&](const char* step) {
+        qInfo() << "grid-ms" << step << clock.nsecsElapsed()/1.e6;
+        clock.restart();
+    };
+    auto pending = [&] { return w.findChild<QFutureWatcherBase*>("pendingSelectionEdit"); };
+    auto finish = [&](const char* step) {
+        QApplication::processEvents();
+        if (count>=2048) {
+            qInfo() << "grid-ms" << QByteArray(step).append("Return").constData() << clock.nsecsElapsed()/1.e6;
+            EXPECT_TRUE(pending());
+            EXPECT_FALSE(QApplication::activeModalWidget());
+            QElapsedTimer tick;
+            tick.start();
+            qint64 longest = 0;
+            QTimer pulse;
+            pulse.setTimerType(Qt::PreciseTimer);
+            const bool trace = qEnvironmentVariableIsSet("GAMS_LOAD_TRACE");
+            auto sample = [&] {
+                if (trace && tick.elapsed()>=20)
+                    qInfo() << "grid-delay-ms" << tick.elapsed() << "at" << clock.elapsed();
+                longest = std::max(longest,tick.nsecsElapsed());
+                tick.restart();
+            };
+            QObject::connect(&pulse,&QTimer::timeout,&w,sample);
+            pulse.start(10);
+            EXPECT_TRUE(QTest::qWaitFor([&] {
+                if (pending()) return false;
+                for (auto* timer : w.findChildren<QTimer*>("selectionSceneRefresh"))
+                    if (timer->isActive()) return false;
+                return true;
+            },30000));
+            QApplication::processEvents();
+            sample();
+            qInfo() << "grid-ms" << QByteArray(step).append("Gap").constData() << longest/1.e6;
+        }
+        report(step);
+        if (qEnvironmentVariableIsSet("GAMS_BRUSH_PIXELS")) {
+            // Compare the first completed images against a full redraw of the
+            // same revision and pose. Keep this outside timing measurements.
+            QList<QPair<QWidget*,QImage>> frames;
+            for (const auto* name : {"cameraView","topView","frontView","sideView"}) {
+                auto* pane = editor->findChild<QWidget*>(name);
+                ASSERT_TRUE(pane && pane->isVisible());
+                frames.append({pane,pane->grab().toImage()});
+            }
+            editor->refreshLanguageLabels();
+            QApplication::processEvents();
+            for (const auto& [pane,image] : std::as_const(frames)) {
+                EXPECT_FALSE(image.isNull());
+                EXPECT_TRUE(image==pane->grab().toImage()) << step << " " << pane->objectName().toStdString();
+            }
+            clock.restart();
+        }
+    };
+    auto move = [&](QPoint pos, Qt::MouseButtons buttons) {
+        QMouseEvent ev(QEvent::MouseMove,pos,top->mapToGlobal(pos),Qt::NoButton,buttons,{});
+        QApplication::sendEvent(top,&ev);
+        QApplication::processEvents();
+    };
+    clock.start();
+    QTest::mousePress(top,Qt::LeftButton,{},QPoint(6,6));
+    QTest::mouseRelease(top,Qt::LeftButton,{},top->rect().bottomRight()-QPoint(6,6));
+    QApplication::processEvents();
+    report("marquee");
+    const bool navigation = qEnvironmentVariableIsSet("GAMS_BRUSH_NAVIGATION");
+    if (navigation) {
+        auto* grid = editor->findChild<QComboBox*>("editorGrid");
+        ASSERT_TRUE(grid);
+        grid->setCurrentText("1");
+        ASSERT_GE(count,10000);
+        ASSERT_EQ(editor->brushScene().omitted,0);
+        ASSERT_NO_FATAL_FAILURE(navigateSelection(*editor,*top));
+        EXPECT_EQ(draft.revision(),revision);
+        clock.restart();
+    }
+    if (qEnvironmentVariable("GAMS_BRUSH_ACTION")=="pastePrior") {
+        ASSERT_TRUE(clipboard);
+        QTest::keyClick(top,Qt::Key_C,Qt::ControlModifier);
+        QApplication::processEvents();
+    }
+    const auto center = top->rect().center();
+    QTest::mousePress(top,Qt::LeftButton,{},center);
+    report("press");
+    for (int i=1;i<=12;++i) {
+        move(center+QPoint(12+i,0),Qt::LeftButton);
+        report("drag");
+    }
+    EXPECT_EQ(draft.revision(),revision);
+    QTest::mouseRelease(top,Qt::LeftButton,{},center+QPoint(24,0));
+    if (count>=2048) EXPECT_EQ(draft.revision(),revision);
+    if (qEnvironmentVariableIsSet("GAMS_BRUSH_REPLACE")) {
+        ASSERT_TRUE(pending());
+        QTemporaryDir other;
+        QFile file(other.filePath("empty.map"));
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+        const QByteArray bytes = "{\n\"classname\" \"worldspawn\"\n}\n";
+        ASSERT_EQ(file.write(bytes),bytes.size());
+        file.close();
+        ASSERT_TRUE(studio->openMap(file.fileName()));
+        QApplication::processEvents();
+        const auto grid = top->grab().toImage();
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        ASSERT_TRUE(studio->activeDraft());
+        EXPECT_EQ(studio->activeDraft()->document().originalBytes(),bytes);
+        EXPECT_TRUE(editor->brushScene().brushes.isEmpty());
+        editor->refreshLanguageLabels();
+        QApplication::processEvents();
+        EXPECT_TRUE(grid==top->grab().toImage());
+        return;
+    }
+    if (qEnvironmentVariableIsSet("GAMS_BRUSH_ACTION")) {
+        const auto action = qEnvironmentVariable("GAMS_BRUSH_ACTION");
+        ASSERT_TRUE(pending());
+        QElapsedTimer total;
+        total.start();
+        auto elapsed = [&](const char* op) { qInfo() << "grid-ms" << op << total.nsecsElapsed()/1.e6; };
+        QApplication::processEvents();
+        auto* copy = w.findChild<QAction*>("copyBrush");
+        ASSERT_TRUE(copy && copy->isEnabled());
+        const bool remove = action.startsWith("delete");
+        const bool paste = action.startsWith("paste");
+        const bool save = action.endsWith("Save") || action=="save";
+        if (paste) {
+            ASSERT_TRUE(clipboard); // Never replace the Windows clipboard.
+            if (action!="pastePrior") QTest::keyClick(top,Qt::Key_C,Qt::ControlModifier);
+            QApplication::processEvents();
+            elapsed("copyReady");
+            if (action=="pasteSerial") ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+            QTest::keyClick(top,Qt::Key_V,Qt::ControlModifier);
+            QApplication::processEvents();
+            elapsed("pasteReady");
+            const auto dest = center+QPoint(48,16);
+            move(dest,Qt::NoButton);
+            elapsed("previewMoved");
+            EXPECT_FALSE(copy->isEnabled());
+            if (action!="pasteSerial") EXPECT_TRUE(pending());
+            if (action=="pasteCancel") QTest::keyClick(top,Qt::Key_Escape);
+            else {
+                if (action=="pasteHold") ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+                QTest::mouseClick(top,Qt::LeftButton,{},dest);
+            }
+            QApplication::processEvents();
+            elapsed("placeReturn");
+        }
+        if (remove) {
+            const auto before = top->grab().toImage();
+            QTest::keyClick(top,Qt::Key_Delete);
+            QApplication::processEvents();
+            elapsed("deleteReturn");
+            EXPECT_TRUE(pending());
+            EXPECT_TRUE(before!=top->grab().toImage()) << "deleted selection must disappear immediately";
+        }
+        if (action.endsWith("Undo")) {
+            if (action=="pasteUndo") QTest::qWait(480);
+            ASSERT_TRUE(pending());
+            QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+            ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+            EXPECT_EQ(draft.revision(),revision+1);
+            EXPECT_EQ(editor->brushScene().brushes.size(),count);
+            ASSERT_TRUE(draft.undo());
+            EXPECT_TRUE(draft.document().originalBytes()==start);
+            return;
+        }
+        QTemporaryDir scratch;
+        ASSERT_TRUE(scratch.isValid());
+        const auto output = scratch.filePath("moved.map");
+        const auto native = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+        const auto restore = qScopeGuard([&] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,native); });
+        QTimer choose;
+        bool opened = false;
+        if (save) {
+            QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+            QObject::connect(&choose,&QTimer::timeout,&w,[&] {
+                auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+                if (!dialog) return;
+                choose.stop();
+                opened = true;
+                elapsed("saveDialog");
+                EXPECT_TRUE(pending()) << "save dialog must open while rebuilding";
+                dialog->selectFile(output);
+                QMetaObject::invokeMethod(dialog,"accept",Qt::QueuedConnection);
+            });
+            choose.start(10);
+            QTest::keyClick(top,Qt::Key_S,Qt::ControlModifier);
+            QApplication::processEvents();
+            elapsed("saveReturn");
+            ASSERT_TRUE(QTest::qWaitFor([&] { return QFileInfo::exists(output) || (!pending() && !opened); },30000));
+            elapsed("saveFile");
+            ASSERT_TRUE(opened && QFileInfo::exists(output));
+        }
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        QApplication::processEvents();
+        elapsed("actionDone");
+        const bool pasted = paste && action!="pasteCancel";
+        ASSERT_EQ(draft.revision(),revision+1+int(remove||pasted));
+        if (save) {
+            ASSERT_TRUE(QTest::qWaitFor([&] { return draft.savedRevision()==draft.revision(); },5000));
+            QFile file(output);
+            ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+            EXPECT_TRUE(file.readAll()==draft.document().originalBytes());
+            EXPECT_FALSE(draft.dirty());
+        }
+        const auto final = draft.document();
+        const auto& brushes = final.entities().first().brushes;
+        EXPECT_EQ(editor->brushScene().brushes.size(),brushes.size());
+        ASSERT_EQ(brushes.size(),remove ? 0 : pasted ? 2*count : count);
+        if (pasted || remove) ASSERT_TRUE(draft.undo());
+        const auto& moved = draft.document().entities().first().brushes;
+        ASSERT_EQ(moved.size(),count);
+        EXPECT_TRUE(draft.document().originalBytes()!=start);
+        if (pasted) {
+            const auto a = brushes[count].faces.first().points[0];
+            const auto b = moved.first().faces.first().points[0];
+            EXPECT_GT(a[0],b[0]);
+            EXPECT_LT(a[1],b[1]);
+            for (qsizetype i=0;i<count;++i) {
+                ASSERT_EQ(final.view(brushes[i].span),draft.document().view(moved[i].span));
+                for (int axis=0;axis<3;++axis)
+                    ASSERT_NEAR(brushes[count+i].faces.first().points[0][axis]-
+                                moved[i].faces.first().points[0][axis],a[axis]-b[axis],.001);
+            }
+        }
+        ASSERT_TRUE(draft.undo());
+        EXPECT_TRUE(draft.document().originalBytes()==start);
+        ASSERT_TRUE(draft.redo());
+        if (pasted || remove) ASSERT_TRUE(draft.redo());
+        EXPECT_TRUE(draft.document().originalBytes()==final.originalBytes());
+        return;
+    }
+    if (qEnvironmentVariableIsSet("GAMS_BRUSH_HANDOFF")) {
+        ASSERT_TRUE(pending());
+        const auto option = qEnvironmentVariable("GAMS_BRUSH_HANDOFF");
+        QElapsedTimer total;
+        total.start();
+        QApplication::processEvents();
+        const bool serial = option=="serial" || option=="idle";
+        if (serial) ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        if (option=="copy") {
+            // Use only the isolated Qt platform clipboard in this test.
+            ASSERT_TRUE(clipboard);
+            clock.restart();
+            QTest::keyClick(top,Qt::Key_C,Qt::ControlModifier);
+            QApplication::processEvents();
+            report("copyCommand");
+            const auto* mime = QApplication::clipboard()->mimeData();
+            const auto type = "application/x-gams-brush-selection";
+            const bool available = mime && mime->hasFormat(type);
+            EXPECT_TRUE(available);
+            EXPECT_TRUE(pending());
+            const auto raw = available ? mime->data(type) : QByteArray{};
+            report("copyRead");
+            ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+            ASSERT_FALSE(raw.isEmpty());
+            auto fragment = MapDocument::parse(raw);
+            ASSERT_TRUE(fragment);
+            ASSERT_EQ(fragment.value().region(),MapRegion::Known);
+            const auto& copied = fragment.value().entities().first().brushes;
+            const auto& committed = draft.document().entities().first().brushes;
+            ASSERT_EQ(copied.size(),count);
+            for (qsizetype i=0;i<count;++i)
+                ASSERT_EQ(fragment.value().view(copied[i].span),draft.document().view(committed[i].span));
+            return;
+        }
+        auto* tools = editor->findChild<QComboBox*>("editorTool");
+        auto* rail = editor->findChild<QToolBar*>("mapToolsBar");
+        auto* select = editor->findChild<QAction*>("selectTool");
+        ASSERT_TRUE(tools && rail && select && rail->widgetForAction(select));
+        const auto selectedImage = option=="idle" ? top->grab().toImage() : QImage{};
+        clock.restart();
+        QTest::keyClick(top,Qt::Key_B,Qt::ShiftModifier);
+        QApplication::processEvents();
+        report("blockTool");
+        EXPECT_EQ(tools->currentIndex(),1);
+        if (option=="idle") {
+            const auto switched = top->grab().toImage();
+            EXPECT_TRUE(switched!=selectedImage);
+            ASSERT_TRUE(QTest::qWaitFor([&] { return top->grab().toImage()!=switched; },10000));
+            EXPECT_EQ(draft.revision(),revision+1);
+            clock.restart();
+        }
+        if (option=="box") {
+            auto* copy = w.findChild<QAction*>("copyBrush");
+            ASSERT_TRUE(copy);
+            EXPECT_TRUE(copy->isEnabled());
+            const auto a = center+QPoint(14,16);
+            const auto b = a+QPoint(32,24);
+            QTest::mousePress(top,Qt::LeftButton,{},a);
+            move(b,Qt::LeftButton);
+            QTest::mouseRelease(top,Qt::LeftButton,{},b);
+            QApplication::processEvents();
+            report("blockPreview");
+            ASSERT_TRUE(pending());
+            EXPECT_FALSE(copy->isEnabled());
+            ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+            QApplication::processEvents();
+            EXPECT_EQ(tools->currentIndex(),1);
+            EXPECT_FALSE(copy->isEnabled());
+            QTest::keyClick(top,Qt::Key_Escape);
+            EXPECT_TRUE(copy->isEnabled());
+            EXPECT_EQ(draft.revision(),revision+1);
+            EXPECT_TRUE(draft.undo());
+            EXPECT_TRUE(draft.document().originalBytes()==start);
+            return;
+        }
+        QTest::mouseClick(rail->widgetForAction(select),Qt::LeftButton);
+        QApplication::processEvents();
+        report("selectTool");
+        EXPECT_EQ(tools->currentIndex(),0);
+        if (option=="idle") EXPECT_TRUE(top->grab().toImage()==selectedImage);
+        top->setFocus();
+        const QPoint from(6,6), to(130,80);
+        clock.restart();
+        QTest::mousePress(top,Qt::LeftButton,{},from);
+        move(to,Qt::LeftButton);
+        report("boxMove");
+        QTest::mouseRelease(top,Qt::LeftButton,{},to);
+        QApplication::processEvents();
+        report("boxSelect");
+        if (!serial) EXPECT_TRUE(pending());
+        clock.restart();
+        QTest::keyClick(top,Qt::Key_Up);
+        QApplication::processEvents();
+        report("editSelected");
+        qInfo() << "grid-ms handoff" << total.nsecsElapsed()/1.e6;
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        QApplication::processEvents();
+        qInfo() << "grid-ms handoffAll" << total.nsecsElapsed()/1.e6;
+        ASSERT_EQ(draft.revision(),revision+2);
+        const auto finalBytes = draft.document().originalBytes();
+        const auto finalDoc = draft.document();
+        ASSERT_TRUE(draft.undo());
+        const auto& moved = draft.document().entities().first().brushes;
+        const auto& edited = finalDoc.entities().first().brushes;
+        ASSERT_EQ(moved.size(),count);
+        ASSERT_EQ(edited.size(),count);
+        qsizetype changed = 0;
+        for (qsizetype i=0;i<count;++i) {
+            const auto& a = moved[i].faces.first().points[0];
+            const auto& b = edited[i].faces.first().points[0];
+            if (a==b) continue;
+            ++changed;
+            ASSERT_EQ(b[0],a[0]);
+            ASSERT_EQ(b[1],a[1]+1);
+            ASSERT_EQ(b[2],a[2]);
+        }
+        qInfo() << "handoff-edited" << changed;
+        EXPECT_GT(changed,0);
+        EXPECT_LT(changed,count/3);
+        EXPECT_EQ(moved.first().faces.first().points,edited.first().faces.first().points)
+            << "bottom left should remain outside the top-left marquee";
+        ASSERT_TRUE(draft.undo());
+        EXPECT_TRUE(draft.document().originalBytes()==start);
+        ASSERT_TRUE(draft.redo());
+        ASSERT_TRUE(draft.redo());
+        EXPECT_TRUE(draft.document().originalBytes()==finalBytes);
+        return;
+    }
+    if (qEnvironmentVariableIsSet("GAMS_BRUSH_RESUME")) {
+        ASSERT_TRUE(navigation);
+        ASSERT_TRUE(pending());
+        QElapsedTimer elapsed;
+        elapsed.start();
+        QApplication::processEvents();
+        const auto option = qEnvironmentVariable("GAMS_BRUSH_RESUME");
+        const bool waitFirst = option=="serial";
+        if (waitFirst) ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        const auto released = top->grab().toImage();
+        const auto anchor = center+QPoint(24,0);
+        const auto end = anchor+QPoint(option=="invalid" ? 4000 : 24,0);
+        clock.restart();
+        QTest::mousePress(top,Qt::LeftButton,{},anchor);
+        move(end,Qt::LeftButton);
+        report("resumeDrag");
+        qInfo() << "grid-ms resumeVisible" << elapsed.nsecsElapsed()/1.e6;
+        const auto dragged = top->grab().toImage();
+        EXPECT_TRUE(released!=dragged) << "second drag must move the selection before publishing";
+        EXPECT_EQ(draft.revision(),revision+(waitFirst ? 1 : 0));
+        if (option=="stream") {
+            // Keep sending real motion across the worker completion boundary.
+            // Time the event plus its paint separately from the input cadence.
+            QElapsedTimer interval;
+            interval.start();
+            for (int i=1;i<=72;++i) {
+                QTest::qWait(12);
+                clock.restart();
+                move(end+QPoint(i%2 ? 6 : 0,0),Qt::LeftButton);
+                report("resumeMotion");
+                qInfo() << "grid-ms motionInterval" << interval.nsecsElapsed()/1.e6;
+                interval.restart();
+                ASSERT_TRUE(pending());
+                EXPECT_EQ(draft.revision(),revision);
+            }
+        }
+        if (option=="hold") {
+            QTest::qWait(1800);
+            EXPECT_TRUE(pending());
+            EXPECT_EQ(draft.revision(),revision);
+        }
+        clock.restart();
+        QTest::mouseRelease(top,Qt::LeftButton,{},end);
+        QApplication::processEvents();
+        report("resumeReturn");
+        ASSERT_TRUE(pending());
+        if (option=="invalid") {
+            ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+            ASSERT_EQ(draft.revision(),revision+1);
+            EXPECT_GT(editor->brushScene().brushes.first().low.x(),original.x());
+            ASSERT_TRUE(draft.undo());
+            EXPECT_TRUE(draft.document().originalBytes()==start);
+            return;
+        }
+        if (option=="more" || option=="retarget") {
+            for (int i=0;i<2;++i) {
+                const auto startPx = end+QPoint(i*24,0);
+                QTest::mousePress(top,Qt::LeftButton,{},startPx);
+                move(startPx+QPoint(24,0),Qt::LeftButton);
+                QTest::mouseRelease(top,Qt::LeftButton,{},startPx+QPoint(24,0));
+            }
+            EXPECT_EQ(draft.revision(),revision);
+        }
+        if (option=="retarget") {
+            // The fourth drag is in the next batch. Changing selection now
+            // must not restrict that drag to the new marquee.
+            QTest::mousePress(top,Qt::LeftButton,{},QPoint(6,6));
+            move(QPoint(178,80),Qt::LeftButton);
+            QTest::mouseRelease(top,Qt::LeftButton,{},QPoint(178,80));
+            QTest::keyClick(top,Qt::Key_Up);
+            ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+            ASSERT_EQ(draft.revision(),revision+5);
+            const auto edited = draft.document();
+            ASSERT_TRUE(draft.undo());
+            const auto fourth = draft.document();
+            ASSERT_TRUE(draft.undo());
+            const auto& before = draft.document().entities().first().brushes;
+            qsizetype selected = 0;
+            for (int i=0;i<count;++i) {
+                const auto& point = fourth.entities().first().brushes[i].faces.first().points[0];
+                ASSERT_GT(point[0],before[i].faces.first().points[0][0]);
+                const auto& after = edited.entities().first().brushes[i].faces.first().points[0];
+                ASSERT_EQ(point[0],after[0]);
+                if (point[1]!=after[1]) {
+                    ASSERT_EQ(point[1]+1,after[1]);
+                    ++selected;
+                }
+            }
+            EXPECT_GT(selected,0);
+            EXPECT_LT(selected,count/3);
+            for (int i=0;i<3;++i) ASSERT_TRUE(draft.undo());
+            EXPECT_TRUE(draft.document().originalBytes()==start);
+            return;
+        }
+        for (int direction : {1,-1}) {
+            const auto before = top->grab().toImage();
+            QWheelEvent wheel(anchor,top->mapToGlobal(anchor),{},QPoint(0,direction*120),
+                              Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+            clock.restart();
+            QApplication::sendEvent(top,&wheel);
+            QApplication::processEvents();
+            report("resumeZoom");
+            EXPECT_TRUE(before!=top->grab().toImage());
+        }
+        ASSERT_TRUE(pending());
+        clock.restart();
+        QTest::keyClick(top,Qt::Key_Up);
+        QApplication::processEvents();
+        report("resumeNudge");
+        EXPECT_TRUE(pending());
+        EXPECT_FALSE(QApplication::activeModalWidget());
+        if (option=="cancel") {
+            QTest::keyClick(top,Qt::Key_Escape);
+            ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+            EXPECT_EQ(draft.revision(),revision);
+            EXPECT_TRUE(draft.document().originalBytes()==start);
+            return;
+        }
+        if (option=="undo" || option=="inflight") {
+            if (option=="inflight") {
+                int stages = 0;
+                const auto connection = QObject::connect(pending(),&QFutureWatcherBase::finished,&w,[&] { ++stages; });
+                ASSERT_TRUE(QTest::qWaitFor([&] { return stages>=2; },30000));
+                QObject::disconnect(connection);
+                ASSERT_TRUE(pending());
+            }
+            QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+            ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+            EXPECT_EQ(draft.revision(),revision+2);
+            EXPECT_NEAR(editor->brushScene().brushes.first().low.y(),original.y(),.01);
+            ASSERT_TRUE(draft.undo());
+            ASSERT_TRUE(draft.undo());
+            EXPECT_TRUE(draft.document().originalBytes()==start);
+            return;
+        }
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        QApplication::processEvents();
+        if (option=="more") {
+            ASSERT_EQ(draft.revision(),revision+5);
+            const auto final = editor->brushScene().brushes.first().low;
+            for (int i=0;i<4;++i) ASSERT_TRUE(draft.undo());
+            const auto first = draft.document().entities().first().brushes.first().faces.first().points[0];
+            ASSERT_TRUE(draft.undo());
+            EXPECT_TRUE(draft.document().originalBytes()==start);
+            const auto base = draft.document().entities().first().brushes.first().faces.first().points[0];
+            EXPECT_NEAR(final.x()-original.x(),4*(first[0]-base[0]),.01);
+            EXPECT_NEAR(final.y()-original.y(),1.,.01);
+            return;
+        }
+        qInfo() << "grid-ms resumeAll" << elapsed.nsecsElapsed()/1.e6;
+        ASSERT_EQ(draft.revision(),revision+3);
+        const auto settled = top->grab().toImage();
+        editor->refreshLanguageLabels();
+        QApplication::processEvents();
+        EXPECT_TRUE(settled==top->grab().toImage());
+        const auto finalBytes = draft.document().originalBytes();
+        const auto actual = editor->brushScene().brushes.first().low;
+        ASSERT_TRUE(draft.undo());
+        auto low = [&] { return draft.document().entities().first().brushes.first().faces.first().points[0]; };
+        const auto second = low();
+        ASSERT_TRUE(draft.undo());
+        const auto first = low();
+        ASSERT_TRUE(draft.undo());
+        EXPECT_TRUE(draft.document().originalBytes()==start);
+        const auto base = low();
+        const double dx = first[0]-base[0];
+        EXPECT_GT(dx,0.);
+        EXPECT_NEAR(second[0]-first[0],dx,.001);
+        EXPECT_NEAR(second[1],base[1],.001);
+        for (int i=0;i<3;++i) ASSERT_TRUE(draft.redo());
+        EXPECT_TRUE(draft.document().originalBytes()==finalBytes);
+        const auto final = low();
+        const double dy = final[1]-second[1];
+        EXPECT_EQ(dy,1.);
+        EXPECT_EQ(final[0],second[0]);
+        EXPECT_EQ(final[2],base[2]);
+        EXPECT_NEAR(actual.x()-original.x(),2*dx,.01);
+        EXPECT_NEAR(actual.y()-original.y(),dy,.01);
+        auto initial = MapDocument::parse(start);
+        ASSERT_TRUE(initial);
+        const auto& previous = initial.value().entities().first().brushes;
+        const auto& current = draft.document().entities().first().brushes;
+        ASSERT_EQ(previous.size(),current.size());
+        for (qsizetype i=0;i<count;++i) {
+            ASSERT_EQ(previous[i].faces.size(),current[i].faces.size());
+            for (qsizetype j=0;j<previous[i].faces.size();++j) {
+                auto points = previous[i].faces[j].points;
+                for (auto& point : points) {
+                    // The first drag snaps a mesh bound to the grid. Subsequent
+                    // snapped moves can differ by that sub-unit correction.
+                    point[0] += final[0]-base[0];
+                    point[1] += final[1]-base[1];
+                }
+                ASSERT_EQ(points,current[i].faces[j].points) << i << " " << j;
+            }
+        }
+        return;
+    }
+    int stages = 0;
+    const bool lateView = qEnvironmentVariableIsSet("GAMS_BRUSH_LATE_VIEW");
+    auto changeView = [&] {
+        editor->setPerspectivePose({-4200,-4100,3200},45,-26,80);
+        w.resize(1680,1000);
+    };
+    if (lateView) {
+        ASSERT_TRUE(pending());
+        // The editor receives finished first and starts rendering the original
+        // pose. Change the panes before that frame can be published.
+        QObject::connect(pending(),&QFutureWatcherBase::finished,&w,[&] {
+            if (++stages==1) changeView();
+        });
+    } else if (qEnvironmentVariableIsSet("GAMS_BRUSH_REPOSE")) {
+        ASSERT_TRUE(pending());
+        changeView();
+    }
+    finish("release");
+    if (lateView) EXPECT_EQ(stages,3);
+    if (navigation) {
+        // Measure the first view change after publishing separately. A fast
+        // edit can otherwise hide a deferred upload on the next camera turn.
+        clock.restart();
+        editor->setPerspectivePose({-2300,-1650,1600},29,-30,85);
+        QApplication::processEvents();
+        report("firstTurn");
+        if (qEnvironmentVariableIsSet("GAMS_BRUSH_PIXELS") && !clipboard) {
+            auto* pane = editor->findChild<QWidget*>("cameraView");
+            ASSERT_TRUE(pane);
+            const auto warm = pane->grab().toImage();
+            editor->setViewRenderer(ViewRenderer::Software);
+            editor->setViewRenderer(ViewRenderer::Vulkan);
+            QApplication::processEvents();
+            ASSERT_TRUE(renderer.contains("Vulkan"));
+            EXPECT_EQ(warm,pane->grab().toImage());
+        }
+    }
+    ASSERT_EQ(draft.revision(),revision+1);
+    const auto moved = editor->brushScene().brushes.first().low;
+    EXPECT_GT(moved.x(),original.x());
+    if (navigation) {
+        // Sloped plane intersections can round differently after translation.
+        // Verify the actual MAP coordinates of every face, before any nudges.
+        auto initial = MapDocument::parse(start);
+        ASSERT_TRUE(initial);
+        const auto& old = initial.value().entities().first().brushes;
+        const auto& now = draft.document().entities().first().brushes;
+        ASSERT_EQ(old.size(),now.size());
+        const double dx = now.first().faces.first().points[0][0]-old.first().faces.first().points[0][0];
+        const double dy = now.first().faces.first().points[0][1]-old.first().faces.first().points[0][1];
+        ASSERT_GT(dx,0);
+        ASSERT_NEAR(dy,0,.001);
+        for (qsizetype i=0;i<count;++i) {
+            ASSERT_EQ(old[i].faces.size(),now[i].faces.size());
+            for (qsizetype j=0;j<old[i].faces.size();++j) {
+                auto points = old[i].faces[j].points;
+                for (auto& point : points) {
+                    point[0] += dx;
+                    point[1] += dy;
+                }
+                ASSERT_EQ(points,now[i].faces[j].points) << i << " " << j;
+            }
+        }
+        ASSERT_TRUE(draft.undo());
+        EXPECT_TRUE(draft.document().originalBytes()==start);
+        return;
+    }
+    for (qsizetype i=0;i<count;++i)
+        ASSERT_EQ(editor->brushScene().brushes[i].low,origins[i]+(moved-original));
+    clock.restart();
+    QTest::keyClick(top,Qt::Key_Right);
+    finish("nudge");
+    ASSERT_EQ(draft.revision(),revision+2);
+    EXPECT_GT(editor->brushScene().brushes.first().low.x(),moved.x());
+    const auto displacement = editor->brushScene().brushes.first().low-original;
+    for (qsizetype i=0;i<count;++i)
+        ASSERT_EQ(editor->brushScene().brushes[i].low,origins[i]+displacement);
+    clock.restart();
+    const auto beforeCopy = draft.document().originalBytes();
+    if (qEnvironmentVariableIsSet("GAMS_BRUSH_REPEAT")) {
+        const auto before = editor->brushScene().brushes.first().low;
+        for (int i=0;i<4;++i) QTest::keyClick(top,Qt::Key_Right);
+        ASSERT_TRUE(pending());
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        EXPECT_EQ(draft.revision(),revision+4);
+        EXPECT_EQ(editor->brushScene().brushes.first().low,before+4*(before-moved));
+        return;
+    }
+    if (qEnvironmentVariableIsSet("GAMS_BRUSH_CHAIN")) {
+        QTest::keyClick(top,Qt::Key_Right);
+        ASSERT_TRUE(pending());
+        QTest::keyClick(top,Qt::Key_D,Qt::ControlModifier);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        ASSERT_EQ(draft.revision(),revision+4);
+        EXPECT_EQ(editor->brushScene().brushes.size(),2*count);
+        return;
+    }
+    if (qEnvironmentVariableIsSet("GAMS_BRUSH_CANCEL")) {
+        w.findChild<QAction*>("duplicateBrush")->trigger();
+        ASSERT_TRUE(pending());
+        QTest::keyClick(top,Qt::Key_Escape);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },30000));
+        EXPECT_EQ(draft.revision(),revision+2);
+        EXPECT_TRUE(draft.document().originalBytes()==beforeCopy);
+        return;
+    }
+    const bool shift = qEnvironmentVariableIsSet("GAMS_BRUSH_SHIFT");
+    if (shift) {
+        QTest::mousePress(top,Qt::LeftButton,Qt::ShiftModifier,center+QPoint(24,0));
+        move(center+QPoint(24,24),Qt::LeftButton);
+        report("shiftDrag");
+        QTest::mouseRelease(top,Qt::LeftButton,Qt::ShiftModifier,center+QPoint(24,24));
+    } else if (clipboard) {
+        w.findChild<QAction*>("copyBrush")->trigger();
+        report("copy");
+        w.findChild<QAction*>("pasteBrush")->trigger();
+        report("paste");
+        for (int i=1;i<=12;++i) {
+            move(center+QPoint(-i*2,0),Qt::NoButton);
+            report("preview");
+        }
+        QTest::mouseClick(top,Qt::LeftButton,{},center-QPoint(24,0));
+    } else {
+        w.findChild<QAction*>("duplicateBrush")->trigger();
+    }
+    finish(shift ? "shift" : clipboard ? "place" : "duplicate");
+    ASSERT_EQ(draft.revision(),revision+3);
+    ASSERT_EQ(editor->brushScene().brushes.size(),2*count);
+    ASSERT_EQ(draft.document().entities().first().brushes.size(),2*count);
+    const auto& brushes = editor->brushScene().brushes;
+    const auto offset = brushes[count].low - brushes[0].low;
+    EXPECT_FALSE(offset.isNull());
+    for (qsizetype i=0;i<count;++i) {
+        ASSERT_EQ(brushes[i+count].low,brushes[i].low+offset);
+        ASSERT_EQ(brushes[i+count].high,brushes[i].high+offset);
+    }
+    QTemporaryDir saved;
+    ASSERT_TRUE(saved.isValid());
+    auto copy = PendingMapCopy::prepare(draft,draft.revision(),saved.filePath("doubled.map"));
+    ASSERT_TRUE(copy);
+    ASSERT_TRUE(copy.value()->publish(draft));
+    auto reopened = MapDocument::read(draft.lastCopy());
+    ASSERT_TRUE(reopened);
+    qInfo() << "saved-bytes" << reopened.value().originalBytes().size();
+    EXPECT_EQ(reopened.value().sha256(),draft.document().sha256());
+    EXPECT_EQ(reopened.value().entities().first().brushes.size(),2*count);
+    ASSERT_TRUE(draft.undo());
+    EXPECT_TRUE(draft.document().originalBytes()==beforeCopy);
+    ASSERT_TRUE(draft.redo());
+    EXPECT_EQ(draft.document().entities().first().brushes.size(),2*count);
+    for (int i=0;i<3;++i) ASSERT_TRUE(draft.undo());
+    EXPECT_TRUE(draft.document().originalBytes()==start);
+}
+
 TEST(BrushSelection, SharedPivotAcrossOwnersPreservesTextureAndCommitsOnlyOnce) {
     for (bool valve : {false, true}) {
         auto raw = valve ? "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n"

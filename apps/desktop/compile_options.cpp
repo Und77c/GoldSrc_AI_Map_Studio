@@ -449,7 +449,6 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         else if (text.startsWith(hullFlag, Qt::CaseInsensitive))
             csgArgs->setText(text.mid(hullFlag.size()).trimmed());
     });
-    const bool useMap2Prop = settings.value("editor/build/useMap2Prop").toBool();
     auto* playtest = new QCheckBox(uiText("编译成功后启动游戏测试"));
     playtest->setObjectName("playtestAfterBuild");
     playtest->setChecked(settings.value("editor/build/playtest", false).toBool());
@@ -620,8 +619,6 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
         const bool needsSeed = entities || csg.currentData() == "off" ||
             (bsp.currentData() == "off" && (visMode() != "off" || radMode() != "off"));
         seedBox->setVisible(needsSeed && !stages.isEmpty());
-        if (useMap2Prop && !stages.isEmpty() && !needsSeed)
-            stages.prepend("Map2Prop");
         QString description = stages.isEmpty() ? uiText("请选择至少一个编译阶段。") : stages.join(" → ");
         if (!customised.isEmpty()) description += uiText("  ·  附加参数：") + customised.join("、");
         if (copyCount) description += uiText("  ·  复制 %1 个文件").arg(copyCount);

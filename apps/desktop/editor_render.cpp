@@ -4,7 +4,9 @@
 #include "missing_texture.h"
 #include "walk_lighting.h"
 #include "walk_gpu.h"
+#include "walk_coverage.h"
 #include "map_models.h"
+#include "model_pick.h"
 #include "view_bvh.h"
 #include <QtMath>
 #include <QPainter>
@@ -14,6 +16,7 @@
 #include <QtConcurrentMap>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <span>
@@ -531,7 +534,18 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
     const bool trace = tracePresent && vulkan;
     if (trace) phases.start();
     qint64 brushesNs{}, actorsNs{}, sortNs{}, layersNs{}, resolveNs{}, spriteNs{}, modelNs{};
+    qint64 sampleNs{}, submitNs{}, queuedFaces{}, submittedFaces{};
+    WalkQueue::Timings work;
+    qint64 compactNs{}, aheadNs{}, traversalNs{}, mergeNs{};
+    int lanes = 1, passes = 0;
     const auto phaseLog = qScopeGuard([&] {
+        if (trace && queuedFaces)
+            qInfo("r24walk brush_test_us=%lld transform_us=%lld mask_us=%lld enqueue_us=%lld compact_us=%lld ahead_us=%lld vertices=%lld traversal_us=%lld merge_us=%lld lanes=%d passes=%d",
+                  work.brush/1000,work.transform/1000,work.mask/1000,work.enqueue/1000,compactNs/1000,aheadNs/1000,
+                  work.vertices,traversalNs/1000,mergeNs/1000,lanes,passes);
+        if (trace && queuedFaces)
+            qInfo("r22lit sample_us=%lld submit_us=%lld queued=%lld submitted=%lld",
+                  sampleNs/1000,submitNs/1000,queuedFaces,submittedFaces);
         if (trace)
             qInfo("r12cpu brushes_us=%lld actors_us=%lld sort_us=%lld layers_us=%lld resolve_us=%lld total_us=%lld model_us=%lld sprite_us=%lld",
                   brushesNs/1000,actorsNs/1000,sortNs/1000,layersNs/1000,resolveNs/1000,phases.nsecsElapsed()/1000,
@@ -567,23 +581,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                         !camera.surfacePreview && selectionDelta.isNull() && lens > 0;
     const auto sampleRay = narrow ? f + r*((.5f-centerX)/lens) + up*((centerY-.5f)/lens) : QVector3D{};
     const auto sampleEnd = camera.farClip > 0 ? camera.farClip : std::numeric_limits<float>::max();
-    // Pose bounds are valid only for this sample's animation time. All instances
-    // of a mesh with the same sequence and body share the local geometry.
-    struct PoseBox { QVector3D center, half; };
-    std::map<std::tuple<const mdl::Model*,int,int>,PoseBox> poseBoxes;
-    auto intersectsModel = [&](const MapModel& model) {
-        auto [it, inserted] = poseBoxes.try_emplace({model.mesh.get(),model.sequence,model.body});
-        if (inserted) {
-            const auto bounds = model.localPoseBounds(camera.modelSeconds);
-            it->second = {.5f*(bounds.min+bounds.max),.5f*(bounds.max-bounds.min)};
-        }
-        const auto& box = it->second;
-        const auto center = model.transform.map(box.center);
-        QVector3D extent;
-        for (int i=0;i<3;++i)
-            for (int j=0;j<3;++j) extent[i] += std::abs(model.transform(i,j))*box.half[j];
-        return ViewBounds{center-extent,center+extent}.ray(camera.eye,sampleRay,sampleEnd);
-    };
+    ModelPickRay modelRay(camera.eye,sampleRay,camera.modelSeconds);
     // Allow a pixel around the viewport for wireframe strokes.
     const float horizontal = (viewport.width() * .5f + 1) / lens;
     const float vertical = (viewport.height() * .5f + 1) / lens;
@@ -657,7 +655,8 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
     if (gpu && camera.cacheStaticBrushes && !camera.lighting && !camera.surfacePreview && selectionDelta.isNull() &&
         (rangeSelection || !highlightSelection || ((brush < 0 || bspSelection) && selection.isEmpty() &&
                                  (!selectedFaces || selectedFaces->isEmpty()))))
-        pass = gpu->prepareStaticBrushes(scene, camera, textures, style, hiddenGroups, bspSelection ? entity : -1);
+        pass = gpu->prepareStaticBrushes(scene, camera, textures, style, hiddenGroups, bspSelection ? entity : -1,
+                                         camera.cacheDenseWorld || (rangeSelection && selection.size()>=2048));
     if (gpuWire) {
         // Wire selection stays in index ranges. Moving objects and animated
         // visibility must never reuse positions from a previous frame.
@@ -688,34 +687,94 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
     QVector<BrushTriangle> brushTriangles;
     QVector<WalkLightmap> queuedLightmaps;
     bool queueTriangles = false;
-    struct LitFace {
-        QList<Vertex> polygon;
-        FaceKey key;
-        const QImage* texture;
-        QRgb color;
-        float shade;
-        bool selected, sky;
-    };
-    std::vector<LitFace> litFaces;
-    std::vector<WalkLighting::SurfaceRequest> lightmaps;
-    const bool batchRayLighting = style == RenderStyle::RayLighting && camera.lighting && camera.lighting->hardwareShadows();
-    auto flushLitFaces = [&] {
-        if (litFaces.empty()) return;
-        camera.lighting->sampleSurfaces(lightmaps);
-        for (size_t i = 0; i < litFaces.size(); ++i) {
-            const auto& face = litFaces[i];
-            const auto& map = lightmaps[i].result;
-            gpu->face(face.polygon, face.key, face.texture, face.color, face.shade,
-                      map.colors.isEmpty() ? nullptr : &map, face.selected, face.sky);
+    const bool previewLighting = style == RenderStyle::LegacyLighting || style == RenderStyle::RayLighting;
+    const bool batchLighting = camera.lighting &&
+        ((style == RenderStyle::RayLighting && camera.lighting->hardwareShadows()) ||
+         (vulkan && (style == RenderStyle::Shaded || previewLighting) && camera.lighting->hasSurfaceLighting()));
+    WalkBatch local;
+    auto& batch = gpu && batchLighting ? gpu->walkBatch() : local;
+    const auto clearBatch = qScopeGuard([&] {
+        batch.clear();
+        for (auto& q : batch.workers) q.clear();
+    });
+    WalkCoverage* coverage = nullptr;
+    if (batchLighting && vulkan && camera.spatialCulling &&
+        !hit && !samplePoint && !camera.surfacePreview && !camera.previewBrush && !selectedFaces &&
+        selectionDelta.isNull() && !size.isEmpty() && lens>0) {
+        if (batch.coverage) batch.coverage->reset(size,lens,scene.brushes.size(),previewLighting);
+        else batch.coverage.emplace(size,lens,scene.brushes.size(),previewLighting);
+        coverage = &*batch.coverage;
+        const auto capacity = std::min<qsizetype>(scene.brushes.size(),16384);
+        batch.faces.reserve(capacity);
+        batch.lightmaps.reserve(capacity);
+        batch.vertices.reserve(4*capacity);
+    }
+    auto compact = [&](WalkQueue& queue) {
+        auto& faces = queue.faces;
+        auto& maps = queue.lightmaps;
+        size_t kept = 0;
+        for (size_t i=0; i<faces.size(); ++i) {
+            const auto& face = faces[i];
+            if (coverage->hiddenFace(face.bounds,std::span(queue.vertices).subspan(face.first,face.count))) continue;
+            if (kept!=i) {
+                faces[kept] = face;
+                maps[kept] = std::move(maps[i]);
+            }
+            ++kept;
         }
-        lightmaps.clear();
-        litFaces.clear();
+        faces.resize(kept);
+        maps.resize(kept);
+    };
+    auto flushLitFaces = [&](WalkQueue& queue) {
+        if (trace) work.add(queue.timings);
+        auto& litFaces = queue.faces;
+        auto& lightmaps = queue.lightmaps;
+        if (coverage && lanes==1) {
+            if (trace) queuedFaces += litFaces.size();
+            const auto start = trace ? phases.nsecsElapsed() : 0;
+            compact(queue);
+            if (trace) compactNs += phases.nsecsElapsed()-start;
+        }
+        const auto kept = litFaces.size();
+        if (trace) {
+            if (!coverage) queuedFaces += kept;
+            submittedFaces += kept;
+        }
+        if (coverage && kept) {
+            const auto begin = trace ? phases.nsecsElapsed() : 0;
+            if (previewLighting) camera.lighting->preparePreviewEdges(lightmaps,scene,camera);
+            else camera.lighting->prepareAhead(lightmaps,scene,camera);
+            if (trace) aheadNs += phases.nsecsElapsed()-begin;
+        }
+        // New surfaces at the edges of a moving view can be scattered among
+        // thousands of cached ones. Group the misses for the worker pool.
+        // sampleSurfaces independently caps pending pixels and split jobs.
+        const size_t batchSize = previewLighting ? 4096 : (coverage && sizeof(void*)==8 ? 1536 : 384);
+        for (size_t start=0; start<kept; start+=batchSize) {
+            const auto count = std::min(batchSize,kept-start);
+            const auto begin = trace ? phases.nsecsElapsed() : 0;
+            camera.lighting->sampleSurfaces(std::span(lightmaps).subspan(start,count),
+                                            coverage && !previewLighting && lanes>1);
+            const auto sampled = trace ? phases.nsecsElapsed() : 0;
+            if (coverage && !previewLighting && count>=8) gpu->groupLightmaps(queue,start,count);
+            for (size_t i=start; i<start+count; ++i) {
+                const auto& face = litFaces[i];
+                const auto& map = lightmaps[i].result;
+                gpu->faceSpan(std::span(queue.vertices).subspan(face.first,face.count),
+                              face.key, face.texture, face.color, face.shade,
+                              map.colors.isEmpty() ? nullptr : &map, face.selected, face.sky);
+            }
+            if (trace) {
+                sampleNs += sampled-begin;
+                submitNs += phases.nsecsElapsed()-sampled;
+            }
+        }
+        queue.clear();
     };
     const bool toolTransparency = camera.transparentToolTextures && !hit && style != RenderStyle::Wireframe;
+    bool parallelSelection = false;
+    std::atomic_bool replayChunk{false};
     bool gpuBlend = false;
-    // Every submitted face is consumed immediately or retained as a shared
-    // QList by the lighting batch. Reuse unshared storage between faces.
-    QList<Vertex> faceScratch;
     auto blendBounds = [&](const QList<Vertex>& poly) {
         const auto first = project(poly.front());
         auto left = first.x, right = first.x, top = first.y, bottom = first.y;
@@ -729,7 +788,10 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         return QRectF(left,top,right-left,bottom-top).adjusted(-1,-1,1,1)
             .intersected(QRectF(QPointF(),size)).toAlignedRect();
     };
-    auto drawBrush = [&](const SceneBrush& solid, int alpha, int onlyFace = -1) {
+    auto processBrush = [&](WalkQueue& queue, const SceneBrush& solid, int alpha, int onlyFace) {
+        auto* mask = coverage ? &*queue.coverage : nullptr;
+        auto& litFaces = queue.faces;
+        auto& lightmaps = queue.lightmaps;
         if (!alpha || (solid.displayGroups & hiddenGroups))
             return;
         const bool selected =
@@ -737,6 +799,8 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         const auto delta = selected ? selectionDelta : QVector3D{};
         // Surface-edit overlays can extend beyond the original bounds.
         if (!worldSpace && !overlayBrushes.contains({solid.entity, solid.index}) && solid.low != solid.high) {
+            const auto start = trace ? phases.nsecsElapsed() : 0;
+            const auto timer = qScopeGuard([&] { if (trace) queue.timings.brush += phases.nsecsElapsed()-start; });
             const auto center = (solid.low + solid.high) * .5f + delta - camera.eye;
             const auto half = (solid.high - solid.low) * .5f;
             for (const auto& normal : sides) {
@@ -744,6 +808,8 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                                      std::abs(normal.z()) * half.z();
                 if (QVector3D::dotProduct(center, normal) + radius < -.01f) return;
             }
+            if (coverage && gpu && alpha==255 && !deferredOnly && onlyFace<0 &&
+                mask->hiddenBrush(center,half,r,up,f)) return;
         }
         // A reused static scene with GPU blending defers only tool faces
         // here. The ordinary pass below still draws each sorted face, and
@@ -776,7 +842,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                 QVector3D::dotProduct(face.inward, camera.eye - delta) > face.distance + 0.01f)
                 continue;
             const auto name = face.texture.toUpper();
-            const int group = textureDisplayGroup(name);
+            const int group = hiddenGroups || toolTransparency ? textureDisplayGroup(name) : 0;
             if (hiddenGroups & group)
                 continue;
             int normalAxis = 0;
@@ -790,6 +856,10 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             const bool markersOnly = marked && selectedFaces && !showFaceMask && !dynamicSky;
             const bool translucentTool = toolTransparency && group;
             const bool deferred = (marked && selectedFaces) || (dynamicSky && !nativeSky) || translucentTool;
+            if (parallelSelection && deferred) {
+                replayChunk.store(true,std::memory_order_relaxed);
+                return;
+            }
             if (deferredOnly && !deferred) continue;
             if (gpu && deferred && !gpuBlend) {
                 if (deferredBrushes.isEmpty() || deferredBrushes.last() != &solid)
@@ -810,19 +880,24 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                                     translucentTool ? (alpha + 1) / 2 : alpha, faceIndex});
                 continue;
             }
-            auto& input = faceScratch;
-            input.clear();
-            input.reserve(face.vertices.size());
+            const auto transformStart = trace ? phases.nsecsElapsed() : 0;
+            auto& input = queue.scratch;
+            input.resizeForOverwrite(face.vertices.size());
+            auto* out = input.data();
             float nearZ = std::numeric_limits<float>::infinity(), farZ = -nearZ;
             const float gridScale = grid ? 16.f / solid.lightmapStep : 1.f;
             for (auto p : face.vertices) {
                 const auto position = worldSpace ? p : view(p + delta);
                 nearZ = std::min(nearZ, position.z());
                 farZ = std::max(farZ, position.z());
-                input << Vertex{position,
+                *out++ = Vertex{position,
                                 {(QVector3D::dotProduct(p, face.u) + face.shift.x()) * gridScale,
                                  (QVector3D::dotProduct(p, face.v) + face.shift.y()) * gridScale},
                                 {(p + delta)[(normalAxis + 1) % 3], (p + delta)[(normalAxis + 2) % 3]}};
+            }
+            if (trace) {
+                queue.timings.transform += phases.nsecsElapsed()-transformStart;
+                queue.timings.vertices += input.size();
             }
             if (!worldSpace && (farZ < 1 || (camera.farClip > 0 && nearZ > camera.farClip))) continue;
             QList<Vertex> clipped;
@@ -885,7 +960,6 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
                 markers();
                 continue;
             }
-            const bool previewLighting = style == RenderStyle::LegacyLighting || style == RenderStyle::RayLighting;
             const float light = previewLighting ? .18f :
                 (style == RenderStyle::Textured && !(vulkan && worldSpace && !gpu->bspMarkers())) || smoothing
                     ? 1.0f
@@ -905,15 +979,54 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             const auto tint = maskedSelection ? SelectionTint::Face :
                               marked && !selectedFaces ? SelectionTint::Object : SelectionTint::None;
             const auto* texture = style == RenderStyle::Flat || grid || smoothing || tex == textures.cend() ? nullptr : &tex.value();
-            if (gpu && batchRayLighting) {
-                // Submit the exact visible polygons in draw order, including unlit sky between lit faces.
-                litFaces.push_back({poly, keyFace, texture, flatColor, light, tint == SelectionTint::Object, dynamicSky && nativeSky});
-                lightmaps.push_back({name == "SKY" ? nullptr : &solid, faceIndex, normalAxis, {}});
-                if (litFaces.size() == 384) flushLitFaces();
+            if (parallelSelection) {
+                if (queue.vertices.size()+poly.size()>65536) {
+                    replayChunk.store(true,std::memory_order_relaxed);
+                    return;
+                }
+                litFaces.push_back({queue.vertices.size(),size_t(poly.size()),keyFace,texture,flatColor,light,
+                                    tint==SelectionTint::Object,dynamicSky && nativeSky,{}});
+                queue.vertices.insert(queue.vertices.end(),poly.cbegin(),poly.cend());
                 continue;
             }
-            const auto* lighting = camera.lighting && (style == RenderStyle::Shaded || previewLighting) && name != "SKY"
-                ? camera.lighting->surface(solid, faceIndex, normalAxis) : nullptr;
+            const WalkLightmap* lighting = nullptr;
+            if (gpu && batchLighting) {
+                // With coverage, defer even cached faces until closer walls are known.
+                // Otherwise queue from the first miss, preserving sky and face order.
+                const bool sky = name == "SKY";
+                if (!coverage && litFaces.empty() && !sky) lighting = camera.lighting->cachedLightmap(solid, faceIndex);
+                if (coverage || !litFaces.empty() || (!sky && !lighting)) {
+                    WalkCoverage::Bounds bounds{};
+                    if (coverage) {
+                        const auto start = trace ? phases.nsecsElapsed() : 0;
+                        const auto timer = qScopeGuard([&] { if (trace) queue.timings.mask += phases.nsecsElapsed()-start; });
+                        // Rounding in clipDepth can put a near vertex just behind the GPU
+                        // clip plane. Use an inset polygon for occlusion only. Never cull
+                        // the near face itself, or change the vertices used for drawing.
+                        if (clipNear && std::any_of(poly.cbegin(),poly.cend(),
+                                                   [](const Vertex& p) { return p.view.z()<1; })) {
+                            mask->add(clipDepth(poly,1.01f,true),texture,camera.masked,camera.farClip);
+                        } else {
+                            bounds = mask->add(poly,texture,camera.masked,camera.farClip);
+                            if (bounds.rejected) continue;
+                        }
+                    }
+                    const auto enqueueStart = trace ? phases.nsecsElapsed() : 0;
+                    litFaces.push_back({queue.vertices.size(),size_t(poly.size()),keyFace,texture,flatColor,light,tint == SelectionTint::Object,
+                                        dynamicSky && nativeSky, bounds});
+                    queue.vertices.insert(queue.vertices.end(),poly.cbegin(),poly.cend());
+                    lightmaps.push_back({sky ? nullptr : &solid, faceIndex, normalAxis, {}});
+                    if (trace) queue.timings.enqueue += phases.nsecsElapsed()-enqueueStart;
+                    // Give late occluders a chance to hide earlier faces. Bound
+                    // the deferred geometry separately from the lighting jobs.
+                    if (lanes==1 && (litFaces.size() == (coverage ? 32768 : 384) || queue.vertices.size()>=131072)) {
+                        flushLitFaces(queue);
+                    }
+                    continue;
+                }
+            } else if (camera.lighting && (style == RenderStyle::Shaded || previewLighting) && name != "SKY") {
+                lighting = camera.lighting->surface(solid, faceIndex, normalAxis);
+            }
             if (gpu) {
                 if (gpuBlend) {
                     // Bound the copy of the previous color layer in framebuffer pixels.
@@ -963,6 +1076,9 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             if (QVector3D::dotProduct(point.position - camera.eye, normal) + radius < -.01f) return true;
         }
         return false;
+    };
+    auto drawBrush = [&](const SceneBrush& solid, int alpha, int onlyFace = -1) {
+        processBrush(batch,solid,alpha,onlyFace);
     };
     auto flushTriangles = [&] {
         if (brushTriangles.isEmpty()) return;
@@ -1080,7 +1196,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             (!camera.modelDistance || (point.position - camera.eye).length() <= camera.modelDistance)) {
             // Studio geometry may surround the eye even when its origin is behind it.
             // Clip the posed triangles below, just as the GPU clips opaque models.
-            if (narrow && !intersectsModel(*model)) return;
+            if (narrow && !modelRay.intersects(*model,sampleEnd)) return;
             flushTriangles();
             if (wire.isActive()) {
                 wire.setPen(selectedPoint ? QColor("#ff4545") : QColor("#a4c5d4"));
@@ -1187,6 +1303,154 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         else
             drawBrush(solid, alpha);
     };
+    // Only the opaque lighting pass is independent of GPU state and overlay
+    // lists. Workers visit contiguous ranges so ties retain document order.
+    auto parallelWalk = [&] {
+        const auto n = scene.brushes.size();
+        if (!coverage || n<1024 || toolTransparency || (camera.dynamicSky && !nativeSky) ||
+            QThread::idealThreadCount()<4) return false;
+        if (n<12000) {
+            qsizetype faces = 0;
+            for (const auto& solid : scene.brushes) {
+                faces += solid.faces.size();
+                if (faces>=12000*6) break;
+            }
+            if (faces<12000*6) return false;
+        }
+        constexpr int maxLanes = 6;
+        lanes = std::min(maxLanes,QThread::idealThreadCount()/2);
+        auto& workers = batch.workers;
+        workers.resize(lanes);
+        static QThreadPool pool;
+        const auto start = trace ? phases.nsecsElapsed() : 0;
+        // Reproject likely occluders using this frame's geometry, visibility
+        // and textures. Discard their draw requests: the normal traversal
+        // must still submit every visible face in document order.
+        if (previewLighting) batch.occluders.clear();
+        for (const auto index : batch.occluders) {
+            if (index>=n) continue;
+            const auto& solid = scene.brushes[index];
+            if (opacity(solid)==255) processBrush(batch,solid,255,-1);
+            if (batch.faces.size()>=32768 || batch.vertices.size()>=131072) break;
+        }
+        bool seeded = !batch.faces.empty();
+        if (trace) work.add(batch.timings);
+        batch.clear();
+        // Always finish the current MAP solid (at most 128 faces). Only the
+        // contiguous prefix can draw, but every opaque depth proof is useful.
+        constexpr size_t faceLimit = sizeof(void*)==8 ? 65536 : 32768;
+        constexpr size_t vertexLimit = sizeof(void*)==8 ? 524288 : 131072;
+        // Sample the input density without a second scene walk. Target up to
+        // three input faces per slot before back-face and frustum rejection.
+        qsizetype samples = 0, faces = 0;
+        for (qsizetype i=0;i<n;i+=(n+127)/128) {
+            const auto& solid = scene.brushes[i];
+            if (!(solid.displayGroups & hiddenGroups)) faces += solid.faces.size();
+            ++samples;
+        }
+        const auto maxWidth = std::clamp<qsizetype>(3*qsizetype(faceLimit)*lanes*samples /
+            std::max<qsizetype>(1,faces),lanes,n);
+        std::array<qsizetype,maxLanes> next{};
+        qsizetype width = maxWidth;
+        for (qsizetype first=0;first<n;) {
+            const auto begin = trace && passes ? phases.nsecsElapsed() : start;
+            ++passes;
+            const auto count = std::min(n-first,width);
+            auto boundary = [&](qsizetype lane) { return first+count*lane/lanes; };
+            QtConcurrent::blockingMap(&pool,workers,[&](WalkQueue& queue) {
+                if (!queue.coverage) queue.coverage.emplace(*coverage);
+                else if (seeded) queue.coverage->resetFrom(*coverage);
+                else queue.coverage->reset(size,lens,n,previewLighting);
+                const auto lane = &queue-workers.data();
+                const auto end = boundary(lane+1);
+                auto& i = next[lane];
+                i = boundary(lane);
+                while (i<end && queue.faces.size()<faceLimit && queue.vertices.size()<vertexLimit) {
+                    const auto& solid = scene.brushes[i++];
+                    if (opacity(solid)==255) processBrush(queue,solid,255,-1);
+                }
+            });
+            const auto merged = trace ? phases.nsecsElapsed() : 0;
+            QtConcurrent::blockingMap(&pool,workers,[&](const WalkQueue& queue) {
+                const auto part = &queue-workers.data();
+                for (const auto& q : workers)
+                    coverage->merge(*q.coverage,part,workers.size());
+            });
+            seeded = true;
+            int last = 0;
+            while (last+1<lanes && next[last]==boundary(last+1)) ++last;
+            // Resize the next window to the observed capacity of the full
+            // lane. Later speculative ranges will be revisited in source order.
+            if (next[last]<boundary(last+1))
+                width = (next[last]-boundary(last))*lanes;
+            else width = std::min(maxWidth,width*2);
+            first = next[last];
+            for (int lane=0;lane<lanes;++lane) {
+                auto& q = workers[lane];
+                if (trace) queuedFaces += q.faces.size();
+                if (lane>last) {
+                    if (trace) work.add(q.timings);
+                    q.clear();
+                }
+            }
+            const auto checked = trace ? phases.nsecsElapsed() : 0;
+            QtConcurrent::blockingMap(&pool,workers,compact);
+            if (trace) {
+                traversalNs += merged-begin;
+                mergeNs += checked-merged;
+                compactNs += phases.nsecsElapsed()-checked;
+            }
+            if (!previewLighting && passes==1) batch.rememberOccluders(scene.brushes.constData());
+            gpu->reserveWalkVertices(first==n);
+            for (int lane=0;lane<=last;++lane) flushLitFaces(workers[lane]);
+        }
+        if (camera.entityOpacity)
+            for (const auto& solid : scene.brushes)
+                if (solid.renderMode && opacity(solid)!=255) submitBrush(solid);
+        return true;
+    };
+    // Large editor selections can exceed the static vertex budget. Prepare
+    // bounded chunks in parallel, keeping all GPU calls in document order
+    // on the render thread. A translucent or oversized chunk falls back
+    // before any of its faces have been submitted.
+    auto streamSelection = [&] {
+        const auto n = scene.brushes.size();
+        if (!vulkan || pass!=WalkGpu::BrushPass::Stream || selection.size()<2048 || n<32768 ||
+            gpuWire || camera.lighting || camera.surfacePreview || selectedFaces || camera.previewBrush ||
+            camera.animationFrame>=0 || !selectionDelta.isNull() || QThread::idealThreadCount()<4 ||
+            (style!=RenderStyle::Textured && style!=RenderStyle::Shaded && style!=RenderStyle::Flat))
+            return false;
+        std::array<WalkQueue,maxScanBands> queues;
+        for (qsizetype first=0;first<n;first+=32768) {
+            const auto count = std::min<qsizetype>(32768,n-first);
+            parallelSelection = true;
+            replayChunk.store(false,std::memory_order_relaxed);
+            QtConcurrent::blockingMap(&rasterPool(),queues,[&](WalkQueue& q) {
+                const auto lane = &q-queues.data();
+                const auto end = first + count*(lane+1)/maxScanBands;
+                q.clear();
+                for (auto i=first+count*lane/maxScanBands; i<end; ++i) {
+                    if (replayChunk.load(std::memory_order_relaxed)) return;
+                    const auto& solid = scene.brushes[i];
+                    if (opacity(solid)!=255) {
+                        replayChunk.store(true,std::memory_order_relaxed);
+                        return;
+                    }
+                    processBrush(q,solid,255,-1);
+                }
+            });
+            parallelSelection = false;
+            if (replayChunk.load(std::memory_order_relaxed)) {
+                for (auto i=first;i<first+count;++i) submitBrush(scene.brushes[i]);
+            } else {
+                for (const auto& q : queues)
+                    for (const auto& face : q.faces)
+                        gpu->faceSpan(std::span(q.vertices).subspan(face.first,face.count),face.key,
+                                      face.texture,face.color,face.shade,nullptr,face.selected,face.sky);
+            }
+        }
+        return true;
+    };
     if (pass == WalkGpu::BrushPass::Reuse) {
         if (const auto changed = gpu->changedWorldBrushes(); !changed.empty()) {
             worldSpace = true;
@@ -1194,7 +1458,7 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
             worldSpace = false;
         }
         for (auto i : gpu->compositedBrushes()) submitBrush(scene.brushes[i]);
-    } else {
+    } else if (!parallelWalk() && !streamSelection()) {
         for (const auto& solid : scene.brushes) {
             if (stop.stop_requested()) return {};
             submitBrush(solid);
@@ -1205,7 +1469,8 @@ static QImage rasterizeMap(const BrushScene& scene, EditorCamera camera, QSize v
         drawBrush(*camera.previewBrush,255);
         worldSpace = false;
     }
-    flushLitFaces();
+    if (lanes==1) flushLitFaces(batch);
+    if (coverage && !previewLighting) gpu->preloadLightmaps(*camera.lighting);
     // Keep CPU-only layers in their original order when they need to mix with tools.
     const bool blendMarkers = vulkan && camera.largeCache && !camera.pointIds && !camera.gridStep &&
                               !camera.uvGrid && !gpu->bspMarkers() && !scene.points.isEmpty();

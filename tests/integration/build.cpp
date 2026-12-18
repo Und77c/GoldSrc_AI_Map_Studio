@@ -148,6 +148,33 @@ TEST_F(CompilerBuild, LeakFindingPointsToHoleInsteadOfEntityOrigin) {
     EXPECT_EQ(leaks, 1);
 }
 
+TEST_F(CompilerBuild, SyntheticBrushLimitPreservesSourceAndAllowsRetry) {
+    const auto tools = qEnvironmentVariable("GAMS_BRUSH_SDHLT");
+    const auto grid = qEnvironmentVariable("GAMS_BRUSH_GRID");
+    if (tools.isEmpty() || grid.isEmpty()) GTEST_SKIP();
+    const auto input = read(grid);
+    ASSERT_FALSE(input.isEmpty());
+    ASSERT_TRUE(writeFile(req.project.map,input));
+    req.project.wads.clear();
+    req.toolDirectory = tools;
+    req.options.threads = 4;
+    req.single = Stage::CSG;
+    SDHLTAdapter backend;
+    backend.architecture = ToolArchitecture::X64;
+    const auto over = build(req,backend);
+    EXPECT_EQ(over.status,"failed");
+    EXPECT_TRUE(has(over,"compiler.brush_limit")) << read(over.directory+"/build.log").right(1400).toStdString();
+    EXPECT_TRUE(read(req.project.map)==input);
+    const auto small = read(QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map"));
+    ASSERT_TRUE(writeFile(req.project.map,small));
+    const auto wad = root.filePath("grid.wad");
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_FIXTURE_DIR "/room/grid.wad"),wad));
+    req.project.wads = {wad};
+    const auto retry = build(req,backend);
+    EXPECT_EQ(retry.status,"succeeded") << read(retry.directory+"/build.log").right(1400).toStdString();
+    EXPECT_TRUE(read(req.project.map)==small);
+}
+
 TEST_F(CompilerBuild, SyntheticRoomSeparatesFullStyleSlotsFromRadOverflowEvidence) {
     const auto tools = qEnvironmentVariable("GAMS_VIS_TEST_SDHLT");
     if (tools.isEmpty()) GTEST_SKIP() << "Optional local SDHLT synthetic room run";
@@ -775,23 +802,17 @@ TEST_F(CompilerBuild, Map2CurveUsesRequestedSweepIncludingCustomAndClosedRing) {
     }
 }
 
-TEST_F(CompilerBuild, Map2CurveBendsCompositeProfileBeforeMap2Prop) {
+TEST_F(CompilerBuild, Map2CurveBendsCompositeProfile) {
     const auto path = root.filePath("profile.map");
     MapDraft profile(MapDocument::parse(data).value());
     ASSERT_TRUE(profile.addBox({-64, 0, 0}, {-32, 16, 8}, "GRID"));
     ASSERT_TRUE(profile.addPrimitive(BrushPrimitive::Wedge, {-64, 0, 8}, {-32, 16, 24}, 0, 4, "SLOPE"));
     ASSERT_TRUE(writeFile(path, profile.document().originalBytes()));
-    auto input = data + "{\n\"classname\" \"func_map2prop\"\n\"outname\" \"fan\"\n" +
-                 profile.document().view(profile.document().entities().first().brushes.first().span).toByteArray() + "\n}\n";
-    ASSERT_TRUE(writeFile(req.project.map, input));
     req.map2Curve = Map2CurveOptions{path, 64, 3};
-    req.useMap2Prop = true;
-    req.map2PropProgram = req.studioMdlProgram = adapter.resolveProgram(Stage::CSG, MOCK_DIR);
     const auto result = build(req, adapter);
     ASSERT_EQ(result.status, "succeeded") << read(result.directory + "/build.log").toStdString();
     const auto manifest = QJsonDocument::fromJson(read(result.directory + "/manifest.json")).object();
-    EXPECT_EQ(manifest["map2curve"].toObject()["map_sha256"], manifest["map2prop"].toObject()["input_sha256"]);
-    EXPECT_TRUE(manifest["package_files"].toObject().contains("models/map2prop/fan.mdl"));
+    EXPECT_EQ(manifest["map2curve"].toObject()["map_sha256"], manifest["staged_map_sha256"]);
     const auto map = MapDocument::read(result.directory + "/level.map");
     ASSERT_TRUE(map);
     const auto& brushes = map.value().entities().first().brushes;
@@ -802,7 +823,7 @@ TEST_F(CompilerBuild, Map2CurveBendsCompositeProfileBeforeMap2Prop) {
         ASSERT_TRUE(meshBrushPlanes(brushes[i], mesh, low, high));
         EXPECT_NEAR(high.z(), i % 2 ? 24 : 8, .001);
     }
-    EXPECT_EQ(read(req.project.map), input);
+    EXPECT_EQ(read(req.project.map), data);
 }
 
 TEST_F(CompilerBuild, BadCurveStopsBeforeCsgAndDisabledBuildUsesOriginal) {
@@ -827,71 +848,17 @@ TEST_F(CompilerBuild, BadCurveStopsBeforeCsgAndDisabledBuildUsesOriginal) {
     EXPECT_TRUE(MapDocument::read(plain.directory + "/level.map").value().entities().first().brushes.isEmpty());
 }
 
-TEST_F(CompilerBuild, Map2PropConvertsBeforeCsgAndPackagesModelFamily) {
-    const auto room = MapDocument::read(QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map"));
-    ASSERT_TRUE(room);
-    const auto brush = room.value().entities().first().brushes.first().span;
-    auto input = room.value().originalBytes();
-    input.replace("grid.wad", "brick.wad");
-    input += "{\n\"classname\" \"env_sprite\"\n\"model\" \"models/map2prop/fan.mdl\"\n\"origin\" \"0 0 32\"\n}\n";
-    input += "{\n\"classname\" \"func_map2prop\"\n\"outname\" \"fan\"\n" + room.value().view(brush).toByteArray() + "\n}\n";
-    ASSERT_TRUE(writeFile(req.project.map, input));
-    req.useMap2Prop = true;
-    const auto mock = adapter.resolveProgram(Stage::CSG, MOCK_DIR);
-    req.map2PropProgram = qEnvironmentVariable("GAMS_TEST_MAP2PROP", mock);
-    req.studioMdlProgram = qEnvironmentVariable("GAMS_TEST_STUDIOMDL", mock);
-    req.single = Stage::CSG;
-    const auto native = qEnvironmentVariable("GAMS_TEST_MAP2PROP_ZHLT");
-    auto backend = adapterFor(native.isEmpty() ? Family::Mock : Family::ZHLT);
-    if (!native.isEmpty()) req.toolDirectory = native;
-    const auto csg = build(req, *backend);
-    ASSERT_EQ(csg.status, "succeeded") << read(csg.directory + "/build.log").toStdString();
-    EXPECT_EQ(read(req.project.map), input);
-    EXPECT_TRUE(read(csg.directory + "/level.map").contains("models/map2prop/fan.mdl"));
-    EXPECT_FALSE(read(csg.directory + "/level.map").contains("func_map2prop"));
-    req.seedDirectory = csg.directory;
-    req.single = Stage::BSP;
-    const auto bsp = build(req, *backend);
-    ASSERT_EQ(bsp.status, "succeeded") << read(bsp.directory + "/build.log").toStdString();
-    const auto manifest = QJsonDocument::fromJson(read(bsp.directory + "/manifest.json")).object();
-    verifyZip(bsp.directory, manifest);
-    const auto files = manifest["package_files"].toObject();
-    EXPECT_TRUE(files.contains("models/map2prop/fan.mdl"));
-    if (!qEnvironmentVariableIsSet("GAMS_TEST_MAP2PROP")) {
-        EXPECT_TRUE(files.contains("models/map2prop/fanT.mdl"));
-        EXPECT_TRUE(files.contains("models/map2prop/fan01.mdl"));
-    }
-    const auto restored = readHistoricalBuild(manifest);
-    ASSERT_TRUE(restored);
-    EXPECT_TRUE(restored.value().request.useMap2Prop);
-    req.snapshotBuild = bsp.directory;
-    req.expectedSnapshotId = manifest["snapshot_id"].toString();
-    req.expectedStages = manifest["stages"].toArray();
-    const auto replay = build(req, *backend);
-    ASSERT_EQ(replay.status, "succeeded") << read(replay.directory + "/build.log").toStdString();
-    EXPECT_EQ(read(replay.directory + "/package/models/map2prop/fan.mdl"), read(bsp.directory + "/package/models/map2prop/fan.mdl"));
-    ASSERT_TRUE(writeFile(bsp.directory + "/map2prop/models/map2prop/fan.mdl", "changed"));
-    const auto corrupt = build(req, *backend);
-    EXPECT_EQ(corrupt.status, "failed");
-    EXPECT_TRUE(has(corrupt, "build.map2prop"));
-    EXPECT_FALSE(QFileInfo::exists(corrupt.directory + "/package.zip"));
-}
-TEST_F(CompilerBuild, Map2PropNeedsToolsOnlyForMarkedMapsAndStopsBeforeCsgOnFailure) {
-    req.useMap2Prop = true;
-    req.single = Stage::CSG;
-    EXPECT_EQ(build(req, adapter).status, "succeeded");
-    ASSERT_TRUE(writeFile(req.project.map, data + "{\n\"classname\" \"func_map2prop\"\n}\n"));
-    const auto missing = build(req, adapter);
-    EXPECT_EQ(missing.status, "failed");
-    EXPECT_TRUE(has(missing, "build.map2prop"));
-    EXPECT_FALSE(QFileInfo::exists(missing.directory + "/level.p0"));
-    req.useMap2Prop = false;
-    EXPECT_EQ(build(req, adapter).status, "succeeded");
-    // Forward references to generated models get a final preflight against the converted MAP.
-    req.useMap2Prop = true;
-    req.map2PropProgram = req.studioMdlProgram = adapter.resolveProgram(Stage::CSG, MOCK_DIR);
+TEST_F(CompilerBuild, RemovedConverterCannotBypassPreflightOrReplayLegacyBuilds) {
+    const auto run = build(req, adapter);
+    ASSERT_EQ(run.status, "succeeded");
+    auto manifest = QJsonDocument::fromJson(read(run.directory + "/manifest.json")).object();
+    auto options = manifest["options"].toObject();
+    EXPECT_FALSE(options.contains("use_map2prop"));
+    options["use_map2prop"] = true;
+    manifest["options"] = options;
+    EXPECT_FALSE(readHistoricalBuild(manifest));
     ASSERT_TRUE(writeFile(req.project.map, data + "{\n\"classname\" \"env_sprite\"\n"
-        "\"model\" \"models/map2prop/missing.mdl\"\n}\n{\n\"classname\" \"func_map2prop\"\n}\n"));
+        "\"model\" \"models/map2prop/missing.mdl\"\n}\n"));
     const auto incomplete = build(req, adapter);
     EXPECT_TRUE(has(incomplete, "asset.missing"));
     EXPECT_FALSE(QFileInfo::exists(incomplete.directory + "/level.p0"));

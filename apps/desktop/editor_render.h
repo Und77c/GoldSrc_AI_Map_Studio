@@ -39,6 +39,7 @@ struct EditorCamera {
     QList<QPair<QVector3D,QVector3D>> targetLinks;
     // One opaque world-space primitive, valid only for the current GPU draw.
     const SceneBrush* previewBrush{};
+    bool cacheDenseWorld{}; // Preload large MAP geometry before the first marquee.
     QVector3D forward() const;
     QVector3D right() const;
 };

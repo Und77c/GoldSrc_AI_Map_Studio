@@ -740,7 +740,12 @@ void Window::refreshEditorRoots() {
     editorAssetRoots = gameSearchRoots(resources, roots, context.root);
     const auto profile = settings.value("editor/game/profile", "Counter-Strike").toString();
     const auto installed = installedModelRoots(profile, studio.fgdPaths(), resources, localSteamRoot());
-    editor->setModelRoots(editorAssetRoots, installed);
+    auto modelRoots = editorAssetRoots;
+    if (editor->mdlProjectRoot && studio.draft()) {
+        const auto root = editor->mdlProjectRoot();
+        if (!root.isEmpty() && !modelRoots.contains(root)) modelRoots.append(root);
+    }
+    editor->setModelRoots(modelRoots, installed);
     resourceBrowser->setRoots(profile, resources, editorAssetRoots, installed);
 }
 QStringList Window::configuredWads() const {
@@ -749,8 +754,6 @@ QStringList Window::configuredWads() const {
 void Window::refreshCompilerResources() {
     auto next = compilerResources(Family(family.currentIndex()), toolDir.text(),
                 ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
-    const auto propFgd = configuredMap2PropDefinition(settings);
-    if (!propFgd.isEmpty()) next.fgds << propFgd;
     const bool changeFgd = next.fgds != toolResources.fgds;
     const bool changeWads = next.wads != toolResources.wads;
     toolResources = next;
@@ -984,6 +987,14 @@ void Window::populateMapMenu(QMenu* menu) {
 
 void Window::setupEditor(QMenu* file) {
     editor = new MapEditor(studio, this);
+    editor->mdlProjectRoot = [this]() -> QString {
+        if (studio.openedPath() == untitledMapPath) {
+            if (!project.root.isEmpty() && project.map.isEmpty()) return project.root;
+            const auto copy = studio.draft()->lastCopy();
+            return copy.isEmpty() ? QString{} : QFileInfo(copy).absolutePath();
+        }
+        return editorAssetProject().root;
+    };
     editor->editTextureLight = [this](const QString& texture) { editTextureLight(texture); };
     editor->supportsSolidHint = [this] {
         const auto overrides = selectedStageBackends();
@@ -1042,7 +1053,7 @@ void Window::setupEditor(QMenu* file) {
     });
     connect(openMap, &QAction::triggered, this, [this] { chooseMapFiles(false); });
     studio.chooseMaps = [this] { chooseMapFiles(true); };
-    connect(saveMap, &QAction::triggered, this, [this] { saveEditorCopy(); });
+    connect(saveMap, &QAction::triggered, this, [this] { saveEditorCopy(false,true); });
     auto* edit = menuBar()->addMenu(uiText("编辑(&E)"));
     auto* undo = edit->addAction(uiText("撤销"));
     undo->setShortcut(QKeySequence::Undo);
@@ -1210,9 +1221,6 @@ void Window::setupEditor(QMenu* file) {
     auto* preferences = advanced->addAction(uiText("配置 GAMS…"));
     preferences->setObjectName("configureStudio");
     connect(preferences, &QAction::triggered, this, [this] { showConfiguration(false); });
-    auto* map2Prop = advanced->addAction("Map2Prop…");
-    map2Prop->setObjectName("configureMap2Prop");
-    connect(map2Prop, &QAction::triggered, this, [this] { showConfiguration(false, "Map2Prop"); });
     preferences->setShortcut(Qt::Key_F2);
     auto addToolWindowAction = [this, build](QMenu* menu, const QString& id) {
         auto* content = findChild<QWidget*>(id);
@@ -1521,10 +1529,17 @@ void Window::setupEditor(QMenu* file) {
     editor->previewChanged();
     QTimer::singleShot(0, editor, [this] { editor->frame(); });
 }
-bool Window::saveEditorCopy(bool repeat) {
+bool Window::saveEditorCopy(bool repeat, bool shortcut) {
     auto* draft = studio.activeDraft();
     if (!draft)
         return false;
+    const auto doc = draft->documentId();
+    const auto revision = draft->revision();
+    const bool moving = shortcut && editor->hasPendingEdit();
+    if (findChild<QFutureWatcherBase*>("writingMovedMap")) {
+        statusBar()->showMessage(uiText("正在保存上一份地图。"));
+        return false;
+    }
     const auto current = studio.openedPath();
     auto start = QFileInfo(current).dir().absolutePath() == untitled.path() ? project.root
                                                                             : QFileInfo(current).absolutePath();
@@ -1553,6 +1568,55 @@ bool Window::saveEditorCopy(bool repeat) {
         return false;
     if (!name.endsWith(".map", Qt::CaseInsensitive))
         name += ".map";
+    // The native file chooser can run an event loop. Never save a new
+    // document (or the unchanged original after a cancelled move).
+    draft = studio.activeDraft();
+    if (!draft || draft->documentId()!=doc) return false;
+    if (moving) {
+        if (!editor->hasPendingEdit() && draft->revision()==revision) {
+            statusBar()->showMessage(uiText("移动未完成，未保存。"));
+            return false;
+        }
+        statusBar()->showMessage(uiText("正在保存移动后的地图…"));
+        editor->saveSelectionSnapshot([this,name,doc](std::shared_ptr<MapDraft> snapshot) {
+            if (!snapshot || doc!=snapshot->documentId()) {
+                statusBar()->showMessage(uiText("操作已取消或未通过检查，未保存。"));
+                return;
+            }
+            using Saved = Result<std::shared_ptr<PendingMapCopy>>;
+            auto* work = new QFutureWatcher<Saved>(this);
+            work->setObjectName("writingMovedMap");
+            connect(work,&QFutureWatcherBase::finished,this,[this,work,doc,name,previous=snapshot->lastCopy()] {
+                work->deleteLater();
+                const auto saved = work->result();
+                auto* active = studio.activeDraft();
+                if (!active || active->documentId()!=doc) return;
+                if (!saved) {
+                    statusBar()->showMessage(uiText("保存失败。"));
+                    if (saved.error().code=="copy.conflict" && !editor->hasPendingEdit())
+                        studio.reviewMapCopy(name);
+                    else QMessageBox::warning(this,uiText("保存地图"),saved.error().message);
+                    return;
+                }
+                // A different export may have completed via the review UI.
+                // Never replace its more recent save marker with this one.
+                if (active->lastCopy()==previous && saved.value()->recordPublication(*active)) {
+                    updateMapWindowTitle();
+                    editor->refresh();
+                }
+                recordOperation("export");
+                statusBar()->showMessage(uiText("已保存 ") + name);
+            });
+            work->setFuture(QtConcurrent::run([snapshot=std::move(snapshot),name,backup=studio.backupOnSave]() -> Saved {
+                auto copy = PendingMapCopy::prepare(*snapshot,snapshot->revision(),name);
+                if (!copy) return copy.error();
+                auto ok = copy.value()->publish(*snapshot,{},backup);
+                if (!ok) return ok.error();
+                return copy.value();
+            }));
+        });
+        return true;
+    }
     auto copy = PendingMapCopy::prepare(*draft, draft->revision(), name);
     if (!copy) {
         QMessageBox::warning(this, uiText("保存地图"), copy.error().message);

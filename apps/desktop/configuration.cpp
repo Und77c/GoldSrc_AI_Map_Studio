@@ -1125,32 +1125,6 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     });
     compiler->addStretch();
     const auto validBackup = miscPage(tab(*pages, uiText("杂项")), edits);
-    const int propTab = pages->count();
-    auto* propPage = tab(*pages, "Map2Prop");
-    auto* propGroup = group(propPage, "Map2Prop");
-    auto* enableProp = check(propGroup, uiText("启用 Map2Prop"), true, settings.value("editor/build/useMap2Prop").toBool());
-    enableProp->setObjectName("useMap2Prop");
-    auto* propProgram = pathField(propGroup, "Map2Prop", settings.value("editor/build/map2PropProgram",
-        QStandardPaths::findExecutable("map2prop")).toString(), false);
-    propProgram->setObjectName("map2PropProgram");
-    auto* modelProgram = pathField(propGroup, "Sven Co-op SDK studiomdl", settings.value("editor/build/studioMdlProgram").toString(), false);
-    modelProgram->setObjectName("studioMdlProgram");
-    auto* propFgd = pathField(propGroup, uiText("实体定义文件（FGD）"), settings.value("editor/tools/map2PropFgd").toString(),
-                              false, false, "FGD (*.fgd)");
-    propFgd->setObjectName("map2PropFgd");
-    auto updateHint = [=] {
-        const auto automatic = map2PropDefinition(propProgram->text(), {});
-        propFgd->setPlaceholderText(automatic.isEmpty() ? uiText("默认使用程序同目录的 map2prop.fgd") : automatic);
-    };
-    updateHint();
-    connect(propProgram, &QLineEdit::textChanged, &dialog, updateHint);
-    auto* propStatus = new QLabel;
-    propStatus->setWordWrap(true);
-    propStatus->setTextFormat(Qt::PlainText);
-    propStatus->setObjectName("map2PropStatus");
-    propGroup->addWidget(propStatus);
-    propPage->addStretch();
-
 #ifdef GAMS_GEMINI_ASSISTANT
     auto* aiPage = tab(*pages, uiText("AI 接口"));
     const int aiIndex = pages->count() - 1;
@@ -1160,7 +1134,6 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
 #endif
     int initialTab = compilerPage ? 3 : userPreferences::index("editor/configuration/tab", pages->count(), 0);
     if (toolPage == "playtest") initialTab = 3;
-    if (toolPage == "Map2Prop") initialTab = propTab;
     pages->setCurrentIndex(initialTab);
     sections->setCurrentIndex(compilerPage ? 3 : userPreferences::index("editor/configuration/gameTab", sections->count(), 0));
     if (toolPage == "playtest") sections->setCurrentIndex(1);
@@ -1225,34 +1198,11 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         const auto paths = fgdList();
         auto selectedResources = compilerResources(Family(mainFamily->currentIndex()), mainDir->text(),
                 ToolArchitecture(architecture->currentData().toInt()));
-        const auto previousProp = configuredMap2PropDefinition(settings);
-        const auto definition = enableProp->isChecked() ? map2PropDefinition(propProgram->text(), propFgd->text()) : QString();
-        const bool checkProp = enableProp->isChecked() && (!settings.value("editor/build/useMap2Prop").toBool() ||
-                               definition != previousProp || pages->currentIndex() == propTab);
-        propStatus->clear();
-        if (checkProp) {
-            const auto parsed = FgdCatalog::read(definition);
-            if (!parsed || parsed.value().classes().value("func_map2prop").kind != "solidclass") {
-                pages->setCurrentIndex(propTab);
-                propStatus->setText(uiText("请选择含 func_map2prop 的 FGD 文件。") + "\n" +
-                                    (parsed ? definition : parsed.error().message + " " + definition));
-                propFgd->setFocus();
-                return false;
-            }
-        }
-        if (!definition.isEmpty()) selectedResources.fgds << definition;
-        if (checkProp || paths != studio.gameFgdPaths() || selectedResources.fgds != toolResources.fgds ||
+        if (paths != studio.gameFgdPaths() || selectedResources.fgds != toolResources.fgds ||
             std::any_of(selectedResources.fgds.cbegin(), selectedResources.fgds.cend(),
                         [&](const QString& path) { return !studio.fgdPaths().contains(path); })) {
-            const auto oldPaths = studio.gameFgdPaths();
             const bool imported = studio.importFgds(paths, selectedResources.fgds);
-            if (checkProp && imported && studio.catalog().classes().value("func_map2prop").kind != "solidclass") {
-                studio.importFgds(oldPaths, toolResources.fgds);
-                pages->setCurrentIndex(propTab);
-                propStatus->setText(uiText("无法合并 Map2Prop 实体定义。") + "\n" + definition);
-                return false;
-            }
-            if (!imported && (checkProp || paths != savedFiles || !studio.gameFgdPaths().isEmpty())) {
+            if (!imported && (paths != savedFiles || !studio.gameFgdPaths().isEmpty())) {
                 pages->setCurrentIndex(3);
                 sections->setCurrentIndex(0);
                 QMessageBox::warning(&dialog, uiText("游戏数据文件"), uiText("无法载入所选 FGD，请重新选择文件。"));
@@ -1267,10 +1217,6 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         copyChoices(*brush, *editorBrush);
         brush->setCurrentText(preferredBrush);
         savedFiles = paths;
-        settings.setValue("editor/build/useMap2Prop", enableProp->isChecked());
-        settings.setValue("editor/build/map2PropProgram", propProgram->text().trimmed());
-        settings.setValue("editor/build/studioMdlProgram", modelProgram->text().trimmed());
-        settings.setValue("editor/tools/map2PropFgd", propFgd->text().trimmed());
         settings.setValue("editor/game/fgds", paths);
         settings.remove("editor/game/fgd");
         profilesByName.insert(currentProfile, profileValues());
@@ -1330,11 +1276,6 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         settings.setValue("family", family.currentIndex());
         toolDir.setText(mainDir->text());
         refreshCompilerResources();
-        if (definition != previousProp) {
-            for (auto* top : QApplication::allWidgets())
-                if (auto* window = dynamic_cast<Window*>(top); window && window != this)
-                    window->refreshCompilerResources();
-        }
         refreshLoaded();
         for (int i = 0; i < stageNames.size(); ++i) {
             stageFamilies[i].setCurrentIndex(familyFields[i]->currentIndex());

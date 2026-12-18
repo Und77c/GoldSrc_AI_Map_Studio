@@ -420,18 +420,39 @@ TEST(BrushStamp, GridCommandsPasteCancelDuplicateRotateAndRespectTextFocus) {
     auto scale = std::clamp(0.82f * std::min(top->width() / 256.f, top->height() / 128.f), 0.01f, 2.f);
     QPoint target(qRound(top->width() / 2. + 64 * scale), qRound(top->height() / 2. + 48 * scale));
     const QSize viewSize = top->size();
+    auto viewRects = [&] {
+        QList<QRect> rects;
+        for (const auto* name : {"cameraView", "topView", "frontView", "sideView"}) {
+            auto* pane = editor->findChild<QWidget*>(name);
+            if (pane) rects.append(QRect(pane->mapTo(editor, QPoint()), pane->size()));
+        }
+        return rects;
+    };
+    const auto originalViews = viewRects();
+    ASSERT_EQ(originalViews.size(), 4);
+    auto checkViews = [&](const char* step) {
+        SCOPED_TRACE(step);
+        QApplication::processEvents();
+        EXPECT_EQ(viewRects(), originalViews);
+    };
     QTest::mouseClick(top, Qt::LeftButton, {}, top->rect().center());
+    checkViews("select");
     QTest::keyClick(top, Qt::Key_C, Qt::ControlModifier);
+    checkViews("copy");
     ASSERT_TRUE(QApplication::clipboard()->mimeData()->hasFormat("application/x-gams-map-brush"));
     auto before = d.revision();
     QTest::keyClick(top, Qt::Key_V, Qt::ControlModifier);
     QTest::mouseMove(top, target);
+    checkViews("preview");
     EXPECT_EQ(d.revision(), before);
     QTest::keyClick(top, Qt::Key_Escape);
+    checkViews("cancel");
     EXPECT_EQ(d.revision(), before);
     QTest::keyClick(top, Qt::Key_V, Qt::ControlModifier);
+    checkViews("paste again");
     EXPECT_EQ(top->size(), viewSize);
     QTest::mouseClick(top, Qt::LeftButton, {}, target);
+    checkViews("place");
     ASSERT_EQ(d.revision(), before + 1);
     auto scene = BrushScene::build(d);
     ASSERT_EQ(scene.brushes.size(), 2);

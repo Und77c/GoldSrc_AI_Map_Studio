@@ -495,6 +495,10 @@ std::optional<Finding> CompilerAdapter::parseOutput(const QString& line, const Q
                                        QRegularExpression::CaseInsensitiveOption);
     const auto match = re.match(line);
     const bool error = match.hasMatch() && match.captured(1).compare("warning", Qt::CaseInsensitive) != 0;
+    if (error && stage == Stage::CSG &&
+        line.mid(match.capturedEnd()).trimmed().compare("Exceeded MAX_MAP_BRUSHES", Qt::CaseInsensitive) == 0)
+        return Finding{"compiler.brush_limit", "ERROR", "固体数量超过当前 CSG 编译器的上限。 " + line.trimmed(), at,
+                       "可继续编辑和保存 MAP。请减少固体数量，或选择支持更多固体的编译器后重试。"};
     if (stage == Stage::RAD) {
         const auto message = line.mid(match.hasMatch() ? match.capturedEnd() : 0).trimmed();
         static const QRegularExpression excess(

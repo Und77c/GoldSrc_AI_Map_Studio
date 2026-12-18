@@ -12,14 +12,14 @@
 namespace gams::updates {
 namespace {
 constexpr char publicModulus[] =
-    "E33CFF44793FCE29EE635665ED4974BF1063AB15BB24597DB07B7BE96BFAC4DF990AE03E38244FF3C8461E514D253F33"
-    "B098C224FC53A3A24F5770C2B7E3870D0C9D208A19D751B8A28F11B0E2991610C0C634DC0119AAA9E1409AE8462B4E4A"
-    "FF80ADF14BF5FD102D54D0D3429F15A4148A6B64F59934B506FB7F225E8767DD31DC8B4D8863C228B7386B32B9090153"
-    "D5080378516B148A82D79B1B1A29434A156502B92B8043A86B86A4556D187FBED0274B6E078090814594B5C287DE6CD0"
-    "655BC9C784F4876652D97519C8CBE919C53B1EBB4AD43A85B8D2EBDB6FE2F2C3E000C13B56659AE1D95A637649EC1889"
-    "814A296616DE01D4E41EBD94E6E6623CDD43ACBEB70318D94CF426F717AFE328D303B35BF95396132A794A4278FBB20A"
-    "7FA380D7E46F4F84A4972F17CC20ADBB0EAB04F37C33F8AA792A76C68D95CCFBB89B4C10936DB6F5D866D8E904A731A8"
-    "E3CC1E975231470314F830782B33C252B4FD8A28612D8AAD147F055EBBF7A23B4F2B5A7A3DD4D837FE2B3BE660231139";
+    "E8D5A27BA7AFFEE72B272D3B52FDCFA66E16A5EE6C88E5F47BEE014F4C3C8CB9C61B9B22EE2A5BE6815C52B345012787"
+    "1348BA16CE33E7723346475A88C76E834C572C9748BFE0E071FB9D2DDAE2522F694C6DDCD7BF7507C496BE46954B9556"
+    "6DAE9592ECF367FCD64C12E09F6FF00C5B73D4E7810C32F5CE48997F088A7A3971CEC672248BA665E6BB155211B0E499"
+    "CF0B64B2BF3F2CF5CCC9E6552A13619F7FBFDA35C5B30E719678E421061EDF08A9F7A88A011770B7A2C64C47A68409D5"
+    "0AAA2D6F7A894B133A173366FC2F7E3965F1773C675029C99F2051D0BF57D4CADEABB79EA27F4D24E23A5CA5E3361176"
+    "2250D009F34C07D96EFDFC2A6662F0702850C27F51DC7F0DDFFE03C4A546644FE309780E568A9AEBB7C35A9E8554D7CF"
+    "48B1E0D8EAC7631F8E5244273704E751FC44E8A6C3B70AA4CABAA7A3034C53E523BA6895744C036E7DCB6F96EB502B65"
+    "3F955296742DFB4EF7C93182D983AB71509F0F3E3F0720961CFF9AED57F3B557A5C8279C701794552DE8A05673F33825";
 const Error invalid{"updates.invalid", "Invalid release feed", {}};
 
 bool validVersion(const QString& version) {
@@ -58,10 +58,11 @@ bool verifySignature(const QByteArray& payload, const QByteArray& signature, con
 bool shouldNotify(int published, int installed, int seen) { return published > qMax(installed, seen); }
 
 Result<Feed> readFeed(const QByteArray& envelope) {
-    return readFeed(envelope, QByteArray::fromHex(publicModulus));
+    return readFeed(envelope, QByteArray::fromHex(publicModulus),
+                    sizeof(void*) == 8 ? WindowsArch::X64 : WindowsArch::X86);
 }
 
-Result<Feed> readFeed(const QByteArray& envelope, const QByteArray& trustedModulus) {
+Result<Feed> readFeed(const QByteArray& envelope, const QByteArray& trustedModulus, WindowsArch arch) {
     if (envelope.size() > 65536) return invalid;
     const auto outer = QJsonDocument::fromJson(envelope).object();
     const auto decode = [&](const char* key) {
@@ -74,13 +75,16 @@ Result<Feed> readFeed(const QByteArray& envelope, const QByteArray& trustedModul
     Feed feed;
     const auto app = data.value("app").toObject();
     const auto ver = app.value("version").toString();
-    const auto bytes = app.value("bytes").toInteger();
-    const auto digest = app.value("sha256").toString();
+    const bool x86 = arch == WindowsArch::X86;
+    const auto packageInfo = x86 ? app.value("x86").toObject() : app;
+    const auto bytes = packageInfo.value("bytes").toInteger();
+    const auto digest = packageInfo.value("sha256").toString();
     static const QRegularExpression sha("^[a-f0-9]{64}$");
     if (!validVersion(ver) || app.value("revision").toInt() < 1 || bytes < 1 || bytes > 2147483648LL ||
         !sha.match(digest).hasMatch()) return invalid;
-    feed.app = {"GAMS", ver, app.value("revision").toInt(),
-                QUrl(QString::fromLatin1(baseUrl) + "GAMS-" + ver + "-win-x64.zip"), digest.toLatin1(), bytes};
+    const auto suffix = x86 ? "-win-x86.zip" : "-win-x64.zip";
+    const auto urlPath = QString::fromLatin1(releasesUrl) + "download/v" + ver + "/GAMS-" + ver + suffix;
+    feed.app = {"GAMS", ver, app.value("revision").toInt(), QUrl(urlPath), digest.toLatin1(), bytes};
     QSet<QString> names;
     for (const auto& item : data.value("compilers").toArray()) {
         const auto obj = item.toObject();

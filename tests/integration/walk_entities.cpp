@@ -1,6 +1,7 @@
 #include "apps/desktop/walk_entities.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/walk_gpu.h"
+#include "apps/desktop/walk_coverage.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
 #include <QProcess>
@@ -9,6 +10,7 @@
 #include <QtMath>
 #include <QKeyEvent>
 #include <QTest>
+#include <QThread>
 #include <algorithm>
 #include <cmath>
 #include <gtest/gtest.h>
@@ -599,6 +601,940 @@ TEST(WalkEntities, RelayAtriumServiceButtonRunsTimedLampAndGateSequence) {
     EXPECT_EQ(reopened.value().sha256(), document.value().sha256());
 }
 
+TEST(WalkEntities, WalkCoverageLargeCapsOnlyQueryTheirCompleteBounds) {
+    WalkCoverage mask({401,257},100,40000);
+    QList<WalkViewVertex> cap;
+    for (int i=0;i<126;++i) {
+        const float angle = qDegreesToRadians(i*360.f/126);
+        cap.append(WalkViewVertex{{40*std::cos(angle),40*std::sin(angle),200}});
+    }
+    const auto bounds = mask.add(cap,nullptr,false,0);
+    ASSERT_FALSE(bounds.rejected);
+    QList<WalkViewVertex> behind{{{-4,-4,300}},{{4,-4,300}},{{4,4,300}},{{-4,4,300}}};
+    EXPECT_FALSE(mask.add(behind,nullptr,false,0).rejected);
+    QList<WalkViewVertex> wall{{{-25,-25,100}},{{25,-25,100}},{{25,25,100}},{{-25,25,100}}};
+    mask.add(wall,nullptr,false,0);
+    EXPECT_TRUE(mask.hiddenFace(bounds,cap));
+    EXPECT_TRUE(mask.add(cap,nullptr,false,0).rejected);
+    cap.last().view.setX(60);
+    EXPECT_FALSE(mask.add(cap,nullptr,false,0).rejected);
+}
+
+TEST(WalkEntities, WalkCoverageRejectsHiddenSlopesWithoutClosingExposedTips) {
+    for (QSize size : {QSize(401,257),QSize(1921,1081)}) {
+        WalkCoverage mask(size,100,40000);
+        // A triangle's top right bounding-box corner is in the open.
+        QList<WalkViewVertex> front{{{-64,-64,100}},{{64,-64,100}},{{-64,64,100}}};
+        mask.add(front,nullptr,false,0);
+        QList<WalkViewVertex> rear{{{-96,-96,200}},{{64,-96,200}},{{-96,64,200}}};
+        EXPECT_TRUE(mask.add(rear,nullptr,false,0).rejected);
+        rear.last().view.setY(112);
+        EXPECT_FALSE(mask.add(rear,nullptr,false,0).rejected);
+    }
+}
+
+TEST(WalkEntities, WalkCoverageKeepsDepthTiesAndThinOpeningsInBothOrientations) {
+    for (QSize size : {QSize(401,257),QSize(257,401),QSize(1921,1081)}) {
+        auto rect = [](float left,float right,float z,float halfHeight=40.f) {
+            const float k = z/100;
+            return QList<WalkViewVertex>{{{left*k,-halfHeight*k,z}},{{right*k,-halfHeight*k,z}},
+                                         {{right*k,halfHeight*k,z}},{{left*k,halfHeight*k,z}}};
+        };
+        // Leave just the center pixel column uncovered.
+        WalkCoverage gap(size,100,6000);
+        gap.add(rect(-64,-.5f,100),nullptr,false,0);
+        gap.add(rect(.5f,64,100),nullptr,false,0);
+        EXPECT_FALSE(gap.add(rect(-20,20,200,24),nullptr,false,0).rejected);
+        WalkCoverage solid(size,100,6000);
+        solid.add(rect(-64,64,100),nullptr,false,0);
+        // Touching the occluder's silhouette must remain conservative.
+        EXPECT_FALSE(solid.add(rect(-24,24,200),nullptr,false,0).rejected);
+        EXPECT_FALSE(solid.add(rect(-24,24,100.1f,24),nullptr,false,0).rejected);
+        EXPECT_TRUE(solid.add(rect(-24,24,200,24),nullptr,false,0).rejected);
+        EXPECT_FALSE(solid.add(rect(-24,24,90,24),nullptr,false,0).rejected);
+        EXPECT_TRUE(solid.hiddenBrush({0,0,200},{10,10,10},{1,0,0},{0,1,0},{0,0,1}));
+        EXPECT_FALSE(solid.hiddenBrush({0,100,200},{10,10,10},{1,0,0},{0,1,0},{0,0,1}));
+    }
+}
+
+TEST(WalkEntities, WalkCoverageUsesLocalDepthAlongAnAngledWall) {
+    for (QSize size : {QSize(401,257),QSize(1921,1081)}) {
+        for (float side : {-1.f,1.f}) {
+            WalkCoverage mask(size,100,40000);
+            // The projected ends are at -60 and +60. Reciprocal depth
+            // varies linearly, so the wall crosses the center at 160.
+            QList<WalkViewVertex> wall{{{-60*side,-80,100}},{{240*side,-80,400}},
+                                       {{240*side,80,400}},{{-60*side,80,100}}};
+            mask.add(wall,nullptr,false,0);
+            auto hidden = [&](float x,float z) {
+                const float s = z/100;
+                QList<WalkViewVertex> patch{{{(x-6)*s*side,-6*s,z}},{{(x+6)*s*side,-6*s,z}},
+                                            {{(x+6)*s*side,6*s,z}},{{(x-6)*s*side,6*s,z}}};
+                WalkCoverage probe = mask;
+                return probe.add(patch,nullptr,false,0).rejected;
+            };
+            EXPECT_TRUE(hidden(0,200));
+            EXPECT_FALSE(hidden(0,160));
+            EXPECT_FALSE(hidden(40,200));
+            EXPECT_TRUE(hidden(40,320));
+        }
+    }
+}
+
+TEST(WalkEntities, WalkCoverageSlicesCoverOddSizesWithoutFillingBorderPixels) {
+    // An odd-sized mask has a remainder both across tasks and within SIMD spans.
+    const QSize size(101,83);
+    for (int width=7; width<=17; ++width) {
+        WalkCoverage wall(size,100,40000), merged(size,100,40000);
+        auto panel = [](float low,float high,float z) {
+            const float k = z/100;
+            return QList<WalkViewVertex>{{{-48.5f*k,low*k,z}},{{48.5f*k,low*k,z}},
+                                         {{48.5f*k,high*k,z}},{{-48.5f*k,high*k,z}}};
+        };
+        wall.add(panel(-.5f,width-.5f,100),nullptr,false,0);
+        for (int part=5; part>=0; --part) merged.merge(wall,part,6);
+        auto hidden = [&](float low,float high) {
+            auto copy = merged;
+            return copy.add(panel(low,high,200),nullptr,false,0).rejected;
+        };
+        EXPECT_TRUE(hidden(0,width-1));
+        EXPECT_FALSE(hidden(-1,width-1));
+        EXPECT_FALSE(hidden(0,width));
+    }
+}
+
+TEST(WalkEntities, WalkCoverageRechecksAnOpeningAfterMergingAnotherMask) {
+    const QSize size(401,257);
+    WalkCoverage rear(size,100,12000), front(size,100,12000);
+    auto wall = [](float low,float high,float z) {
+        const float k = z/100;
+        return QList<WalkViewVertex>{{{-40*k,low*k,z}},{{40*k,low*k,z}},
+                                     {{40*k,high*k,z}},{{-40*k,high*k,z}}};
+    };
+    // Five covered cells at the start of each 8-cell vector, then a gap.
+    rear.add(wall(15.5f,30,100),nullptr,false,0);
+    auto face = wall(-20,20,200);
+    for (auto& p : face) p.view.setX(p.view.x()*.5f);
+    const auto box = rear.add(face,nullptr,false,0);
+    ASSERT_FALSE(box.rejected);
+    ASSERT_GE(box.openCell,0);
+    EXPECT_EQ(box.openCell%size.height(),box.left+5);
+    EXPECT_FALSE(rear.hiddenFace(box,face));
+    front.add(wall(0,16,100),nullptr,false,0);
+    rear.merge(front);
+    EXPECT_FALSE(rear.hiddenFace(box,face));
+    front.add(wall(-30,1,100),nullptr,false,0);
+    rear.merge(front);
+    EXPECT_TRUE(rear.hiddenFace(box,face));
+}
+
+TEST(WalkEntities, WalkAmbientShortcutMatchesFullTilesAcrossLightCutoff) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int x : {64,12750,12800,14000})
+        ASSERT_TRUE(draft.addBox({double(x),-40,-24},{x+24.,40,24},"WALL"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname","light"},{"origin","0 0 0"}}));
+    const auto scene = BrushScene::build(draft);
+    WalkLighting fast(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    WalkLighting full(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (const auto& brush : scene.brushes)
+        for (int i=0;i<brush.faces.size();++i)
+            if (std::abs(brush.faces[i].inward.x())>.99f) requests.push_back({&brush,i,0,{}});
+    ASSERT_EQ(requests.size(),8u);
+    fast.sampleSurfaces(requests,true);
+    int bypassed = 0, lit = 0;
+    for (const auto& r : requests) {
+        const auto* reference = full.surface(*r.brush,r.faceIndex,r.axis);
+        ASSERT_TRUE(reference);
+        EXPECT_EQ(r.result.colors,reference->colors);
+        EXPECT_EQ(r.result.ambientOnly,reference->ambientOnly);
+        lit += !reference->ambientOnly;
+        if (!fast.cachedLightmap(*r.brush,r.faceIndex)) {
+            EXPECT_TRUE(reference->ambientOnly);
+            ++bypassed;
+        }
+    }
+    EXPECT_GE(lit,2);
+    EXPECT_GE(bypassed,5);
+}
+
+TEST(WalkEntities, WalkBatchSharesUnlitSamplesWithoutChangingLitFaces) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int x : {0,96,192})
+        ASSERT_TRUE(draft.addBox({double(x),-24,-16},{x+48.,24,0},"BRICK"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname","light"},{"origin","24 0 -80"}}));
+    const auto scene = BrushScene::build(draft);
+    WalkLighting batch(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    WalkLighting single(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (const auto& brush : scene.brushes) {
+        for (int i=0; i<brush.faces.size(); ++i) {
+            const float z = brush.faces[i].inward.z();
+            if (z<-.99f || (z>.99f && brush.index==1)) requests.push_back({&brush,i,2,{}});
+        }
+    }
+    ASSERT_EQ(requests.size(),4);
+    batch.sampleSurfaces(requests);
+    for (const auto& r : requests) {
+        const auto* reference = single.surface(*r.brush,r.faceIndex,2);
+        ASSERT_TRUE(reference);
+        EXPECT_EQ(r.result.colors,reference->colors);
+    }
+    const auto& first = requests.front().result;
+    ASSERT_TRUE(first.ambientOnly);
+    EXPECT_TRUE(first.colors.isSharedWith(requests.back().result.colors));
+    EXPECT_EQ(std::count_if(requests.begin(),requests.end(),
+        [](const auto& r) { return !r.result.ambientOnly; }),1);
+}
+
+TEST(WalkEntities, VulkanLateSlopedOccluderSkipsOnlyFullyCoveredFaces) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({200,-112,-96},{204,96,96},"BACK"));
+    ASSERT_TRUE(d.addBox({100,-64,-64},{104,64,64},"FRONT"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","32 0 16"}}));
+    auto scene = BrushScene::build(d);
+    // Keep just the two facing triangles. Their boxes overlap open sky.
+    for (auto& b : scene.brushes)
+        b.faces.removeIf([](const auto& f) { return f.inward.x()<.99f; });
+    auto& back = scene.brushes.first();
+    ASSERT_EQ(back.faces.size(),1);
+    ASSERT_EQ(scene.brushes.last().faces.size(),1);
+    scene.brushes.last().faces[0].vertices = {{100,64,-64},{100,-64,-64},{100,64,64}};
+    WalkGpu gpu;
+    EditorCamera camera{{0,0,0},0,0};
+    for (bool exposed : {false,true,false}) {
+        back.faces[0].vertices = {{200,96,-96},{200,-64,-96},{200,96,64}};
+        if (exposed) back.faces[0].vertices.last().setY(32);
+        WalkLighting lights(d,scene,{},WalkLighting::Shadows::DirectLight);
+        camera.lighting = &lights;
+        camera.spatialCulling = true;
+        const auto image = renderMapGpu(gpu,scene,camera,{401,257},{},-1,-1,{},{},RenderStyle::Shaded,false);
+        ASSERT_FALSE(image.isNull());
+        ASSERT_TRUE(gpu.isVulkan());
+        EXPECT_EQ(gpu.stats().triangles,exposed ? 2 : 1);
+        EXPECT_EQ(lights.cachedLightmap(back,0)!=nullptr,exposed);
+        camera.spatialCulling = false;
+        EXPECT_EQ(image,renderMapGpu(gpu,scene,camera,{401,257},{},-1,-1,{},{},RenderStyle::Shaded,false));
+    }
+}
+
+TEST(WalkEntities, VulkanAngledWallSkipsOnlyLightmapsBehindItsNearerPart) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({200,-12,-12},{204,12,12},"BACK"));
+    ASSERT_TRUE(d.addBox({200,-92,-12},{204,-68,12},"VISIBLE"));
+    ASSERT_TRUE(d.addBox({100,-240,-80},{400,60,80},"WALL"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","32 0 16"}}));
+    auto scene = BrushScene::build(d);
+    for (auto& brush : scene.brushes) {
+        brush.faces.removeIf([](const auto& face) { return face.inward.x()<.99f; });
+        ASSERT_EQ(brush.faces.size(),1);
+    }
+    auto& wall = scene.brushes.last().faces.first();
+    wall.vertices = {{100,60,-80},{400,-240,-80},{400,-240,80},{100,60,80}};
+    wall.inward = QVector3D(1,1,0).normalized();
+    wall.distance = QVector3D::dotProduct(wall.inward,wall.vertices.first());
+    WalkGpu gpu;
+    EditorCamera camera{{0,0,0},0,0};
+    WalkLighting lights(d,scene,{},WalkLighting::Shadows::DirectLight);
+    camera.lighting = &lights;
+    auto render = [&](bool cull) {
+        camera.spatialCulling = cull;
+        return renderMapGpu(gpu,scene,camera,{401,257},{},-1,-1,{},{},RenderStyle::Shaded,false);
+    };
+    const auto image = render(true);
+    ASSERT_FALSE(image.isNull());
+    ASSERT_TRUE(gpu.isVulkan());
+    EXPECT_EQ(gpu.stats().triangles,4);
+    EXPECT_FALSE(lights.cachedLightmap(scene.brushes[0],0));
+    EXPECT_TRUE(lights.cachedLightmap(scene.brushes[1],0));
+    EXPECT_EQ(image,render(false));
+}
+
+TEST(WalkEntities, VulkanWalkFullLaneStillUsesLateOccluderAndKeepsTail) {
+    if (QGuiApplication::platformName()!="windows" || QThread::idealThreadCount()<4) GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({160,-16,-16},{164,16,16},"BACK"));
+    ASSERT_TRUE(d.addBox({64,-24,-24},{68,24,24},"FRONT"));
+    ASSERT_TRUE(d.addBox({64,32,-4},{68,40,4},"TIP"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","32 0 16"}}));
+    auto scene = BrushScene::build(d);
+    const auto tip = scene.brushes.takeLast();
+    const auto front = scene.brushes.takeLast();
+    auto back = scene.brushes.takeLast();
+    scene.brushes = {tip,front};
+    WalkGpu gpu;
+    EditorCamera camera{{0,0,0},0,0};
+    auto draw = [&] {
+        WalkLighting lights(d,scene,{},WalkLighting::Shadows::DirectLight);
+        camera.lighting = &lights;
+        return renderMapGpu(gpu,scene,camera,{160,96},{},-1,-1,{},{},RenderStyle::Shaded,false,ClipGroup);
+    };
+    const auto reference = draw();
+    ASSERT_FALSE(reference.isNull());
+    const auto triangles = gpu.stats().triangles;
+    scene.brushes.clear();
+    const auto it = std::find_if(back.faces.cbegin(),back.faces.cend(),
+                                 [](const auto& face){ return face.inward.x()>.99f; });
+    ASSERT_NE(it,back.faces.cend());
+    const auto wall = *it;
+    back.faces.fill(wall,100);
+    for (int i=0;i<700;++i) {
+        back.index = i+3;
+        scene.brushes.append(back);
+    }
+    // The first lane fills mid-brush. A visible tip follows the full queue,
+    // while only the last lane can prove that all the repeated walls are hidden.
+    scene.brushes.append(tip);
+    back.displayGroups = ClipGroup;
+    while (scene.brushes.size()<11999) scene.brushes.append(back);
+    scene.brushes.append(front);
+    ASSERT_EQ(draw(),reference);
+    EXPECT_EQ(gpu.stats().triangles,triangles);
+    EXPECT_GE(gpu.walkBatch().workers.size(),2u);
+}
+
+TEST(WalkEntities, VulkanWalkMergesWorkerMasksAndPreservesDepthTies) {
+    if (QGuiApplication::platformName()!="windows" || QThread::idealThreadCount()<4) GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({160,-16,-16},{164,16,16},"BACK"));
+    ASSERT_TRUE(d.addBox({64,-24,-24},{68,24,24},"FRONT"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","32 0 16"}}));
+    auto scene = BrushScene::build(d);
+    const auto front = scene.brushes.takeLast();
+    auto filler = front;
+    filler.displayGroups = ClipGroup;
+    // Place the rear wall and the occluder in different worker ranges.
+    while (scene.brushes.size()<11999) {
+        filler.index = int(scene.brushes.size())+1;
+        scene.brushes.append(filler);
+    }
+    scene.brushes.append(front);
+    WalkGpu gpu;
+    EditorCamera camera{{0,0,0},0,0};
+    camera.entityOpacity = true;
+    QHash<QString,QImage> textures;
+    for (auto key : {"BACK","FRONT"}) {
+        auto& tile = textures[key];
+        tile = QImage(8,8,QImage::Format_ARGB32);
+        tile.fill(key==QStringLiteral("BACK") ? Qt::blue : Qt::red);
+    }
+    auto compare = [&](int triangles) {
+        WalkLighting lights(d,scene,{},WalkLighting::Shadows::DirectLight);
+        camera.lighting = &lights;
+        auto render = [&](bool cull) {
+            camera.spatialCulling = cull;
+            return renderMapGpu(gpu,scene,camera,{401,257},textures,-1,-1,{},{},
+                                RenderStyle::Shaded,false,ClipGroup);
+        };
+        const auto image = render(true);
+        ASSERT_FALSE(image.isNull());
+        ASSERT_TRUE(gpu.isVulkan());
+        ASSERT_GE(gpu.walkBatch().workers.size(),2u);
+        EXPECT_EQ(gpu.stats().triangles,triangles);
+        for (const auto& worker : gpu.walkBatch().workers) {
+            EXPECT_TRUE(worker.faces.empty());
+            EXPECT_TRUE(worker.vertices.empty());
+            EXPECT_TRUE(worker.lightmaps.empty());
+        }
+        EXPECT_EQ(image,render(false));
+    };
+    compare(2);
+    textures["FRONT"].setPixel(4,4,qRgba(0,0,0,0));
+    compare(4);
+    textures["FRONT"].fill(Qt::red);
+    compare(2);
+    scene.brushes.last().renderMode = 2;
+    scene.brushes.last().renderAmount = 128;
+    compare(2);
+    auto tied = front;
+    tied.index = 0;
+    for (auto& face : tied.faces) face.texture = "BACK";
+    scene.brushes.first() = tied;
+    scene.brushes.last() = front;
+    compare(4);
+    scene.brushes.swapItemsAt(0,scene.brushes.size()-1);
+    compare(4);
+    gpu.discardDocument();
+    EXPECT_TRUE(gpu.walkBatch().workers.empty());
+}
+
+TEST(WalkEntities, VulkanWalkRechecksPreviousOccludersAfterMotionAndSceneChanges) {
+    if (QGuiApplication::platformName()!="windows" || QThread::idealThreadCount()<4) GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({160,-16,-16},{164,16,16},"BACK"));
+    ASSERT_TRUE(d.addBox({40,-1,-1},{44,1,1},"SMALL"));
+    ASSERT_TRUE(d.addBox({64,-24,-24},{68,24,24},"FRONT"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","32 0 16"}}));
+    auto scene = BrushScene::build(d);
+    const auto wall = scene.brushes.takeLast();
+    auto filler = scene.brushes.last();
+    // Equal-depth foreground faces keep the dense path active without
+    // qualifying as large occluders. The last worker owns the wall.
+    while (scene.brushes.size()<12000) {
+        filler.index = int(scene.brushes.size())+1;
+        if (scene.brushes.size()>2048) filler.displayGroups = ClipGroup;
+        scene.brushes.append(filler);
+    }
+    scene.brushes.append(wall);
+    WalkGpu gpu;
+    EditorCamera camera{{0,0,0},0,0};
+    camera.entityOpacity = true;
+    QHash<QString,QImage> textures;
+    textures["FRONT"] = QImage(8,8,QImage::Format_ARGB32);
+    textures["FRONT"].fill(Qt::red);
+    auto check = [&](bool backVisible,QSize size=QSize(401,257)) {
+        WalkLighting lights(d,scene,{},WalkLighting::Shadows::DirectLight);
+        camera.lighting = &lights;
+        auto render = [&](bool cull) {
+            camera.spatialCulling = cull;
+            return renderMapGpu(gpu,scene,camera,size,textures,-1,-1,{},{},RenderStyle::Shaded,false,ClipGroup);
+        };
+        const auto image = render(true);
+        ASSERT_FALSE(image.isNull());
+        ASSERT_TRUE(gpu.isVulkan());
+        const auto& back = scene.brushes.first();
+        bool sampled = false;
+        for (int i=0; i<back.faces.size(); ++i) sampled |= lights.cachedLightmap(back,i)!=nullptr;
+        EXPECT_EQ(sampled,backVisible);
+        EXPECT_EQ(image,render(false));
+    };
+    check(false);
+    ASSERT_EQ(gpu.walkBatch().occluders.size(),1u);
+    EXPECT_EQ(gpu.walkBatch().occluders.front(),12000);
+    check(false,{517,311});
+    textures["FRONT"].setPixel(4,4,qRgba(0,0,0,0));
+    check(true);
+    textures["FRONT"].fill(Qt::red);
+    check(false);
+    scene.brushes.last().renderMode = 2;
+    scene.brushes.last().renderAmount = 128;
+    check(true);
+    scene.brushes.last() = wall;
+    check(false);
+    auto& moved = scene.brushes.last();
+    const QVector3D delta(0,256,0);
+    moved.low += delta;
+    moved.high += delta;
+    for (auto& face : moved.faces) {
+        face.distance += QVector3D::dotProduct(face.inward,delta);
+        for (auto& v : face.vertices) v += delta;
+    }
+    check(true);
+    scene.brushes.last() = wall;
+    check(false);
+    scene.brushes.removeLast();
+    check(true);
+    gpu.discardDocument();
+    EXPECT_TRUE(gpu.walkBatch().occluders.empty());
+}
+
+TEST(WalkEntities, VulkanLateOccluderHidesFacesAcrossLightingBatches) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({160,-16,-16},{164,16,16},"BACK"));
+    ASSERT_TRUE(d.addBox({64,-24,-24},{68,24,24},"FRONT"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","120 0 16"}}));
+    auto scene = BrushScene::build(d);
+    const auto front = scene.brushes.takeLast();
+    const auto back = scene.brushes.first();
+    for (int i=0; i<8192; ++i) {
+        auto extra = back;
+        extra.index = i+2;
+        scene.brushes.append(extra);
+    }
+    scene.brushes.append(front);
+    WalkGpu gpu;
+    WalkLighting lighting(d,scene,{},WalkLighting::Shadows::DirectLight);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.spatialCulling = true;
+    camera.lighting = &lighting;
+    const auto image = renderMapGpu(gpu,scene,camera,{200,128},{},-1,-1,{},{},RenderStyle::Shaded,false);
+    ASSERT_FALSE(image.isNull());
+    ASSERT_TRUE(gpu.isVulkan());
+    EXPECT_EQ(gpu.stats().triangles,2);
+    for (int i=0; i<back.faces.size(); ++i)
+        EXPECT_FALSE(lighting.cachedLightmap(back,i));
+}
+
+TEST(WalkEntities, FixedTurnRetainsSmallStaticLightmapsAcrossAFullSweep) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({0,0,-16},{168,168,0},"FLOOR"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","64 64 128"}}));
+    auto scene = BrushScene::build(d);
+    WalkLighting lighting(d,scene,{},WalkLighting::Shadows::DirectLight);
+    auto brush = scene.brushes.first();
+    int top = 0;
+    while (top<brush.faces.size() && brush.faces[top].inward.z()>-.99f) ++top;
+    ASSERT_LT(top,brush.faces.size());
+    // 17,000 distinct keys, each with an 8x8 static tile. Keep the first
+    // shared sample array alive just as the GPU cache does between turns.
+    const auto* first = lighting.surface(brush,top,2);
+    ASSERT_TRUE(first);
+    const auto samples = first->colors;
+    ASSERT_EQ(samples.size(),64);
+    for (int i=1; i<17000; ++i) {
+        brush.index = i;
+        ASSERT_TRUE(lighting.surface(brush,top,2));
+    }
+    const auto* again = lighting.cachedLightmap(scene.brushes.first(),top);
+    ASSERT_TRUE(again);
+    EXPECT_TRUE(samples.isSharedWith(again->colors));
+}
+
+TEST(WalkEntities, VulkanTurnSharesAmbientTilesAndKeepsSwitchableFacesIndependent) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int i=0; i<16; ++i)
+        ASSERT_TRUE(d.addBox({256,i*16.-128,-32},{272,i*16.-112,32},"WALL"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","144 0 0"},
+                                             {"targetname","lamp"},{"spawnflags","1"}}));
+    const auto scene = BrushScene::build(d);
+    WalkLighting lighting(d,scene,{});
+    WalkGpu gpu;
+    EditorCamera camera{{0,0,0},0,0};
+    camera.lighting = &lighting;
+    camera.largeCache = camera.profile = camera.spatialCulling = true;
+    auto draw = [&] {
+        return renderMapGpu(gpu,scene,camera,{480,320},{},-1,-1,{},{},RenderStyle::Shaded,false);
+    };
+    const auto dark = draw();
+    ASSERT_TRUE(gpu.isVulkan());
+    ASSERT_FALSE(dark.isNull());
+    ASSERT_TRUE(gpu.walkBatch().coverage);
+    const auto capacity = gpu.walkBatch().vertices.capacity();
+    EXPECT_GT(capacity,0u);
+    EXPECT_TRUE(gpu.walkBatch().vertices.empty());
+    EXPECT_TRUE(gpu.walkBatch().faces.empty());
+    EXPECT_TRUE(gpu.walkBatch().lightmaps.empty());
+    EXPECT_LE(gpu.stats().textureUploads,3);
+    ASSERT_TRUE(lighting.toggle("lamp"));
+    const auto lit = draw();
+    EXPECT_NE(lit,dark);
+    EXPECT_GT(gpu.stats().textureUploads,3);
+    ASSERT_TRUE(lighting.toggle("lamp"));
+    EXPECT_EQ(draw(),dark);
+    EXPECT_EQ(gpu.stats().textureUploads,0);
+    EXPECT_EQ(gpu.walkBatch().vertices.capacity(),capacity);
+    gpu.discardDocument();
+    EXPECT_FALSE(gpu.walkBatch().coverage);
+    EXPECT_EQ(gpu.walkBatch().vertices.capacity(),0u);
+    EXPECT_EQ(draw(),dark);
+    EXPECT_LE(gpu.stats().textureUploads,3);
+    ASSERT_TRUE(lighting.toggle("lamp"));
+    EXPECT_EQ(draw(),lit);
+}
+
+static void checkLightingThroughOpenings(RenderStyle style, WalkLighting::Shadows shadows) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    // Insert the far wall first so document order cannot serve as visibility order.
+    ASSERT_TRUE(d.addBox({160,-32,-32},{164,32,32},"BACK"));
+    ASSERT_TRUE(d.addBox({64,-24,-24},{68,24,24},"FRONT"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","120 0 16"}}));
+    auto scene = BrushScene::build(d);
+    const auto& back = scene.brushes.first();
+    const auto it = std::find_if(back.faces.cbegin(),back.faces.cend(),
+        [](const auto& face){ return face.inward.x()>.99f; });
+    ASSERT_NE(it,back.faces.cend());
+    const int index = int(it-back.faces.cbegin());
+    WalkLighting lighting(d,scene,{},shadows), reference(d,scene,{},shadows);
+    WalkGpu gpu, full;
+    QImage tile(8,8,QImage::Format_ARGB32);
+    tile.fill(Qt::red);
+    QHash<QString,QImage> textures{{"FRONT",tile}};
+    EditorCamera camera{{0,0,0},0,0};
+    camera.masked = true;
+    auto compare = [&] {
+        auto draw = [&](WalkGpu& renderer,WalkLighting& lights,bool cull) {
+            camera.lighting = &lights;
+            camera.spatialCulling = cull;
+            return renderMapGpu(renderer,scene,camera,{401,257},textures,-1,-1,{},{},style,false);
+        };
+        const auto image = draw(gpu,lighting,true);
+        EXPECT_FALSE(image.isNull());
+        EXPECT_EQ(image,draw(full,reference,false));
+        return image;
+    };
+    const auto covered = compare();
+    ASSERT_TRUE(reference.cachedLightmap(back,index));
+    EXPECT_FALSE(lighting.cachedLightmap(back,index));
+    tile.setPixel(4,4,qRgba(0,0,0,0));
+    textures["FRONT"] = tile;
+    EXPECT_NE(covered,compare());
+    EXPECT_TRUE(lighting.cachedLightmap(back,index));
+    tile.fill(Qt::transparent);
+    textures["FRONT"] = tile;
+    EXPECT_NE(covered,compare());
+    EXPECT_TRUE(lighting.cachedLightmap(back,index));
+    tile.fill(Qt::red);
+    textures["FRONT"] = tile;
+    EXPECT_EQ(covered,compare());
+    for (float yaw : {24.f,42.f,66.f,89.f,0.f}) {
+        camera.yaw = yaw;
+        compare();
+    }
+    camera.farClip = 65;
+    compare();
+    camera.farClip = 0;
+    for (float y : {12.f,24.f,40.f,70.f}) {
+        camera.eye.setY(y);
+        camera.yaw = -y*.35f;
+        compare();
+    }
+    camera.eye = {63.25f,-34,0};
+    for (float yaw : {26.f,48.f,78.f,90.f,102.f}) {
+        camera.yaw = yaw;
+        compare();
+    }
+    // Front-to-back order also exercises rejection before building the back faces.
+    scene.brushes.swapItemsAt(0,1);
+    camera.eye = {};
+    camera.yaw = 0;
+    EXPECT_EQ(covered,compare());
+    tile.setPixel(4,4,qRgba(0,0,0,0));
+    textures["FRONT"] = tile;
+    EXPECT_NE(covered,compare());
+    for (float yaw : {-32.f,-9.f,12.f,30.f}) {
+        camera.yaw = yaw;
+        camera.pitch = yaw*.5f;
+        compare();
+    }
+}
+
+TEST(WalkEntities, VulkanWalkSkipsHiddenLightmapsAndRestoresThemThroughOpenings) {
+    checkLightingThroughOpenings(RenderStyle::Shaded,WalkLighting::Shadows::Software);
+}
+
+TEST(WalkEntities, VulkanLightingPreviewsSkipOnlyFullyHiddenLightmaps) {
+    checkLightingThroughOpenings(RenderStyle::LegacyLighting,WalkLighting::Shadows::DirectLight);
+    checkLightingThroughOpenings(RenderStyle::RayLighting,WalkLighting::Shadows::Hardware);
+}
+
+TEST(WalkEntities, WalkAheadCachesStaticBrushEntitiesSeparatelyAndExcludesDoors) {
+    QByteArray source = "{\n\"classname\" \"worldspawn\"\n}\n";
+    MapDraft boxes(MapDocument::parse(source).value());
+    // All entities have brush index zero. Their lightmaps must not alias.
+    for (int i=0; const auto* name : {"func_detail","func_group","func_wall","func_illusionary","func_door"}) {
+        ASSERT_TRUE(boxes.addBox({i*128.,-64,-16},{i*128.+128,64,0},"FLOOR"));
+        const auto& doc = boxes.document();
+        source += QByteArray("{\n\"classname\" \"")+name+"\"\n";
+        source.append(doc.view(doc.entities().first().brushes.last().span));
+        source += "\n}\n";
+        ++i;
+    }
+    const auto parsed = MapDocument::parse(source);
+    ASSERT_TRUE(parsed);
+    MapDraft d(parsed.value());
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","48 0 64"}}));
+    const auto scene = BrushScene::build(d);
+    ASSERT_EQ(scene.brushes.size(),5);
+    WalkLighting lights(d,scene,{}), reference(d,scene,{});
+    std::vector<WalkLighting::SurfaceRequest> candidates;
+    for (const auto& brush : scene.brushes) {
+        const auto top = std::find_if(brush.faces.cbegin(),brush.faces.cend(),
+            [](const auto& f){ return f.inward.z()<-.99f; });
+        ASSERT_NE(top,brush.faces.cend());
+        candidates.push_back({&brush,int(top-brush.faces.cbegin()),2,{}});
+    }
+    // The floor lies well outside the current view
+    // but inside the forward half of the scene and within the far clip.
+    EditorCamera camera{{-1024,-8192,64},0,0};
+    camera.farClip = 16384;
+    lights.advance(.2);
+    lights.prepareAhead({},scene,camera);
+    QElapsedTimer timer;
+    timer.start();
+    auto ready = [&](const auto& r) { return lights.cachedLightmap(*r.brush,r.faceIndex); };
+    while (timer.elapsed()<2000 && !std::all_of(candidates.begin(),candidates.end()-1,ready)) {
+        QTest::qWait(1);
+        lights.prepareAhead({},scene,camera);
+    }
+    EXPECT_FALSE(ready(candidates.back()));
+    candidates.pop_back();
+    for (const auto& r : candidates) {
+        ASSERT_TRUE(ready(r));
+        EXPECT_EQ(ready(r)->colors,reference.surface(*r.brush,r.faceIndex,r.axis)->colors);
+    }
+}
+
+TEST(WalkEntities, VulkanTurnReusesPreparedLightmapsAndRefreshesSwitches) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    for (int i=0; i<12; ++i)
+        ASSERT_TRUE(d.addBox({128,i*32.-192,-32},{144,i*32.-160,32},"WALL"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","32 0 0"},
+                                             {"targetname","switch"},{"_light","255 0 0 255"}}));
+    const auto scene = BrushScene::build(d);
+    WalkLighting ahead(d,scene,{}), reference(d,scene,{});
+    EditorCamera camera{{0,0,0},0,0};
+    camera.profile = camera.largeCache = true;
+    camera.lighting = &ahead;
+    WalkGpu gpu, baseline;
+    ahead.advance(.2);
+    ahead.prepareAhead({},scene,camera);
+    QElapsedTimer timer;
+    timer.start();
+    auto warm = [&] {
+        for (const auto& b : scene.brushes)
+            for (int i=0; i<b.faces.size(); ++i)
+                if (b.faces[i].inward.x()>.99f && !ahead.cachedLightmap(b,i)) return false;
+        return true;
+    };
+    while (!warm() && timer.elapsed()<3000) {
+        QTest::qWait(1);
+        ahead.prepareAhead({},scene,camera);
+    }
+    ASSERT_TRUE(warm());
+    auto draw = [&](WalkGpu& renderer,WalkLighting& lights) {
+        camera.lighting = &lights;
+        return renderMapGpu(renderer,scene,camera,{320,200},{},-1,-1,{},{},RenderStyle::Shaded,false);
+    };
+    camera.yaw = 180;
+    ASSERT_FALSE(draw(gpu,ahead).isNull());
+    ASSERT_TRUE(gpu.isVulkan());
+    const auto uploaded = gpu.stats().textureUploads;
+    EXPECT_LE(uploaded,34);
+    camera.yaw = 0;
+    const auto lit = draw(gpu,ahead);
+    ASSERT_FALSE(lit.isNull());
+    EXPECT_EQ(lit,draw(baseline,reference));
+    if (uploaded>=12) EXPECT_EQ(gpu.stats().textureUploads,0);
+    ASSERT_TRUE(ahead.toggle("switch"));
+    ASSERT_TRUE(reference.toggle("switch"));
+    const auto dark = draw(gpu,ahead);
+    EXPECT_NE(dark,lit);
+    EXPECT_EQ(dark,draw(baseline,reference));
+}
+
+TEST(WalkEntities, WalkAheadLightingUsesCurrentSwitchesAndOwnsPendingFaces) {
+    MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    for (int i=0; i<12; ++i)
+        ASSERT_TRUE(d.addBox({i*128.,-64,-16},{i*128.+128,64,0},"FLOOR"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","64 0 64"},
+                                             {"targetname","switch"},{"_light","255 0 0 255"}}));
+    const auto scene = BrushScene::build(d);
+    const auto& floor = scene.brushes.first();
+    const auto top = std::find_if(floor.faces.cbegin(),floor.faces.cend(),
+        [](const auto& face) { return face.inward.z()<-.99f; });
+    ASSERT_NE(top,floor.faces.cend());
+    const int index = int(top-floor.faces.cbegin());
+    WalkLighting warmed(d,scene,{}), reference(d,scene,{});
+    EditorCamera camera{{64,0,32},0,0};
+    warmed.advance(.2);
+    {
+        auto temporary = floor;
+        WalkLighting::SurfaceRequest request{&temporary,index,2,{}};
+        warmed.prepareAhead({&request,1},scene,camera);
+    }
+    ASSERT_TRUE(warmed.toggle("switch"));
+    ASSERT_TRUE(reference.toggle("switch"));
+    QElapsedTimer timer;
+    timer.start();
+    while (!warmed.cachedLightmap(floor,index) && timer.elapsed()<3000) {
+        QTest::qWait(1);
+        warmed.prepareAhead({},scene,camera);
+    }
+    const auto* ready = warmed.cachedLightmap(floor,index);
+    ASSERT_TRUE(ready);
+    const auto dark = ready->colors;
+    EXPECT_EQ(dark,reference.surface(floor,index,2)->colors);
+    ASSERT_TRUE(warmed.toggle("switch"));
+    ASSERT_TRUE(reference.toggle("switch"));
+    EXPECT_NE(dark,warmed.surface(floor,index,2)->colors);
+    EXPECT_EQ(warmed.surface(floor,index,2)->colors,reference.surface(floor,index,2)->colors);
+    // Closing F5 does not wait for, or lend any scene data to, the next job.
+    WalkLighting::SurfaceRequest pending{&scene.brushes.last(),index,2,{}};
+    warmed.prepareAhead({&pending,1},scene,camera);
+}
+
+TEST(WalkEntities, TileShadowsMatchIndividualRaysAcrossAnOccluderEdge) {
+    for (double edge : {220.,100.,96.}) {
+        MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(d.addBox({0,0,-16},{192,192,0},"FLOOR"));
+        ASSERT_TRUE(d.addBox({-20,-20,64},{edge,220,80},"WALL"));
+        ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","96 96 144"}}));
+        const auto scene = BrushScene::build(d);
+        WalkLighting whole(d,scene,{}), exact(d,scene,{});
+        auto floor = scene.brushes.first();
+        int top = 0;
+        while (top<floor.faces.size() && floor.faces[top].inward.z()>-.99f) ++top;
+        ASSERT_LT(top,floor.faces.size());
+        const auto* map = whole.surface(floor,top,2);
+        ASSERT_TRUE(map);
+        ASSERT_EQ(map->colors.size(),81);
+        EXPECT_EQ(map->colors.first(),QVector3D(.18f,.18f,.18f));
+        EXPECT_EQ(map->colors.first()==map->colors.last(),edge==220.);
+        // The same sample coordinates in 2x2 tiles always use individual
+        // rays. Keep the original scene (including the blocker) intact.
+        for (int y=0; y<8; ++y) for (int x=0; x<8; ++x) {
+            const float u = x*24.f, v = y*24.f;
+            floor.index = 100+y*8+x;
+            floor.faces[top].vertices = {{u,v,0},{u+24,v,0},{u+24,v+24,0},{u,v+24,0}};
+            const auto* piece = exact.surface(floor,top,2);
+            ASSERT_TRUE(piece);
+            ASSERT_EQ(piece->colors.size(),4);
+            for (int i=0; i<4; ++i)
+                EXPECT_EQ(piece->colors[i],map->colors[(y+i/2)*9+x+i%2]);
+        }
+    }
+}
+
+TEST(WalkEntities, FirstTurnShadowBatchesMatchIndividualFacesAcrossOpenings) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-240,-240,-16},{240,240,0},"FLOOR"));
+    ASSERT_TRUE(d.addBox({-600,-320,64},{-12,320,80},"WALL"));
+    ASSERT_TRUE(d.addBox({12,-320,64},{600,320,80},"WALL"));
+    for (int i=0; i<8; ++i)
+        ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","light"},
+            {"origin",QString("%1 0 160").arg(i*12-42)},{"targetname","lamps"}}));
+    const auto small = BrushScene::build(d);
+    auto large = small;
+    // Distant solids enable the BVH. The reference checks all three brushes.
+    for (int i=0; i<16; ++i) {
+        auto b = small.brushes.last();
+        b.index = 3+i;
+        const QVector3D offset(4096+i*64,0,0);
+        b.low += offset;
+        b.high += offset;
+        for (auto& f : b.faces) {
+            f.distance += QVector3D::dotProduct(f.inward,offset);
+            for (auto& v : f.vertices) v += offset;
+        }
+        large.brushes.append(std::move(b));
+    }
+    std::vector<SceneBrush> floors(96,small.brushes.first());
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (int i=0; i<int(floors.size()); ++i) {
+        auto& floor = floors[i];
+        floor.index = 100+i;
+        const float x = (i%3-1)*720.f;
+        for (int j=0; j<floor.faces.size(); ++j) {
+            auto& face = floor.faces[j];
+            if (face.inward.z()>-.99f) continue;
+            for (auto& v : face.vertices) v += QVector3D(x,float(i-48),0);
+            requests.push_back({&floor,j,2,{}});
+        }
+    }
+    ASSERT_EQ(requests.size(),floors.size());
+    for (bool reverse : {false,true}) {
+        if (reverse) std::reverse(requests.begin(),requests.end());
+        WalkLighting batch(d,large,{}), reference(d,small,{});
+        for (int pass=0; pass<2; ++pass) {
+            batch.sampleSurfaces(requests);
+            for (const auto& r : requests) {
+                const auto* expected = reference.surface(*r.brush,r.faceIndex,r.axis);
+                ASSERT_TRUE(expected);
+                ASSERT_EQ(r.result.colors,expected->colors);
+            }
+            EXPECT_EQ(requests[1].result.ambientOnly,pass==1);
+            EXPECT_TRUE(requests[0].result.ambientOnly);
+            ASSERT_TRUE(batch.toggle("lamps"));
+            ASSERT_TRUE(reference.toggle("lamps"));
+        }
+    }
+}
+
+TEST(WalkEntities, BatchedShadowsMatchIndividualFacesAfterLightChanges) {
+    MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    for (int i=0; i<32; ++i)
+        ASSERT_TRUE(d.addBox({i*64.,-128,-16},{i*64.+64,128,0},"FLOOR"));
+    ASSERT_TRUE(d.addBox({0,-128,256},{2048,128,272},"SKY"));
+    ASSERT_TRUE(d.addBox({896,-100,48},{1152,100,64},"WALL"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light_environment"},{"pitch","-90"},
+                                             {"origin","1024 0 192"},{"_light","255 0 0 255"}}));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"targetname","lamp"},
+                                             {"origin","1024 0 128"},{"_light","0 255 0 255"}}));
+    const auto scene = BrushScene::build(d);
+    WalkLighting single(d,scene,{}), batch(d,scene,{});
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (const auto& b : scene.brushes)
+        for (int i=0; i<b.faces.size(); ++i)
+            if (b.faces[i].inward.z()<-.99f) requests.push_back({&b,i,2,{}});
+    ASSERT_GE(requests.size(),32);
+    for (int i=0; i<3; ++i) {
+        batch.sampleSurfaces(requests);
+        for (const auto& r : requests) {
+            const auto* map = single.surface(*r.brush,r.faceIndex,r.axis);
+            ASSERT_TRUE(map);
+            EXPECT_EQ(map->colors,r.result.colors);
+        }
+        ASSERT_TRUE(single.toggle("lamp"));
+        ASSERT_TRUE(batch.toggle("lamp"));
+    }
+}
+
+TEST(WalkEntities, DirectPreviewBatchKeepsGrazingLightAtTheAttenuationCutoff) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int i=0; i<8; ++i) {
+        const double x = 1152+i*144;
+        ASSERT_TRUE(draft.addBox({x,-72,-16},{x+144,72,0},"FLOOR"));
+    }
+    // 392 samples x 48 lights also exercises the parallel direct-light path.
+    for (int i=0; i<48; ++i)
+        ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","0 0 36"},
+            {"_light","255 0 0 180"}}));
+    const auto scene = BrushScene::build(draft);
+    WalkLighting lighting(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (const auto& brush : scene.brushes)
+        for (int i=0; i<brush.faces.size(); ++i)
+            if (brush.faces[i].inward.z()<-.99f) requests.push_back({&brush,i,2,{}});
+    ASSERT_EQ(requests.size(),8);
+    lighting.sampleSurfaces(requests);
+    // The floors do not block each other. The walk path has a BVH and
+    // must retain exactly the same grazing samples as direct lighting.
+    auto walkRequests = requests;
+    WalkLighting walk(draft,scene,{});
+    walk.sampleSurfaces(walkRequests);
+    for (size_t i=0; i<requests.size(); ++i)
+        EXPECT_EQ(walkRequests[i].result.colors,requests[i].result.colors);
+    bool mixed = false;
+    for (const auto& request : requests) {
+        const auto& map = request.result;
+        ASSERT_EQ(map.colors.size(),49);
+        int lit = 0;
+        for (int y=0; y<map.height; ++y)
+            for (int x=0; x<map.width; ++x) {
+                const QVector3D toLight(-map.u0-x/map.us,-map.v0-y/map.vs,35.5f);
+                const float weight = toLight.normalized().z() * (1.f/(1.f+toLight.lengthSquared()/16384.f));
+                float expected = .18f;
+                if (weight >= .0001f) {
+                    ++lit;
+                    for (int i=0; i<48; ++i) expected += weight;
+                }
+                EXPECT_FLOAT_EQ(map.colors[y*map.width+x].x(),expected);
+            }
+        mixed |= lit>0 && lit<map.colors.size();
+    }
+    EXPECT_TRUE(mixed);
+    EXPECT_TRUE(requests.back().result.ambientOnly);
+}
+
+TEST(WalkEntities, SplitWallAccumulatesUnobstructedLightsInSourceOrder) {
+    MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(d.addBox({-600,-600,-16},{600,600,0},"FLOOR"));
+    for (int i=0; i<12; ++i)
+        ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},
+            {"origin",QString("%1 0 96").arg(i*80-440)},{"_light","230 30 180 255"}}));
+    const auto scene = BrushScene::build(d);
+    const auto& floor = scene.brushes.first();
+    const auto top = std::find_if(floor.faces.cbegin(),floor.faces.cend(),
+        [](const auto& face) { return face.inward.z()<-.99f; });
+    ASSERT_NE(top,floor.faces.cend());
+    const auto index = int(top-floor.faces.cbegin());
+    WalkLighting parallel(d,scene,{}), serial(d,scene,{},WalkLighting::Shadows::DirectLight);
+    const auto* expected = serial.surface(floor,index,2);
+    ASSERT_TRUE(expected);
+    ASSERT_GT(expected->colors.size(),1024);
+    EXPECT_FALSE(parallel.cachedLightmap(floor,index));
+    const auto* result = parallel.surface(floor,index,2);
+    ASSERT_TRUE(result);
+    EXPECT_EQ(expected->colors,result->colors);
+    EXPECT_EQ(parallel.cachedLightmap(floor,index),result);
+}
+
 TEST(WalkEntities, LargeShadowSceneMatchesSmallSceneAndPreservesSkyTies) {
     MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(d.addBox({-96,-48,-16}, {96,48,0}, "FLOOR"));
@@ -638,6 +1574,16 @@ TEST(WalkEntities, LargeShadowSceneMatchesSmallSceneAndPreservesSkyTies) {
             large.brushes.append(std::move(b));
         }
         EXPECT_EQ(sample(large).colors, reference.colors);
+
+        // A cluster with a single center has no usable spatial split.
+        // Equal-distance faces in different leaves still use document order.
+        auto coincident = small;
+        for (int i=0; i<96; ++i) {
+            auto copy = small.brushes[1+i%2];
+            copy.index = 4+i;
+            coincident.brushes.append(std::move(copy));
+        }
+        EXPECT_EQ(sample(coincident).colors, reference.colors);
     }
 }
 
@@ -706,6 +1652,247 @@ TEST(WalkEntities, LiveEmitterRecolorsBothItsFaceAndNearbyFloorWithCachedLightma
         EXPECT_NEAR(blue.z()-blue.x(), (red.x()-red.z())*power, .001f);
         EXPECT_NEAR(source->sample(0,0).z(), .18f+power, .001f);
     }
+}
+
+TEST(WalkEntities, EditingDistantEmitterKeepsUnchangedLightmapStorageAndCatchesUpHiddenFaces) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int i=0; i<2; ++i) {
+        const double x = i*4096;
+        ASSERT_TRUE(draft.addBox({x-72,-72,-16},{x+72,72,0},"FLOOR"));
+        ASSERT_TRUE(draft.addBox({x-24,-24,96},{x+24,24,104},i ? "BLUE" : "RED"));
+    }
+    const auto scene = BrushScene::build(draft);
+    QHash<QString,QVector3D> values{{"RED",{1,0,0}},{"BLUE",{0,0,1}}};
+    const QHash<QString,QImage> materials;
+    WalkLighting lights(draft,scene,{},WalkLighting::Shadows::DirectLight,{},&values,&materials);
+    auto floor = [&](int index) {
+        const auto& brush = scene.brushes[index];
+        for (int i=0; i<brush.faces.size(); ++i)
+            if (brush.faces[i].inward.z()<-.99f) return lights.surface(brush,i,2)->colors;
+        return QVector<QVector3D>{};
+    };
+    const auto red = floor(0), blue = floor(2);
+    ASSERT_FALSE(red.isEmpty());
+    ASSERT_FALSE(blue.isEmpty());
+    values["RED"] = {2,0,0};
+    ASSERT_TRUE(lights.updatePreviewEmission(values));
+    EXPECT_EQ(floor(2).constData(),blue.constData());
+    values["BLUE"] = {};
+    ASSERT_TRUE(lights.updatePreviewEmission(values));
+    const auto bright = floor(0);
+    EXPECT_GT(bright.first().x(),red.first().x());
+    EXPECT_LT(floor(2).first().z(),blue.first().z());
+    values.remove("BLUE");
+    ASSERT_TRUE(lights.updatePreviewEmission(values));
+    EXPECT_EQ(floor(0).constData(),bright.constData());
+}
+
+TEST(WalkEntities, DensePanelPreviewMatchesIndividualRaysWithAndWithoutCeilingBlocker) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int i=0; i<4; ++i)
+        ASSERT_TRUE(draft.addBox({i*144.,-72,-8},{i*144.+144,72,0},"FLOOR"));
+    for (int i=0; i<32; ++i)
+        ASSERT_TRUE(draft.addBox({i*16.,-12,128},{i*16.+12,12,136},"PANEL"));
+    const QHash<QString,QImage> materials;
+    QHash<QString,QVector3D> values{{"PANEL",{1,.5f,.25f}}};
+    float clear = 0;
+    for (bool blocked : {false,true}) {
+        if (blocked) ASSERT_TRUE(draft.addBox({-24,-100,56},{600,100,60},"COVER"));
+        auto scene = BrushScene::build(draft);
+        for (auto& brush : scene.brushes)
+            for (auto& face : brush.faces)
+                if (face.texture=="PANEL" && face.inward.z()<.99f) face.texture = "SIDE";
+        std::vector<WalkLighting::SurfaceRequest> requests;
+        for (const auto& brush : std::as_const(scene.brushes))
+            for (int i=0; i<brush.faces.size(); ++i)
+                if (brush.faces[i].texture=="FLOOR" && brush.faces[i].inward.z()<-.99f)
+                    requests.push_back({&brush,i,2,{}});
+        ASSERT_EQ(requests.size(),4);
+        WalkLighting reference(draft,scene,{},WalkLighting::Shadows::Software,{},&values,&materials);
+        for (auto mode : {WalkLighting::Shadows::DirectLight,WalkLighting::Shadows::Hardware}) {
+            WalkLighting lights(draft,scene,{},mode,{},&values,&materials);
+            lights.sampleSurfaces(requests);
+            for (const auto& request : requests) {
+                const auto* expected = reference.surface(*request.brush,request.faceIndex,2);
+                ASSERT_TRUE(expected);
+                ASSERT_EQ(expected->colors,request.result.colors);
+            }
+            const auto red = requests[0].result.sample(72,0).x();
+            if (!blocked) clear = red;
+            else EXPECT_LT(red,clear);
+        }
+    }
+}
+
+TEST(WalkEntities, DenseBounceMatchesIndividualRaysAcrossGapsAndPartialBlockers) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-256,-256,-8},{256,256,0},"FLOOR"));
+    for (int i=0; i<40; ++i) {
+        const double x = (i%8-4)*64., y = (i/8-2)*64.;
+        ASSERT_TRUE(draft.addBox({x,y,96},{x+48,y+48,104},i%2 ? "RED" : "BLUE"));
+    }
+    ASSERT_TRUE(draft.addBox({1250,-16,96},{1282,16,104},"RED"));
+    const QHash<QString,QImage> materials;
+    QHash<QString,QVector3D> values{{"RED",{1,0,0}},{"BLUE",{0,0,1}}};
+    for (int stage : {0,1,2}) {
+        if (stage==1) ASSERT_TRUE(draft.addBox({-32,-48,48},{48,48,52},"SHELF"));
+        if (stage==2) {
+            // More than twelve distinct height ranges must keep the full BVH.
+            for (int i=0; i<13; ++i)
+                ASSERT_TRUE(draft.addBox({80+i*8.,-16,0},{88+i*8.,16,4.+i*6},"STEP"));
+        }
+        auto scene = BrushScene::build(draft);
+        for (auto& brush : scene.brushes)
+            for (auto& face : brush.faces)
+                if (face.inward.z()<.99f && (face.texture=="RED" || face.texture=="BLUE"))
+                    face.texture = "SIDE";
+        WalkLighting reference(draft,scene,{},WalkLighting::Shadows::Software,{},&values,&materials);
+        WalkLighting preview(draft,scene,{},WalkLighting::Shadows::DirectLight,{},&values,&materials);
+        const auto& brush = scene.brushes.at(21);
+        const auto face = std::find_if(brush.faces.cbegin(),brush.faces.cend(),
+            [](const auto& f){return f.inward.z()>.99f;});
+        ASSERT_NE(face,brush.faces.cend());
+        const int index = int(face-brush.faces.cbegin());
+        float previous = 0;
+        for (int count : {1,2,4,8}) {
+            reference.setPreviewBounces(count);
+            preview.setPreviewBounces(count);
+            const auto* expected = reference.surface(brush,index,2);
+            const auto* actual = preview.surface(brush,index,2);
+            ASSERT_TRUE(expected && actual);
+            ASSERT_EQ(actual->colors,expected->colors) << stage << " " << count;
+            const float red = actual->colors.first().x();
+            EXPECT_GE(red,previous);
+            if (count==8) EXPECT_GT(red,previous);
+            previous = red;
+        }
+    }
+}
+
+TEST(WalkEntities, DenseAtriumMatchesIndividualRaysAtFloorSeamsAndColumnEdges) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (double z : {0.,192.})
+        for (int i=0; i<32; ++i) {
+            const double x = (i/4-4)*96., y = (i%4-2)*96.;
+            if (!z || y!=0) ASSERT_TRUE(draft.addBox({x,y,z-8},{x+96,y+96,z},"FLOOR"));
+            ASSERT_TRUE(draft.addBox({x+24,y+24,z+128},{x+72,y+72,z+136},z ? "RED" : "BLUE"));
+        }
+    ASSERT_TRUE(draft.addBox({-8,-192,0},{8,0,312},"WALL"));
+    ASSERT_TRUE(draft.addBox({88,0,0},{104,16,312},"COLUMN"));
+    auto scene = BrushScene::build(draft);
+    for (auto& brush : scene.brushes)
+        for (auto& face : brush.faces)
+            if (face.inward.z()<.99f && (face.texture=="RED" || face.texture=="BLUE"))
+                face.texture = "SIDE";
+    const QHash<QString,QImage> materials;
+    QHash<QString,QVector3D> values{{"RED",{1,0,0}},{"BLUE",{0,0,1}}};
+    WalkLighting reference(draft,scene,{},WalkLighting::Shadows::Software,{},&values,&materials);
+    WalkLighting preview(draft,scene,{},WalkLighting::Shadows::DirectLight,{},&values,&materials);
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (const auto& brush : std::as_const(scene.brushes)) {
+        if (brush.low.x() < -96 || brush.low.x() > 96 || brush.low.y() < -96 || brush.low.y() > 0) continue;
+        for (int i=0; i<brush.faces.size(); ++i) {
+            const auto& face = brush.faces[i];
+            if (face.texture=="FLOOR" && std::abs(face.inward.z())>.99f)
+                requests.push_back({&brush,i,2,{}});
+            if (face.texture=="COLUMN" && face.inward.x()>.99f)
+                requests.push_back({&brush,i,0,{}});
+        }
+    }
+    ASSERT_GT(requests.size(),12);
+    for (int count : {0,8}) {
+        preview.setPreviewBounces(count);
+        reference.setPreviewBounces(count);
+        preview.sampleSurfaces(requests);
+        for (const auto& r : requests) {
+            const auto* expected = reference.surface(*r.brush,r.faceIndex,r.axis);
+            ASSERT_TRUE(expected);
+            ASSERT_EQ(expected->colors,r.result.colors) << r.brush->index << " " << r.faceIndex << " " << count;
+        }
+    }
+}
+
+TEST(WalkEntities, DenseShadowPipelineMatchesSingleTilesBehindColumns) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int i=0; i<80; ++i) {
+        const double x = (i/8-5)*96., y = (i%8-4)*96.;
+        ASSERT_TRUE(draft.addBox({x,y,-8},{x+96,y+96,0},"FLOOR"));
+        if (i%2) ASSERT_TRUE(draft.addBox({x+24,y+24,160},{x+72,y+72,168},"LAMP"));
+    }
+    ASSERT_TRUE(draft.addBox({-16,-128,0},{16,128,176},"COLUMN"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","-128 64 112"}}));
+    auto scene = BrushScene::build(draft);
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (auto& brush : scene.brushes)
+        for (int i=0; i<brush.faces.size(); ++i) {
+            auto& face = brush.faces[i];
+            if (face.texture=="LAMP" && face.inward.z()<.99f) face.texture = "SIDE";
+            if (face.texture=="FLOOR" && face.inward.z()<-.99f)
+                requests.push_back({&brush,i,2,{}});
+        }
+    ASSERT_EQ(requests.size(),80);
+    const QHash<QString,QImage> materials;
+    QHash<QString,QVector3D> values{{"LAMP",{.4f,.2f,.1f}}};
+    WalkLighting single(draft,scene,{},WalkLighting::Shadows::Hardware,{},&values,&materials);
+    WalkLighting batch(draft,scene,{},WalkLighting::Shadows::Hardware,{},&values,&materials);
+    single.setPreviewBounces(2);
+    batch.setPreviewBounces(2);
+    batch.sampleSurfaces(requests);
+    for (const auto& request : requests) {
+        const auto* expected = single.surface(*request.brush,request.faceIndex,2);
+        ASSERT_TRUE(expected);
+        ASSERT_EQ(expected->colors,request.result.colors) << request.brush->index;
+    }
+    RecordProperty("hardwareRayQuery",single.hardwareShadows() && batch.hardwareShadows() ? "true" : "false");
+}
+
+TEST(WalkEntities, DensePreviewPreparesEdgesWithCurrentTintAndBounceCount) {
+    if (QThread::idealThreadCount()<4) GTEST_SKIP() << "Background preview needs four threads";
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    for (int i=0; i<32; ++i) {
+        const double x = i*48.;
+        ASSERT_TRUE(draft.addBox({x,-48,-8},{x+48,48,0},"FLOOR"));
+        ASSERT_TRUE(draft.addBox({x+4,-20,128},{x+44,20,136},"RED"));
+    }
+    auto scene = BrushScene::build(draft);
+    for (auto& brush : scene.brushes)
+        for (auto& face : brush.faces)
+            if (face.texture=="RED" && face.inward.z()<.99f) face.texture = "SIDE";
+    const QHash<QString,QImage> materials;
+    QHash<QString,QVector3D> values{{"RED",{1,0,0}}};
+    WalkLighting preview(draft,scene,{},WalkLighting::Shadows::DirectLight,{},&values,&materials);
+    EditorCamera camera;
+    camera.eye = {-128,0,64};
+    camera.yaw = camera.pitch = 0;
+    const auto& panel = scene.brushes.at(17);
+    const auto face = std::find_if(panel.faces.cbegin(),panel.faces.cend(),
+        [](const auto& f){ return f.texture=="RED"; });
+    ASSERT_NE(face,panel.faces.cend());
+    const int index = int(face-panel.faces.cbegin());
+    const WalkLighting::SurfaceRequest visible{&scene.brushes.at(1),index,2,{}};
+    for (int count : {2,8}) {
+        preview.setPreviewBounces(count);
+        ASSERT_EQ(preview.cachedLightmap(panel,index),nullptr);
+        preview.preparePreviewEdges({&visible,1},scene,camera);
+        values["RED"] = count==2 ? QVector3D(0,0,1) : QVector3D(1,0,0);
+        ASSERT_TRUE(preview.updatePreviewEmission(values));
+        QElapsedTimer timer;
+        timer.start();
+        while (!preview.cachedLightmap(panel,index) && timer.elapsed()<5000) {
+            QTest::qWait(5);
+            preview.preparePreviewEdges({&visible,1},scene,camera);
+        }
+        const auto* tile = preview.cachedLightmap(panel,index);
+        ASSERT_TRUE(tile);
+        EXPECT_FALSE(preview.cachedLightmap(*visible.brush,index));
+        WalkLighting reference(draft,scene,{},WalkLighting::Shadows::Software,{},&values,&materials);
+        reference.setPreviewBounces(count);
+        const auto* expected = reference.surface(panel,index,2);
+        ASSERT_TRUE(expected);
+        EXPECT_EQ(tile->colors,expected->colors);
+    }
+    preview.setPreviewBounces(1);
+    EXPECT_FALSE(preview.cachedLightmap(panel,index));
 }
 
 TEST(WalkEntities, TextureBounceReachesShelfUndersideThroughColoredFloor) {
@@ -909,6 +2096,33 @@ TEST(WalkEntities, BatchedShadowsPreserveSkyAndSwitchableLightAcrossFullTiles) {
         EXPECT_EQ(actual->sample(0, 0).y() > .5f, enabled);
     }
     RecordProperty("hardwareRayQuery", gpu.hardwareShadows() ? "true" : "false");
+}
+
+TEST(WalkEntities, RayPreviewDrainsExactlyTwoFullBatchesBeforePublishing) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    // Four 32 x 32 tiles, with every sample in range of all four lights.
+    for (int i=0; i<4; ++i) {
+        const double x = (i%2)*768-768, y = (i/2)*768-768;
+        ASSERT_TRUE(draft.addBox({x,y,-16},{x+744,y+744,0},"FLOOR"));
+        ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},
+            {"origin",QString("%1 0 256").arg(64*i)},{"_light","255 192 64 250"}}));
+    }
+    const auto scene = BrushScene::build(draft);
+    WalkLighting rays(draft,scene,{},WalkLighting::Shadows::Hardware);
+    WalkLighting direct(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (const auto& brush : scene.brushes)
+        for (int i=0; i<brush.faces.size(); ++i)
+            if (brush.faces[i].inward.z()<-.99f) requests.push_back({&brush,i,2,{}});
+    ASSERT_EQ(requests.size()*1024*4,2*VulkanShadows::batchCapacity);
+    rays.sampleSurfaces(requests);
+    for (const auto& request : requests) {
+        const auto* expected = direct.surface(*request.brush,request.faceIndex,2);
+        ASSERT_TRUE(expected);
+        ASSERT_EQ(request.result.colors.size(),1024);
+        EXPECT_EQ(request.result.colors,expected->colors);
+    }
+    RecordProperty("hardwareRayQuery",rays.hardwareShadows() ? "true" : "false");
 }
 
 TEST(WalkEntities, CrossFaceShadowBatchMatchesIndividualSurfacesAndKeepsSnapshots) {

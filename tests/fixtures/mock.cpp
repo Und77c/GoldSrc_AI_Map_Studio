@@ -1,5 +1,4 @@
 #include "tests/fixtures/synthetic.h"
-#include "tests/fixtures/fan_model_files.h"
 #include <QDir>
 #include "core/map_core/document.h"
 #include <QCoreApplication>
@@ -29,25 +28,6 @@ int main(int argc, char** argv) {
     if (QFileInfo(app.applicationFilePath()).completeBaseName() == "curve-gui-fixture") {
         QFile marker("curve-gui-started");
         return argc == 1 && marker.open(QIODevice::WriteOnly) ? 0 : 1;
-    }
-    if (app.arguments().contains("--mapcompile")) {
-        QFile input(app.arguments().value(1));
-        if (!input.open(QIODevice::ReadOnly)) return 10;
-        auto bytes = input.readAll();
-        input.close();
-        if (bytes.contains("\n\n")) return 15; // Exercise the converter's line-oriented MAP reader.
-        const auto start = bytes.indexOf("{\n\"classname\" \"func_map2prop\"");
-        if (start < 0) return 11;
-        bytes.truncate(start);
-        bytes += "{\n\"classname\" \"env_sprite\"\n\"model\" \"models/map2prop/fan.mdl\"\n}\n";
-        QFile fan(GAMS_FIXTURE_DIR "/mdl/workshop_fan.mdl");
-        if (!fan.open(QIODevice::ReadOnly)) return 12;
-        const auto files = fixture::fanModelFiles(fan.readAll());
-        for (auto it = files.begin(); it != files.end(); ++it) {
-            QFile output("map2prop/" + QFileInfo(it.key()).fileName());
-            if (!output.open(QIODevice::WriteOnly) || output.write(it.value()) != it.value().size()) return 13;
-        }
-        return input.open(QIODevice::WriteOnly) && input.write(bytes) == bytes.size() ? 0 : 14;
     }
     const auto executableName = QFileInfo(app.applicationFilePath()).completeBaseName().toLower();
     const bool unified = executableName == "hltools";

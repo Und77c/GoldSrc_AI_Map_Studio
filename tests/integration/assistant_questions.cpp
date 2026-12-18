@@ -645,7 +645,7 @@ TEST(AssistantEvidence, M26CurrentBuildErrorWinsGloballyButNeverLeaksAcrossScope
     EXPECT_TRUE(check().facts.contains("旧编译记录"));
     request.draft = BuildMapRevision::capture(d);
     for (const auto* status : {"cancelled", "timed_out", "failed"}) {
-        request.useMap2Prop = QString(status) == "failed";
+        if (QString(status) == "failed") request.map2Curve.emplace();
         record.begin(request);
         EXPECT_FALSE(check().facts.contains("PRIVATE_LEAK"));
         record.finish("trial",status,report);
@@ -1417,11 +1417,11 @@ TEST(AssistantEvidence, M23SuppressionAndWarningsAreBoundToTheBuild) {
     EXPECT_TRUE(query().facts.contains("成功") && query().facts.contains("警告"));
     EXPECT_FALSE(query().guidance.contains("外壳缺口"));
     EXPECT_TRUE(record.problems(other).isEmpty());
-    request.useMap2Prop = true;
+    request.map2Curve.emplace();
     record.begin(request);
     record.finish("derived", "failed", report);
     EXPECT_TRUE(query().facts.contains("派生输入") && !query().guidance.contains("估算"));
-    request.useMap2Prop = false;
+    request.map2Curve.reset();
     record.begin(request);
     report.items = {Finding{"compiler.output","ERROR","Error: Mixed face contents","build.log:2",{}}};
     record.finish("current", "failed", report);
@@ -1544,7 +1544,7 @@ TEST(AssistantEvidence, BuildChecksDocumentRevisionHashAndDerivedInput) {
     EXPECT_TRUE(record.summary(&d).join("").contains("派生输入"));
     EXPECT_FALSE(record.summary(&d).join("").contains("private"));
     req.draft = BuildMapRevision::capture(d);
-    req.useMap2Prop = true;
+    req.map2Curve.emplace();
     record.begin(req);
     record.finish("transformed", "cancelled", {});
     EXPECT_TRUE(record.summary(&d).join("").contains("派生输入"));
@@ -2458,7 +2458,7 @@ TEST_F(StructureRepair, LeakCoordinatesAreAnInvestigationPointNotASelectedBrush)
     editor->refreshBuildAnswers();
     EXPECT_FALSE(page->toPlainText().contains("本项检查通过"));
     request.options.onlyEntities = false;
-    request.useMap2Prop = true;
+    request.map2Curve.emplace();
     record.begin(request);
     record.finish("derived","succeeded",{});
     editor->refreshBuildAnswers();

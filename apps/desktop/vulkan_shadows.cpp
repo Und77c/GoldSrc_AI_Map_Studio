@@ -62,14 +62,22 @@ class ShadowScene final : public VulkanShadows {
     vr::DescriptorSet descriptors{nullptr};
     std::vector<bool> skyTriangles;
 
-    Buffer allocate(vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags flags) {
+    Buffer allocate(vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags flags,
+                    vk::MemoryPropertyFlags preferred = {}) {
         Buffer result;
         result.buffer = device.createBuffer({{}, size, usage});
         const auto req = result.buffer.getMemoryRequirements();
         const auto properties = runtime->adapter.getMemoryProperties();
-        uint32_t i = 0;
-        for (; i < properties.memoryTypeCount; ++i)
-            if ((req.memoryTypeBits & (1u << i)) && (properties.memoryTypes[i].propertyFlags & flags) == flags) break;
+        uint32_t i = properties.memoryTypeCount;
+        for (uint32_t j = 0; j < properties.memoryTypeCount; ++j) {
+            const auto available = properties.memoryTypes[j].propertyFlags;
+            if (!(req.memoryTypeBits & (1u << j)) || (available & flags) != flags) continue;
+            if (i == properties.memoryTypeCount) i = j;
+            if ((available & preferred) == preferred) {
+                i = j;
+                break;
+            }
+        }
         if (i == properties.memoryTypeCount) throw std::runtime_error("No compatible Vulkan memory type");
         vk::MemoryAllocateFlagsInfo address(vk::MemoryAllocateFlagBits::eDeviceAddress);
         vk::MemoryAllocateInfo info(req.size, i);
@@ -156,7 +164,9 @@ class ShadowScene final : public VulkanShadows {
         geometry.setGeometryType(vk::GeometryTypeKHR::eInstances);
         geometry.geometry.instances = vk::AccelerationStructureGeometryInstancesDataKHR(false, address(instances));
         top = build(vk::AccelerationStructureTypeKHR::eTopLevel, geometry, 1);
-        queryBuffer = allocate(batchCapacity * sizeof(ShadowRay), Usage::eStorageBuffer, Memory::eHostVisible | Memory::eHostCoherent);
+        // Unlike the geometry uploads this buffer is also read by the CPU after every dispatch.
+        queryBuffer = allocate(batchCapacity * sizeof(ShadowRay), Usage::eStorageBuffer,
+                               Memory::eHostVisible | Memory::eHostCoherent, Memory::eHostCached);
 
         const auto stage = vk::ShaderStageFlagBits::eCompute;
         const std::array bindings{vk::DescriptorSetLayoutBinding(0, vk::DescriptorType::eAccelerationStructureKHR, 1, stage),

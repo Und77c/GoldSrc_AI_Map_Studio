@@ -182,7 +182,7 @@ TEST(LocalizedLayout, DesktopDialogsAndToolPages) {
         for (auto* id :
              {"dockTextureLight", "openShapeLibrary", "configureStudio", "compileEditorDraft", "entityReport",
               "mapProperties", "checkPlayerClearance", "operationStatistics", "goToBrush",
-              "chooseEditorMaterial", "modelLoadReport", "configureMap2Prop", "barCordonEdit"}) {
+              "chooseEditorMaterial", "modelLoadReport", "barCordonEdit"}) {
             auto* action = window.findChild<QAction*>(id);
             auto* button = window.findChild<QPushButton*>(id);
             ASSERT_TRUE(button || action) << id;

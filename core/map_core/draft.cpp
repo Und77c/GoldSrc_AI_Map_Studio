@@ -114,7 +114,9 @@ void MapDraft::publish(DraftSnapshot next, PairId nextId, QString reason) {
     qsizetype retainedBytes = 0;
     for (const auto& state : std::as_const(undo_))
         retainedBytes += state.document.originalBytes().size();
-    while (undo_.size() > undoLimit_ || retainedBytes > maxMapBytes)
+    // Three successive edits of a ~350 MiB world must remain undoable.
+    constexpr qsizetype historyBytes = 1152LL * 1024 * 1024;
+    while (undo_.size() > undoLimit_ || retainedBytes > historyBytes)
         retainedBytes -= undo_.takeFirst().document.originalBytes().size();
     current_ = std::move(next);
     nextId_ = nextId;

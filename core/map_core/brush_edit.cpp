@@ -486,7 +486,7 @@ Result<BrushKeys> MapDraft::convertBrushes(const BrushKeys& selected, const QStr
     if (rootLocked_ || selected.isEmpty())
         return invalid("请选择可编辑的固体。");
     const bool toWorld = dest == "worldspawn";
-    if (!toWorld && !bindableBrushClasses(true).contains(dest))
+    if (!toWorld && !bindableBrushClasses().contains(dest))
         return invalid("请选择有效的固体实体类。");
     int world = -1;
     for (int id : current_.entityIds) {

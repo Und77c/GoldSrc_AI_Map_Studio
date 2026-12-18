@@ -22,9 +22,6 @@ BspProfile BspProfile::configured() {
                           ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
     profile.compilerFgds = tools.fgds;
     profile.wads = tools.wads;
-    const auto prop = configuredMap2PropDefinition(settings);
-    if (!prop.isEmpty())
-        profile.compilerFgds << prop;
     return profile;
 }
 

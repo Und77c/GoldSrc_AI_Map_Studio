@@ -17,13 +17,20 @@ enum class BrushAlignment { Minimum, Center, Maximum };
 class BrushSelection {
   public:
     static Result<bool> erase(MapDraft&, const BrushScene&, const BrushKeys&);
+    static Result<bool> replaceWithModels(MapDraft&, const BrushScene&, const BrushKeys&,
+                                          const QByteArray& models, int count);
     static Result<bool> setGroup(MapDraft&, const BrushScene&, const BrushKeys&, QUuid group);
     static Result<bool> transformComponents(MapDraft&, const BrushScene&, const BrushKeys&,
                                             const ComponentTransform&);
     static Result<bool> align(MapDraft&, const BrushScene&, const BrushKeys&, int axis, BrushAlignment,bool lock=true);
     static Result<bool> mirror(MapDraft&, const BrushScene&, const BrushKeys&, int axis,bool lock=true);
     static Result<bool> transform(MapDraft&, const BrushScene&, const BrushKeys&, QVector3D delta,
-                                  int horizontal, int vertical, int quarterTurns,bool lock=true);
+                                  int horizontal, int vertical, int quarterTurns,bool lock=true,
+                                  BrushScene* prepared=nullptr);
+    // A false value requests the general path for unsupported formats or selections.
+    static Result<bool> translateWorld(MapDraft&, const MapDocument& source, const BrushKeys* selection,
+                                       QVector3D delta, bool append, bool lock,
+                                       const BrushScene* previous=nullptr, BrushScene* prepared=nullptr);
 
   private:
     friend class BrushClipboard;

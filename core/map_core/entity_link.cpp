@@ -42,10 +42,9 @@ QList<ManagerOutput> managerOutputs(const MapDraft& d, int manager) {
     }
     return outputs;
 }
-const QStringList& bindableBrushClasses(bool includeMap2Prop) {
+const QStringList& bindableBrushClasses() {
     static const QStringList classes = QStringList{"func_wall", "func_door", "func_illusionary", "func_door_rotating"} + brushSources;
-    static const QStringList withProps = classes + QStringList{"func_map2prop"};
-    return includeMap2Prop ? withProps : classes;
+    return classes;
 }
 const QStringList& pointTriggerClasses() {
     static const QStringList classes{"trigger_relay", "trigger_auto", "trigger_counter", "multi_manager", "multisource"};

@@ -32,6 +32,13 @@ void main() {
     diffuseCoord = uv;
     lightCoord = lightUv;
     color = base;
+    // F5 light arrays encode the slice and selection bit in negative tint.
+    // Negative indices still select diffuse sampler zero in the fragment stage.
+    if (base.a < 0.0) {
+        int packedLight = int(-base.a)-1;
+        diffuseIndex = -1-(packedLight >> 1);
+        color.a = float(packedLight & 1)*(2.0/3.0);
+    }
     // Unlit static MAP faces use a white lightmap. Its unused second UV
     // component stores the directional factor shared by edit and walk modes.
     if (camera.tint.w > 0.0) color.rgb *= lightUv.y;

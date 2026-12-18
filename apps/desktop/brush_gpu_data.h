@@ -44,6 +44,7 @@ struct ModelGpuFrame {
     // Keep the requested ID attachment even when all instances fail the broad phase.
     bool hasInstances{};
     size_t uploadedVertices{}; // Resident prefix from the last successful submission.
+    size_t uploadedIndices{};  // Line indices for resident wireframe poses.
     struct Patch { size_t first, end; };
     std::vector<Patch> posePatches; // Changes inside the previously uploaded prefix.
 };

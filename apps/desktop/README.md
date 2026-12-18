@@ -1,5 +1,253 @@
 # 桌面视口回归
 
+## 10 万固体平移后的后台更新
+
+至少 32,768 个 Valve 220 世界固体进入批量平移或同一编辑器内的移动后粘贴时，先核对原场景、文档摘要和固体顺序。原场景完整且只有世界实体时，分块校验直接保留每个面的交点、纹理坐标和碰撞信息。各块单独复用材质名，在拼接成功后才写入最终文档摘要。保留未选固体和粘贴前的原件。若不满足条件，仍走通用场景构建。越界或校验失败的结果不交给视口。
+
+连续拖动仍按输入顺序检查每一步并保留撤销记录。最后一次更新把网格缓存索引、选区统计和绘制放在一起并行处理。单色、无分组标记的小尺寸 2D 视口可把整图分为最多三段，每段使用独立图像，最后一段完成时按文档顺序合并线框。不同颜色仍按原顺序绘制。Windows 的 Vulkan 静态顶点缓存用系统 CNG 计算每页 SHA-256，失败时使用 Qt。相机转动仍能复用已上传的几何。
+
+[后台耗时、交互延迟和验证范围](../../docs/performance/SELECTION_SPEED.md)
+
+## 10 万固体全选平移后继续操作
+
+纯世界地图至少有 32,768 个固体，整图选中且没有隐藏、隔离、遗漏或图层成员时，2D 选区平移进入后台校验后可继续在选区上按左键拖动、滚轮缩放、中键平移或按方向键微调。命中判断先减去预览位移。网格坐标保持不变，只平移红色线框，缩放超出缓存覆盖时重新投影。3D 在后台完成前保留原帧和移动外框。
+
+每次拖动单独记入撤销历史。连续方向键可合成一次微调。后台按输入顺序校验，一批最多保留三步，超过 128 MiB 的 MAP 逐步提交。按住鼠标时延后提交。Ctrl+Z 可撤回最近一步，包括已进入后台的后续移动。Esc 优先取消还在按住的拖动，否则取消当前尚未提交的一批。后续位移越界时保留之前有效的移动，停止执行其余操作。
+
+全选平移后可以直接用快捷键或工具栏换工具，在 2D 视口从空白处重新框选、拖动新选区或用方向键微调。每一步保留当时选中的固体，命中判断按各固体积累的位移计算。后台准备时先显示选区轮廓或中心点，完成后按最新选区恢复完整线框。切换到方块工具可以先画普通长方体，确认写入等移动提交。其他工具仍有操作需要等待后台完成。
+
+整图提交后保留匹配当前视图的全选高亮层。选择和方块工具互切时先换颜色，停留后异步重画细节。只有固体、选区和投影都匹配时才会复用。3D 仅改变高亮时继续使用已上传的场景，在现有 Vulkan 设备上按新选区绘制。
+
+### 拖动后立即复制、粘贴、删除与保存
+
+Ctrl+C 记录按键时的选区和移动步骤。完整世界选区在同一文档中按 Ctrl+V 可以直接移动外框、单击放置，使用已校验的移动快照，不用再从剪贴板解析整张 MAP。放置前按 Esc 取消预览。对外仍提供常规 MAP 和文本格式，读取完整内容需等序列化完成。外部剪贴板、跨图粘贴、局部复制和剪切仍走原有流程。
+
+全选按 Delete 立即隐藏正在删除的固体。实际删除或放置与移动分别进入撤销历史，后台优先处理最终几何，跳过中间画面的构建。按 Ctrl+Z 可以只撤回新的删除或放置。全图删除保留世界属性和固体之间的注释。
+
+Ctrl+S 仍然另存为新文件。可在移动、确认粘贴或删除后直接选路径。后台对相应的地图快照写盘并校验，不依赖三视图和 Vulkan 画面完成。若已有保存正在进行，请等状态栏显示结果后再发起下一次保存。另见[本轮测试](../../docs/performance/SELECTION_ACTIONS.md)、[重新框选实测](../../docs/performance/SELECTION_HANDOFF.md)和[连续拖动实测](../../docs/performance/SELECTION_RESUME.md)。
+
+## 全选地形后松手和第一次转动视角
+
+大批量平移时，每个工作线程最多保留 4,096 个重复坐标的原精度文本。后台分片生成正交视图的红色轮廓和线框。全选导航期间复用已检查的选区和投影，停止操作后恢复精细绘制。连续平移和微调可以在文档校验期间进行，依赖完整地图的操作等待后台准备完成。
+
+符合条件的 Vulkan 透视图在独立线程准备静态场景。编辑成功且画面参数匹配时，主视图接收画面并继续在原线程使用这份几何数据。场景、选区或模式失配时退出复用。64 位大显存设备开启大缓存时，密集选区和大型世界几何的静态顶点缓冲可用到 192 MiB，分配失败时回退。这个上限只针对单个缓冲，不能当作进程显存占用。小显存、线框和 BSP 保留原预算。
+
+用 [压力测试命令](../../tools/performance/README.md) 复测。计时需同时看 `releaseReturn`、`release` 和 `firstTurn`，分别表示松手事件返回、后台完成和完成后第一次转动。见 [10 万固体对比](../../docs/performance/SELECTION_100K.md)。
+
+## 全选地形后的 2D 导航和 3D 显示
+
+Vulkan 四视图中，全选至少 2,048 个纯世界固体、没有隐藏组或教学标注时，滚轮缩放和中键平移会把现有投影线临时标红。静止约 150 毫秒后恢复原来的加粗轮廓和小固体标记。完整重画最多用 12 个分片和 32 MiB 临时图层，资源不足时沿用逐个绘制。移动选区仍使用原来的外框预览，坐标和拾取沿用原逻辑。
+
+3D 线框和带阴影纹理会合并相邻的选中范围，保留未选中的间隔和材质边界。静态几何和选区不变时，转动视角可复用范围。换图、重建或追加几何时重新验证。见[合成地形测试](../../docs/performance/SELECTION_TERRAIN.md)和[复测步骤](../../tools/performance/README.md)。
+
+## 大量点光源与发光纹理
+
+调节 RAD 亮度时，`WalkLighting` 记录每个灯光通道上次变化的版本。再次绘制某个面时，只要它用到的通道都没有变化，就沿用原来的光照数组和显卡纹理。暂时离开视野的面会在下次出现时检查离开期间的全部变化。
+
+多块表面一起出现时，多个 CPU 核心分担反射采样。每个面的光线顺序和反射次数不变。对发光面板按面积和最近距离计算光照上限，只有上限仍低于原阈值时才提前排除。局部光源较多时，用包围盒检查采样点与光源之间是否存在遮挡物。只在确认整块空间为空时省去阴影查询。存在阳光、可能有遮挡或边界不确定时仍逐条检查。
+
+Vulkan 合成视口一次更新至少 64 张已采样的光照贴图时，可共用一块上传缓冲区。仅在整批都是已有的 RGBA32F 光照贴图、设备资源足够且总量不超过 64 MiB 时使用。复制结束后恢复着色器读取布局。首次上传、混合更新和分配失败时保留 Qt 原有路径。
+
+在 Windows QA 构建目录中运行以下测试。压力测试用临时 MAP 和合成 WAD，直接调用亮度滑块使用的预览接口。默认一次反射，可设置 `GAMS_EMITTER_DIRECT=1` 测零次反射。每次使用新的 CSV 文件名。
+
+```powershell
+.\Release\gams_ui_tests.exe --gtest_filter="WalkEntities.EditingDistantEmitter*:WalkEntities.DensePanel*:VulkanLifetime.BulkRelighting*:TextureLights.*"
+$env:GAMS_EMITTER_CSV = "$PWD\emitters-$([guid]::NewGuid()).csv"
+.\Release\gams_ui_tests.exe --gtest_filter=ViewPerformance.EmissivePreviewMotion
+Remove-Item Env:GAMS_EMITTER_CSV
+```
+
+参见[512 盏点光源和 1024 块发光面板的实测](../../benchmarks/emissive_preview/README.md)。
+
+### 多次反射与首次转动
+
+将 `GAMS_EMITTER_BOUNCES` 设为 0～8 可指定压力测试的反射次数。它优先于 `GAMS_EMITTER_DIRECT`。预览默认值不变。默认路线在打开预览后等 100 毫秒，设 `GAMS_EMITTER_IMMEDIATE=1` 可去掉这段等待。两种路线均同步绘制完整光照。
+
+```powershell
+.\Release\gams_ui_tests.exe --gtest_filter="WalkEntities.Dense*:WalkEntities.*Bounce*"
+foreach ($depth in 2,4,8) {
+    $env:GAMS_EMITTER_BOUNCES = "$depth"
+    $env:GAMS_EMITTER_CSV = "$PWD\bounce-$depth-$([guid]::NewGuid()).csv"
+    .\Release\gams_ui_tests.exe --gtest_filter=ViewPerformance.EmissivePreviewMotion
+}
+$env:GAMS_EMITTER_IMMEDIATE = "1"
+$env:GAMS_EMITTER_CSV = "$PWD\immediate-$([guid]::NewGuid()).csv"
+.\Release\gams_ui_tests.exe --gtest_filter=ViewPerformance.EmissivePreviewMotion
+Remove-Item Env:GAMS_EMITTER_CSV,Env:GAMS_EMITTER_BOUNCES,Env:GAMS_EMITTER_IMMEDIATE
+```
+
+预览按原顺序将相邻的发光面分组，整组都在反射点背后或超出范围时跳过。至少 32 个发光面且能证明所有灯板中心的发光点与反射点都在同一个无遮挡空间内时，可省去指向灯板的遮挡查询。有遮挡或接近边界时仍逐条检查。视口按最多 4096 个面收集分散的新任务，待计算的采样点仍达到 8192 就分批处理。
+
+启用空间剔除、至少两次反射、至少四个逻辑处理器且灯板之间满足上述无遮挡条件时，首次绘制期间会尝试在后台预先计算视野边缘的小面。先跳过当前批次中已经要画的面。只接收能确认所有直射光都无遮挡的结果。每次打开或改变反射次数后只尝试一批，最多 512 个面，后台结果缓存上限 4 MiB。主视口不等待后台任务，也不为它淘汰现有贴图。反射次数变化会丢弃旧任务的结果，颜色或亮度变化按最新值混合。详见[多次反射实测](../../benchmarks/bounce_preview/README.md)。
+
+### 窄门、转角与双层中庭
+
+`GAMS_EMITTER_LAYOUT` 可选 `door`、`corner`、`atrium` 和默认的 `open`。前三张临时地图各有 576 块发光面板、288 盏点光源，分别测试穿过窄门、绕墙转入柱廊和从一楼升到二楼。开阔阵列保留 1024 块面板、512 盏点光源。见[多地图对照记录](../../benchmarks/lighting_layouts/README.md)。
+
+```powershell
+$env:GAMS_EMITTER_BOUNCES = "8"
+$env:GAMS_EMITTER_IMMEDIATE = "0"
+foreach ($layout in "door","corner","atrium","open") {
+    $env:GAMS_EMITTER_LAYOUT = $layout
+    $env:GAMS_EMITTER_CSV = "$PWD\$layout-$([guid]::NewGuid()).csv"
+    .\Release\gams_ui_tests.exe --gtest_filter=ViewPerformance.EmissivePreviewMotion
+}
+Remove-Item Env:GAMS_EMITTER_LAYOUT,Env:GAMS_EMITTER_CSV,Env:GAMS_EMITTER_BOUNCES,Env:GAMS_EMITTER_IMMEDIATE
+.\Release\gams_ui_tests.exe --gtest_filter="WalkEntities.Dense*"
+```
+
+至少 32 个发光面时，预览可按笔刷的最低和最高位置分组，每组建立水平网格。短光线只检查穿过的高度范围和相交区域，最终仍按原笔刷平面判断遮挡。超过 12 种高度范围、单格超过 32 个笔刷或总量超限时，保留原有包围盒树。朝下且等高的灯板可按组判断同层遮挡，跨楼层仍查遮挡。独立的软件采样保留为对照。
+
+硬件光追遇到至少 32 个待算面、512 个需要遮挡检查的采样点、32 个光源且含发光面时，线程池至少有四个线程即可分工。最多 12 个任务按面准备射线，每个面由同一任务负责，保持面内累加顺序。每个任务最多暂存 8192 条射线，显卡一次仍只处理一批。失败后剩余查询用 CPU 补算，所有任务返回后释放失效设备。
+
+## 传统光照与光追预览
+
+开启空间剔除时，Vulkan 预览先判断遮挡，再给可能看见的面计算光照。预览的遮挡表长边上限为 1280 格，减少刚越过墙顶时一起出现的待算表面。镂空、透明和深度不确定处保留原有绘制规则。被挡住的物体仍能投射阴影。选面、移动预览和逐像素拾取沿用原路径。F5 的预取策略不变。
+
+传统预览有多张新光照贴图且采样点数乘以光源数达到 16384 时，按面分给多个 CPU 线程，每个面仍按原灯光顺序累加。点光源和聚光灯只在整个采样范围都低于原有贡献阈值时提前跳过。
+
+硬件光追优先用 CPU 可缓存的一致性内存读回结果，缺少这种内存类型时保留原选择。未触发上面的多任务路径时，每满 8192 条光线交给后台线程查询，前台同时准备下一批。每个预览最多有一批查询在执行，按顺序合并并等待末批完成后才缓存表面。查询失败时用 CPU 补算，未满一批的尾段直接同步处理。
+
+在 Windows 测试构建目录中运行。压力测试自行生成临时 MAP，CSV 文件名须未占用。
+
+```powershell
+.\Release\gams_ui_tests.exe --gtest_filter="WalkEntities.VulkanLightingPreviews*:WalkEntities.DirectPreviewBatch*:WalkEntities.RayPreview*:TextureLights.*"
+$env:GAMS_LIGHT_CSV = "$PWD\lighting-$([guid]::NewGuid()).csv"
+.\Release\gams_ui_tests.exe --gtest_filter=ViewPerformance.LightingPreviewMotion
+Remove-Item Env:GAMS_LIGHT_CSV
+```
+
+参见[合成场景的测量方法和结果](../../benchmarks/lighting_preview/README.md)。
+
+## 复制和粘贴时保持四视图稳定
+
+选择工具按窗口宽度、字体和当前语言下的完整操作提示预留底栏高度。选中固体、复制、预览、按 Esc 取消和再次粘贴时，短提示不会让网格移位。更长的消息仍可换行，调整窗口宽度时重新计算高度。
+
+在 PowerShell 中运行以下合成回归。测试使用 Qt 的独立剪贴板，逐步检查四个视图的位置、大小及最终粘贴坐标。
+
+```powershell
+$env:QT_QPA_PLATFORM = "offscreen"
+& .\build_qa\editor\Release\gams_ui_tests.exe --gtest_filter=BrushStamp.GridCommandsPasteCancelDuplicateRotateAndRespectTextFocus
+```
+
+## 第 30 轮 Vulkan 大图线框与 F5 队列
+
+线框按凸固体的顶点和边预留空间。64 位 Vulkan 在启用大缓存且设备满足大堆条件时最多缓存 1,536 MiB 的笔刷顶点及线索引，其他情况为 128 MiB。最终按实际字节数复核，超限仍逐帧提交。每个固体独立去重，保留面顺序和选中区间。上传成功后释放 CPU 端的顶点及线索引，重绘时只更新可见区间和高亮。
+
+F5 在不透明光照路径按面密度拆批。每组遇到容量阈值会完成当前固体，合并已知的遮挡信息，再按文档顺序提交连续部分。高边数面的完整屏幕包围框可用来判定其被遮挡，不向深度遮挡表写入近似轮廓。少量局部光源下，能证明所有采样点都达不到原光照阈值的面共享环境光，保留贴图尺寸和坐标。
+
+定向验证使用 `--gtest_filter=VulkanPreview.LargeIndexedWire*:WalkEntities.VulkanWalkFullLane*:WalkEntities.WalkCoverageLarge*:WalkEntities.WalkAmbient*`。详见[第 30 轮实测](../../docs/performance/VULKAN_ROUND30.md)和[合成图复测步骤](../../benchmarks/round30/README.md)。
+
+## 第 29 轮 Vulkan 无限视距压力测试
+
+按[合成场景复测说明](../../benchmarks/round29/README.md)生成测试地图，在 Windows 实窗运行 `ViewPerformance.UnlimitedFaces`。这个单独启用的测试将 MAP 和模型视距设为 0，使用 F5 的漫游入口，检查实际绘制设备、载入面数、遗漏笔刷数和 56,000 单位外的标记物。常规 `MapMotion` 仍使用 32,768 的远距裁剪，日常设置不变。
+
+两张最大图共用同一个解析预算，一张接近 120 万个六面体，另一张主要使用 128 面的凸柱体。`ViewPerformance.StressMapRejectsOneExtraFace` 在内存中多加一个面，检查超限返回。详见[压测结果](../../docs/performance/VULKAN_ROUND29.md)。
+
+## 第 28 轮 F5 首次转头的光照与纹理
+
+首次看到新表面时，`WalkLighting::sampleSurfaces` 对具备静态遮挡树且光源不超过 128 个的漫游，先按采样区域与灯的最短距离估算光照上限。只有整块区域都达不到原来的亮度阈值时才跳过。每盏局部灯按相对方向分别记住八个区域的候选遮挡物，使用前仍检查能否挡住整个采样区域。`firstHit` 在 x64 或支持 SSE2 的构建中同时计算射线在三个轴上的相交区间。平行和擦边情况保留原来的逐轴检查。
+
+Vulkan 漫游的遮挡剔除开启时，`WalkGpu::groupLightmaps` 只处理本批新出现的亮面。每张光照图最多 1,024 个采样点，尺寸相同的 4 至 64 张图可以共用一个 RGBA32F 纹理数组。每层有独立的边界和采样坐标。顶点着色器从负的选中标记值解出层号和选中状态。数量不足或数组创建失败时，仍单独创建贴图。纯环境光继续使用共享常量。
+
+光照改变时仅上传变化的层。某一面尺寸改变后使用独立贴图，原数组按完整大小计入缓存，最后一个引用释放时再销毁。性能统计中，纹理对象数按实际分配计，上传数按图像层计。`VulkanLifetime.WalkLightArraysKeepLayersIndependentAcrossTurnsAndDiscard` 对照独立贴图，覆盖取消首帧、改变提交顺序、局部更新、尺寸变化和文档释放。见[第 28 轮实测](../../docs/performance/VULKAN_ROUND28.md)。
+
+## 第 27 轮 F5 大场景的遮挡预查
+
+大场景分组绘制时，一组里的墙可能挡住另一组的大量物体。现在 Vulkan 明暗视图会记下上一帧占屏范围大的笔刷索引。下一帧先按当前镜头、几何、显示组和贴图重新检查这些笔刷，将本帧确定的遮挡范围交给各组。预查不提交绘制或光照请求，正常遍历仍按文档顺序提交。上帧的深度、纹理指针和可见性结论不跨帧使用。
+
+沿用第 24 轮的并行条件。合并后留下至少 1,800 个候选面时，`WalkBatch::rememberOccluders` 从有笔刷引用且投影包围矩形至少占 512 格的面里取最大的 160 个，合并重复的笔刷索引。视口缩放、场景变化后按当前数据重新投影。越界索引跳过，切换文档时释放。传统光照和光追预览不使用这项预查。
+
+用 `WalkEntities.VulkanWalkRechecksPreviousOccludersAfterMotionAndSceneChanges` 核对前墙移动、开孔、透明、删除和视口尺寸变化。用 `ViewPerformance.MapMotion` 对比首次转头和整圈表现。见[第 27 轮实测](../../docs/performance/VULKAN_ROUND27.md)。
+
+## 第 26 轮 F5 首次转头
+
+Vulkan 漫游第一次看到墙面时，CPU 要先计算光照贴图。对使用软件阴影、有静态场景和遮挡树、光源数为 1 至 128 的漫游，`WalkLighting::sampleSurfaces` 在一次调用内为每盏局部灯记下最近确认挡住整块采样区域的笔刷编号。新表面必须重新通过整块遮挡检查。若不能确认，仍逐点检测，优先尝试前一个点和同列曾命中的笔刷，再查遮挡树。阳光仍按最近命中面处理天空。
+
+64 位 Vulkan 明暗视图启用空间剔除时，按原顺序每批最多传入 1,536 个面。上述软件阴影路径累计到 32,768 个待算采样点就处理一批。单面达到 192 个采样点时可以按光源拆分，这类面累计到 8,192 个采样点就提前处理。32 位构建保持原有的 384 面、8,192 个采样点限制。任务达到 32 个时，最多 12 个工作线程动态领取，最后按原光源顺序合并。
+
+用 `WalkEntities.FirstTurnShadowBatchesMatchIndividualFacesAcrossOpenings` 检查窄缝、光照开关和反向提交。用 `ViewPerformance.MapMotion` 分开测按下 F5、首次转头和第二圈同一视点。详见[实测与复测步骤](../../docs/performance/VULKAN_ROUND26.md)。
+
+## 第 25 轮 F5 斜墙遮挡
+
+斜墙有一端靠近相机时，用整面墙最远的点判断遮挡，会让近端后方已经看不见的表面继续算光照。现在 `WalkCoverage` 对跨至少 4 列、最远深度超过最近深度 1.02 倍的面，按屏幕列计算保守的深度上限。其余面沿用整面最远深度。
+
+Vulkan 在屏幕空间线性插值深度倒数。先用左右端点确定斜率，再将直线下移到所有顶点的深度倒数以下。每列取包含像素余量的较远一侧，因此整格都被盖住才可能剔除后方的面。遮挡表按连续区段并行合并，所有区段都完成后再复查待绘制的面。
+
+用 `--gtest_filter=WalkEntities.WalkCoverage*:WalkEntities.Vulkan*` 检查斜墙两端、窄缝、分段边界和光照贴图。开启和关闭剔除的同一视点必须得到相同画面。见[第 25 轮实测](../../docs/performance/VULKAN_ROUND25.md)。
+
+## 第 24 轮 F5 可见性与并行队列
+
+Vulkan 的 F5 明暗视图在启用空间剔除和表面光照时，先检查不透明笔刷。场景达到 12,000 个笔刷、系统报告至少 4 个逻辑处理器时，按文档顺序分成连续区段，区段数取逻辑处理器数的一半，最多 6 组。每组独立做视锥和遮挡检查、顶点变换及入队。小场景、透明工具纹理和需软件合成的动态天空沿用串行处理。
+
+各组完成后，按格取最近的可靠遮挡深度，再并行剔除被后续墙体遮住的面。若先前露出的格子依然可见，直接保留该面。否则先查矩形，再按斜面轮廓复查。镂空贴图不能写入遮挡深度。透明物体仍按原流程合成，光照和 GPU 提交保留文档顺序。任一组达到 32,768 个面或 131,072 个顶点时，在提交前改用分批串行处理。切换文档时释放各组的暂存空间。
+
+开启 `GAMS_PRESENT_TRACE=1` 可查看 `r24walk`。笔刷筛选、变换、遮挡和入队的数值为各组耗时之和，组间会重叠。并行阶段的实际等待时间看 `traversal_us`、`merge_us` 和 `compact_us`。正式测速关闭追踪。见[实测报告](../../docs/performance/VULKAN_ROUND24.md)和[复测步骤](../../benchmarks/round24/README.md)。
+
+## 万级固体选区
+
+框选至少 2,048 个固体后，拖动、Shift 拖动复制和粘贴时显示目标外框。二维网格复用静止底图，三维视图显示外框的 12 条边。总览中长宽都不超过 4 像素的选中固体用红色方点表示，放大后恢复轮廓，开启顶点显示时仍画顶点。小选区仍显示每条边。
+
+大选区平移、Shift 拖动复制、Ctrl+D 和普通固体粘贴放置时，松手后保留外框，后台准备独立草稿。Esc 或撤销键可取消待提交的操作。准备时可缩放、用中键平移视图，选区移动或复制期间继续按方向键会合并为下一次微调。Ctrl+C、Ctrl+D 或另存快捷键可排队一项，提交成功后执行。其他编辑和关闭要等本次操作完成，避免误操作旧版草稿。取消、草稿过期或任一固体无效时不会提交部分修改。剪切放置、组合对象、旋转等仍使用原流程。
+
+当大选区超过静态几何缓存容量时，Vulkan 三维视图分块并行准备可见面，按文档顺序绘制。遇到需要透明合成的面或超出临时容量的分块，按原顺序重新处理该块。
+
+松手后的后台任务还会准备固体范围、图层和材质统计。场景至少有 32,768 个固体，仅含 worldspawn、无隐藏对象和图层成员、未启用警戒框时，后台同时绘制二维线框、选区和静态三维画面。Vulkan 使用独立的离屏设备，界面线程保留自己的设备。软件回退时直接在后台绘制图像。提交前检查文档、版本，显示前检查视角、像素大小、绘制选项和贴图。后台完成几何计算后才读取视角和窗口尺寸。绘制期间若视图再变，后台最多补画一次，仍有变化时按当前视图正常重绘。等待时二维底图会随缩放、平移和窗口尺寸调整，三维保留上一帧和与之对齐的外框。选区完成后直接显示最终结果，跳过中间的空选区刷新。直接呈现、动态天空、动画、灯光预览等仍走常规三维绘制。后台工作期间可看到目标外框，完整结果要等操作提交。测试分别记录事件返回、最长回调间隔和完成时间。
+
+场景网格缓存按新草稿的固体数量预留空间，避免复制后整表扩容。全选首个 worldspawn 的 Valve 220 固体做平移或整组复制时，分块写入并检查每个固体的闭合与坐标范围，保留贴图锁定设置，复制时重新分配组合编号。部分选区、混合实体、旋转和传统格式继续使用通用逻辑。Ctrl+C 对完整且与当前草稿匹配的世界固体直接提取 MAP 片段，Ctrl+V 仍会校验剪贴板数据。特殊粘贴对话框沿用原有提交路径。
+
+使用 [压力图生成器](../../tools/performance/brush_stress.py) 和 [操作与实测记录](../../docs/performance/BRUSH_SELECTION.md) 复测。普通回归运行 `gams_ui_tests --gtest_filter=BrushSelection.*:BrushClipboard.*:BrushStamp.*:SpecialPaste.*`。
+
+## F5 大小场景遮挡与阴影
+
+第 23 轮按场景笔刷数调整遮挡网格。最长边的目标格数取笔刷数平方根的 8 倍，限制在 640～1280 格，向上取整得到每格的像素边长。1004×647 下，Reef 用 2×2 像素一格，Abyss_mdl 仍逐像素检查。只调整 CPU 遮挡检查，输出分辨率不变。矩形范围没能确认遮挡时，再按凸多边形向外扩张的轮廓查深度，写入仍用向内收缩的轮廓。
+
+`WalkGpu` 复用候选面、顶点和光照请求的空间。每帧重置深度，每批清空面和请求，切换文档时释放。局部光的首条阴影射线被挡时，`WalkLighting` 尝试验证包含所有采样点的盒子能否在到达光源前整体穿过同一块实体。无法确定时继续逐点检查。太阳光和硬件阴影沿用各自的判断。
+
+相关用例覆盖三角形露出一角、窄缝、深度接近、切换文档和部分遮光。详见[实测报告](../../docs/performance/VULKAN_ROUND23.md)与[复测步骤](../../benchmarks/round23/README.md)。
+
+## F5 笔刷准备和光照采样
+
+第二十二轮在 Vulkan 漫游的不透明明暗绘制中按屏幕列扫描遮挡范围。最长边不超过 1280 像素时逐像素检查，更大的视口按整数格检查。只保留正深度浮点数的高 16 位，同一深度区间内的面继续绘制。已经完全被遮住的面不进入光照队列。后出现的近墙也能在最多 32,768 个候选面之间生效，实际采样仍按每批最多 384 面执行。
+
+`WalkLighting::sampleSurfaces` 在同一批中为采样数相同的暗面共用初始环境光数据。局部光在所有采样点背面时跳过该光源。阴影射线查找复用方向分量的倒数，近平行或擦边时使用原来的逐轴判断。未改变采样间隔、光源数量、视距或阴影开关。
+
+`GAMS_PRESENT_TRACE=1` 的 `r22lit` 行列出光照采样和面提交的 CPU 微秒数、入队面数与实际提交面数。两项时间都已计入 `r12cpu` 的 `brushes_us`，不可重复相加。常规测速关闭追踪。见[第二十二轮实测](../../docs/performance/VULKAN_ROUND22.md)和[合成复测](../../benchmarks/round22/README.md)。
+
+## F5 首次转向和固定镜头
+
+Vulkan 漫游的明暗绘制开启空间剔除时，`WalkCoverage` 先检查整个笔刷的包围盒。只有附近不透明面已经遮住整个投影范围时才提前跳过。跨近裁切面或投影不确定时仍检查各面。关闭空间剔除可以对照画面。
+
+`WalkLighting` 的静态光照结果和常亮层共用采样数组。前台与预取缓存使用相同的字节估算，主缓存预算仍为 32 MiB。局部光优先从灯一侧查找遮挡物，太阳光仍检查最近交点和天空。只有所有采样都等于默认环境光的面才使用 `WalkGpu` 共享的 1×1 光照纹理。重新开灯时，变化的面使用各自的纹理。切换文档时释放共享纹理。
+
+动态笔刷顶点缓冲区扩容时额外预留本次需求的四分之一，上限 1 MiB。预留失败按实际大小重试，只上传本帧使用的数据。静态世界和选区缓冲区维持原策略。
+
+用 `WalkEntities.FixedTurn*`、`WalkEntities.VulkanTurn*`、`WalkEntities.VulkanWalkSkips*` 和 `VulkanLifetime.Turning*` 检查缓存、开关灯、遮挡孔洞及缓冲区复用。用 `ViewPerformance.MapMotion` 分开测量进入 F5、首次转向和同一镜头的再次绘制。见[第二十一轮实测](../../docs/performance/VULKAN_ROUND21.md)和[复测步骤](../../benchmarks/round21/README.md)。
+
+## 透视线框的模型点选
+
+开启空间剔除时，`MapViewport::pickPerspective` 先用 `ModelPickRay` 排除鼠标射线够不到的模型，再对剩余模型调用 `MapModel::hitDistance`。同一次点选中，共用网格、序列和身体组的实例只计算一次当前姿态的局部包围盒。每个实例单独应用旋转、缩放和平移。线框按深度保留原有的 1.5 像素容差，纹理模式的单像素查询不额外扩张范围。关闭空间剔除可用来逐个检测对照。
+
+运行 `ViewPerformance.WirePick*` 核对候选数、线框擦边和动画姿态，运行 `MapEditor.PerspectiveDragsVisibleModelAndSpritePixelsWithSharedDestinationWire` 检查选中和拖动。点击到高亮的实测使用 DXGI 检查新旧两个模型的颜色，见[第二十轮报告](../../docs/performance/VULKAN_ROUND20.md)和[复测脚本](../../benchmarks/round20/README.md)。
+
+## 真实 MAP 的线框转向与 F5 光照
+
+Vulkan 将静止模型的线框顶点和边索引一起保留在缓存中。线框与实心模型分开保存，模型正在播放的姿势仍按时间更新。模型和标记共用顶点缓冲区，申请至少 64 KiB 时再预留 64 KiB。转身时新出现的少量标记可以直接写在模型后面。用 `ViewPerformance.VulkanShadedTurnKeepsResidentPoseWhenMarkerEntersView` 检查 F5 所用的明暗模式。用 `ViewPerformance.VulkanWireReusesStoppedPoseAcrossTurnsAndStyleChanges` 检查上传量、动画和模式切换后的逐像素结果。
+
+F5 首次转向时，Vulkan 明暗视图先判断哪些表面完全被挡住，再计算光照。启用空间剔除时，`WalkCoverage` 每帧按当前镜头重建遮挡表。只有不透明面完全盖住格内所有像素采样点时，才把保守的深度上限记入格子。待测面的最近点必须比覆盖它的每个格子都远，才会跳过该面。镂空贴图、半透明物体和不确定的边界不会用于遮挡。移动后重新判断，被挡住的墙仍参与阴影计算。用 `WalkEntities.VulkanWalkSkipsHiddenLightmapsAndRestoresThemThroughOpenings` 比较开启和关闭剔除的画面。
+
+实际漫游走过 0.1 秒后，`WalkLighting::prepareAhead` 优先处理当前视野中的固定结构，包括 `worldspawn`、`func_detail`、`func_group`、`func_wall` 和 `func_illusionary`。这份名单只决定哪些面可以提前计算，不改变投影规则。移动门和透明度动画不参与预取。每个后台任务先检查当前视野，找不到待算的面时，再向镜头两侧检查最多 128 个笔刷。按笔刷中心筛选前方半个空间，保留远裁切限制，每路在一次漫游中顺序扫描一次。
+
+预取限于软件阴影、1 至 128 个光源，跳过实时材质光照预览。少于 6 个逻辑处理器时最多一个后台任务，其余最多两个。每个任务最多收集 96 个面，或累计达到 4096 个采样点时停止加入。光照缓存达到预算的一半后停止预取，前台用到尚未就绪的表面时直接计算。
+
+开启大缓存且 Vulkan 设备有足够空间时，`WalkGpu::preloadLightmaps` 每帧最多检查 32 张、提前上传 128 KiB。等待队列只存最多 8192 个面编号，跳过缓存中已经淘汰的内容。光照纹理达到 8192 张或纹理缓存使用达到预算的四分之三后停止提前上传。仍按当前灯光开关和闪烁状态绘制。
+
+用 `WalkEntities.WalkAhead*` 检查不同实体的同号笔刷、移动门、切灯和任务生命周期。用 `WalkEntities.VulkanTurnReusesPreparedLightmapsAndRefreshesSwitches` 核对转向后上传量和逐像素结果。实测与限制见[第十九轮复测](../../docs/performance/VULKAN_ROUND19.md)。
+
+阴影查找按包围盒表面积和笔刷数量估算查询成本，减少同一条光线反复进入重叠区域的次数。CPU 将新光照贴图分组计算，大面还可以按灯分开计算。无法确认整块遮挡时逐点检测，阳光继续寻找最近的表面并检查 SKY。按光源原顺序合并后再写缓存。测试用 `WalkEntities.BatchedShadows*`、`WalkEntities.SplitWall*` 和 `WalkEntities.LargeShadow*`。
+
+`ViewPerformance.MapMotion` 需要显式指定本地 MAP 副本和未使用的 CSV 路径。默认跳过。固定轨迹与实窗操作的区别见[第十七轮复测](../../docs/performance/VULKAN_ROUND17.md)和[首次转向对照](../../docs/performance/VULKAN_ROUND18.md)。
+
 ## beta.20 设置与缩放回归
 
 MSVC 32 位版本为链接桌面模块的程序开启 `/LARGEADDRESSAWARE`，以便在 64 位 Windows 上使用更大的地址空间。复测纹理缓存时，需在同一进程中先跑密集网格和大场景测试，再跑 `VulkanLifetime.PressureEvictsUnusedTexturesBeforeReuploadingVisibleOnes`。单独跑纹理测试未复现之前的分配失败。
@@ -1036,3 +1284,15 @@ Vulkan 支持索引线段。普通笔刷选择使用索引范围着色，编辑�
 直出开关仍默认关闭。原生尺寸的 Windows Vulkan 视口可以在选择世界笔刷时沿用 GPU 选中色。平移预览使用透明辅助层，F5 只上传顶部提示所占的区域。面编辑、控制柄、连线、特殊预览、非原生分辨率及无法在 GPU 上完成的图层仍可回到 Qt 合成。通过 `GAMS_INTERACTION_TRACE=1` 查阅状态、点选、重绘及交换链记录，通过 `GAMS_PRESENT_TRACE=1` 另查分段计时。计时会增加开销，仅用于诊断。
 
 单个常驻不透明笔刷改变时，先检查世界几何布局、材质、顶点数和批次。兼容时仅重写对应顶点并扩大受影响的可见性包围盒。跨页时使所有涉及的摘要失效，下一次重建再生成。多笔刷、材质替换、拓扑变化及超预算尾段等情况仍经原来的重建流程。反复移动可能使包围盒偏大，直至重新建立布局。见[第十二轮验证记录](../../docs/performance/VULKAN_ROUND12.md)。
+
+## 固体右键转换成 MDL
+
+选择工具的 2D、3D 右键菜单共用「转换成 MDL…」。默认合并选区，也可按地图顺序每个固体生成一个文件。输出使用原始 WAD 的第 0 级索引像素与调色板，保留透明索引、贴图重复和世界坐标投影，跳过工具面。使用一个根骨骼、单帧 idle 和各自独立显示的分块。模型原点取包围盒中心。
+
+先在工程 `models/gams/` 中暂存全部文件，逐个用 `mdl::open` 回读，重名拒绝覆盖。整批成功才把草稿选区替换为 `env_sprite`，一次撤销可恢复固体。静态模型不提供碰撞、封图和旧实体功能。此操作不改写磁盘上的 MAP。参见 [操作说明](../../docs/manual/compiler.md#把固体转成模型并打包)。
+
+[转换边界与真实 BSP 编译测试](../../docs/qa/brush-mdl.md)
+
+## Beta 21 更新来源
+
+启动检查与「帮助 → 检查更新…」共用 GitHub Releases 的签名清单，按当前程序位数选择安装包。旧版用户需手动从 GitHub 下载一次。签名、打包和测试见[更新说明](../../services/updates/README.md)。

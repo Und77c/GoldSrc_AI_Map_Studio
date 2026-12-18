@@ -16,7 +16,7 @@ struct MapSourceInfo {
 };
 qsizetype sourceLineBreaks(QByteArrayView text);
 Result<QString> hashFile(const QString& path);
-inline constexpr qint64 maxMapBytes = 128LL * 1024 * 1024;
+inline constexpr qint64 maxMapBytes = 768LL * 1024 * 1024;
 inline constexpr qsizetype maxMapNodes = 262144;
 Result<QByteArray> readMapBytes(const QString& path);
 Result<MapSourceInfo> mapInfo(const QString& path);

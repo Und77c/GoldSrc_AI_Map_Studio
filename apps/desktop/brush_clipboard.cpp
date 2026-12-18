@@ -1,6 +1,8 @@
 #include "ui_language.h"
 #include "brush_clipboard.h"
+#include "brush_batch.h"
 #include "brush_selection.h"
+#include "core/map_core/document_edit.h"
 #include "core/map_core/source.h"
 #include <cmath>
 
@@ -87,13 +89,20 @@ Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std
             if (!point) return invalid(uiText("点实体需要唯一的有效 origin。"));
             clip.points.append(*point);
         }
-        for (const auto& b : e.brushes) {
-            if (stop.stop_requested())
-                return Error{"shape.cancelled", {}, {}};
-            auto stamp = BrushStamp::fromParsed(clip.source, b);
-            if (!stamp)
-                return stamp.error();
-            const auto& mesh = stamp.value().mesh_;
+        std::array<QList<BrushStamp>,8> parts;
+        auto ready = prepareBrushBatch(e.brushes.size(), [&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
+            parts[slice].reserve(end-begin);
+            for (auto i = begin; i < end; ++i) {
+                if (stop.stop_requested()) return Error{"shape.cancelled", {}, {}};
+                auto stamp = BrushStamp::fromParsed(clip.source, e.brushes[i]);
+                if (!stamp) return stamp.error();
+                parts[slice].append(stamp.value());
+            }
+            return true;
+        });
+        if (!ready) return ready.error();
+        for (auto& part : parts) for (auto& stamp : part) {
+            const auto& mesh = stamp.mesh_;
             if (clip.stamps.isEmpty()) {
                 low = mesh.low;
                 high = mesh.high;
@@ -103,7 +112,7 @@ Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std
                 high[axis] = std::max(high[axis], mesh.high[axis]);
             }
             clip.ghosts.insert({-2, int(clip.stamps.size())});
-            clip.stamps.append(stamp.value());
+            clip.stamps.append(std::move(stamp));
         }
     }
     if (clip.stamps.isEmpty() && clip.points.isEmpty())
@@ -115,6 +124,7 @@ Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std
             high[axis] = std::max(high[axis], p[axis]);
         }
     clip.anchor = (low + high) * 0.5f;
+    clip.extent = (high - low) * 0.5f;
     return clip;
 }
 Result<BrushClipboard> BrushClipboard::fromSingleBrush(const QByteArray& raw) {
@@ -164,7 +174,35 @@ Result<PastedSelection> BrushClipboard::pasteCut(MapDraft& d, const PasteSeries&
     d.publish(std::move(staged.current_), staged.nextId_, "paste_cut");
     return paste;
 }
-Result<PastedSelection> BrushClipboard::pasteSeries(MapDraft& d, const PasteSeries& options) const {
+BrushClipboard BrushClipboard::movingWorld(std::shared_future<std::shared_ptr<MapDraft>> snapshot,
+                                           BrushKeys keys, QVector3D low, QVector3D high) {
+    // Only the portable clipboard owns the serialized brushes.
+    BrushClipboard clip(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}").value());
+    clip.movedWorld = std::move(snapshot);
+    clip.ghosts = std::move(keys);
+    clip.anchor = (low+high)*.5f;
+    clip.extent = (high-low)*.5f;
+    return clip;
+}
+Result<PastedSelection> BrushClipboard::pasteSeries(MapDraft& d, const PasteSeries& options,
+                                                       const BrushScene* previous, BrushScene* prepared) const {
+    if (localWorld()) {
+        std::shared_ptr<MapDraft> moved;
+        try { moved = movedWorld.get(); }
+        catch (const std::future_error&) {}
+        if (!moved || options.copies!=1 || !options.degrees.isNull() || d.document().entities().isEmpty() ||
+            moved->document().entities().size()!=1 || moved->document().entities().first().brushes.size()!=ghosts.size() ||
+            !d.acceptsFragmentEncoding(moved->document().originalBytes()))
+            return invalid(uiText("无法读取移动后的固体，请重新复制。"));
+        const auto first = d.document().entities().first().brushes.size();
+        auto fast = BrushSelection::translateWorld(d,moved->document(),nullptr,options.offset,true,true,previous,prepared);
+        if (!fast) return fast.error();
+        if (!fast.value()) return invalid(uiText("无法向目标地图粘贴此选区。"));
+        PastedSelection copy;
+        copy.brushes.reserve(ghosts.size());
+        for (int i=0;i<ghosts.size();++i) copy.brushes.insert({d.entityIdAt(0),int(first)+i});
+        return copy;
+    }
     return pasteCopies(d, options, false);
 }
 Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeries& options, bool movingFirst) const {
@@ -191,6 +229,16 @@ Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeri
         return invalid(uiText("需要一个可编辑的 worldspawn。"));
     const auto& destWorld = d.document().entities()[d.rowOfEntity(world)];
     const int firstBrush = int(destWorld.brushes.size());
+    if (options.copies==1 && options.degrees.isNull() && source.entities().size()==1 && stamps.size()>=512) {
+        auto fast = BrushSelection::translateWorld(d,source,nullptr,options.offset,true,true);
+        if (!fast) return fast.error();
+        if (fast.value()) {
+            PastedSelection copy;
+            copy.brushes.reserve(stamps.size());
+            for (int i=0;i<stamps.size();++i) copy.brushes.insert({world,firstBrush+i});
+            return copy;
+        }
+    }
     QByteArray worldBrushes, owners;
     const auto step = BrushRotation::xyz(options.degrees);
     BrushRotation rotation;
@@ -227,19 +275,32 @@ Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeri
         if (!result)
             return invalid(uiText("第 %1 份：%2").arg(i).arg(result.error().message));
     }
-    BrushSelection::Replacements changes;
-    if (!worldBrushes.isEmpty()) {
-        const auto pos = destWorld.span.end - 1;
-        changes.insert(pos, {{pos, pos}, '\n' + worldBrushes});
-    }
-    if (!owners.isEmpty()) {
-        const auto pos = d.document().originalBytes().size();
-        changes.insert(pos, {{pos, pos}, '\n' + owners});
-    }
     const int perCopy = int(source.entities().size()) - 1;
-    auto result = BrushSelection::commit(d, changes, "paste_selection", {}, options.copies * perCopy);
-    if (!result)
-        return result.error();
+    if (owners.isEmpty() && !worldBrushes.isEmpty() && d.document().region()==MapRegion::Known) {
+        // Reuse the unchanged world prefix. appendMapBrushes supplies the final newline.
+        worldBrushes.chop(1);
+        const auto row = d.rowOfEntity(world);
+        auto parsed = appendMapBrushes(d.document(),row,worldBrushes);
+        if (!parsed) return parsed.error();
+        if (parsed.value().entities().size()!=firstNewRow || parsed.value().region()!=MapRegion::Known ||
+            parsed.value().entities()[row].brushes.size()!=firstBrush + options.copies * stamps.size())
+            return invalid(uiText("无法安全写入整组选区。"));
+        auto next = d.current_;
+        next.document = parsed.value();
+        d.publish(std::move(next),d.nextId_,"paste_selection");
+    } else {
+        BrushSelection::Replacements changes;
+        if (!worldBrushes.isEmpty()) {
+            const auto pos = destWorld.span.end - 1;
+            changes.insert(pos, {{pos, pos}, '\n' + worldBrushes});
+        }
+        if (!owners.isEmpty()) {
+            const auto pos = d.document().originalBytes().size();
+            changes.insert(pos, {{pos, pos}, '\n' + owners});
+        }
+        auto result = BrushSelection::commit(d, changes, "paste_selection", {}, options.copies * perCopy);
+        if (!result) return result.error();
+    }
     PastedSelection selected;
     for (int copy = 0; copy < options.copies; ++copy)
         for (int row = 0; row < source.entities().size(); ++row) {
@@ -264,23 +325,36 @@ Result<bool> BrushClipboard::appendCopy(const MapDraft& d, int world, QVector3D 
     for (int row = 0; row < source.entities().size(); ++row) {
         const auto& e = source.entities()[row];
         BrushSelection::Replacements patches;
-        for (const auto& b : e.brushes) {
-            const auto& stamp = stamps[member++];
-            const auto old = stamp.mesh_.group;
+        const auto count = e.brushes.size();
+        for (qsizetype i=0; i<count; ++i) {
+            const auto old = stamps[member+i].mesh_.group;
             if (!old.isNull() && !groups.contains(old))
                 groups.insert(old, QUuid::createUuid());
-            auto raw = stamp.placedBytes(d, world, delta, groups.value(old), rotation, anchor);
-            if (!raw)
-                return raw.error();
-            auto checked = BrushStamp::read(raw.value());
-            if (!checked)
-                return checked.error();
-            if (worldBrushes.size() + owners.size() + raw.value().size() + 1 > budget)
+        }
+        QList<QByteArray> prepared(count);
+        auto* output = prepared.data();
+        auto ready = prepareBrushBatch(count, [&](qsizetype begin, qsizetype end, int) -> Result<bool> {
+            for (auto i = begin; i < end; ++i) {
+                const auto& stamp = stamps[member+i];
+                auto raw = stamp.placedBytes(d, world, delta, groups.value(stamp.mesh_.group), rotation, anchor);
+                if (!raw) return raw.error();
+                auto checked = BrushStamp::read(raw.value());
+                if (!checked) return checked.error();
+                output[i] = raw.value();
+            }
+            return true;
+        });
+        if (!ready) return ready.error();
+        member += int(count);
+        for (qsizetype i=0; i<count; ++i) {
+            const auto& raw = prepared.at(i);
+            const auto& b = e.brushes[i];
+            if (worldBrushes.size() + owners.size() + raw.size() + 1 > budget)
                 return invalid(uiText("结果超出 MAP 大小限制。"));
             if (!row)
-                worldBrushes += raw.value() + '\n';
+                worldBrushes.append(raw).append('\n');
             else
-                patches.insert(b.span.begin, {b.span, raw.value()});
+                patches.insert(b.span.begin, {b.span, raw});
         }
         if (!row)
             continue;

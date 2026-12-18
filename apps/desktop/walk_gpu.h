@@ -22,6 +22,9 @@ struct BrushTextureStats {
     size_t live{}, pending{}, uploads{};
 };
 struct WalkLightmap;
+struct WalkBatch;
+struct WalkQueue;
+class WalkLighting;
 struct VulkanRayDevice;
 struct MapModel;
 struct MapSprite;
@@ -43,7 +46,8 @@ class WalkGpu {
     bool begin(QSize size, float focalRatio, bool filter, bool masked, int gridStep = 0, bool uvGrid = false);
     enum class BrushPass { Stream, Upload, Reuse, StreamSelection };
     BrushPass prepareStaticBrushes(const BrushScene&, const EditorCamera&, const QHash<QString, QImage>&,
-                                   RenderStyle, int hiddenGroups, int selectedBspEntity = -1);
+                                   RenderStyle, int hiddenGroups, int selectedBspEntity = -1,
+                                   bool denseSelection = false);
     void wireBrush(const SceneBrush&, int hiddenGroups);
     void wireSprite(QRectF bounds, float z, bool selected);
     void stationaryHighlight(const BrushKeys& selection, int entity, int brush);
@@ -52,9 +56,19 @@ class WalkGpu {
     const QList<qsizetype>& compositedBrushes() const;
     struct ToolFace { QVector3D inward, center; float distance; int index; };
     std::span<const ToolFace> toolFaces(qsizetype brush) const;
+    void preloadLightmaps(WalkLighting&);
+    void reserveWalkVertices(bool last);
+    void groupLightmaps(const WalkQueue&, size_t first, size_t count);
+    WalkBatch& walkBatch();
     void face(const QList<WalkViewVertex>& polygon, FaceKey key, const QImage* texture, QRgb flat, float shade,
               const WalkLightmap* lighting, bool selected, bool sky = false,
-              QRect blendBounds = {}, int alpha = 255, bool transientWorld = false);
+              QRect blendBounds = {}, int alpha = 255, bool transientWorld = false) {
+        faceSpan({polygon.constData(),size_t(polygon.size())},key,texture,flat,shade,lighting,selected,sky,
+                 blendBounds,alpha,transientWorld);
+    }
+    void faceSpan(std::span<const WalkViewVertex> polygon, FaceKey key, const QImage* texture, QRgb flat, float shade,
+                  const WalkLightmap* lighting, bool selected, bool sky,
+                  QRect blendBounds = {}, int alpha = 255, bool transientWorld = false);
     bool configureSky(const EditorCamera&, QSize pixels);
     void model(const MapModel&, const EditorCamera&, const QMatrix4x4& view, RenderStyle, int entity, bool selected);
     // Vulkan skips depth readback for an empty list. The image may own new storage.

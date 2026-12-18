@@ -143,7 +143,11 @@ static QImage decodeImage(const wad::Archive& archive, int entry, int mip, int b
     }
     return pixels;
 }
-QImage EditorMaterials::image(int row, int mip) const {
+QImage EditorMaterials::originalImage(const QString& name) const {
+    const int row = find(name);
+    return row < 0 ? QImage{} : image(row, 0, true);
+}
+QImage EditorMaterials::image(int row, int mip, bool original) const {
     const auto& m = rows[row];
     const auto& s = sources[m.source];
     auto* archive = archives.object(m.source);
@@ -155,7 +159,7 @@ QImage EditorMaterials::image(int row, int mip) const {
         if (!archives.insert(m.source, archive, archiveCost(*archive)))
             return {};
     }
-    return decodeImage(*archive,m.entry,mip,brightness_);
+    return decodeImage(*archive,m.entry,mip,original ? 100 : brightness_);
 }
 QPixmap EditorMaterials::thumbnail(int row) const {
     if (row < 0 || row >= rows.size())

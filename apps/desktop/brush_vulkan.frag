@@ -15,6 +15,7 @@ layout(location=4) flat in int diffuseIndex;
 layout(location=5) flat in vec4 pickingId;
 layout(binding=1) uniform sampler2D diffuse[8];
 layout(binding=2) uniform sampler2D lightmap;
+layout(binding=3) uniform sampler2DArray lightLayers;
 layout(location=0) out vec4 result;
 layout(location=1) out vec4 entityId;
 bool onLine(float coordinate, float stepSize, float footprint) {
@@ -83,7 +84,9 @@ void main() {
     }
     if (camera.focalGridMask.w != 0.0 && sampleColor.a < .5) discard;
     bool overlay = camera.tint.y > 0.0;
-    vec3 light = overlay ? vec3(1) : texture(lightmap,lightCoord).rgb;
+    vec3 light = overlay ? vec3(1) : (diffuseIndex < 0
+        ? textureLod(lightLayers,vec3(lightCoord,float(-1-diffuseIndex)),0.0).rgb
+        : textureLod(lightmap,lightCoord,0.0).rgb);
     vec3 rgb = clamp(sampleColor.rgb * color.rgb * light,0.0,1.0);
     rgb = camera.tint.x == 1.0 ? vec3(255,69,69)/255.0 : mix(rgb,vec3(1,0,0),max(color.a,camera.tint.x));
     if (camera.sky.x > 0.0) {

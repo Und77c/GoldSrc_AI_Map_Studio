@@ -1,6 +1,7 @@
 #pragma once
 #include "brush_stamp.h"
 #include <stop_token>
+#include <future>
 
 namespace gams {
 struct PasteSeries {
@@ -17,6 +18,11 @@ struct PastedSelection {
 // Portable MAP fragment. Row zero carries world geometry, other rows carry brush entities.
 class BrushClipboard {
   public:
+    // In-process whole-world copy: the extent is known before the moved
+    // document is ready. Only a placement worker may consume its snapshot.
+    static BrushClipboard movingWorld(std::shared_future<std::shared_ptr<MapDraft>>, BrushKeys,
+                                      QVector3D low, QVector3D high);
+    bool localWorld() const { return movedWorld.valid(); }
     static Result<BrushClipboard> capture(const MapDraft&, const BrushKeys&);
     static Result<BrushClipboard> read(const QByteArray&, std::stop_token stop = {});
     static Result<BrushClipboard> readAssembly(const QByteArray&);
@@ -24,10 +30,12 @@ class BrushClipboard {
     const QList<QVector3D>& previewPoints() const { return points; }
     static Result<BrushClipboard> fromSingleBrush(const QByteArray&);
     static Result<BrushClipboard> fromPoint(const QByteArray&);
-    Result<PastedSelection> pasteSeries(MapDraft&, const PasteSeries&) const;
+    Result<PastedSelection> pasteSeries(MapDraft&, const PasteSeries&, const BrushScene* previous=nullptr,
+                                       BrushScene* prepared=nullptr) const;
     Result<PastedSelection> pasteCut(MapDraft&, const PasteSeries&, const BrushKeys& originals, int originalPoint) const;
     QByteArray bytes() const { return source.originalBytes(); }
     QVector3D center() const { return anchor; }
+    QVector3D halfSize() const { return extent; }
     void appendPreview(BrushScene&) const;
     const BrushKeys& previewKeys() const { return ghosts; }
     bool canVaryTerrain() const;
@@ -40,11 +48,12 @@ class BrushClipboard {
     Result<bool> appendCopy(const MapDraft&, int world, QVector3D delta, const BrushRotation&, const PasteSeries&,
                             const QHash<QByteArray,QByteArray>& names, QByteArray& worldBrushes, QByteArray& owners) const;
     explicit BrushClipboard(MapDocument doc) : source(std::move(doc)) {}
+    std::shared_future<std::shared_ptr<MapDraft>> movedWorld;
     MapDocument source;
     QList<BrushStamp> stamps;
     QList<QVector3D> points;
     bool assembly_{};
     BrushKeys ghosts;
-    QVector3D anchor;
+    QVector3D anchor, extent;
 };
 } // namespace gams

@@ -23,6 +23,7 @@
 #include <QFileInfo>
 #include <QTemporaryDir>
 #include "apps/desktop/map_models.h"
+#include "apps/desktop/model_pick.h"
 
 namespace gams {
 TEST(ViewPerformance, MipmapDecisionIgnoresPaddingAndDetectsLastTransparentTexel) {
@@ -109,13 +110,17 @@ TEST(ViewPerformance, Round11TurbineMatrix) {
     for (auto name : {"Reef","Surge","Shelf","Drop","Abyss","Abyss_static","Abyss_mdl","Abyss_spr","Abyss_empty","Overflow"}) {
         SCOPED_TRACE(name);
         const auto path = dir.filePath(QString(name)+".map");
-        const auto doc = MapDocument::read(path);
         if (QString(name) == "Overflow") {
+            // Thirty-two copies of this historical grid exceed the dense face budget.
+            const auto single = MapDocument::read(path);
+            ASSERT_TRUE(single);
+            const auto doc = MapDocument::parse(single.value().originalBytes().repeated(32));
             ASSERT_FALSE(doc);
             EXPECT_EQ(doc.error().code,"map.budget");
             std::cout << "Overflow map.budget" << std::endl;
             continue;
         }
+        const auto doc = MapDocument::read(path);
         ASSERT_TRUE(doc);
         MapDraft draft(doc.value(),path);
         const auto scene = BrushScene::build(draft);
@@ -598,6 +603,46 @@ TEST(ViewPerformance, VulkanBudgetBoundariesAndVisibleTail) {
     }
 }
 
+TEST(ViewPerformance, VulkanSelectionCoalescesAdjacentBrushesAndPreservesGaps) {
+    if (QGuiApplication::platformName()=="offscreen") GTEST_SKIP();
+    auto doc = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(doc);
+    MapDraft draft(doc.value());
+    BrushKeys all;
+    for (int i=0;i<12;++i) {
+        const double y = i*4.-24;
+        ASSERT_TRUE(draft.addBox({64,y,-8},{70,y+3,8},"A"));
+        all.insert({0,i});
+    }
+    const auto scene = BrushScene::build(draft);
+    EditorCamera camera;
+    camera.eye = {};
+    camera.yaw = camera.pitch = 0;
+    camera.cacheStaticBrushes = camera.largeCache = true;
+    WalkGpu gpu;
+    for (auto style : {RenderStyle::Wireframe,RenderStyle::Shaded}) {
+        auto draw = [&](const BrushKeys& keys) {
+            return renderMapGpu(gpu,scene,camera,{256,128},{},-1,-1,keys,{},style,true);
+        };
+        const auto plain = draw({});
+        ASSERT_FALSE(plain.isNull());
+        const auto draws = gpu.stats().draws;
+        const auto full = draw(all);
+        EXPECT_NE(plain,full);
+        EXPECT_EQ(gpu.stats().draws,draws);
+        EXPECT_EQ(full,draw(all));
+        EXPECT_EQ(gpu.stats().geometryBytes,0);
+        auto partial = all;
+        partial.remove({0,6});
+        const auto gap = draw(partial);
+        EXPECT_NE(gap,full);
+        EXPECT_NE(gap,plain);
+        EXPECT_LE(gpu.stats().draws,draws+2);
+        EXPECT_EQ(full,draw(all));
+        EXPECT_EQ(plain,draw({}));
+    }
+}
+
 TEST(ViewPerformance, Round11IndexedWireVulkan) {
     if (QGuiApplication::platformName() == "offscreen") GTEST_SKIP();
     auto doc = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
@@ -904,6 +949,128 @@ TEST(ViewPerformance, VulkanParallelSpriteLayersPreserveEqualDepthSelectionAndCl
         EXPECT_EQ(draw(true),serial);
         EXPECT_EQ(gpu.stats().readbackBytes,128*96*4);
     }
+}
+
+TEST(ViewPerformance, WirePickRejectsDistantFansBeforeTestingTriangles) {
+    MapModels models;
+    models.refreshBsp(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/synthetic.bsp"),
+        {ScenePoint{1,{240,40,28},"cycler"}},{},[](int,const char* k) -> QString {
+            return std::strcmp(k,"model") ? "" : "workshop_fan.mdl";
+        });
+    ASSERT_TRUE(models.get(1));
+    auto fan = *models.get(1);
+    const QVector3D eye(-16,0,64), ray(1,40.f/256,0);
+    constexpr float tolerance = .0012f;
+    ModelPickRay pick(eye,ray,0,tolerance);
+    int candidates = 0;
+    float nearest = 32768;
+    for (int i=0; i<256; ++i) {
+        fan.transform.setToIdentity();
+        fan.transform.translate(240,40+80*((i+1)%256),28);
+        if (!pick.intersects(fan,nearest)) continue;
+        ++candidates;
+        nearest = fan.hitDistance(eye,ray,nearest,0,tolerance);
+    }
+    EXPECT_LT(nearest,32768);
+    EXPECT_EQ(candidates,1);
+}
+
+TEST(ViewPerformance, WirePickKeepsGrazingEdgesAndMatchesAnimatedTriangles) {
+    MapModels models;
+    models.refreshBsp(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/synthetic.bsp"),
+        {ScenePoint{1,{1000,0,-36},"cycler"}},{},[](int,const char* k) -> QString {
+            return std::strcmp(k,"model") ? "" : "workshop_fan.mdl";
+        });
+    ASSERT_TRUE(models.get(1));
+    auto fan = *models.get(1);
+    // A parallel ray one unit outside the wheel still touches its rendered line.
+    const QVector3D eye(0,27,0), forward(1,0,0);
+    constexpr float tolerance = .0015f;
+    ASSERT_EQ(fan.hitDistance(eye,forward,2000,0),2000);
+    ASSERT_LT(fan.hitDistance(eye,forward,2000,0,tolerance),2000);
+    ModelPickRay edge(eye,forward,0,tolerance);
+    EXPECT_TRUE(edge.intersects(fan,2000));
+    EXPECT_FALSE(edge.intersects(fan,500));
+    for (double time : {0.,.125,.37}) {
+        for (int y=-12; y<=12; ++y) {
+            const QVector3D ray(1,y*.015f,.03f);
+            ModelPickRay pick({},ray,time,tolerance);
+            for (int i=0; i<6; ++i) {
+                fan.transform.setToIdentity();
+                fan.transform.translate(260+110*i,20*i-50,-20);
+                fan.transform.rotate(43*i,0,0,1);
+                fan.transform.rotate(-9*i,0,1,0);
+                fan.transform.scale(.5f+.18f*i);
+                const float limit = y%2 ? 400.f : 32768.f;
+                const auto reference = fan.hitDistance({},ray,limit,time,tolerance);
+                const auto actual = pick.intersects(fan,limit) ? fan.hitDistance({},ray,limit,time,tolerance) : limit;
+                EXPECT_EQ(actual,reference) << time << " " << i << " " << y;
+            }
+        }
+    }
+}
+
+TEST(ViewPerformance, VulkanWireReusesStoppedPoseAcrossTurnsAndStyleChanges) {
+    if (QGuiApplication::platformName() != "windows") GTEST_SKIP();
+    BrushScene scene;
+    scene.points.append(ScenePoint{1,{140,0,-32},"cycler"});
+    MapModels models;
+    models.refreshBsp(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/synthetic.bsp"),
+        scene.points,{},[](int,const char* k) -> QString {
+            return std::strcmp(k,"model") ? "" : "workshop_fan.mdl";
+        });
+    ASSERT_TRUE(models.get(1));
+    EditorCamera camera;
+    camera.pitch = camera.yaw = 0;
+    camera.models = &models;
+    camera.profile = camera.largeCache = true;
+    WalkGpu gpu;
+    auto draw = [&](WalkGpu& target,RenderStyle style) {
+        return renderMapGpu(target,scene,camera,{480,320},{},-1,-1,{},{},style,true);
+    };
+    for (auto style : {RenderStyle::Wireframe, RenderStyle::Textured, RenderStyle::Wireframe}) {
+        for (double time : {0.,0.,.25,0.}) {
+            camera.modelSeconds = time;
+            camera.yaw += 1;
+            WalkGpu reference;
+            const auto frame = draw(gpu,style);
+            ASSERT_FALSE(frame.isNull());
+            ASSERT_TRUE(gpu.isVulkan());
+            EXPECT_EQ(frame,draw(reference,style));
+            if (style==RenderStyle::Wireframe && !time && camera.yaw>1)
+                EXPECT_EQ(gpu.stats().modelBytes,0);
+        }
+    }
+}
+
+TEST(ViewPerformance, VulkanShadedTurnKeepsResidentPoseWhenMarkerEntersView) {
+    if (QGuiApplication::platformName() != "windows") GTEST_SKIP();
+    BrushScene scene;
+    scene.points.append(ScenePoint{1,{140,0,-32},"cycler"});
+    scene.points.append(ScenePoint{2,{120,160,0},"light"});
+    MapModels models;
+    models.refreshBsp(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/synthetic.bsp"),
+        scene.points,{},[](int id,const char* k) -> QString {
+            return id==1 && !std::strcmp(k,"model") ? "workshop_fan.mdl" : "";
+        });
+    ASSERT_TRUE(models.get(1));
+    EditorCamera camera{{0,0,0},0,0};
+    camera.models = &models;
+    camera.profile = camera.largeCache = true;
+    WalkGpu gpu, reference;
+    auto draw = [&](WalkGpu& target) {
+        return renderMapGpu(target,scene,camera,{480,320},{},-1,-1,{},{},RenderStyle::Shaded,true);
+    };
+    ASSERT_FALSE(draw(gpu).isNull());
+    ASSERT_TRUE(gpu.isVulkan());
+    const auto initial = gpu.stats().modelBytes;
+    ASSERT_GT(initial,0);
+    camera.yaw = 32;
+    const auto frame = draw(gpu);
+    ASSERT_FALSE(frame.isNull());
+    EXPECT_EQ(frame,draw(reference));
+    EXPECT_GT(gpu.stats().modelBytes,0);
+    EXPECT_LT(gpu.stats().modelBytes,initial);
 }
 
 TEST(ViewPerformance, VulkanAnimatedPoseUpdatesOnlyChangedBones) {

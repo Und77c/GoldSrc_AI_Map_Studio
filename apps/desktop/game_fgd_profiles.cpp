@@ -20,18 +20,6 @@ const QMap<QString, QStringList>& bundledProfiles() {
 }
 }
 
-QString map2PropDefinition(const QString& program, const QString& overrideFile) {
-    if (!overrideFile.trimmed().isEmpty()) return QDir::fromNativeSeparators(overrideFile.trimmed());
-    if (program.trimmed().isEmpty()) return {};
-    return QFileInfo(program.trimmed()).dir().absoluteFilePath("map2prop.fgd");
-}
-
-QString configuredMap2PropDefinition(const QSettings& settings) {
-    if (!settings.value("editor/build/useMap2Prop").toBool()) return {};
-    return map2PropDefinition(settings.value("editor/build/map2PropProgram").toString(),
-                             settings.value("editor/tools/map2PropFgd").toString());
-}
-
 CompilerResources compilerResources(Family family, const QString& directory, ToolArchitecture architecture,
                                     const QString& sharedDirectory) {
     CompilerResources resources;

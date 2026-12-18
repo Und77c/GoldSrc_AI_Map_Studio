@@ -744,8 +744,6 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     status.setText(uiText("尚未打开工程"));
     toolResources = compilerResources(Family(family.currentIndex()), toolDir.text(),
                 ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
-    const auto propFgd = configuredMap2PropDefinition(settings);
-    if (!propFgd.isEmpty()) toolResources.fgds << propFgd;
     setupEditor(file);
     autosaveTimer.setParent(this);
     autosaveTimer.setObjectName("mapAutosaveTimer");
@@ -1044,9 +1042,6 @@ void Window::startBuild(BuildRequest req, std::optional<GamePlaytest> playtest) 
     req.smallBrushVolume = settings.value("editor/build/smallBrushVolume", defaultSmallBrushVolume).toDouble();
     req.embedTextures = settings.value("editor/build/embedTextures", true).toBool();
     req.repairCarvedSurfaces = settings.value("editor/build/repairCarvedSurfaces", false).toBool();
-    req.useMap2Prop = settings.value("editor/build/useMap2Prop").toBool();
-    req.map2PropProgram = settings.value("editor/build/map2PropProgram").toString();
-    req.studioMdlProgram = settings.value("editor/build/studioMdlProgram").toString();
     req.toolDirectory = toolDir.text().trimmed();
     if (req.toolDirectory.isEmpty())
         req.toolDirectory = bundledCompilerDirectory(Family(family.currentIndex()),
@@ -1084,7 +1079,7 @@ void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<Game
     auto a = adapter;
     ++resourceCheckGeneration;
     logArchive.clear();
-    liveMapHash = req.draft && req.snapshotBuild.isEmpty() && !req.useMap2Prop && !req.map2Curve
+    liveMapHash = req.draft && req.snapshotBuild.isEmpty() && !req.map2Curve
                       ? req.draft->map.sha256() : QString();
     console.clear();
     applyReport({});

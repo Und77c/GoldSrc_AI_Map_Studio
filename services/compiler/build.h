@@ -50,8 +50,6 @@ struct BuildRequest {
     QString expectedSnapshotId;
     QJsonArray expectedStages;
     std::optional<Map2CurveOptions> map2Curve;
-    bool useMap2Prop = false;
-    QString map2PropProgram, studioMdlProgram;
     double smallBrushVolume = defaultSmallBrushVolume;
 };
 struct BuildResult {

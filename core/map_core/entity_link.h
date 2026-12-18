@@ -2,7 +2,7 @@
 #include "draft.h"
 
 namespace gams {
-const QStringList& bindableBrushClasses(bool includeMap2Prop = false);
+const QStringList& bindableBrushClasses();
 const QStringList& pointTriggerClasses();
 inline constexpr int defaultCounterCount = 2;
 int triggerCounterCount(const QString& value);

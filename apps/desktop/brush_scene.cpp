@@ -3,6 +3,7 @@
 #include "core/map_core/brush_group.h"
 #include "brush_rotation.h"
 #include "brush_scene.h"
+#include "brush_batch.h"
 #include <QtMath>
 #include <QtConcurrentMap>
 #include <QThreadPool>
@@ -133,9 +134,6 @@ bool jointCoversFace(const BrushSurface& face, const SceneBrush& adjacent) {
         });
     });
 }
-// Keys refer to the immutable draft only while building. Each worker has
-// its own bounded table. Returned names own their data and preserve case.
-using SurfaceNames = QHash<QByteArrayView,QString>;
 static QString surfaceName(QByteArrayView raw, SurfaceNames* names) {
     if (names) {
         const auto it = names->constFind(raw);
@@ -145,8 +143,8 @@ static QString surfaceName(QByteArrayView raw, SurfaceNames* names) {
     if (names && names->size() < 4096) names->insert(raw,text);
     return text;
 }
-static bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
-                      const QString& classname, SurfaceNames* names) {
+bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
+               const QString& classname, SurfaceNames* names) {
     if (brush.region != MapRegion::Known || brush.faces.size() < 4 || brush.faces.size() > 128)
         return false;
     solid.sourceDigest = doc.sha256();
@@ -189,7 +187,11 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog, B
     SurfaceNames names;
     if (cache) {
         next.bytes = draft.document().originalBytes();
-        next.entries.reserve(cache->entries.size());
+        // Duplicating a world can double the table. Reserve for the new
+        // document so inserting the copies does not rehash all originals.
+        qsizetype capacity = 0;
+        for (const auto& owner : draft.document().entities()) capacity += owner.brushes.size();
+        next.entries.reserve(capacity);
     }
     int worldStep = 16;
     for (int row = 0; row < draft.document().entities().size(); ++row) {

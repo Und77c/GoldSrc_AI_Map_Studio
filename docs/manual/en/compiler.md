@@ -14,7 +14,7 @@ Build → Run Map (F9) opens the build dialog for the current draft. Click **Sta
 
 ## Build models and terrain
 
-Open **Tools → Map2Prop**. Select your local `map2prop.exe` and the Sven Co-op SDK’s `studiomdl.exe`, enable Map2Prop and apply. GAMS loads `map2prop.fgd` from the tool directory, or you can select it yourself. Assign the brushes to `func_map2prop` and set `outname` to a name such as `fan`. Run CSG and BSP with F9. The resulting `package.zip` contains `models/map2prop/fan.mdl`. The converted copy is in `map2prop/level.map` in the build directory. The original brushes remain editable. After a CSG-only run, select its build directory to resume with BSP.
+Select solids, right-click and choose **Convert to MDL…**. Enter a name. Solids are combined unless you choose one file per solid. Static models replace the selection in the draft and cannot seal rooms or preserve collision or entity behavior. Ctrl+Z restores the solids. Files stay in the project under `models/gams/`. A successful BSP build copies referenced models into `package/models/gams/`.
 
 For a ring, select one solid and choose the 360° ring command. Ctrl-select a second solid to connect their end faces with a bend. Adjust the direction and segment count, or the inner radius for a ring. The dashed cyan lines show the pending geometry. Press Enter in a viewport or choose Create all previews to add the solids to the draft. Ctrl+Z undoes the operation.
 

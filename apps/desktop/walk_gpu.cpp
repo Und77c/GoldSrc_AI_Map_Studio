@@ -4,12 +4,14 @@
 #include "brush_backend.h"
 #include "map_models.h"
 #include <tuple>
+#include <utility>
 #if defined(GAMS_VIEWPORT_LAB) && defined(Q_OS_WIN)
 #include "brush_d3d11.h"
 #endif
 #include "editor_render.h"
 #include "editor_sky.h"
 #include "walk_lighting.h"
+#include "walk_coverage.h"
 #include <QMatrix4x4>
 #include <cstddef>
 #include <algorithm>
@@ -26,6 +28,7 @@ using Batch = BrushGpuBatch;
 struct LightTexture {
     unsigned id{};
     QVector<QVector3D> samples;
+    int layer{-1};
 };
 struct StaticBrushKey {
     QList<SceneBrush> brushes;
@@ -35,24 +38,38 @@ struct StaticBrushKey {
     bool entityOpacity, dynamicSky, nativeSky, transparentToolTextures;
     bool fixedBspTextures;
     int selectedBspEntity;
-    bool large, batch;
+    bool large, batch, denseSelection;
 };
 // Keep the existing streamed path for scenes that would require a large initial upload.
 constexpr qsizetype staticBufferLimit = 16 * 1024 * 1024;
+constexpr qsizetype selectionBufferLimit = 192ll << 20;
+constexpr size_t wireLimit(bool large) {
+    return large && sizeof(void*)==8 ? 1536u<<20 : 128u<<20;
+}
 constexpr qsizetype textureCacheLimit = 128 * 1024 * 1024;
 constexpr qsizetype rgba32fBytes = 4 * sizeof(float);
 size_t staticVertexBudget(const StaticBrushKey& key) {
+    if (key.style == RenderStyle::Wireframe) {
+        // Closed convex MAP solids have V <= 2F-4 and E <= 3F-6. This is a
+        // reservation hint only. Check actual bytes for open or split meshes.
+        size_t count = 0;
+        for (const auto& solid : key.brushes) {
+            if (solid.displayGroups & key.hiddenGroups) continue;
+            count += 2 * std::max<qsizetype>(1,solid.faces.size()-2);
+            if (count > wireLimit(key.large)/(sizeof(Vertex)+3*sizeof(quint32))) return 0;
+        }
+        return std::max<size_t>(1,count);
+    }
     qsizetype bytes = 0;
     for (const auto& solid : key.brushes) {
         if (solid.displayGroups & key.hiddenGroups) continue;
         for (const auto& face : solid.faces) {
-            if (key.style != RenderStyle::Wireframe && !key.fixedBspTextures && face.texture.startsWith('+')) return 0;
+            if (!key.fixedBspTextures && face.texture.startsWith('+')) return 0;
             bytes += qMax<qsizetype>(0, face.vertices.size() - 2) * 3 * sizeof(Vertex);
             // Bound the CPU-side copy separately from the resident GPU prefix.
-            if (bytes > 8 * staticBufferLimit) return 0;
+            if (bytes > (key.denseSelection ? selectionBufferLimit : 8*staticBufferLimit)) return 0;
         }
     }
-    if (key.style == RenderStyle::Wireframe) return std::max<size_t>(1, size_t(bytes)/sizeof(Vertex)/3);
     qsizetype textureBytes = 0;
     for (const auto& image : key.textures) {
         textureBytes += qsizetype(image.width()) * image.height() * 4;
@@ -83,10 +100,11 @@ struct WalkGpu::State {
     quint64 spriteEpoch{};
     qsizetype spriteBytes{};
     QList<float> overlayDepth;
+    WalkBatch walk;
     bool vulkan{};
     static constexpr unsigned white = 0;
     ModelGpuFrame models;
-    using ModelKey = std::tuple<const mdl::Model*, int, int, int, bool, bool, bool>;
+    using ModelKey = std::tuple<const mdl::Model*, int, int, int, bool, bool, bool, bool>;
     using BatchRange = std::pair<int, int>;
     struct FramePose { BatchRange batches; std::optional<ViewBounds> bounds; };
     std::map<ModelKey, FramePose> modelBatches;
@@ -138,7 +156,7 @@ struct WalkGpu::State {
         }
     };
     std::map<ModelKey, ResidentPose> residentPoses;
-    size_t residentVertices{}, residentBatches{};
+    size_t residentVertices{}, residentBatches{}, residentIndices{};
     float modelFarClip{};
     QString device;
     bool attempted{}, ready{}, filter{}, nativeSky{};
@@ -148,6 +166,20 @@ struct WalkGpu::State {
     };
     QHash<qint64, DiffuseTexture> textures;
     std::map<FaceKey, LightTexture> lights;
+    struct LightArray { size_t users; qsizetype bytes; };
+    std::map<unsigned, LightArray> lightArrays;
+    // A resized face can leave its layer behind. Charge the entire allocation
+    // until its last user is gone, including during cache eviction.
+    void releaseLight(const LightTexture& light) {
+        if (light.layer>=0) {
+            auto group = lightArrays.find(light.id);
+            if (--group->second.users) return;
+            cacheBytes -= group->second.bytes;
+            lightArrays.erase(group);
+        } else cacheBytes -= light.samples.size()*rgba32fBytes;
+        backend->releaseTexture(light.id);
+    }
+    unsigned ambientLight{};
     qsizetype cacheBytes{};
     bool allowLarge{};
     qsizetype textureLimit() const {
@@ -307,10 +339,15 @@ struct WalkGpu::State {
         }
         return true;
     }
+    // The visible batches change with the camera. Selection intervals only
+    // change with the brush layout or the selected keys.
+    BrushKeys highlightKeys;
+    QPair<int,int> highlightBrush;
+    bool highlightActive{};
     std::vector<Interval> highlights;
     std::vector<Batch> tinted;
     const std::vector<Batch>& tintVisible() {
-        if (highlights.empty()) return visible;
+        if (!highlightActive || highlights.empty()) return visible;
         tinted.clear();
         auto it = highlights.cbegin();
         for (const auto& b : visible) {
@@ -396,6 +433,16 @@ struct WalkGpu::State {
     void partitionWorld() {
         overflow.clear();
         if (models.wire || !staticKey) return;
+        // A large, stationary MAP selection is redrawn at every camera tick.
+        // Try one contiguous allocation on roomy devices, retaining the usual
+        // 64/32/16 MiB prefix and streamed tail if the request is rejected.
+        const size_t bytesNeeded = vertices.size()*sizeof(Vertex);
+        if (staticKey->denseSelection && bytesNeeded>(64u<<20) && bytesNeeded<=selectionBufferLimit &&
+            backend->reserveWorld(bytesNeeded)) {
+            reservedVertices = vertices.size();
+            residentEnd = int(vertices.size());
+            return;
+        }
         residentEnd = reserveWorldPrefix(vertices.size(),staticKey->large,[&](size_t bytes) {
             // Allow a few creations without replacing the resident buffer.
             // Never exceed the normal 64 MiB budget or require extra space.
@@ -517,6 +564,7 @@ struct WalkGpu::State {
             staticBytes = bytes;
             staticBatches.swap(batches);
             std::vector<Vertex>().swap(vertices);
+            if (models.wire) std::vector<quint32>().swap(models.wallIndices);
         } else if (!checkedStatic) staticKey.reset();
     }
     auto retireSprite(std::list<SpriteTexture>::iterator it) {
@@ -633,7 +681,9 @@ struct WalkGpu::State {
             };
             textures.removeIf([&](auto it) { return evict(it.value().id, it.value().bytes); });
             std::erase_if(lights, [&](const auto& item) {
-                return evict(item.second.id, item.second.samples.size() * rgba32fBytes);
+                if (cacheBytes<=textureLimit() || (!allowActive && active.contains(item.second.id))) return false;
+                releaseLight(item.second);
+                return true;
             });
             if (cacheBytes <= textureLimit()) break;
         }
@@ -644,7 +694,8 @@ struct WalkGpu::State {
         for (const auto& entry : textures)
             backend->releaseTexture(entry.id);
         for (auto& item : lights)
-            backend->releaseTexture(item.second.id);
+            releaseLight(item.second);
+        if (ambientLight) backend->releaseTexture(std::exchange(ambientLight,0));
         textures.clear();
         lights.clear();
         cacheBytes = 0;
@@ -653,6 +704,8 @@ struct WalkGpu::State {
         residentPoses.clear();
         models.posePatches.clear();
         residentVertices = residentBatches = models.uploadedVertices = 0;
+        residentIndices = models.uploadedIndices = 0;
+        models.actorIndices.clear();
         models.vertices.clear();
         models.batches.clear();
     }
@@ -678,8 +731,11 @@ void WalkGpu::discardDocument() {
     s.models = {};
     s.modelBatches.clear();
     s.overlayDepth = {};
+    s.walk = WalkBatch{};
     s.spatial = {};
     s.ranges = {};
+    s.highlightKeys = {};
+    s.highlights = std::vector<State::Interval>();
     s.compositedBrushes = {};
     s.toolFaces = std::vector<ToolFace>();
     s.toolOffsets = std::vector<size_t>();
@@ -724,6 +780,7 @@ ViewFrameStats WalkGpu::stats() const {
 QString WalkGpu::device() const { return state->device; }
 bool WalkGpu::isVulkan() const { return state->vulkan; }
 QList<float>& WalkGpu::overlayDepth() { return state->overlayDepth; }
+WalkBatch& WalkGpu::walkBatch() { return state->walk; }
 BrushTextureStats WalkGpu::textureStats() const {
     return state->backend->textureStats();
 }
@@ -753,7 +810,9 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     s.focal = focal;
     s.viewport = size;
     s.cull = false;
-    s.highlights.clear();
+    // Do not retain a large set after selection display has been disabled.
+    if (!s.highlightActive) s.highlightKeys = {};
+    s.highlightActive = false;
     s.frame = {};
     ++s.spriteEpoch;
     s.spriteSlots.fill({});
@@ -774,7 +833,7 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     s.models.vertices.resize(s.residentVertices);
     s.models.wire = false;
     s.models.shadeWorld = false;
-    s.models.actorIndices.clear();
+    s.models.actorIndices.resize(s.residentIndices);
     s.models.hasInstances = false;
     s.models.draws.clear();
     s.models.overlays.clear();
@@ -802,7 +861,7 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
 }
 WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const EditorCamera& camera,
                                                  const QHash<QString, QImage>& textures, RenderStyle style,
-                                                 int hiddenGroups, int selectedBspEntity) {
+                                                 int hiddenGroups, int selectedBspEntity, bool denseSelection) {
     auto& s = *state;
     s.checkedStatic = true;
     // Static Vulkan MAP geometry has no baked lighting. Shaded and
@@ -812,6 +871,7 @@ WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const 
     // The BSP viewer displays the named + texture as-is, unlike animated MAP previews.
     const bool large = s.vulkan && camera.largeCache && s.backend->largeHeap();
     s.models.wire = style == RenderStyle::Wireframe;
+    denseSelection = denseSelection && large && sizeof(void*)==8 && !s.models.wire && !s.bspMarkers;
     const bool batch = s.vulkan && camera.batchTextures && !s.models.wire;
     s.cull = camera.spatialCulling;
     const bool fixedBspTextures = (s.bspMarkers || large) && camera.animationFrame < 0;
@@ -829,7 +889,10 @@ WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const 
         if (unchanged()) s.staticKey->textures = textures;
     }
     const bool reset = !key || (s.models.wire && s.wireOpacity && s.wireFrame != camera.animationFrame) ||
-        key->large != large || key->batch != batch || !key->textures.isSharedWith(textures) ||
+        key->large != large || key->batch != batch ||
+        (key->denseSelection!=denseSelection && (!s.fitsStatic || !s.overflow.empty() ||
+            s.staticBytes>(64ll<<20) || !key->brushes.isSharedWith(scene.brushes))) ||
+        !key->textures.isSharedWith(textures) ||
         key->selectedBspEntity != selectedBspEntity || key->fixedBspTextures != fixedBspTextures ||
         key->style != style || key->hiddenGroups != hiddenGroups || key->entityOpacity != camera.entityOpacity ||
         key->dynamicSky != camera.dynamicSky || key->nativeSky != s.nativeSky || key->transparentToolTextures != camera.transparentToolTextures;
@@ -841,7 +904,7 @@ WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const 
         s.retireMaterials(textures);
         s.staticKey.emplace(StaticBrushKey{scene.brushes, textures, style, hiddenGroups, camera.entityOpacity,
                                            camera.dynamicSky, s.nativeSky, camera.transparentToolTextures,
-                                           fixedBspTextures, selectedBspEntity, large, batch});
+                                           fixedBspTextures, selectedBspEntity, large, batch, denseSelection});
         const auto vertexBudget = staticVertexBudget(*s.staticKey);
         s.fitsStatic = vertexBudget != 0 && (large || s.models.wire ||
                        vertexBudget <= staticBufferLimit / sizeof(Vertex));
@@ -850,9 +913,10 @@ WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const 
         s.wireFrame = camera.animationFrame;
         s.wireOpacity = s.models.wire && camera.entityOpacity &&
             std::any_of(scene.brushes.cbegin(),scene.brushes.cend(),[](const auto& b){return b.hasAnimatedOpacity();});
-        // The budget pass already counted the triangle fan vertices. Reserve
-        // once before appending, and release the CPU copy after upload.
-        if (s.fitsStatic) s.vertices.reserve(vertexBudget);
+        if (s.fitsStatic) {
+            s.vertices.reserve(vertexBudget);
+            if (s.models.wire) s.models.wallIndices.reserve(3*vertexBudget);
+        }
         s.compositedBrushes.clear();
         s.toolFaces.clear();
         s.toolOffsets.clear();
@@ -905,6 +969,7 @@ WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const 
         s.models.wallIndices.clear();
     }
     if (!s.staticBytes) s.ranges.clear();
+    if (!s.staticBytes || s.appendStart>=0) s.highlightKeys = {};
     s.world = view;
     s.farZ = camera.farClip;
     s.backend->setWorld(view, camera.farClip);
@@ -915,10 +980,31 @@ void WalkGpu::wireBrush(const SceneBrush& brush, int hiddenGroups) {
     auto& indices = s.models.wallIndices;
     const int first = int(indices.size());
     const int base = int(s.vertices.size());
+    // Keep insertion order and exact equality. Tiny brushes are faster with
+    // a linear scan. Larger ones use local tables with a bounded load factor.
+    const bool indexed = brush.faces.size()>=16;
+    std::array<int,1024> points, edges;
+    if (indexed) {
+        points.fill(-1);
+        edges.fill(-1);
+    }
+    auto bits = [](float v) { return v==0 ? 0u : std::bit_cast<quint32>(v); };
+    auto slot = [](quint32 h) { return ((h ^ (h>>16))*0x9e3779b9u)>>22; };
     auto vertex = [&](const QVector3D& p) {
-        for (int i=base; i<int(s.vertices.size()); ++i) {
+        auto same = [&](int i) {
             const auto& v = s.vertices[i];
-            if (p == QVector3D(v.x,v.y,v.z)) return quint32(i);
+            return p == QVector3D(v.x,v.y,v.z);
+        };
+        if (indexed && s.vertices.size()-base<512) {
+            auto i = slot(bits(p.x())*73856093u ^ bits(p.y())*19349663u ^ bits(p.z())*83492791u);
+            while (points[i]>=0) {
+                if (same(points[i])) return quint32(points[i]);
+                i = (i+1)&1023;
+            }
+            points[i] = int(s.vertices.size());
+        } else {
+            for (int i=base; i<int(s.vertices.size()); ++i)
+                if (same(i)) return quint32(i);
         }
         s.vertices.push_back({p.x(),p.y(),p.z(),0,0,0,0,164/255.f,197/255.f,212/255.f});
         return quint32(s.vertices.size()-1);
@@ -926,13 +1012,22 @@ void WalkGpu::wireBrush(const SceneBrush& brush, int hiddenGroups) {
     // Only compare edges inside this brush. Faces with a different display
     // group are filtered before insertion, so hiding one cannot erase a seam.
     for (const auto& face : brush.faces) {
-        if (face.vertices.size()<3 || (hiddenGroups & textureDisplayGroup(face.texture.toUpper()))) continue;
+        if (face.vertices.size()<3 || (hiddenGroups && (hiddenGroups & textureDisplayGroup(face.texture.toUpper())))) continue;
         auto a = vertex(face.vertices.last());
         for (auto p : face.vertices) {
             const auto b = vertex(p);
             bool duplicate = a == b;
-            for (size_t i=first; !duplicate && i<indices.size(); i+=2)
-                duplicate = (indices[i]==a && indices[i+1]==b) || (indices[i]==b && indices[i+1]==a);
+            auto same = [&](size_t i) {
+                return (indices[i]==a && indices[i+1]==b) || (indices[i]==b && indices[i+1]==a);
+            };
+            if (indexed && indices.size()-first<1024 && !duplicate) {
+                auto i = slot(std::min(a,b)*73856093u ^ std::max(a,b));
+                while (edges[i]>=0 && !same(edges[i])) i = (i+1)&1023;
+                duplicate = edges[i]>=0;
+                if (!duplicate) edges[i] = int(indices.size());
+            } else {
+                for (size_t i=first; !duplicate && i<indices.size(); i+=2) duplicate = same(i);
+            }
             if (!duplicate) { indices.push_back(a); indices.push_back(b); }
             a = b;
         }
@@ -960,6 +1055,13 @@ void WalkGpu::wireSprite(QRectF bounds, float z, bool selected) {
 
 void WalkGpu::stationaryHighlight(const BrushKeys& selection, int entity, int brush) {
     auto& s = *state;
+    s.highlightActive = true;
+    const QPair<int,int> single{entity,brush};
+    if (s.pass==BrushPass::Reuse && !selection.isEmpty() &&
+        s.highlightBrush==single && s.highlightKeys==selection) return;
+    s.highlightKeys = s.pass==BrushPass::Stream ? BrushKeys{} : selection;
+    s.highlightBrush = single;
+    s.highlights.clear();
     auto add = [&](QPair<int,int> key) {
         const auto it = s.ranges.constFind(key);
         if (it != s.ranges.cend()) s.highlights.push_back(it.value());
@@ -967,6 +1069,16 @@ void WalkGpu::stationaryHighlight(const BrushKeys& selection, int entity, int br
     for (auto key : selection) add(key);
     if (brush >= 0 && !selection.contains({entity,brush})) add({entity,brush});
     std::sort(s.highlights.begin(),s.highlights.end());
+    // Form a union before clipping to each visible material batch. Splitting
+    // at every selected solid would turn a full selection into N draw calls.
+    size_t count = 0;
+    for (auto interval : s.highlights) {
+        if (count && interval.first<=s.highlights[count-1].second)
+            s.highlights[count-1].second = std::max(s.highlights[count-1].second,interval.second);
+        else
+            s.highlights[count++] = interval;
+    }
+    s.highlights.resize(count);
 }
 bool WalkGpu::configureSky(const EditorCamera& camera, QSize pixels) {
     auto& s = *state;
@@ -974,29 +1086,114 @@ bool WalkGpu::configureSky(const EditorCamera& camera, QSize pixels) {
         s.nativeSky = s.backend->setProceduralSky(pixels, camera.forward().z(), float(camera.skySeconds * .35 + camera.yaw * .025));
     return s.nativeSky;
 }
-void WalkGpu::face(const QList<WalkViewVertex>& poly, FaceKey key, const QImage* image, QRgb flat, float shade,
+void WalkGpu::preloadLightmaps(WalkLighting& lighting) {
+    auto& s = *state;
+    if (!s.vulkan || !s.allowLarge || !s.backend->largeHeap()) return;
+    // Prioritize current draws. Never overwrite a bound texture or evict
+    // visible content to make room for speculative lightmaps.
+    qsizetype remaining = 128*1024;
+    const auto limit = s.textureLimit()*3/4;
+    for (int i=0; i<32 && s.lights.size()<8192 && s.cacheBytes<limit; ++i) {
+        FaceKey key;
+        const auto* tile = lighting.takePrepared(key);
+        if (!tile) break;
+        if (tile->ambientOnly || s.lights.contains(key)) continue;
+        const auto bytes = tile->colors.size()*rgba32fBytes;
+        if (bytes>remaining || s.cacheBytes+bytes>limit) break;
+        const auto id = s.backend->lightTexture(*tile);
+        if (!id) break;
+        s.lights.emplace(key,LightTexture{id,tile->colors});
+        s.cacheBytes += bytes;
+        remaining -= bytes;
+    }
+}
+
+void WalkGpu::reserveWalkVertices(bool last) {
+    auto& s = *state;
+    // Reserve once for the surviving fans, keeping amortized growth across
+    // windows. Avoid copying large vertex streams during the first turn.
+    size_t count = s.vertices.size();
+    for (const auto& q : s.walk.workers)
+        for (const auto& face : q.faces) count += (face.count-2)*3;
+    const auto cap = s.vertices.capacity();
+    if (count>cap) s.vertices.reserve(last ? count : std::max(count,cap+cap/2));
+}
+
+void WalkGpu::groupLightmaps(const WalkQueue& queue, size_t first, size_t count) {
+    auto& s = *state;
+    if (!s.vulkan) return;
+    // Only pack new, equal-sized tiles. An array layer has its own filtered
+    // edges and uses the same UVs as a standalone texture.
+    std::map<std::pair<int,int>,std::vector<size_t>> groups;
+    for (auto i=first; i<first+count; ++i) {
+        const auto& m = queue.lightmaps[i].result;
+        if (m.ambientOnly || m.colors.isEmpty() || m.colors.size()>1024 ||
+            s.lights.contains(queue.faces[i].key)) continue;
+        groups[{m.width,m.height}].push_back(i);
+    }
+    for (const auto& [size,indices] : groups) {
+        constexpr size_t capacity = 64;
+        for (size_t offset=0; offset+4<=indices.size(); offset+=capacity) {
+            const auto n = std::min(capacity,indices.size()-offset);
+            std::array<const WalkLightmap*,capacity> maps;
+            for (size_t j=0; j<n; ++j) maps[j] = &queue.lightmaps[indices[offset+j]].result;
+            const auto id = s.backend->lightArray({maps.data(),n});
+            if (!id) break; // faceSpan will create individual textures.
+            size_t users = 0;
+            for (size_t j=0; j<n; ++j) {
+                const auto& key = queue.faces[indices[offset+j]].key;
+                users += s.lights.emplace(key,LightTexture{id,maps[j]->colors,int(j)}).second;
+            }
+            if (!users) {
+                s.backend->releaseTexture(id);
+                continue;
+            }
+            const auto bytes = qsizetype(n)*maps[0]->colors.size()*rgba32fBytes;
+            s.lightArrays.emplace(id,State::LightArray{users,bytes});
+            s.cacheBytes += bytes;
+        }
+    }
+}
+
+void WalkGpu::faceSpan(std::span<const WalkViewVertex> poly, FaceKey key, const QImage* image, QRgb flat, float shade,
                    const WalkLightmap* lighting, bool selected, bool sky, QRect blendBounds, int alpha, bool transientWorld) {
     auto& s = *state;
     unsigned diffuse = s.white, light = s.white;
+    int layer = -1;
     if (image && image->isNull())
         image = nullptr;
     if (image) {
         diffuse = s.diffuseTexture(*image);
         flat = qRgb(255, 255, 255);
     }
-    if (lighting) {
+    if (lighting && s.vulkan && lighting->ambientOnly) {
+        // A switched-off face may become lit again. Never let a later
+        // per-face update overwrite this shared, constant texture.
+        if (!s.ambientLight) {
+            const WalkLightmap ambient{0,0,1,1,1,1,{lighting->colors.constFirst()}};
+            s.ambientLight = s.backend->lightTexture(ambient);
+            if (s.ambientLight) s.cacheBytes += rgba32fBytes;
+            else s.ready = false;
+        }
+        light = s.ambientLight;
+        shade = 1;
+    } else if (lighting) {
         auto& entry = s.lights[key];
         if (!entry.id || entry.samples.constData() != lighting->colors.constData()) {
-            if (!entry.id || !s.backend->updateLightTexture(entry.id, *lighting)) {
-                if (entry.id) s.backend->releaseTexture(entry.id);
+            const bool updated = entry.id && (entry.layer>=0
+                ? s.backend->updateLightLayer(entry.id,entry.layer,*lighting)
+                : s.backend->updateLightTexture(entry.id,*lighting));
+            if (!updated) {
+                if (entry.id) s.releaseLight(entry);
+                entry = {};
                 entry.id = s.backend->lightTexture(*lighting);
                 if (!entry.id) s.ready = false;
+                s.cacheBytes += lighting->colors.size()*rgba32fBytes;
             }
-            const qsizetype bytesPerSample = rgba32fBytes;
-            s.cacheBytes += (lighting->colors.size() - entry.samples.size()) * bytesPerSample;
             entry.samples = lighting->colors;
         }
         light = entry.id;
+        layer = entry.layer;
         shade = 1;
     }
     const bool overlay = !blendBounds.isEmpty();
@@ -1015,9 +1212,10 @@ void WalkGpu::face(const QList<WalkViewVertex>& poly, FaceKey key, const QImage*
                         (overlay ? float(alpha) : 0.f),
              lighting ? float((p.plane.y() - lighting->v0) * lighting->vs + .5) / lighting->height : faceShade,
              qRed(flat) * shade / 255.f, qGreen(flat) * shade / 255.f, qBlue(flat) * shade / 255.f,
-             selected ? 2.f / 3.f : 0.f, float(p.plane.x()), float(p.plane.y()), float(p.uv.x()), float(p.uv.y())});
+             layer>=0 ? float(-1-2*layer-int(selected)) : (selected ? 2.f / 3.f : 0.f),
+             float(p.plane.x()), float(p.plane.y()), float(p.uv.x()), float(p.uv.y())});
     };
-    for (int i = 2; i < poly.size(); ++i) {
+    for (size_t i = 2; i < poly.size(); ++i) {
         append(poly[0]);
         append(poly[i - 1]);
         append(poly[i]);
@@ -1129,9 +1327,9 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
     const bool animated = model.sequence >= 0 && model.sequence < sequences.size() &&
                           sequences[model.sequence].frames > 1;
     const bool updatePose = animated && !frame.wire && s.vulkan && camera.largeCache && camera.batchTextures;
-    const bool cacheable = !frame.wire && (updatePose || camera.modelSeconds == 0 || !animated);
+    const bool cacheable = updatePose || camera.modelSeconds == 0 || !animated;
     const auto key = std::make_tuple(model.mesh.get(), model.sequence, model.body, model.skin,
-                                     style == RenderStyle::Flat, camera.batchTextures, updatePose);
+                                     style == RenderStyle::Flat, camera.batchTextures, updatePose, frame.wire);
     auto [entry, inserted] = s.modelBatches.try_emplace(key);
     const auto resident = inserted && cacheable ? s.residentPoses.find(key) : s.residentPoses.end();
     if (inserted && resident != s.residentPoses.end()) {
@@ -1193,7 +1391,8 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
         entry->second.batches = {firstBatch, int(frame.batches.size())};
         // Keep only a contiguous prefix. Markers and uncached poses stay transient.
         const bool retain = cacheable && firstVertex == s.residentVertices && size_t(firstBatch) == s.residentBatches &&
-            frame.vertices.size() * sizeof(Vertex) + frame.batches.size() * sizeof(Batch) <= size_t(staticBufferLimit) * (s.textureLimit() > textureCacheLimit ? 3 : 1);
+            frame.vertices.size() * sizeof(Vertex) + frame.batches.size() * sizeof(Batch) +
+                frame.actorIndices.size() * sizeof(quint32) <= size_t(staticBufferLimit) * (s.textureLimit() > textureCacheLimit ? 3 : 1);
         if ((retain || camera.spatialCulling) && frame.vertices.size() > firstVertex) {
             // Use actual pose vertices. Authored model boxes may omit scaled or rotated parts.
             const auto& v = frame.vertices[firstVertex];
@@ -1212,6 +1411,7 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
                 }
                 s.residentVertices = frame.vertices.size();
                 s.residentBatches = frame.batches.size();
+                s.residentIndices = frame.actorIndices.size();
             }
         }
     }
@@ -1229,6 +1429,11 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
 bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds,
                       const BrushScene* stationarySelection) {
     auto& s = *state;
+    if (s.models.wire && s.pass==BrushPass::Upload &&
+        s.vertices.size()*sizeof(Vertex)+s.models.wallIndices.size()*sizeof(quint32)>wireLimit(s.staticKey->large)) {
+        s.fitsStatic = false;
+        s.pass = BrushPass::Stream;
+    }
     const bool cached = s.vulkan && (s.pass == BrushPass::Reuse || s.pass == BrushPass::Upload);
     if (s.changedBrush >= 0 && !s.preparePatch()) {
         s.staticBytes = 0;
@@ -1238,7 +1443,9 @@ bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds,
         s.buildChunks();
         s.partitionWorld();
     }
-    const auto& batches = cached ? s.streamTail(s.visibleBatches(s.viewport)) :
+    const bool tintStream = s.models.wire && !cached && !s.highlights.empty();
+    if (tintStream) s.visible = s.batches;
+    const auto& batches = tintStream ? s.tintVisible() : cached ? s.streamTail(s.visibleBatches(s.viewport)) :
                           s.pass == BrushPass::Reuse ? s.staticBatches : s.batches;
     // Keep the original batches and their texture IDs together. Reuse still
     // goes through prepareStaticBrushes and its full material/scene key.
@@ -1251,6 +1458,7 @@ bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds,
     s.ready = s.ready && s.backend->render(s.vertices, batches, mode, s.models, s.modelFarClip, image, depth, pointIds);
     if (s.ready) {
         s.models.uploadedVertices = s.residentVertices;
+        if (s.models.wire) s.models.uploadedIndices = s.residentIndices;
         s.models.posePatches.clear();
     }
     if (s.changedBrush >= 0) {

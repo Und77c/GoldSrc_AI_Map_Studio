@@ -11,7 +11,13 @@ using Vec = std::array<double, 3>;
 Error invalid(QString why) { return {"brush.stamp", std::move(why), "MAP"}; }
 Vec vector(QVector3D v) { return {v.x(), v.y(), v.z()}; }
 double dot(const Vec& a, const Vec& b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
-QByteArray number(double x) { return QByteArray::number(x == 0 ? 0 : x, 'g', 17); }
+QByteArray number(double x) {
+    // Grid-aligned planes, axes and offsets dominate a large translation.
+    // In this range 'g',17 also prints exact integers without an exponent.
+    if (std::abs(x) <= 1.e15 && x == std::trunc(x))
+        return QByteArray::number(qint64(x));
+    return QByteArray::number(x, 'g', 17);
+}
 QByteArray xyz(const Vec& v) { return number(v[0]) + ' ' + number(v[1]) + ' ' + number(v[2]); }
 MapProjection destinationFormat(const MapDraft& d, int target, MapProjection fallback) {
     auto existing = [&](const MapEntity& e) -> std::optional<MapProjection> {
@@ -74,11 +80,18 @@ Result<QByteArray> BrushStamp::transform(QVector3D displacement, const BrushLine
     const auto texturePivot=textureTransform.vector(pivot);
     auto textureOffset=vector(lockMove ? displacement : QVector3D{});
     for(int i=0;i<3;++i) textureOffset[i]+=pivot[i]-texturePivot[i];
-    for (auto corner : brushCorners(mesh_)) {
-        auto q = linear.vector(vector(corner));
+    if (linear.isIdentity()) {
         for (int axis = 0; axis < 3; ++axis)
-            if (!std::isfinite(q[axis] + offset[axis]) || std::abs(q[axis] + offset[axis]) > 32768.01)
+            if (!std::isfinite(offset[axis]) || mesh_.low[axis] + offset[axis] < -32768.01 ||
+                mesh_.high[axis] + offset[axis] > 32768.01)
                 return invalid(uiText("结果超出地图编辑范围。"));
+    } else {
+        for (auto corner : brushCorners(mesh_)) {
+            auto q = linear.vector(vector(corner));
+            for (int axis = 0; axis < 3; ++axis)
+                if (!std::isfinite(q[axis] + offset[axis]) || std::abs(q[axis] + offset[axis]) > 32768.01)
+                    return invalid(uiText("结果超出地图编辑范围。"));
+        }
     }
     const auto& brush = brush_;
     auto output = bytes();

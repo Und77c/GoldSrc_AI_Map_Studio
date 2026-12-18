@@ -3,7 +3,9 @@
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/map_models.h"
 #include "apps/desktop/walk_lighting.h"
+#include "apps/desktop/walk_coverage.h"
 #include <QCryptographicHash>
+#include <QGuiApplication>
 #include <QElapsedTimer>
 #include <gtest/gtest.h>
 namespace gams {
@@ -48,6 +50,106 @@ void checkDistantChecker(BrushApi api) {
 TEST(VulkanFiltering, DistantCheckerStaysStableWithoutBlurringCloseTexelsOrFillingHoles) {
     checkDistantChecker(BrushApi::Vulkan);
 }
+TEST(VulkanPreview, LargeIndexedWireReusesLinesAndInvalidatesOnEdit) {
+    if (sizeof(void*)<8) GTEST_SKIP();
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({32,-8,-8},{48,8,8},"GRID"));
+    ASSERT_TRUE(draft.addBox({-48,-8,-8},{-32,8,8},"GRID"));
+    auto scene = BrushScene::build(draft);
+    WalkGpu gpu(BrushApi::Vulkan);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.largeCache = camera.profile = true;
+    auto draw = [&](int selection) {
+        return renderMapGpu(gpu,scene,camera,{96,96},{},0,selection,{},{},RenderStyle::Wireframe,true);
+    };
+    const auto plain = draw(-1);
+    const auto selected = draw(0);
+    ASSERT_FALSE(plain.isNull());
+    ASSERT_NE(plain,selected);
+    // Repeated faces must keep exactly the same eight vertices and twelve edges.
+    auto& faces = scene.brushes.first().faces;
+    const auto original = faces;
+    for (int i=1;i<20;++i) faces.append(original);
+    auto behind = scene.brushes.last();
+    // Triangle fans would exceed 128 MiB even though the lines need < 36 MiB.
+    for (int i=2;i<63000;++i) {
+        behind.index = i;
+        scene.brushes.append(behind);
+    }
+    ASSERT_EQ(draw(-1),plain);
+    EXPECT_EQ(gpu.stats().geometryBytes,63000ll*(8*sizeof(BrushGpuVertex)+24*sizeof(quint32)));
+    EXPECT_EQ(draw(0),selected);
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    EXPECT_EQ(gpu.stats().rebuilds,0);
+    scene.brushes.removeFirst();
+    EXPECT_NE(draw(0),selected);
+    EXPECT_GT(gpu.stats().geometryBytes,0);
+}
+
+TEST(VulkanPreview, DenseSelectionAbove128MiBReusesGeometryAcrossTurns) {
+    if (sizeof(void*)<8 || QGuiApplication::platformName()=="offscreen") GTEST_SKIP();
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({64,-8,-8},{72,8,8},"GRID"));
+    ASSERT_TRUE(draft.addBox({-72,-8,-8},{-64,8,8},"GRID"));
+    auto scene = BrushScene::build(draft);
+    const auto behind = scene.brushes.last();
+    BrushKeys keys{{0,0},{0,1}};
+    for (int i=2;i<64000;++i) {
+        auto b = behind;
+        b.index = i;
+        scene.brushes.append(b);
+        keys.insert({0,i});
+    }
+    ASSERT_GT(scene.brushes.size()*36*sizeof(BrushGpuVertex),128u<<20);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.cacheStaticBrushes = camera.largeCache = camera.spatialCulling = true;
+    WalkGpu gpu(BrushApi::Vulkan);
+    auto draw = [&] {
+        return renderMapGpu(gpu,scene,camera,{96,96},{},-1,-1,keys,{},RenderStyle::Shaded,true);
+    };
+    const auto first = draw();
+    ASSERT_FALSE(first.isNull());
+    camera.yaw = 5;
+    EXPECT_NE(first,draw());
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    camera.yaw = 0;
+    EXPECT_EQ(first,draw());
+    keys.remove({0,0});
+    EXPECT_NE(first,draw());
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    gpu.discardDocument();
+    EXPECT_EQ(gpu.staticBufferBytes(),0);
+}
+
+TEST(VulkanPreview, LargeStreamSelectionMatchesSerialPixelsAcrossChunks) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({32,-8,-8},{48,8,8},"GRID"));
+    auto scene = BrushScene::build(draft);
+    auto box = scene.brushes.first();
+    BrushKeys keys;
+    for (int i=1;i<=34000;++i) {
+        box.index = i;
+        scene.brushes.append(box);
+        if (i%2) keys.insert({0,i});
+    }
+    QImage tile(4,4,QImage::Format_RGBA8888);
+    tile.fill(qRgb(89,180,150));
+    const QHash<QString,QImage> textures{{"GRID",tile}};
+    WalkGpu gpu(BrushApi::Vulkan);
+    EditorCamera camera{{0,0,0},0,0};
+    SurfacePreview empty;
+    auto draw = [&](bool serial) {
+        camera.surfacePreview = serial ? &empty : nullptr;
+        return renderMapGpu(gpu,scene,camera,{96,96},textures,-1,-1,keys,{},RenderStyle::Shaded,true);
+    };
+    for (bool selected : {false,true}) {
+        if (selected) keys.insert({0,0});
+        const auto reference = draw(true);
+        ASSERT_FALSE(reference.isNull());
+        EXPECT_EQ(draw(false),reference);
+    }
+}
+
 TEST(VulkanPreview, WalkShadingReusesTexturedWorldAndMatchesStreamedPixels) {
     MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
     ASSERT_TRUE(draft.addBox({90,-60,-60}, {110,60,60}, "WALL"));
@@ -390,6 +492,36 @@ TEST(VulkanLifetime, StationaryBrushSelectionPreservesStaticPassUntilSceneChange
     EXPECT_NE(gpu.prepareStaticBrushes(scene,camera,textures,RenderStyle::Flat,0), WalkGpu::BrushPass::Reuse);
 }
 
+TEST(VulkanLifetime, TurningReusesStreamCapacityWithoutUploadingSpareVertices) {
+    auto backend = makeVulkanBrushBackend();
+    const QSize size(64,64);
+    QImage image(size,QImage::Format_RGB32);
+    QList<float> depth(size.width()*size.height());
+    std::vector<BrushGpuVertex> vertices(9900);
+    vertices[0] = {-4,-4,2,0,0,0,0,1,1,1};
+    vertices[1] = {4,-4,2,0,0,0,0,1,1,1};
+    vertices[2] = {0,4,2,0,0,0,0,1,1,1};
+    ASSERT_TRUE(backend->begin(size,.5f,false,false,0,false));
+    QImage red(2,2,QImage::Format_RGBA8888);
+    red.fill(Qt::red);
+    const auto id = backend->colorTexture(red);
+    ASSERT_NE(id,0u);
+    const BrushGpuBatch batches[] = {{id,0,0,3}};
+    qint64 capacity = 0;
+    for (int count : {9900,9996,9900}) {
+        vertices.resize(count);
+        ASSERT_TRUE(backend->begin(size,.5f,false,false,0,false));
+        ASSERT_TRUE(backend->render(vertices,batches,WalkGpu::BrushPass::Stream,{},0,image,depth,nullptr));
+        EXPECT_EQ(image.pixelColor(32,32),QColor(Qt::red));
+        const auto stats = backend->stats();
+        EXPECT_EQ(stats.geometryBytes,count*sizeof(BrushGpuVertex));
+        if (!capacity) capacity = stats.bufferBytes;
+        EXPECT_EQ(stats.bufferBytes,capacity);
+        EXPECT_LE(stats.bufferBytes,stats.geometryBytes+1024*1024);
+    }
+    backend->releaseTexture(id);
+}
+
 TEST(VulkanLifetime, DropPendingTexturesAndUploadEachSurvivingTextureOnce) {
     auto backend = makeVulkanBrushBackend();
     const QSize size(64, 64);
@@ -505,6 +637,92 @@ TEST(VulkanLifetime, LightChangesReuseStorageOnlyForMatchingDimensions) {
     backend->releaseTexture(id);
     EXPECT_EQ(backend->textureStats().pending, 0u);
     EXPECT_FALSE(backend->updateLightTexture(id, light));
+}
+
+TEST(VulkanLifetime, WalkLightArraysKeepLayersIndependentAcrossTurnsAndDiscard) {
+    WalkGpu gpu, reference;
+    QList<float> depth;
+    const QSize size(96,64);
+    WalkQueue queue;
+    queue.lightmaps.resize(96);
+    queue.faces.resize(96);
+    for (int i=0; i<96; ++i) {
+        queue.faces[i].key = {0,i,0};
+        auto& m = queue.lightmaps[i].result;
+        m = {0,0,1,1,2,2,{{1,0,0},{0,1,0},{0,0,1},{i/96.f,1,1}}};
+    }
+    for (int step=0; step<6; ++step) {
+        SCOPED_TRACE(step);
+        ASSERT_TRUE(gpu.begin(size,.5f,false,false));
+        ASSERT_TRUE(reference.begin(size,.5f,false,false));
+        if (step==2) queue.lightmaps[35].result.colors.fill({0,1,0});
+        if (step==3) queue.lightmaps[38].result = {0,0,1,1,3,1,{{1,0,0},{1,0,1},{0,1,1}}};
+        gpu.groupLightmaps(queue,0,queue.faces.size());
+        if (!step) {
+            EXPECT_LE(gpu.textureStats().live,3u);
+            EXPECT_EQ(gpu.textureStats().pending,97u);
+            gpu.discardDocument();
+            EXPECT_EQ(gpu.textureStats().live,1u);
+            EXPECT_EQ(gpu.stats().textureCache,0);
+            continue;
+        }
+        for (int n=0; n<96; ++n) {
+            const int i = step%2 ? n : 95-n;
+            const float x = float(i%12*8-48), y = float(32-i/12*8);
+            const QList<WalkViewVertex> quad{{{x,y,48},{},{0,0}},{{x+8,y,48},{},{1,0}},
+                {{x+8,y-8,48},{},{1,1}},{{x,y-8,48},{},{0,1}}};
+            for (auto* target : {&gpu,&reference})
+                target->face(quad,queue.faces[i].key,nullptr,qRgb(255,255,255),1,
+                             &queue.lightmaps[i].result,i%7==0);
+        }
+        const auto uploads = gpu.textureStats().uploads;
+        QImage image, expected;
+        ASSERT_TRUE(gpu.resolve(image,depth));
+        ASSERT_TRUE(reference.resolve(expected,depth));
+        EXPECT_EQ(image,expected);
+        // All 96 original layers stay allocated while their siblings are
+        // resident. The new size has a separate three-texel allocation.
+        EXPECT_EQ(gpu.stats().textureCache,(96*4+(step>=3 ? 3 : 0))*16);
+        if (step==1) EXPECT_LE(gpu.textureStats().live,3u);
+        if (step==2 || step==3) EXPECT_EQ(gpu.textureStats().uploads,uploads+1);
+        if (step>=4) EXPECT_EQ(gpu.textureStats().uploads,uploads);
+    }
+    gpu.discardDocument();
+    EXPECT_EQ(gpu.textureStats().live,1u);
+    EXPECT_EQ(gpu.stats().textureCache,0);
+}
+
+TEST(VulkanLifetime, BulkRelightingKeepsEveryTileAcrossPartialUpdatesAndResize) {
+    WalkGpu gpu;
+    QList<float> depth;
+    std::array<WalkLightmap,96> lights;
+    for (int step=0; step<5; ++step) {
+        SCOPED_TRACE(step);
+        QImage image;
+        const int scale = step<3 ? 1 : 2;
+        const QSize size(96*scale,64*scale);
+        ASSERT_TRUE(gpu.begin(size,.5f,false,false));
+        ASSERT_TRUE(gpu.isVulkan());
+        for (int i=0; i<96; ++i) {
+            auto& light = lights[i];
+            if (step!=2 || i%3) {
+                const int width = 2+i%5;
+                light = {0,0,1,1,width,2,QVector<QVector3D>(2*width)};
+                QVector3D color;
+                color[(step+i)%3] = 1;
+                light.colors.fill(color);
+            }
+            const float x = float(i%12*8-48), y = float(32-i/12*8);
+            const QList<WalkViewVertex> tile{{{x,y,48}},{{x+8,y,48}},{{x+8,y-8,48}},{{x,y-8,48}}};
+            gpu.face(tile,{0,i,0},nullptr,qRgb(255,255,255),1,&light,false);
+        }
+        ASSERT_TRUE(gpu.resolve(image,depth));
+        for (int i=0; i<96; ++i) {
+            const QColor colors[]{Qt::red,Qt::green,Qt::blue};
+            const int change = step==2 && i%3==0 ? 1 : step;
+            EXPECT_EQ(image.pixelColor((i%12*8+4)*scale,(i/12*8+4)*scale),colors[(change+i)%3]);
+        }
+    }
 }
 
 TEST(VulkanLifetime, DiscardDocumentReleasesPendingAndRenderedTextures) {
