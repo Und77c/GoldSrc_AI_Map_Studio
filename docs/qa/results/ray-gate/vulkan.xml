@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="23" failures="0" disabled="0" errors="0" time="19.521" timestamp="2026-12-18T21:55:07.748" name="AllTests">
+  <testsuite name="EditorLayoutTest" tests="4" failures="0" disabled="0" skipped="0" errors="0" time="7.294" timestamp="2026-12-18T21:55:07.748">
+    <testcase name="MainViewportIgnoresLegacyRendererSettings" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="1579" status="run" result="completed" time="3.5" timestamp="2026-12-18T21:55:07.748" classname="EditorLayoutTest">
+      <properties>
+        <property name="viewport_" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_auto" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="reopened_auto" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_auto" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_d3d11" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_d3d11" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_opengl" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_opengl" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_software" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_software" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_vulkan" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_vulkan" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_unknown" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_unknown" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+      </properties>
+    </testcase>
+    <testcase name="RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3776" status="run" result="completed" time="0.932" timestamp="2026-12-18T21:55:11.249" classname="EditorLayoutTest">
+      <properties>
+        <property name="hardwareRayQuery" value="true"/>
+      </properties>
+    </testcase>
+    <testcase name="FourViewsSplitMaximizeRenderAndReturnFromWalking" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3840" status="run" result="completed" time="0.535" timestamp="2026-12-18T21:55:12.182" classname="EditorLayoutTest" />
+    <testcase name="ClassicAndIndependentViewsKeepTheirOwnActivePane" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="8444" status="run" result="completed" time="2.325" timestamp="2026-12-18T21:55:12.717" classname="EditorLayoutTest" />
+  </testsuite>
+  <testsuite name="WalkEntities" tests="16" failures="0" disabled="0" skipped="0" errors="0" time="4.662" timestamp="2026-12-18T21:55:15.043">
+    <testcase name="VulkanLateOccluderHidesFacesAcrossLightingBatches" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1033" status="run" result="completed" time="0.282" timestamp="2026-12-18T21:55:15.043" classname="WalkEntities" />
+    <testcase name="VulkanLightingPreviewsSkipOnlyFullyHiddenLightmaps" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1210" status="run" result="completed" time="1.651" timestamp="2026-12-18T21:55:15.326" classname="WalkEntities" />
+    <testcase name="WalkAheadLightingUsesCurrentSwitchesAndOwnsPendingFaces" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1311" status="run" result="completed" time="0.009" timestamp="2026-12-18T21:55:16.978" classname="WalkEntities" />
+    <testcase name="TileShadowsMatchIndividualRaysAcrossAnOccluderEdge" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1352" status="run" result="completed" time="0.001" timestamp="2026-12-18T21:55:16.987" classname="WalkEntities" />
+    <testcase name="FirstTurnShadowBatchesMatchIndividualFacesAcrossOpenings" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1384" status="run" result="completed" time="0.026" timestamp="2026-12-18T21:55:16.988" classname="WalkEntities" />
+    <testcase name="BatchedShadowsMatchIndividualFacesAfterLightChanges" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1439" status="run" result="completed" time="0.003" timestamp="2026-12-18T21:55:17.014" classname="WalkEntities" />
+    <testcase name="LargeShadowSceneMatchesSmallSceneAndPreservesSkyTies" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1538" status="run" result="completed" time="0.003" timestamp="2026-12-18T21:55:17.018" classname="WalkEntities" />
+    <testcase name="DensePanelPreviewMatchesIndividualRaysWithAndWithoutCeilingBlocker" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1690" status="run" result="completed" time="0.386" timestamp="2026-12-18T21:55:17.021" classname="WalkEntities" />
+    <testcase name="DenseBounceMatchesIndividualRaysAcrossGapsAndPartialBlockers" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1727" status="run" result="completed" time="0.065" timestamp="2026-12-18T21:55:17.407" classname="WalkEntities" />
+    <testcase name="DenseAtriumMatchesIndividualRaysAtFloorSeamsAndColumnEdges" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1772" status="run" result="completed" time="0.435" timestamp="2026-12-18T21:55:17.473" classname="WalkEntities" />
+    <testcase name="DenseShadowPipelineMatchesSingleTilesBehindColumns" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="1815" status="run" result="completed" time="0.517" timestamp="2026-12-18T21:55:17.908" classname="WalkEntities">
+      <properties>
+        <property name="hardwareRayQuery" value="true"/>
+      </properties>
+    </testcase>
+    <testcase name="HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="2044" status="run" result="completed" time="0.24" timestamp="2026-12-18T21:55:18.426" classname="WalkEntities" />
+    <testcase name="EditorLightingSeparatesDirectLightFromVulkanRayShadows" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="2067" status="run" result="completed" time="0.275" timestamp="2026-12-18T21:55:18.666" classname="WalkEntities">
+      <properties>
+        <property name="hardwareRayQuery" value="true"/>
+      </properties>
+    </testcase>
+    <testcase name="BatchedShadowsPreserveSkyAndSwitchableLightAcrossFullTiles" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="2091" status="run" result="completed" time="0.244" timestamp="2026-12-18T21:55:18.941" classname="WalkEntities">
+      <properties>
+        <property name="hardwareRayQuery" value="true"/>
+      </properties>
+    </testcase>
+    <testcase name="RayPreviewDrainsExactlyTwoFullBatchesBeforePublishing" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="2124" status="run" result="completed" time="0.276" timestamp="2026-12-18T21:55:19.186" classname="WalkEntities">
+      <properties>
+        <property name="hardwareRayQuery" value="true"/>
+      </properties>
+    </testcase>
+    <testcase name="CrossFaceShadowBatchMatchesIndividualSurfacesAndKeepsSnapshots" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_entities.cpp" line="2151" status="run" result="completed" time="0.242" timestamp="2026-12-18T21:55:19.463" classname="WalkEntities">
+      <properties>
+        <property name="hardwareRayQuery" value="true"/>
+      </properties>
+    </testcase>
+  </testsuite>
+  <testsuite name="BrushReshape" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="6.772" timestamp="2026-12-18T21:55:19.706">
+    <testcase name="ViewBadgeEdgeHandleAndClipTwoBrushesFromTop" file="F:\GoldSrc_AI_Map_Studio\tests\integration\brush_reshape.cpp" line="1361" status="run" result="completed" time="6.772" timestamp="2026-12-18T21:55:19.706" classname="BrushReshape" />
+  </testsuite>
+  <testsuite name="TextureLights" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.585" timestamp="2026-12-18T21:55:26.479">
+    <testcase name="LiveViewportFollowsSliderAndOpenPickerThenRestoresOnCancel" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_materials.cpp" line="38" status="run" result="completed" time="0.585" timestamp="2026-12-18T21:55:26.479" classname="TextureLights">
+      <properties>
+        <property name="renderer" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+      </properties>
+    </testcase>
+  </testsuite>
+  <testsuite name="Hardware/BrushRendererTest" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="0.205" timestamp="2026-12-18T21:55:27.065">
+    <testcase name="RayScenesShareTheViewportDeviceAndOutliveItsRenderer/Vulkan" value_param="4-byte object &lt;00-00 00-00&gt;" file="F:\GoldSrc_AI_Map_Studio\tests\integration\walk_gpu.cpp" line="1131" status="run" result="completed" time="0.205" timestamp="2026-12-18T21:55:27.065" classname="Hardware/BrushRendererTest" />
+  </testsuite>
+</testsuites>

@@ -1,0 +1,37 @@
+Repeating all tests (iteration 1) . . .
+
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[       OK ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (5310 ms)
+[----------] 1 test from EditorLayoutTest (5310 ms total)
+
+[==========] 1 test from 1 test suite ran. (5310 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 2) . . .
+
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[       OK ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (4806 ms)
+[----------] 1 test from EditorLayoutTest (4806 ms total)
+
+[==========] 1 test from 1 test suite ran. (4806 ms total)
+[  PASSED  ] 1 test.
+
+Repeating all tests (iteration 3) . . .
+
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[       OK ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (4814 ms)
+[----------] 1 test from EditorLayoutTest (4814 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (4814 ms total)
+[  PASSED  ] 1 test.

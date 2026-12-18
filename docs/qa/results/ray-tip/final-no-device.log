@@ -1,0 +1,19 @@
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover:EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane:EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings
+[==========] Running 5 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 5 tests from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings
+[       OK ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings (1620 ms)
+[ RUN      ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+[       OK ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts (213 ms)
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[       OK ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (4814 ms)
+[ RUN      ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking
+[       OK ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking (227 ms)
+[ RUN      ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane
+[       OK ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane (507 ms)
+[----------] 5 tests from EditorLayoutTest (7385 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 1 test suite ran. (7385 ms total)
+[  PASSED  ] 5 tests.

@@ -174,7 +174,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     applyAppearance();
     connect(QApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Window::updateAppearanceStyle,
             Qt::QueuedConnection);
-    setWindowTitle("GoldSrc AI Map Studio");
+    setWindowTitle(studioTitle());
     resize(1110, 730);
     if (!workspace) restoreGeometry(settings.value("editor/layout/windowGeometry").toByteArray());
     auto* file = menuBar()->addMenu(uiText("文件(&F)"));

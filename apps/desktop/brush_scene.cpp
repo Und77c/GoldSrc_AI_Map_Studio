@@ -12,14 +12,6 @@
 #include <cmath>
 
 namespace gams {
-void BrushSurface::setTextureMapping(const MapFace& face) {
-    const auto uv = textureVectors(face, inward);
-    for (int i = 0; i < 3; ++i) {
-        u[i] = float(uv[0][i]);
-        v[i] = float(uv[1][i]);
-    }
-    shift = {face.shift[0], face.shift[1]};
-}
 void FaceSmoothingGroups::update(const QList<SceneBrush>& brushes) {
     if (source.isSharedWith(brushes)) return;
     source = brushes;
@@ -60,15 +52,6 @@ void FaceSmoothingGroups::update(const QList<SceneBrush>& brushes) {
         }
     }
     for (auto& [key, group] : groups) group = root(group);
-}
-int textureDisplayGroup(const QString& name) {
-    // These comparisons also run on every visible transparent face.
-    const QStringView key(name);
-    if (key == u"NODRAW" || key == u"NULL" || key == u"SOLIDHINT") return NoDrawGroup;
-    if (key == u"HINT" || key == u"SKIP") return HintGroup;
-    if (key == u"CLIP" || key == u"PLAYERCLIP" || key == u"MONSTERCLIP") return ClipGroup;
-    if (key == u"AAATRIGGER" || key == u"TRIGGER") return TriggerGroup;
-    return 0;
 }
 namespace {
 bool isOpaqueJointTexture(const QString& name) {
@@ -144,11 +127,19 @@ static QString surfaceName(QByteArrayView raw, SurfaceNames* names) {
     return text;
 }
 bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
-               const QString& classname, SurfaceNames* names) {
+               const QString& classname, SurfaceNames* names, const SceneBrush* unchangedMaterials) {
     if (brush.region != MapRegion::Known || brush.faces.size() < 4 || brush.faces.size() > 128)
         return false;
-    solid.sourceDigest = doc.sha256();
-    solid.group = brushGroup(doc.view(brush.span));
+    // A validated, same-index move/scale rewrites numbers only. The caller
+    // installs the joined document digest after all slices have succeeded.
+    if (unchangedMaterials && unchangedMaterials->faces.size()!=brush.faces.size()) return false;
+    if (unchangedMaterials) {
+        solid.group = unchangedMaterials->group;
+        solid.displayGroups = unchangedMaterials->displayGroups;
+    } else {
+        solid.sourceDigest = doc.sha256();
+        solid.group = brushGroup(doc.view(brush.span));
+    }
     QList<BrushPolygon> polygons;
     if (!meshBrushPlanes(brush, polygons, solid.low, solid.high)) return false;
     solid.faces.reserve(polygons.size());
@@ -156,9 +147,12 @@ bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
         auto& polygon = polygons[i];
         const auto& face = brush.faces[i];
         solid.faces.append({polygon.inward, polygon.distance, std::move(polygon.vertices),
-                            surfaceName(doc.view(face.texture),names)});
+                            unchangedMaterials ? unchangedMaterials->faces.at(i).texture
+                                               : surfaceName(doc.view(face.texture),names)});
         solid.faces.last().setTextureMapping(face);
     }
+    solid.rebuildBevels();
+    if (unchangedMaterials) return true;
     bool noDraw = true, clip = true, hint = false, hintOrSkip = true, trigger = true;
     for (const auto& surface : solid.faces) {
         const auto name = surface.texture.toUpper();
@@ -168,7 +162,6 @@ bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
         hintOrSkip &= name == "HINT" || name == "SKIP";
         trigger &= name == "AAATRIGGER" || name == "TRIGGER";
     }
-    solid.rebuildBevels();
     solid.displayGroups = (noDraw ? NoDrawGroup : 0) | (clip ? ClipGroup : 0) |
                           (hint && hintOrSkip ? HintGroup : 0) |
                           (trigger || classname.startsWith("trigger_", Qt::CaseInsensitive) ? TriggerGroup : 0);

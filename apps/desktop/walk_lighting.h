@@ -22,7 +22,8 @@ struct WalkLightmap {
 
 class WalkLighting {
   public:
-    enum class Shadows { Software, DirectLight, Hardware };
+    // HardwareOnly requires the viewport's own device. Hardware may open a standalone device.
+    enum class Shadows { Software, DirectLight, Hardware, HardwareOnly };
     WalkLighting(const MapDraft&, const BrushScene&, const QString& radPath, Shadows mode = Shadows::Software,
                  std::shared_ptr<VulkanRayDevice> device = {},
                  const QHash<QString, QVector3D>* liveEmission = nullptr,
@@ -31,6 +32,10 @@ class WalkLighting {
     static constexpr int maxPreviewBounces = maxTextureLightBounces;
     void setPreviewBounces(int count);
     bool hardwareShadows() const { return bool(hardware); }
+    bool hardwareFailed() const {
+        return shadowMode == Shadows::HardwareOnly && !hardware && !background &&
+               !sources.isEmpty() && !occluders.isEmpty();
+    }
     bool hasSurfaceLighting() const { return !sources.isEmpty() || !emission.isEmpty(); }
     bool matchesEmissionFile(const QString& path) const;
     bool hasTarget(const QString& name) const;

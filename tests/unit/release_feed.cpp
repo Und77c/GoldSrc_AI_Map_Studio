@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QtCore/private/qzipreader_p.h>
 #include <gtest/gtest.h>
 
 using namespace gams::updates;
@@ -53,6 +54,17 @@ TEST(GitHubRelease, ChecksSignedManifestAgainstLocalPackage) {
     QCryptographicHash hash(QCryptographicHash::Sha256);
     ASSERT_TRUE(hash.addData(&archive));
     EXPECT_EQ(hash.result().toHex(), app.sha256);
+    if (app.revision >= 22) {
+        QZipReader zip(archive.fileName());
+        const auto entries = zip.fileInfoList();
+        ASSERT_FALSE(entries.isEmpty());
+        for (const auto& entry : entries) {
+            const auto name = QFileInfo(entry.filePath).fileName().toLower();
+            EXPECT_FALSE(name.startsWith("qt6opengl") || name == "opengl32sw.dll" ||
+                         name == "libegl.dll" || name == "libglesv2.dll") << entry.filePath.toStdString();
+        }
+        EXPECT_EQ(zip.status(), QZipReader::NoError);
+    }
     auto bad = QJsonDocument::fromJson(bytes).object();
     bad["signature"] = "";
     EXPECT_FALSE(readFeed(QJsonDocument(bad).toJson()));

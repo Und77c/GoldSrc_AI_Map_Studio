@@ -13,7 +13,7 @@ Tab cycles to the next display mode and Shift+Tab to the previous one. Each view
 | Lightmap grid | Red and green lines mark the two texture axes. The default step is 16 texels. The preview respects `zhlt_texturestep` on the world and entities. |
 | Smoothing groups (estimated) | Faces of the same entity share a color if they share a full edge and their normals differ by at most 45°. |
 | Lighting preview (legacy) | Direct light from MAP lights and direct and diffuse light from RAD textures. |
-| Lighting preview (ray traced) | Static walls cast shadows. Skylight enters through sky faces. Ray queries use Vulkan hardware where available and the CPU otherwise. |
+| Lighting preview (ray traced) | Static walls cast shadows. Skylight enters through sky faces. Requires Vulkan hardware ray queries. When unavailable, this option is greyed out and Tab skips it. Hover over the option to see why. Saved views and failed queries fall back to the traditional lighting preview. |
 
 Both previews use the saved RAD bounce count, or 1 if unset. In **Texture lighting (RAD)** set **Light bounces (preview and F9)** from 0 to 8. Check final brightness after running RAD.
 

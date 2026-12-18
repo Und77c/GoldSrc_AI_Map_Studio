@@ -1,5 +1,27 @@
 # 本机视口测试
 
+## 全选 105,880 个固体后连续拖动
+
+用 `ViewPerformance.RidgeGestures`，设置 `GAMS_RIDGE=rush`、`GAMS_RIDGE_COMMIT=move`、`QT_FORCE_STDERR_LOGGING=1` 和 `GAMS_RIDGE_CHAIN=ms`。操作串中 `m` 表示平移，`s` 表示拉伸右侧手柄，长度至少两步时检查能否在提交中接收下一步。连续动作依次向右 18、向左 13 像素，循环使用这两个位移。测试检查手势光标、顶视图绘制、版本数、边界、固体数、遗漏数和逐步撤销，输出每一步 MAP 的 SHA-256。
+
+可另设 `GAMS_RIDGE_SERIAL=1` 等待每一步提交，`GAMS_RIDGE_DELAY=825` 在后续按下前等 825 毫秒，或 `GAMS_RIDGE_UNDO=1` 在最后一步松手后立即撤销。切换实验前清除不用的环境变量。将同一操作串的 `ridge-chain hash` 逐步与等待版比对。计时含义及命令见[连续编辑实测](../../docs/performance/SELECTION_CHAIN.md)。
+
+## 105,880 个固体快速移动
+
+在原生 Windows 桌面运行 `gams_ui_tests.exe --gtest_filter=ViewPerformance.ShadedRush105880`。设 `GAMS_RUSH_CSV` 为项目 build_qa 下尚不存在的 CSV 路径，`GAMS_VIEW_TRACE=1`、`QT_FORCE_STDERR_LOGGING=1`。可用 `GAMS_RIDGE_COPY` 保留一份 MAP。默认生成带立柱的山体，设置 `GAMS_RUSH_ROCKS=1` 改用不规则岩石，`GAMS_RUSH_FOLLOW=1` 开启 2D 跟随，`GAMS_RUSH_START=1` 增加玩家出生点。未使用的开关请清除。
+
+每种操作 64 步，保存输入到绘制耗时、相邻绘制开始间隔、固体上传字节和相机末帧 PNG。最后按住 W 两秒，记录 5,000 单位每秒下的绘制间隔。见[数据和复现方式](../../docs/performance/SHADED_RUSH.md)。
+
+## 山体四视图
+
+运行 `gams_ui_tests.exe --gtest_filter=ViewPerformance.RidgeGestures`。设 `GAMS_RIDGE=partial` 选择 1,840 个固体中的 460 个，`full` 全选同一张图，`large` 全选 35,880 个。测试只生成临时 MAP。要留一份可手动打开的合成图，给 `GAMS_RIDGE_COPY` 指定项目 build_qa 下尚不存在的文件名。每次运行前清除该变量或换一个新文件名。
+
+设 `GAMS_RIDGE=rush-partial` 在上述 105,880 个固体山体图中选择左下角两块山体，共 460 个固体。`GAMS_RIDGE=rush` 选择整个地图。全选导航测试另设 `GAMS_VIEW_TRACE=1` 可检查线稿和加粗轮廓的两次绘制。全选提交测试另设 `GAMS_RIDGE_EARLY=1` 可在首轮事件处理后直接操作，跳过通常的 220 毫秒等待。
+
+105,880 个固体的提交测试用 4 毫秒定时器采样界面响应。日志里的 `worst-gap` 是松手至提交的最大回调间隔，`settled-gap` 再覆盖提交后 350 毫秒。`ridge-map` 和 `ridge-final` 分别输出提交后的 MAP 和四窗格图像 SHA-256。另设 `GAMS_RIDGE_TURN=1` 和 `GAMS_LOAD_TRACE=1` 在松手后约 850 毫秒改变相机姿态，统计 `selection grid=` 行数和 `passes`。该实验要求此时仍在提交，并从日志核实确实发生第二轮渲染。见[实测记录](../../docs/performance/SELECTION_RELEASE.md)。
+
+默认测每种操作 32 步，输出 `ridge-ms` 输入至绘制耗时、`ridge-gap` 连续重绘的开始间隔及 `ridge-image` 图像摘要。设 `QT_FORCE_STDERR_LOGGING=1` 保留 Qt 输出。另设 `GAMS_RIDGE_COMMIT=stretch` 或 `move` 单测松手返回、提交和一步撤销，设为 `cancel` 检查取消拉伸。回到导航测试前清除这个变量。详见[实测报告](../../docs/performance/RIDGE_GESTURES.md)。
+
 ## 复测 10 万固体从松手到画面更新完成的时间
 
 使用同一张 `terrain_100000.map` 和同样的 Release 构建。每个场景独立启动三次 `gams_ui_tests.exe --gtest_filter=BrushSelection.StressGrid*`。先清空 `GAMS_BRUSH_ACTION`、`GAMS_BRUSH_HANDOFF`、`GAMS_BRUSH_RESUME`、`GAMS_LOAD_TRACE` 和 `GAMS_BRUSH_PIXELS`。Windows 原生窗口开启 `GAMS_BRUSH_NAVIGATION=1`，核对 Vulkan 和显卡名。单次看 `release`，紧接第二次拖动、滚轮和方向键时设 `GAMS_BRUSH_RESUME=on` 并看 `resumeAll`，连续移动时改为 `stream`。粘贴用下节的独立剪贴板步骤，核对 `actionDone`。每次切换场景前清理上个场景的变量。

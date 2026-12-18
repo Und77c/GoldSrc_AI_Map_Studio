@@ -1,0 +1,67 @@
+Repeating all tests (iteration 1) . . .
+
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3887): error: Value of: QTest::qWaitFor([&] { return menu->activeAction() == first; })
+  Actual: false
+Expected: true
+Google Test trace:
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3877): layoutMode10
+
+[  FAILED  ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (7495 ms)
+[----------] 1 test from EditorLayoutTest (7495 ms total)
+
+[==========] 1 test from 1 test suite ran. (7496 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+
+ 1 FAILED TEST
+
+Repeating all tests (iteration 2) . . .
+
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3887): error: Value of: QTest::qWaitFor([&] { return menu->activeAction() == first; })
+  Actual: false
+Expected: true
+Google Test trace:
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3877): layoutMode10
+
+[  FAILED  ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (6991 ms)
+[----------] 1 test from EditorLayoutTest (6991 ms total)
+
+[==========] 1 test from 1 test suite ran. (6991 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+
+ 1 FAILED TEST
+
+Repeating all tests (iteration 3) . . .
+
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[==========] Running 1 test from 1 test suite.
+[----------] 1 test from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3887): error: Value of: QTest::qWaitFor([&] { return menu->activeAction() == first; })
+  Actual: false
+Expected: true
+Google Test trace:
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3877): layoutMode10
+
+[  FAILED  ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (6991 ms)
+[----------] 1 test from EditorLayoutTest (6991 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (6991 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+
+ 1 FAILED TEST

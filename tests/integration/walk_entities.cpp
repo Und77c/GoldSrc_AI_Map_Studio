@@ -2041,6 +2041,29 @@ TEST(WalkEntities, PreviewBounceCountLightsShelfOnlyAfterSecondReflection) {
     }
 }
 
+TEST(WalkEntities, HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({-32,-32,-8}, {32,32,0}, "FLOOR"));
+    WalkLighting empty(draft, BrushScene::build(draft), {}, WalkLighting::Shadows::HardwareOnly);
+    EXPECT_FALSE(empty.hardwareFailed());
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname", "light"}, {"origin", "0 0 64"}}));
+    const auto scene = BrushScene::build(draft);
+    const auto& floor = scene.brushes.first();
+    const auto top = std::find_if(floor.faces.begin(), floor.faces.end(), [](const auto& f) {return f.inward.z() < -.99f;});
+    ASSERT_NE(top, floor.faces.end());
+    const int face = int(top - floor.faces.begin());
+    WalkLighting missing(draft, scene, {}, WalkLighting::Shadows::HardwareOnly);
+    EXPECT_TRUE(missing.hardwareFailed());
+    EXPECT_FALSE(missing.hardwareShadows());
+    EXPECT_EQ(missing.surface(floor, face, 2), nullptr);
+    WalkGpu viewport;
+    if (auto device = viewport.rayDevice()) {
+        WalkLighting ready(draft, scene, {}, WalkLighting::Shadows::HardwareOnly, device);
+        ASSERT_TRUE(ready.hardwareShadows());
+        EXPECT_NE(ready.surface(floor, face, 2), nullptr);
+        EXPECT_FALSE(ready.hardwareFailed());
+    }
+}
 TEST(WalkEntities, EditorLightingSeparatesDirectLightFromVulkanRayShadows) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({-128,-64,-16}, {128,64,0}, "FLOOR"));

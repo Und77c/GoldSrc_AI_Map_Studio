@@ -1,0 +1,36 @@
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover:EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane:EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings:EditorLayoutTest.IndependentRayPreviewReturnsToTraditionalIfDeviceCreationFails:EditorLayoutTest.Language*:BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop
+[==========] Running 12 tests from 2 test suites.
+[----------] Global test environment set-up.
+[----------] 11 tests from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings
+[       OK ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings (3242 ms)
+[ RUN      ] EditorLayoutTest.LanguagePreferenceUpdatesOpenPagesAndManual
+[       OK ] EditorLayoutTest.LanguagePreferenceUpdatesOpenPagesAndManual (957 ms)
+[ RUN      ] EditorLayoutTest.LanguageReviewDescribesChangesAndKeepsCommandsDistinct
+[       OK ] EditorLayoutTest.LanguageReviewDescribesChangesAndKeepsCommandsDistinct (7 ms)
+[ RUN      ] EditorLayoutTest.LanguageCatalogsCoverDesktopStringsAndCompilerHelp
+[       OK ] EditorLayoutTest.LanguageCatalogsCoverDesktopStringsAndCompilerHelp (699 ms)
+[ RUN      ] EditorLayoutTest.LanguageCompilerHelpAndStatusMessagesUseTheSelectedLanguage
+[       OK ] EditorLayoutTest.LanguageCompilerHelpAndStatusMessagesUseTheSelectedLanguage (24 ms)
+[ RUN      ] EditorLayoutTest.LanguageResourcesHaveMatchingKeysArgumentsAndChapterLinks
+[       OK ] EditorLayoutTest.LanguageResourcesHaveMatchingKeysArgumentsAndChapterLinks (38 ms)
+[ RUN      ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+[       OK ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts (849 ms)
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+[       OK ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (4908 ms)
+[ RUN      ] EditorLayoutTest.IndependentRayPreviewReturnsToTraditionalIfDeviceCreationFails
+[       OK ] EditorLayoutTest.IndependentRayPreviewReturnsToTraditionalIfDeviceCreationFails (426 ms)
+[ RUN      ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking
+[       OK ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking (477 ms)
+[ RUN      ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane
+[       OK ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane (2172 ms)
+[----------] 11 tests from EditorLayoutTest (13803 ms total)
+
+[----------] 1 test from BrushReshape
+[ RUN      ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop
+[       OK ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop (6706 ms)
+[----------] 1 test from BrushReshape (6706 ms total)
+
+[----------] Global test environment tear-down
+[==========] 12 tests from 2 test suites ran. (20510 ms total)
+[  PASSED  ] 12 tests.

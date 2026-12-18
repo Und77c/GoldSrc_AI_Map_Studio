@@ -22,6 +22,8 @@ class BrushSelection {
     static Result<bool> setGroup(MapDraft&, const BrushScene&, const BrushKeys&, QUuid group);
     static Result<bool> transformComponents(MapDraft&, const BrushScene&, const BrushKeys&,
                                             const ComponentTransform&);
+    static Result<bool> transformComponents(MapDraft&, const BrushScene&, const BrushKeys&,
+                                            const ComponentTransform&, BrushScene* prepared);
     static Result<bool> align(MapDraft&, const BrushScene&, const BrushKeys&, int axis, BrushAlignment,bool lock=true);
     static Result<bool> mirror(MapDraft&, const BrushScene&, const BrushKeys&, int axis,bool lock=true);
     static Result<bool> transform(MapDraft&, const BrushScene&, const BrushKeys&, QVector3D delta,
@@ -33,6 +35,8 @@ class BrushSelection {
                                        const BrushScene* previous=nullptr, BrushScene* prepared=nullptr);
 
   private:
+    static Result<bool> transformWorld(MapDraft&, const MapDocument&, const BrushKeys*, QVector3D,
+                                       bool, bool, const BrushScene*, BrushScene*, QVector3D, QVector3D);
     friend class BrushClipboard;
     friend struct EditorLayers;
     friend class EditorPaths;

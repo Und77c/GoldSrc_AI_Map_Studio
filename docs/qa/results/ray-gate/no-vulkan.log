@@ -1,0 +1,25 @@
+Note: Google Test filter = EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane:BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop:WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice
+[==========] Running 5 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 3 tests from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+[       OK ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts (1341 ms)
+[ RUN      ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking
+[       OK ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking (472 ms)
+[ RUN      ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane
+[       OK ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane (2275 ms)
+[----------] 3 tests from EditorLayoutTest (4090 ms total)
+
+[----------] 1 test from WalkEntities
+[ RUN      ] WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice
+[       OK ] WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice (194 ms)
+[----------] 1 test from WalkEntities (195 ms total)
+
+[----------] 1 test from BrushReshape
+[ RUN      ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop
+[       OK ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop (6715 ms)
+[----------] 1 test from BrushReshape (6715 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 3 test suites ran. (11000 ms total)
+[  PASSED  ] 5 tests.

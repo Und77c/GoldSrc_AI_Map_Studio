@@ -83,6 +83,59 @@ TEST(BrushSelection, DenseWorldMatchesSingleTranslationAndKeepsCommentsGroupsAnd
     }
 }
 
+TEST(BrushSelection, PreparedScaleMatchesStampBytesAndUndoWithAndWithoutTextureLock) {
+    const QByteArray head = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n";
+    MapDraft seed(MapDocument::parse(head+"}").value());
+    ASSERT_TRUE(seed.addBox({-32,-11,2},{16,27,42},"GRID"));
+    const auto& doc = seed.document();
+    auto box = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    box.replace("GRID","\"GRID\"");
+    const auto input = head+(box+" // keep\r\n").repeated(513)+"}\n";
+    BrushKeys keys;
+    for (int i=0;i<513;++i) keys.insert({0,i});
+    for (const bool lock : {false,true}) {
+        MapDraft draft(MapDocument::parse(input).value());
+        MapDraft reference(MapDocument::parse(input).value());
+        const auto scene = BrushScene::build(draft);
+        ComponentTransform t;
+        t.pivot = QVector3D(-32,4,2);
+        t.scale = {1.125f,0.75f,1.3f};
+        t.offset = {-3.5f,4,1};
+        t.lockScale = t.lockMove = lock;
+        BrushScene prepared;
+        ASSERT_TRUE(BrushSelection::transformComponents(reference,scene,keys,t));
+        ASSERT_TRUE(BrushSelection::transformComponents(draft,scene,keys,t,&prepared));
+        ASSERT_EQ(draft.document().originalBytes(),reference.document().originalBytes());
+        ASSERT_EQ(draft.revisionReason(),"transform_components");
+        ASSERT_EQ(prepared.brushes.size(),513);
+        const auto rebuilt = BrushScene::build(reference);
+        for (int i : {0,256,512}) {
+            const auto& actual = prepared.brushes[i];
+            const auto& expected = rebuilt.brushes[i];
+            EXPECT_EQ(actual.sourceDigest,expected.sourceDigest);
+            EXPECT_EQ(actual.group,expected.group);
+            EXPECT_EQ(actual.displayGroups,expected.displayGroups);
+            EXPECT_EQ(actual.low,expected.low);
+            EXPECT_EQ(actual.high,expected.high);
+            ASSERT_EQ(actual.faces.size(),expected.faces.size());
+            for (int j=0;j<actual.faces.size();++j) {
+                EXPECT_EQ(actual.faces[j].texture,expected.faces[j].texture);
+                EXPECT_EQ(actual.faces[j].vertices,expected.faces[j].vertices);
+                EXPECT_EQ(actual.faces[j].u,expected.faces[j].u);
+                EXPECT_EQ(actual.faces[j].v,expected.faces[j].v);
+                EXPECT_EQ(actual.faces[j].shift,expected.faces[j].shift);
+            }
+        }
+        ASSERT_TRUE(draft.undo());
+        EXPECT_EQ(draft.document().originalBytes(),input);
+        t.scale.setX(2048);
+        BrushScene failed;
+        EXPECT_FALSE(BrushSelection::transformComponents(draft,scene,keys,t,&failed));
+        EXPECT_TRUE(failed.brushes.isEmpty());
+        EXPECT_EQ(draft.document().originalBytes(),input);
+    }
+}
+
 TEST(BrushSelection, WholeWorldDeletionPreservesCommentsPropertiesAndUndo) {
     const QByteArray head = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n";
     MapDraft seed(MapDocument::parse(head+"}").value());
@@ -156,6 +209,12 @@ TEST(BrushSelection, ParallelMoveAndPasteRejectLastOutOfRangeMemberAtomically) {
     const auto scene = BrushScene::build(draft);
     ASSERT_EQ(scene.brushes.size(),520);
     ASSERT_FALSE(BrushSelection::transform(draft,scene,keys,{32,0,0},0,1,0));
+    ComponentTransform stretch;
+    stretch.pivot = QVector3D{};
+    stretch.scale = {2,1,1};
+    ASSERT_FALSE(BrushSelection::transformComponents(draft,scene,keys,stretch));
+    EXPECT_EQ(draft.document().originalBytes(),bytes);
+    EXPECT_FALSE(draft.canUndo());
     auto clip = BrushClipboard::capture(draft,keys);
     ASSERT_TRUE(clip);
     EXPECT_EQ(clip.value().halfSize(),QVector3D(16392,8,8));
@@ -300,7 +359,7 @@ TEST(BrushSelection, StressGridDragNudgeAndDuplicate) {
     auto pending = [&] { return w.findChild<QFutureWatcherBase*>("pendingSelectionEdit"); };
     auto finish = [&](const char* step) {
         QApplication::processEvents();
-        if (count>=2048) {
+        if (count>=2048 || pending()) {
             qInfo() << "grid-ms" << QByteArray(step).append("Return").constData() << clock.nsecsElapsed()/1.e6;
             EXPECT_TRUE(pending());
             EXPECT_FALSE(QApplication::activeModalWidget());

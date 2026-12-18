@@ -5,6 +5,7 @@
 #include <charconv>
 #include "source.h"
 #include <QCryptographicHash>
+#include <QVarLengthArray>
 #include <algorithm>
 #include <cmath>
 #ifdef Q_OS_WIN
@@ -17,7 +18,10 @@ namespace {
 // Nearby faces repeat the same fractional coordinates and locked texture
 // shifts. Cache the original 17-digit spelling per worker, never round it.
 using DecimalCache = QHash<double,QByteArray>;
-void appendNumber(QByteArray& out, double x, DecimalCache& decimals) {
+// One contiguous write per coordinate/UV group. The inline storage covers
+// ordinary faces, while scientific notation can grow without truncation.
+using NumericFields = QVarLengthArray<char,384>;
+void appendNumber(NumericFields& out, double x, DecimalCache& decimals) {
     if (std::abs(x) <= 1.e15 && std::trunc(x)==x) {
         char buffer[24];
         const auto end = std::to_chars(buffer,buffer+sizeof(buffer),qint64(x)).ptr;
@@ -25,12 +29,12 @@ void appendNumber(QByteArray& out, double x, DecimalCache& decimals) {
     } else {
         const auto it = decimals.constFind(x);
         if (it!=decimals.cend()) {
-            out.append(it.value());
+            out.append(it.value().constData(),it.value().size());
             return;
         }
         const auto text = QByteArray::number(x,'g',17);
         if (decimals.size()<4096 && std::isfinite(x)) decimals.insert(x,text);
-        out.append(text);
+        out.append(text.constData(),text.size());
     }
 }
 bool horizontal(char c) { return c == ' ' || c == '\t' || c == '\v' || c == '\f'; }
@@ -115,15 +119,23 @@ class MapParser {
 
     static Result<MapDocument> translateBlock(const MapDocument& source, qsizetype begin, qsizetype end,
                                                QVector3D delta, bool lock, bool append, QByteArrayView mask,
-                                               const QHash<QUuid,QUuid>& groups) {
-        const Error invalid{"brush.edit","无法安全平移此组固体。","MAP"};
+                                               const QHash<QUuid,QUuid>& groups,
+                                               QVector3D scale = {1,1,1}, QVector3D pivot = {}) {
+        const bool scaling = scale!=QVector3D(1,1,1);
+        const Error invalid{"brush.edit",scaling ? "无法安全写入整组选区。" : "无法安全平移此组固体。","MAP"};
         if (source.region_!=MapRegion::Known || source.entities_.isEmpty()) return invalid;
         const auto& world = source.entities_.first();
         const auto& input = world.brushes;
         if (begin<0 || end<=begin || end>input.size() || (!mask.isEmpty() && mask.size()!=input.size()) ||
             (!append && !world.pairs.isEmpty() && world.pairs.last().span.end>input.first().span.begin))
             return invalid;
-        for (int axis=0;axis<3;++axis) if (!std::isfinite(delta[axis])) return invalid;
+        std::array<double,3> offset{};
+        for (int axis=0;axis<3;++axis) {
+            if (!(scale[axis]>0) || !std::isfinite(scale[axis])) return invalid;
+            const double anchor = pivot[axis];
+            offset[axis] = delta[axis]+(anchor-anchor*scale[axis]);
+            if (!std::isfinite(offset[axis])) return invalid;
+        }
         MapDocument result;
         auto& bytes = result.bytes_;
         bytes.reserve(input[end-1].span.end-input[begin].span.begin+32);
@@ -131,6 +143,7 @@ class MapParser {
         MapEntity entity;
         entity.brushes.reserve(end-begin);
         DecimalCache decimals;
+        NumericFields fields;
         for (auto i=begin;i<end;++i) {
             const auto& brush = input[i];
             if (append) bytes.append('\n');
@@ -166,16 +179,18 @@ class MapParser {
                     bytes.append(source.view({from,f.span.begin}));
                     auto face = f;
                     face.span.begin = bytes.size();
+                    fields.clear();
                     for (auto& point : face.points) {
-                        bytes.append("( ");
+                        fields.append("( ",2);
                         for (int axis=0;axis<3;++axis) {
-                            point[axis] += delta[axis];
+                            point[axis] = point[axis]*scale[axis]+offset[axis];
                             if (!std::isfinite(point[axis])) return invalid;
-                            appendNumber(bytes,point[axis],decimals);
-                            bytes.append(' ');
+                            appendNumber(fields,point[axis],decimals);
+                            fields.append(' ');
                         }
-                        bytes.append(") ");
+                        fields.append(") ",2);
                     }
+                    bytes.append(fields.constData(),fields.size());
                     auto token = f.texture;
                     if (source.bytes_.at(token.begin-1)=='"') { --token.begin; ++token.end; }
                     const auto shift = bytes.size()-token.begin;
@@ -184,22 +199,38 @@ class MapParser {
                     if (!lock) bytes.append(source.view({token.begin,f.span.end}));
                     else {
                         bytes.append(source.view(token));
-                        const auto uv = textureVectors(f,{});
+                        fields.clear();
+                        auto uv = textureVectors(f,{});
                         for (int k=0;k<2;++k) {
-                            bytes.append(" [ ");
-                            for (double component : f.axes[k]) {
-                                appendNumber(bytes,component,decimals);
-                                bytes.append(' ');
+                            if (scaling) {
+                                // Apply the inverse transpose to the UV gradient.
+                                // Keep the unnormalised gradient for the shift.
+                                auto& direction = face.axes[k];
+                                for (int a=0;a<3;++a) {
+                                    uv[k][a] /= scale[a];
+                                    direction[a] /= scale[a];
+                                }
+                                const auto length = std::hypot(direction[0],direction[1],direction[2]);
+                                if (!std::isfinite(length) || length==0) return invalid;
+                                for (auto& x : direction) x /= length;
+                                face.scale[k] = (f.scale[k]==0 ? 1 : f.scale[k])/length;
+                                if (!std::isfinite(face.scale[k])) return invalid;
                             }
-                            face.shift[k] -= uv[k][0]*delta.x()+uv[k][1]*delta.y()+uv[k][2]*delta.z();
+                            fields.append(" [ ",3);
+                            for (double component : face.axes[k]) {
+                                appendNumber(fields,component,decimals);
+                                fields.append(' ');
+                            }
+                            face.shift[k] -= uv[k][0]*offset[0]+uv[k][1]*offset[1]+uv[k][2]*offset[2];
                             if (!std::isfinite(face.shift[k])) return invalid;
-                            appendNumber(bytes,face.shift[k],decimals);
-                            bytes.append(" ]");
+                            appendNumber(fields,face.shift[k],decimals);
+                            fields.append(" ]",2);
                         }
-                        for (double value : {f.rotation,f.scale[0],f.scale[1]}) {
-                            bytes.append(' ');
-                            appendNumber(bytes,value,decimals);
+                        for (double value : {face.rotation,face.scale[0],face.scale[1]}) {
+                            fields.append(' ');
+                            appendNumber(fields,value,decimals);
                         }
+                        bytes.append(fields.constData(),fields.size());
                     }
                     face.span.end = bytes.size();
                     next.faces.append(face);
@@ -596,6 +627,10 @@ Result<MapDocument> translateMapBlock(const MapDocument& source, qsizetype begin
     return MapParser::translateBlock(source,begin,end,delta,lock,append,mask,groups);
 }
 
+Result<MapDocument> scaleMapBlock(const MapDocument& source, qsizetype begin, qsizetype end,
+                                  QVector3D scale, QVector3D pivot, QVector3D delta, bool lock) {
+    return MapParser::translateBlock(source,begin,end,delta,lock,false,{},{},scale,pivot);
+}
 Result<MapDocument> joinMapBrushes(const MapDocument& source, QList<MapDocument> blocks, bool append) {
     return MapParser::joinBrushes(source,std::move(blocks),append);
 }

@@ -163,7 +163,9 @@ class MapEditor final : public QWidget {
     QPointer<QFutureWatcherBase> pendingSelection;
     QVector3D queuedNudge;
     using SelectionEdit = std::function<Result<PastedSelection>(MapDraft&, const BrushScene&, BrushScene&)>;
-    void startSelectionEdit(QVector3D delta, bool copy, SelectionEdit edit);
+    enum class SelectionAction { Move, Copy, Transform };
+    void startSelectionEdit(QVector3D delta, SelectionAction action, SelectionEdit edit,
+                            const ComponentTransform* stretch = nullptr);
     template<class Edit> auto runBrushEdit(const QString& label, Edit edit) -> std::invoke_result_t<Edit, MapDraft&>;
     QElapsedTimer editNavigationClock;
     bool lastNavigationInCamera{};
@@ -171,6 +173,7 @@ class MapEditor final : public QWidget {
     std::optional<QHash<QString, QVector3D>> liveTextureLights;
     int texturePreviewBounces{1};
     ViewRenderer viewRenderer{ViewRenderer::Vulkan};
+    void setRayAvailable(bool available);
     bool staticBrushCacheEnabled{};
     MapModels models;
     QFutureWatcher<FgdAssetCache> fgdPreload;
@@ -241,7 +244,7 @@ class MapEditor final : public QWidget {
     void selectHit(int owner, int index, bool toggle, bool keepMembers);
     void groupSelection(bool ungroup);
     void finishSelectionEdit(const Result<bool>& result);
-    void transformSelection(QVector3D delta, int quarterTurns);
+    void transformSelection(QVector3D delta, int quarterTurns, bool dragged = false);
     QVector3D center;
     QPointer<QWidget> lastCameraView;
     MapViewport* trackedCamera() const;

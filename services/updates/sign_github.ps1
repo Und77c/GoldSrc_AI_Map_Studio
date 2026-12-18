@@ -15,6 +15,11 @@ function Get-GamsAsset([string]$Architecture) {
     if ($file.Length -lt 1 -or $file.Length -gt 2GB) { throw 'Invalid package size' }
     $zip = [IO.Compression.ZipFile]::OpenRead($file.FullName)
     try {
+        foreach ($item in $zip.Entries) {
+            if ($item.Name -match '^(Qt6OpenGL(Widgets)?d?|opengl32sw|libEGL|libGLESv2)\.dll$') {
+                throw "Unexpected OpenGL runtime in $Architecture package: $($item.FullName)"
+            }
+        }
         $entry = $zip.GetEntry("$($file.BaseName)/gams.exe")
         if (!$entry) { throw "Missing editor in $Architecture" }
         $stream = $entry.Open()

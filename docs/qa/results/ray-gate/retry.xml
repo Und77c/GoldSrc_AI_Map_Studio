@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="1" failures="0" disabled="0" errors="0" time="7.244" timestamp="2026-12-18T21:56:31.377" name="AllTests">
+  <testsuite name="BrushReshape" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="7.244" timestamp="2026-12-18T21:56:31.377">
+    <testcase name="ViewBadgeEdgeHandleAndClipTwoBrushesFromTop" file="F:\GoldSrc_AI_Map_Studio\tests\integration\brush_reshape.cpp" line="1361" status="run" result="completed" time="7.244" timestamp="2026-12-18T21:56:31.378" classname="BrushReshape" />
+  </testsuite>
+</testsuites>

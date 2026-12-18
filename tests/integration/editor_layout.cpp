@@ -1,4 +1,5 @@
 #include "apps/desktop/map_editor.h"
+#include "apps/desktop/walk_gpu.h"
 #include "apps/desktop/wire_raster.h"
 #include "apps/desktop/ui_language.h"
 #include "apps/desktop/map_review.h"
@@ -62,6 +63,8 @@
 #include <QToolBar>
 #include <QTabBar>
 #include <QToolButton>
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QWheelEvent>
 #include <QWidgetAction>
 #include <QVector2D>
@@ -1623,6 +1626,18 @@ TEST_F(EditorLayoutTest, MainViewportIgnoresLegacyRendererSettings) {
         editor->stopPreview();
     }
 }
+TEST_F(EditorLayoutTest, BetaTitlePreservesMachineVersion) {
+    const auto saved = QCoreApplication::applicationVersion();
+    auto restoreVersion = qScopeGuard([&] { QCoreApplication::setApplicationVersion(saved); });
+    QCoreApplication::setApplicationVersion("0.1.0-beta.22");
+    EXPECT_EQ(studioTitle(), QStringLiteral("GoldSrc AI Map Studio Beta版 22"));
+    Window window;
+    EXPECT_TRUE(window.windowTitle().startsWith(studioTitle()));
+    EXPECT_EQ(QCoreApplication::applicationVersion(), "0.1.0-beta.22");
+    QCoreApplication::setApplicationVersion("1.0.0");
+    EXPECT_EQ(studioTitle(), "GoldSrc AI Map Studio 1.0.0");
+}
+
 TEST_F(EditorLayoutTest, VulkanStartsAcrossMapsAndWalkDespiteSavedOpenGLChoice) {
     const auto restore = qScopeGuard([&] { prefs.remove("editor/render/backend"); });
     prefs.setValue("editor/render/backend", "opengl");
@@ -3772,6 +3787,167 @@ TEST(CommandBarGeometry, TextureLocksVertexWeldAndFaceAxesChangeTheResult) {
         EXPECT_NEAR(QVector3D::dotProduct(f.v, f.inward), 0, 1e-5);
     }
 }
+TEST_F(EditorLayoutTest, RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* current = window.findChild<QAction*>("layoutMode10");
+    auto* create = window.findChild<QAction*>("newLayoutView10");
+    auto* mdi = window.findChild<QMdiArea*>("independentViews");
+    ASSERT_TRUE(camera && current && create && mdi);
+    auto check = [&](bool available) {
+        auto* menu = qobject_cast<QMenu*>(current->parent());
+        ASSERT_TRUE(menu);
+        menu->aboutToShow();
+        EXPECT_EQ(current->isEnabled(), available);
+        EXPECT_EQ(create->isEnabled(), available);
+        const auto reason = uiText("当前显卡不支持硬件光追");
+        for (auto* action : {current, create})
+            EXPECT_EQ(action->toolTip() == reason, !available);
+        for (auto* picker : editor->findChildren<QComboBox*>("viewportModePicker")) {
+            auto index = picker->model()->index(picker->findData(10), 0);
+            ASSERT_TRUE(index.isValid());
+            EXPECT_EQ(index.flags().testFlag(Qt::ItemIsEnabled), available);
+            EXPECT_EQ(index.flags().testFlag(Qt::ItemIsSelectable), available);
+            EXPECT_EQ(index.data(Qt::ToolTipRole).toString(), available ? QString{} : reason);
+        }
+    };
+    const bool supported = bool(WalkGpu(BrushApi::Vulkan).rayDevice());
+    RecordProperty("hardwareRayQuery", supported ? "true" : "false");
+    camera->setFocus();
+    check(supported);
+    if (supported) {
+        trigger(window, "layoutMode10");
+        EXPECT_EQ(camera->property("viewMode").toInt(), 10);
+        auto* log = window.findChild<QPlainTextEdit*>("console");
+        ASSERT_TRUE(log);
+        EXPECT_TRUE(QTest::qWaitFor([&] { return log->toPlainText().contains(uiText(" · Vulkan 硬件光追")); }));
+    }
+    editor->setViewRenderer(ViewRenderer::Software);
+    check(false);
+    if (supported) EXPECT_EQ(camera->property("viewMode").toInt(), 9);
+    trigger(window, "layoutMode9");
+    QTest::keyClick(camera, Qt::Key_Tab);
+    EXPECT_EQ(camera->property("viewMode").toInt(), 4);
+    auto* picker = camera->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(picker);
+    picker->activated(picker->findData(10));
+    EXPECT_EQ(camera->property("viewMode").toInt(), 4);
+    QTest::keyClick(camera, Qt::Key_Backtab);
+    EXPECT_EQ(camera->property("viewMode").toInt(), 9);
+    trigger(window, "newLayoutView10");
+    EXPECT_TRUE(mdi->subWindowList().isEmpty());
+    trigger(window, "saveViewLayout");
+    const auto key = QStringLiteral("editor/layout/defaultV1");
+    auto state = prefs.value(key).toMap();
+    state["types"] = QVariantList{10, 1, 2, 3};
+    state["seeded"] = true;
+    state["windows"] = QVariantList{QVariantMap{{"type", 10}}};
+    prefs.setValue(key, state);
+    trigger(window, "loadViewLayout");
+    EXPECT_EQ(camera->property("viewMode").toInt(), 9);
+    ASSERT_EQ(mdi->subWindowList().size(), 1);
+    auto* sub = mdi->subWindowList().first();
+    EXPECT_EQ(sub->widget()->property("viewMode").toInt(), 9);
+    EXPECT_EQ(sub->windowTitle(), sub->widget()->accessibleName());
+    check(false);
+    editor->setViewRenderer(ViewRenderer::Vulkan);
+    check(supported);
+}
+TEST_F(EditorLayoutTest, DisabledRayPreviewExplainsHardwareRequirementOnHover) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    editor->setViewRenderer(ViewRenderer::Software);
+    window.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&window));
+    const auto reason = uiText("当前显卡不支持硬件光追");
+    // The QWidget overload can rely on the shared system cursor. Send the
+    // same moves through the popup's QWindow so the test owns the input.
+    auto moveMouse = [](QWidget* target, QPoint point) {
+        auto* popup = target->window();
+        QTest::mouseMove(popup->windowHandle(), target->mapTo(popup, point));
+    };
+    auto hover = [&](QWidget* target, const QRect& row) {
+        ASSERT_TRUE(target->rect().contains(row.center()));
+        moveMouse(target, row.center() - QPoint(20, 0));
+        QTest::qWait(150);
+        moveMouse(target, row.center());
+        // Dispatch the platform's hover request for the same position. The
+        // tooltip itself must still be produced and dismissed by the widget.
+        QHelpEvent request(QEvent::ToolTip, row.center(), target->mapToGlobal(row.center()));
+        QApplication::sendEvent(target, &request);
+        EXPECT_TRUE(QTest::qWaitFor([&] { return QToolTip::isVisible() && QToolTip::text() == reason; }, 3000))
+            << QToolTip::text().toStdString();
+        moveMouse(target, QPoint(row.center().x(), row.top() - 5));
+        EXPECT_TRUE(QTest::qWaitFor([] { return !QToolTip::isVisible(); }, 1500));
+    };
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(camera);
+    auto* picker = camera->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(picker);
+    QTest::mouseClick(picker, Qt::LeftButton, {}, QPoint(picker->width() - 8, picker->height() / 2));
+    auto* list = picker->view();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return list->isVisible(); }));
+    QTest::qWait(QApplication::doubleClickInterval() + 20);
+    const auto index = picker->model()->index(picker->findData(10), 0);
+    ASSERT_FALSE(index.flags().testFlag(Qt::ItemIsEnabled));
+    list->scrollTo(index);
+    hover(list->viewport(), list->visualRect(index));
+    picker->hidePopup();
+    for (const auto* id : {"layoutMode10", "newLayoutView10"}) {
+        SCOPED_TRACE(id);
+        auto* action = window.findChild<QAction*>(id);
+        ASSERT_TRUE(action);
+        auto* menu = qobject_cast<QMenu*>(action->parent());
+        ASSERT_TRUE(menu);
+        menu->popup(window.mapToGlobal(QPoint(100, 100)));
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(menu));
+        // The native popup can be exposed before it starts receiving mouse moves.
+        auto* first = menu->actions().first();
+        const auto start = menu->actionGeometry(first).center();
+        for (int x = -10; x <= 10 && menu->activeAction() != first; ++x) {
+            moveMouse(menu, start + QPoint(x, 0));
+            QTest::qWait(40);
+        }
+        ASSERT_EQ(menu->activeAction(), first);
+        ASSERT_FALSE(action->isEnabled());
+        hover(menu, menu->actionGeometry(action));
+        menu->close();
+    }
+    const auto language = uiLanguage();
+    const auto restore = qScopeGuard([&] { switchUiLanguage(language, window); });
+    ASSERT_TRUE(switchUiLanguage(language == "en" ? "zh-CN" : "en", window));
+    const auto translated = uiText("当前显卡不支持硬件光追");
+    EXPECT_NE(translated, reason);
+    EXPECT_EQ(index.data(Qt::ToolTipRole).toString(), translated);
+    for (const auto* id : {"layoutMode10", "newLayoutView10"})
+        EXPECT_EQ(window.findChild<QAction*>(id)->toolTip(), translated);
+}
+TEST_F(EditorLayoutTest, IndependentRayPreviewReturnsToTraditionalIfDeviceCreationFails) {
+    Window window;
+    openRoom(window);
+    auto* create = window.findChild<QAction*>("newLayoutView10");
+    auto* mdi = window.findChild<QMdiArea*>("independentViews");
+    auto* log = window.findChild<QPlainTextEdit*>("console");
+    ASSERT_TRUE(create && mdi && log);
+    if (!create->isEnabled()) GTEST_SKIP() << "Requires an initially available ray device";
+    const auto previous = qgetenv("QT_VK_PHYSICAL_DEVICE_INDEX");
+    const auto restore = qScopeGuard([&] {
+        if (previous.isNull()) qunsetenv("QT_VK_PHYSICAL_DEVICE_INDEX");
+        else qputenv("QT_VK_PHYSICAL_DEVICE_INDEX", previous);
+    });
+    // The primary viewport already owns its device. Only new views see the invalid adapter.
+    qputenv("QT_VK_PHYSICAL_DEVICE_INDEX", "99");
+    trigger(window, "newLayoutView10");
+    ASSERT_TRUE(mdi->currentSubWindow());
+    auto* view = mdi->currentSubWindow()->widget();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->property("viewMode").toInt() == 9; }));
+    EXPECT_FALSE(create->isEnabled());
+    EXPECT_FALSE(window.findChild<QAction*>("layoutMode10")->isEnabled());
+    EXPECT_TRUE(log->toPlainText().contains(uiText("硬件光追不可用，已切换到传统光照预览。")));
+}
 TEST_F(EditorLayoutTest, FourViewsSplitMaximizeRenderAndReturnFromWalking) {
     Window window;
     openRoom(window);
@@ -3815,7 +3991,9 @@ TEST_F(EditorLayoutTest, FourViewsSplitMaximizeRenderAndReturnFromWalking) {
     camera->setFocus();
     editor->frame();
     const auto shaded = camera->grab().toImage();
+    const bool rayEnabled = window.findChild<QAction*>("layoutMode10")->isEnabled();
     for (int mode : {4, 5, 6, 7, 8, 9, 10, 1, 2, 3, 0}) {
+        if (mode == 10 && !rayEnabled) continue;
         trigger(window, qPrintable(QString("layoutMode%1").arg(mode)));
         EXPECT_EQ(camera->property("viewMode").toInt(), mode);
         if (mode >= 4) EXPECT_NE(camera->grab().toImage(), shaded);
@@ -3826,6 +4004,7 @@ TEST_F(EditorLayoutTest, FourViewsSplitMaximizeRenderAndReturnFromWalking) {
     }
     camera->setFocus();
     for (int next : {7, 8, 9, 10, 4, 5, 6, 0}) {
+        if (next == 10 && !rayEnabled) continue;
         QTest::keyClick(camera, Qt::Key_Tab);
         EXPECT_EQ(camera->property("viewMode").toInt(), next);
         EXPECT_EQ(top->property("viewMode").toInt(), 1);
@@ -3886,6 +4065,49 @@ TEST_F(EditorLayoutTest, DenseGridKeepsItsOutlineAndDropsCachedGeometryOnMapChan
     ASSERT_TRUE(studio->activeDraft()->addBox({-24, -16, -8}, {24, 16, 8}, "GRID"));
     studio->refreshDraft();
     EXPECT_FALSE((wires(top->grab().toImage()) - cached).isEmpty());
+}
+TEST_F(EditorLayoutTest, DenseGridFollowsFastCameraWithoutRebuildingTheFullProjection) {
+    const auto previous = qgetenv("GAMS_VIEW_TRACE");
+    const auto restore = qScopeGuard([&] {
+        if (previous.isNull()) qunsetenv("GAMS_VIEW_TRACE"); else qputenv("GAMS_VIEW_TRACE",previous);
+    });
+    qputenv("GAMS_VIEW_TRACE","1");
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* top = window.findChild<QWidget*>("topView");
+    auto* camera = window.findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(editor && studio && top && camera);
+    QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"GAMS","dense-camera-test");
+    prefs.setValue("editor/grid/followCamera",true);
+    editor->restoreConfiguration(prefs);
+    for (int i=0;i<2;++i)
+        ASSERT_TRUE(studio->activeDraft()->addPrimitive(BrushPrimitive::Mountain,
+            {-1024.,i*256.,0.},{1024.,i*256.+240.,128.},2,24,"GRID",false,false,1.,42+i));
+    studio->refreshDraft();
+    editor->frame();
+    QTest::qWait(200);
+    auto builds = [&]{ return top->property("gridWireBuilds").toInt(); };
+    auto jump = [&](float x) {
+        editor->setPerspectivePose({x-24,0,96},0,0,85);
+        const auto at = camera->rect().center();
+        QWheelEvent wheel(at,camera->mapToGlobal(at),{},{0,120},{},{},Qt::NoScrollPhase,false);
+        QApplication::sendEvent(camera,&wheel);
+        return top->grab().toImage();
+    };
+    jump(-830.25f);
+    QTest::qWait(220);
+    const auto left = top->grab().toImage();
+    const auto count = builds();
+    ASSERT_GT(count,0);
+    EXPECT_NE(jump(830.5f),left);
+    EXPECT_EQ(builds(),count);
+    QTest::qWait(220);
+    EXPECT_GT(builds(),count);
+    jump(-830.25f);
+    QTest::qWait(220);
+    EXPECT_EQ(left,top->grab().toImage());
 }
 TEST_F(EditorLayoutTest, DenseGridReusesWireAcrossPanAndPrimitivePreviewButNotZoom) {
     const auto previous = qgetenv("GAMS_VIEW_TRACE");
@@ -8337,7 +8559,8 @@ TEST_F(EditorLayoutTest, ClassicAndIndependentViewsKeepTheirOwnActivePane) {
     auto* mdi = window.findChild<QMdiArea*>("independentViews");
     front->setFocus();
     trigger(window, "independentLayout");
-    trigger(window, "newLayoutView10");
+    const bool rayEnabled = window.findChild<QAction*>("newLayoutView10")->isEnabled();
+    trigger(window, rayEnabled ? "newLayoutView10" : "newLayoutView9");
     auto* active = mdi->currentSubWindow();
     ASSERT_TRUE(active);
     const QRect position(110, 65, 300, 180);
@@ -8351,7 +8574,7 @@ TEST_F(EditorLayoutTest, ClassicAndIndependentViewsKeepTheirOwnActivePane) {
     trigger(window, "independentLayout");
     ASSERT_EQ(mdi->subWindowList().size(), 5);
     ASSERT_TRUE(mdi->currentSubWindow());
-    EXPECT_EQ(mdi->currentSubWindow()->widget()->property("viewMode").toInt(), 10);
+    EXPECT_EQ(mdi->currentSubWindow()->widget()->property("viewMode").toInt(), rayEnabled ? 10 : 9);
     EXPECT_EQ(mdi->currentSubWindow()->geometry(), position);
     window.hide();
     Window reopened;
@@ -8361,7 +8584,7 @@ TEST_F(EditorLayoutTest, ClassicAndIndependentViewsKeepTheirOwnActivePane) {
     trigger(reopened, "independentLayout");
     ASSERT_EQ(restoredMdi->subWindowList().size(), 5);
     ASSERT_TRUE(restoredMdi->currentSubWindow());
-    EXPECT_EQ(restoredMdi->currentSubWindow()->widget()->property("viewMode").toInt(), 10);
+    EXPECT_EQ(restoredMdi->currentSubWindow()->widget()->property("viewMode").toInt(), rayEnabled ? 10 : 9);
     EXPECT_EQ(restoredMdi->currentSubWindow()->geometry(), position);
 }
 TEST_F(EditorLayoutTest, KeyboardCyclesVisibleViewsAfterClosingAnIndependentWindow) {

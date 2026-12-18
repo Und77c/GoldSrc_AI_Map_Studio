@@ -1,0 +1,35 @@
+Note: Google Test filter = EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane:BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop:WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice
+[==========] Running 5 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 3 tests from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+[       OK ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts (1440 ms)
+[ RUN      ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking
+[       OK ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking (557 ms)
+[ RUN      ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane
+[       OK ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane (2311 ms)
+[----------] 3 tests from EditorLayoutTest (4310 ms total)
+
+[----------] 1 test from WalkEntities
+[ RUN      ] WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice
+[       OK ] WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice (216 ms)
+[----------] 1 test from WalkEntities (216 ms total)
+
+[----------] 1 test from BrushReshape
+[ RUN      ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop
+F:\GoldSrc_AI_Map_Studio\tests\integration\brush_reshape.cpp(1412): error: Value of: QTest::qWaitFor([&] {return !list->isVisible() && camera->property("viewMode").toInt()==mode;},1000)
+  Actual: false
+Expected: true
+Google Test trace:
+F:\GoldSrc_AI_Map_Studio\tests\integration\brush_reshape.cpp(1399): 0
+
+[  FAILED  ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop (5006 ms)
+[----------] 1 test from BrushReshape (5006 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 3 test suites ran. (9533 ms total)
+[  PASSED  ] 4 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop
+
+ 1 FAILED TEST

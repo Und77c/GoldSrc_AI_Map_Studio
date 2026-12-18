@@ -33,6 +33,10 @@ class ViewportLayout final : public QMainWindow {
     void saveSession();
     void previewCamera(bool start);
     void setEditorActive(bool active);
+    static constexpr int traditionalMode = 9, rayMode = 10;
+    static QString rayToolTip(bool available);
+    void setRayAvailable(bool available);
+    bool rayAvailable() const { return rayEnabled; }
     static const QList<int>& perspectiveModes();
     static QString modeTitle(int mode);
     static QString modeMenuTitle(int mode);
@@ -54,6 +58,8 @@ class ViewportLayout final : public QMainWindow {
     QMainWindow* mainFrame{};
     QAction *independentAction{}, *loadAction{}, *autoLoad{}, *fullScreenAction{};
     QActionGroup* mapCommands{};
+    QAction *rayAction{}, *newRayAction{};
+    bool rayEnabled{};
     bool editorActive{true};
     QByteArray originalChrome, originalOuter;
     QList<QByteArray> divided;

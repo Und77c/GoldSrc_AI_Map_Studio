@@ -6,6 +6,24 @@
 #include <numeric>
 
 namespace gams {
+void BrushSurface::setTextureMapping(const MapFace& face) {
+    const auto uv = textureVectors(face, inward);
+    for (int i = 0; i < 3; ++i) {
+        u[i] = float(uv[0][i]);
+        v[i] = float(uv[1][i]);
+    }
+    shift = {face.shift[0], face.shift[1]};
+}
+int textureDisplayGroup(const QString& name) {
+    // These comparisons also run on every visible transparent face.
+    const QStringView key(name);
+    if (key == u"NODRAW" || key == u"NULL" || key == u"SOLIDHINT") return NoDrawGroup;
+    if (key == u"HINT" || key == u"SKIP") return HintGroup;
+    if (key == u"CLIP" || key == u"PLAYERCLIP" || key == u"MONSTERCLIP") return ClipGroup;
+    if (key == u"AAATRIGGER" || key == u"TRIGGER") return TriggerGroup;
+    return 0;
+}
+
 namespace {
 // Clip one face against the inward half-space of every other MAP plane.
 using MeshPoint = std::array<double, 3>;

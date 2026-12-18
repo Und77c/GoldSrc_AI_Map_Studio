@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="5" failures="0" disabled="0" errors="0" time="9.01" timestamp="2026-12-18T22:10:38.101" name="AllTests">
+  <testsuite name="EditorLayoutTest" tests="5" failures="0" disabled="0" skipped="0" errors="0" time="9.01" timestamp="2026-12-18T22:10:38.101">
+    <testcase name="MainViewportIgnoresLegacyRendererSettings" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="1580" status="run" result="completed" time="2.134" timestamp="2026-12-18T22:10:38.101" classname="EditorLayoutTest">
+      <properties>
+        <property name="viewport_" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_auto" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="reopened_auto" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_auto" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_d3d11" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_d3d11" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_opengl" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_opengl" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_software" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_software" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_vulkan" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_vulkan" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_unknown" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_unknown" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+      </properties>
+    </testcase>
+    <testcase name="RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3777" status="run" result="completed" time="0.44" timestamp="2026-12-18T22:10:40.235" classname="EditorLayoutTest">
+      <properties>
+        <property name="hardwareRayQuery" value="false"/>
+      </properties>
+    </testcase>
+    <testcase name="DisabledRayPreviewExplainsHardwareRequirementOnHover" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3845" status="run" result="completed" time="4.905" timestamp="2026-12-18T22:10:40.676" classname="EditorLayoutTest" />
+    <testcase name="FourViewsSplitMaximizeRenderAndReturnFromWalking" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3928" status="run" result="completed" time="0.266" timestamp="2026-12-18T22:10:45.581" classname="EditorLayoutTest" />
+    <testcase name="ClassicAndIndependentViewsKeepTheirOwnActivePane" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="8532" status="run" result="completed" time="1.263" timestamp="2026-12-18T22:10:45.848" classname="EditorLayoutTest" />
+  </testsuite>
+</testsuites>

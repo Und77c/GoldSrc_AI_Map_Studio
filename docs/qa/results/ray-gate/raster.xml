@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="2" failures="0" disabled="0" errors="0" time="2.75" timestamp="2026-12-18T21:56:45.258" name="AllTests">
+  <testsuite name="EditorLayoutTest" tests="2" failures="0" disabled="0" skipped="0" errors="0" time="2.75" timestamp="2026-12-18T21:56:45.258">
+    <testcase name="MainViewportIgnoresLegacyRendererSettings" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="1579" status="run" result="completed" time="2.287" timestamp="2026-12-18T21:56:45.258" classname="EditorLayoutTest">
+      <properties>
+        <property name="viewport_" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_auto" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="reopened_auto" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_auto" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_d3d11" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_d3d11" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_opengl" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_opengl" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_software" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_software" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_vulkan" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_vulkan" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_unknown" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_unknown" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+      </properties>
+    </testcase>
+    <testcase name="RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3776" status="run" result="completed" time="0.461" timestamp="2026-12-18T21:56:47.546" classname="EditorLayoutTest">
+      <properties>
+        <property name="hardwareRayQuery" value="false"/>
+      </properties>
+    </testcase>
+  </testsuite>
+</testsuites>

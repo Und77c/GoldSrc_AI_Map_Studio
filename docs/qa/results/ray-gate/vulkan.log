@@ -1,0 +1,67 @@
+Note: Google Test filter = EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane:BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop:WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice:EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings:WalkEntities.*Shadow*:WalkEntities.*Ray*:WalkEntities.*Lighting*:WalkEntities.DensePanel*:*BrushRendererTest.RayScenes*:TextureLights.LiveViewport*
+[==========] Running 23 tests from 5 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings
+[       OK ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings (3500 ms)
+[ RUN      ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+[       OK ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts (932 ms)
+[ RUN      ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking
+[       OK ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking (535 ms)
+[ RUN      ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane
+[       OK ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane (2325 ms)
+[----------] 4 tests from EditorLayoutTest (7294 ms total)
+
+[----------] 16 tests from WalkEntities
+[ RUN      ] WalkEntities.VulkanLateOccluderHidesFacesAcrossLightingBatches
+[       OK ] WalkEntities.VulkanLateOccluderHidesFacesAcrossLightingBatches (282 ms)
+[ RUN      ] WalkEntities.VulkanLightingPreviewsSkipOnlyFullyHiddenLightmaps
+[       OK ] WalkEntities.VulkanLightingPreviewsSkipOnlyFullyHiddenLightmaps (1651 ms)
+[ RUN      ] WalkEntities.WalkAheadLightingUsesCurrentSwitchesAndOwnsPendingFaces
+[       OK ] WalkEntities.WalkAheadLightingUsesCurrentSwitchesAndOwnsPendingFaces (9 ms)
+[ RUN      ] WalkEntities.TileShadowsMatchIndividualRaysAcrossAnOccluderEdge
+[       OK ] WalkEntities.TileShadowsMatchIndividualRaysAcrossAnOccluderEdge (1 ms)
+[ RUN      ] WalkEntities.FirstTurnShadowBatchesMatchIndividualFacesAcrossOpenings
+[       OK ] WalkEntities.FirstTurnShadowBatchesMatchIndividualFacesAcrossOpenings (26 ms)
+[ RUN      ] WalkEntities.BatchedShadowsMatchIndividualFacesAfterLightChanges
+[       OK ] WalkEntities.BatchedShadowsMatchIndividualFacesAfterLightChanges (3 ms)
+[ RUN      ] WalkEntities.LargeShadowSceneMatchesSmallSceneAndPreservesSkyTies
+[       OK ] WalkEntities.LargeShadowSceneMatchesSmallSceneAndPreservesSkyTies (3 ms)
+[ RUN      ] WalkEntities.DensePanelPreviewMatchesIndividualRaysWithAndWithoutCeilingBlocker
+[       OK ] WalkEntities.DensePanelPreviewMatchesIndividualRaysWithAndWithoutCeilingBlocker (386 ms)
+[ RUN      ] WalkEntities.DenseBounceMatchesIndividualRaysAcrossGapsAndPartialBlockers
+[       OK ] WalkEntities.DenseBounceMatchesIndividualRaysAcrossGapsAndPartialBlockers (65 ms)
+[ RUN      ] WalkEntities.DenseAtriumMatchesIndividualRaysAtFloorSeamsAndColumnEdges
+[       OK ] WalkEntities.DenseAtriumMatchesIndividualRaysAtFloorSeamsAndColumnEdges (435 ms)
+[ RUN      ] WalkEntities.DenseShadowPipelineMatchesSingleTilesBehindColumns
+[       OK ] WalkEntities.DenseShadowPipelineMatchesSingleTilesBehindColumns (517 ms)
+[ RUN      ] WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice
+[       OK ] WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice (240 ms)
+[ RUN      ] WalkEntities.EditorLightingSeparatesDirectLightFromVulkanRayShadows
+[       OK ] WalkEntities.EditorLightingSeparatesDirectLightFromVulkanRayShadows (275 ms)
+[ RUN      ] WalkEntities.BatchedShadowsPreserveSkyAndSwitchableLightAcrossFullTiles
+[       OK ] WalkEntities.BatchedShadowsPreserveSkyAndSwitchableLightAcrossFullTiles (244 ms)
+[ RUN      ] WalkEntities.RayPreviewDrainsExactlyTwoFullBatchesBeforePublishing
+[       OK ] WalkEntities.RayPreviewDrainsExactlyTwoFullBatchesBeforePublishing (276 ms)
+[ RUN      ] WalkEntities.CrossFaceShadowBatchMatchesIndividualSurfacesAndKeepsSnapshots
+[       OK ] WalkEntities.CrossFaceShadowBatchMatchesIndividualSurfacesAndKeepsSnapshots (242 ms)
+[----------] 16 tests from WalkEntities (4662 ms total)
+
+[----------] 1 test from BrushReshape
+[ RUN      ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop
+[       OK ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop (6772 ms)
+[----------] 1 test from BrushReshape (6772 ms total)
+
+[----------] 1 test from TextureLights
+[ RUN      ] TextureLights.LiveViewportFollowsSliderAndOpenPickerThenRestoresOnCancel
+[       OK ] TextureLights.LiveViewportFollowsSliderAndOpenPickerThenRestoresOnCancel (585 ms)
+[----------] 1 test from TextureLights (585 ms total)
+
+[----------] 1 test from Hardware/BrushRendererTest
+[ RUN      ] Hardware/BrushRendererTest.RayScenesShareTheViewportDeviceAndOutliveItsRenderer/Vulkan
+[       OK ] Hardware/BrushRendererTest.RayScenesShareTheViewportDeviceAndOutliveItsRenderer/Vulkan (205 ms)
+[----------] 1 test from Hardware/BrushRendererTest (205 ms total)
+
+[----------] Global test environment tear-down
+[==========] 23 tests from 5 test suites ran. (19521 ms total)
+[  PASSED  ] 23 tests.

@@ -29,6 +29,19 @@
 #include <atomic>
 
 namespace gams {
+QString studioTitle() {
+    // Keep the machine-readable version for diagnostics, update checks and filenames.
+    const auto version = QCoreApplication::applicationVersion();
+    const auto title = QStringLiteral("GoldSrc AI Map Studio");
+    if (version.isEmpty()) return title;
+    if (version.startsWith("0.1.0-beta.")) {
+        const auto revision = version.section('.', -1);
+        if (revision.toUInt() && QString::number(revision.toUInt()) == revision)
+            return title + QStringLiteral(" Beta版 ") + revision;
+    }
+    return title + ' ' + version;
+}
+
 namespace {
 struct Language { const char* code; const char* name; };
 constexpr std::array languages{Language{"zh-CN", "简体中文"}, Language{"en", "English"},
@@ -117,6 +130,8 @@ void updateItems(QWidget* widget) {
         for (int i = 0; i < combo->count(); ++i) {
             const auto next = catalog().replacement(combo->itemText(i));
             if (!next.isNull()) combo->setItemText(i, next);
+            const auto tip = catalog().replacement(combo->itemData(i, Qt::ToolTipRole).toString());
+            if (!tip.isNull()) combo->setItemData(i, tip, Qt::ToolTipRole);
         }
         updateProperty(*combo, "placeholderText");
         if (combo->objectName() == "viewportModePicker") combo->adjustSize();

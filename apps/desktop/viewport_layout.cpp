@@ -42,7 +42,7 @@ QMdiSubWindow* addViewSubWindow(QMdiArea* area, QWidget* view) {
 }
 const QList<int>& ViewportLayout::perspectiveModes() {
     // These IDs are stored in saved layouts. Display order is independent of the IDs.
-    static const QList<int> modes{4, 5, 6, 0, 7, 8, 9, 10};
+    static const QList<int> modes{4, 5, 6, 0, 7, 8, traditionalMode, rayMode};
     return modes;
 }
 QString ViewportLayout::modeTitle(int mode) { return uiText(titles.value(mode, {"", ""}).pane); }
@@ -199,7 +199,7 @@ QMdiSubWindow* ViewportLayout::addWindow(int mode) {
     auto* window = addViewSubWindow(mdi, pane);
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->installEventFilter(this);
-    window->setWindowTitle(modeTitle(mode));
+    window->setWindowTitle(modeTitle(pane->property("viewMode").toInt()));
     window->resize(mdi->viewport()->width() / 2, mdi->viewport()->height() / 2);
     window->show();
     mdi->setActiveSubWindow(window);
@@ -241,6 +241,16 @@ void ViewportLayout::previewCamera(bool start) {
 void ViewportLayout::setEditorActive(bool active) {
     editorActive = active;
     if (mapCommands) mapCommands->setEnabled(active && !previewing);
+}
+QString ViewportLayout::rayToolTip(bool available) {
+    return available ? QString{} : uiText("当前显卡不支持硬件光追");
+}
+void ViewportLayout::setRayAvailable(bool available) {
+    rayEnabled = available;
+    if (rayAction) rayAction->setEnabled(available && activeView());
+    if (newRayAction) newRayAction->setEnabled(available);
+    for (auto* action : {rayAction, newRayAction})
+        if (action) action->setToolTip(rayToolTip(available));
 }
 void ViewportLayout::toggleMapWindow() {
     const bool restore = documentWindow->isMaximized() && !documentWindow->isMinimized() && !documentWindow->isHidden();
@@ -289,6 +299,8 @@ void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* 
     maximize->setShortcut(QKeySequence("Shift+Z"));
     auto* modes = menu->addMenu(uiText("当前视图类型"));
     auto* newWindow = menu->addMenu(uiText("新建独立视图"));
+    modes->setToolTipsVisible(true);
+    newWindow->setToolTipsVisible(true);
     for (int i : QList<int>{1, 3, 2} + perspectiveModes()) {
         if (i == perspectiveModes().first()) {
             for (auto* modeMenu : {modes, newWindow})
@@ -299,7 +311,7 @@ void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* 
         a->setObjectName(QString("layoutMode%1").arg(i));
         connect(modes, &QMenu::aboutToShow, a, [this, i, a] {
             auto* pane = activeView();
-            a->setEnabled(pane != nullptr);
+            a->setEnabled(pane && (i != rayMode || rayEnabled));
             a->setChecked(pane && pane->property("viewMode").toInt() == i);
         });
         connect(a, &QAction::triggered, this, [this, i] {
@@ -310,6 +322,11 @@ void ViewportLayout::installMenu(QMenu* menu, QSettings& settings, QMainWindow* 
         });
         auto* add = newWindow->addAction(modeMenuTitle(i));
         add->setObjectName(QString("newLayoutView%1").arg(i));
+        if (i == rayMode) {
+            rayAction = a;
+            newRayAction = add;
+            setRayAvailable(rayEnabled);
+        }
         connect(add, &QAction::triggered, this, [this, i] { setIndependent(true); addWindow(i); });
     }
     auto* tile = action(uiText("平铺独立窗口"), "tileViews", [this] { mdi->tileSubWindows(); });

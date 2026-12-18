@@ -1,3 +1,4 @@
+#include "apps/desktop/brush_gpu_data.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/entity_studio.h"
 #include "apps/desktop/map_editor.h"
@@ -9,6 +10,7 @@
 #include <QAction>
 #include <QComboBox>
 #include <QCryptographicHash>
+#include <QLabel>
 #include <QPlainTextEdit>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -21,29 +23,48 @@
 namespace gams {
 namespace {
 // Keep a clear lane down the middle so every run starts with the same 100 Hz walk.
-void makeTerrain(const QString& path) {
+void makeTerrain(const QString& path, int editColumns = 0, bool pillars = false, bool playerStart = false) {
     using P = BrushPrimitive;
     const auto empty = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n");
     ASSERT_TRUE(empty);
     MapDraft ground(empty.value());
-    ASSERT_TRUE(ground.addBox({-6400,-6400,-64},{6400,6400,0},"GRID"));
+    if (!editColumns) ASSERT_TRUE(ground.addBox({-6400,-6400,-64},{6400,6400,0},"GRID"));
     auto bytes = ground.document().originalBytes();
     bytes.truncate(bytes.lastIndexOf('}'));
-    for (int i=0; i<156; ++i) {
+    if (editColumns) bytes += "\"wad\" \"" GAMS_SOURCE_DIR "/tests/fixtures/room/grid.wad\"\n";
+    const int columns = editColumns ? editColumns : 12;
+    const int tiles = columns==23 ? 460 : columns==4 ? 8 : 156;
+    for (int i=0; i<tiles; ++i) {
         MapDraft tile(empty.value());
-        const double x = -6144+(i/2%12)*1024, y = i%2 ? 192+(i/24)*852 : -1024-(i/24)*852;
+        const double x = -columns*512+(i/2%columns)*1024, y = i%2 ? 192+(i/(2*columns))*852 : -1024-(i/(2*columns))*852;
         ASSERT_TRUE(tile.addPrimitive(i%3 ? P::Mountain : P::Cliff,
             {x,y+240,0},{x+1000,y+816,430+i%5*78.},2,24,"GRID",false,false,1.,100+i));
         ASSERT_TRUE(tile.addPrimitive(P::ArchedBridge,{x,y,0},{x+990,y+90,190},2,32,"GRID"));
-        for (int j=0; j<6; ++j)
-            ASSERT_TRUE(tile.addPrimitive(P::Rock,{x+j*160,y+96,0},{x+j*160+152,y+232,128.+32*(j%3)},
-                                          2,16,"GRID",false,false,1.,i*7+j+1));
+        for (int j=0; j<6; ++j) {
+            const bool column = pillars && j>0 && j<5;
+            // Two rock seeds produce degenerate faces at the outer coordinates.
+            const bool alternate = columns==23 && ((i==1 && j==1) || (i==281 && j==0));
+            ASSERT_TRUE(tile.addPrimitive(column ? P::Cylinder : P::Rock,
+                                          {x+j*160,y+96,0},{x+j*160+152,y+232,128.+32*(j%3)},
+                                          2,column ? 32 : 16,"GRID",false,false,1.,i*7+(alternate ? 6 : j+1)));
+        }
         const auto& brushes = tile.document().entities().first().brushes;
         ASSERT_EQ(brushes.size(),230);
         bytes += tile.document().view({brushes.first().span.begin,brushes.last().span.end});
         bytes += '\n';
     }
-    bytes += "}\n{\n\"classname\" \"info_player_start\"\n\"origin\" \"-5920 0 37\"\n}\n";
+    if (columns==23) {
+        // 23 columns on either side of the road, ten rows per side.
+        // 460 * 230 irregular brushes + 80 pavement slabs.
+        MapDraft road(empty.value());
+        for (int i=-40;i<40;++i)
+            ASSERT_TRUE(road.addBox({288.*i,-192,-48},{288.*(i+1),192,0},"GRID"));
+        const auto& slabs = road.document().entities().first().brushes;
+        bytes += road.document().view({slabs.first().span.begin,slabs.last().span.end});
+        bytes += '\n';
+    }
+    bytes += "}\n";
+    if (!editColumns || playerStart) bytes += "{\n\"classname\" \"info_player_start\"\n\"origin\" \"-5920 0 37\"\n}\n";
     QFile file(path);
     ASSERT_TRUE(file.open(QIODevice::NewOnly|QIODevice::WriteOnly));
     ASSERT_EQ(file.write(bytes),bytes.size());
@@ -636,6 +657,481 @@ TEST(ViewPerformance, TerrainMotion) {
     const auto path = tmp.filePath("terrain.map");
     ASSERT_NO_FATAL_FAILURE(makeTerrain(path));
     measureMotion(output,path,true);
+}
+
+// Exercise the actual four panes, including the camera guides in the linked grids.
+// The smaller scene covers selections below the bulk-edit threshold.
+void exerciseRidge(QString scenario, QString commit) {
+    const bool rush = scenario=="rush" || scenario=="rush-partial";
+    const bool large = scenario=="large", partial = scenario=="partial" || scenario=="rush-partial";
+    QTemporaryDir temp;
+    const auto path = temp.filePath("ridge.map");
+    ASSERT_TRUE(temp.isValid());
+    ASSERT_NO_FATAL_FAILURE(makeTerrain(path,rush ? 23 : large ? 12 : 4));
+    const auto keep = qEnvironmentVariable("GAMS_RIDGE_COPY");
+    if (!keep.isEmpty()) ASSERT_TRUE(QFile::copy(path,keep));
+    QString renderer;
+    Window window;
+    window.resize(1916,1040);
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    editor->reportWalkRenderer = [&](const QString& r) { renderer = r; };
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    ASSERT_TRUE(studio && studio->openMap(path));
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* grid = editor->findChild<QComboBox*>("editorGrid");
+    ASSERT_TRUE(top && camera && grid);
+    grid->setCurrentText("1");
+    QTest::qWait(200);
+    editor->frame();
+    QTest::qWait(200);
+    const auto& scene = editor->brushScene();
+    ASSERT_EQ(scene.brushes.size(),rush ? 105880 : large ? 35880 : 1840);
+    ASSERT_EQ(scene.omitted,0);
+    if (commit.isEmpty() || QApplication::platformName()=="windows")
+        ASSERT_TRUE(renderer.contains("Vulkan")) << renderer.toStdString();
+    const auto revision = studio->activeDraft()->revision();
+    auto selected = [=](int index) {
+        // The first two adjacent tiles in the bottom row, clear of the road.
+        if (!partial) return true;
+        if (rush) return index/230==414 || index/230==416;
+        return index<460;
+    };
+    QVector3D low(65536,65536,65536),high = -low, corner = -low;
+    for (const auto& b : scene.brushes) for (int a=0;a<3;++a) {
+        low[a] = std::min(low[a],b.low[a]);
+        high[a] = std::max(high[a],b.high[a]);
+        if (selected(b.index)) corner[a] = std::max(corner[a],b.high[a]);
+    }
+    const auto span = high-low, center = (low+high)*.5f;
+    const float scale = std::clamp(.82f*std::min(top->width()/span.x(),top->height()/span.y()),.01f,2.f);
+    auto pixel = [&](float x,float y) {
+        return QPoint(qRound(top->width()*.5+(x-center.x())*scale),qRound(top->height()*.5-(y-center.y())*scale));
+    };
+    const auto grip = pixel(corner.x(),(corner.y()+low.y())*.5f)+QPoint(5,0);
+    const auto drag = pixel(low.x()+500,rush && partial ? low.y()+450 : 600);
+    QElapsedTimer marquee;
+    marquee.start();
+    if (rush && partial) {
+        // Account for the half-pixel stroke in crossing selection.
+        const QPointF end(top->width()*.5+(-9740-center.x())*scale-.5,
+                          top->height()*.5-(-7858-center.y())*scale+.5);
+        QTest::mousePress(top,Qt::LeftButton,{},QPoint(6,top->height()-6));
+        QMouseEvent event(QEvent::MouseButtonRelease,end,top->mapToGlobal(end),Qt::LeftButton,Qt::NoButton,{});
+        QApplication::sendEvent(top,&event);
+    } else {
+        QTest::mousePress(top,Qt::LeftButton,{},QPoint(6,6));
+        QTest::mouseRelease(top,Qt::LeftButton,{},QPoint(grip.x()-5,top->height()-6));
+    }
+    if (rush) {
+        qInfo() << "ridge-ms marquee-return" << marquee.nsecsElapsed()/1.e6;
+        QApplication::processEvents();
+        qInfo() << "ridge-ms marquee-events" << marquee.nsecsElapsed()/1.e6;
+    }
+    if (rush && !partial && commit.isEmpty() && qEnvironmentVariableIsSet("GAMS_VIEW_TRACE")) {
+        const auto preview = top->grab().toImage();
+        ASSERT_TRUE(QTest::qWaitFor([&] { return top->property("gridFullMarksReady").toBool(); },10000));
+        qInfo() << "ridge-ms marquee-detail" << marquee.nsecsElapsed()/1.e6;
+        EXPECT_NE(preview,top->grab().toImage());
+    }
+    if (!(rush && !partial && !commit.isEmpty() && qEnvironmentVariableIsSet("GAMS_RIDGE_EARLY")))
+        QTest::qWait(220);
+    const auto labels = window.findChildren<QLabel*>();
+    const auto expected = QString::number(partial ? 460 : scene.brushes.size());
+    ASSERT_TRUE(std::any_of(labels.begin(),labels.end(),[&](const QLabel* label) {
+        return label->text().section('\n',0,0).contains(expected);
+    }));
+    qInfo() << "ridge" << scenario << renderer << top->size() << camera->size() << grip << drag;
+    auto move = [](QWidget* pane,QPoint pt,Qt::MouseButton button) {
+        QMouseEvent event(QEvent::MouseMove,pt,pane->mapToGlobal(pt),Qt::NoButton,button,{});
+        QApplication::sendEvent(pane,&event);
+    };
+    const auto chain = qEnvironmentVariable("GAMS_RIDGE_CHAIN");
+    if (rush && !partial && !chain.isEmpty()) {
+        const bool serial = qEnvironmentVariableIsSet("GAMS_RIDGE_SERIAL");
+        const auto original = studio->activeDraft()->document().originalBytes();
+        MotionProbe paints;
+        paints.clock.start();
+        top->installEventFilter(&paints);
+        const auto delay = qEnvironmentVariableIntValue("GAMS_RIDGE_DELAY");
+        const bool undo = qEnvironmentVariableIsSet("GAMS_RIDGE_UNDO");
+        QElapsedTimer total, gap;
+        int shift = 0, right = 0;
+        total.start();
+        for (int i=0;i<chain.size();++i) {
+            const bool stretch = chain[i]=='s';
+            ASSERT_TRUE(stretch || chain[i]=='m');
+            const auto start = stretch ? grip+QPoint(right,0) : drag+QPoint(shift,0);
+            const int dx = i%2 ? -13 : 18;
+            const auto end = start+QPoint(dx,0);
+            if (i && delay>0) QTest::qWait(delay);
+            if (i && !serial) ASSERT_TRUE(editor->hasPendingEdit());
+            QTest::mousePress(top,Qt::LeftButton,{},start);
+            ASSERT_EQ(top->cursor().shape(),stretch ? Qt::SizeHorCursor : Qt::SizeAllCursor);
+            if (i) qInfo() << "ridge-chain press" << i << gap.nsecsElapsed()/1.e6;
+            const auto before = paints.starts.size();
+            move(top,end,Qt::LeftButton);
+            QApplication::processEvents();
+            ASSERT_TRUE(QTest::qWaitFor([&]{return paints.starts.size()>before;},2000));
+            if (i) qInfo() << "ridge-chain preview" << i << gap.nsecsElapsed()/1.e6;
+            gap.start();
+            QTest::mouseRelease(top,Qt::LeftButton,{},end);
+            ASSERT_TRUE(editor->hasPendingEdit());
+            if (undo && i+1==chain.size()) {
+                QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+            } else {
+                if (!stretch) shift += dx;
+                right += dx;
+            }
+            if (serial || i+1==chain.size())
+                ASSERT_TRUE(QTest::qWaitFor([&]{return !editor->hasPendingEdit();},30000));
+        }
+        qInfo() << "ridge-chain ready" << chain << serial << total.nsecsElapsed()/1.e6;
+        const auto steps = int(chain.size())-int(undo);
+        ASSERT_EQ(studio->activeDraft()->revision(),revision+steps);
+        ASSERT_EQ(scene.brushes.size(),105880);
+        ASSERT_EQ(scene.omitted,0);
+        float leftX = high.x(),rightX = low.x();
+        for (const auto& b : scene.brushes) {
+            leftX = std::min(leftX,b.low.x());
+            rightX = std::max(rightX,b.high.x());
+        }
+        EXPECT_NEAR(leftX,low.x()+shift/scale,chain.size());
+        EXPECT_NEAR(rightX,high.x()+right/scale,chain.size());
+        for (int i=steps;i>0;--i) {
+            const auto hash = studio->activeDraft()->document().sha256();
+            qInfo() << "ridge-chain hash" << i << hash;
+            QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+            ASSERT_TRUE(QTest::qWaitFor([&]{
+                return studio->activeDraft()->document().sha256()!=hash;
+            },30000));
+        }
+        EXPECT_EQ(studio->activeDraft()->document().originalBytes(),original);
+        return;
+    }
+    if (!commit.isEmpty()) {
+        const auto source = scene.brushes;
+        const auto original = studio->activeDraft()->document().originalBytes();
+        const auto before = top->grab().toImage();
+        const bool moving = commit=="move";
+        const auto start = moving ? drag : grip;
+        const auto end = start+QPoint(24,0);
+        QTest::mousePress(top,Qt::LeftButton,{},start);
+        ASSERT_EQ(top->cursor().shape(),moving ? Qt::SizeAllCursor : Qt::SizeHorCursor);
+        move(top,end,Qt::LeftButton);
+        QApplication::processEvents();
+        EXPECT_TRUE(source.isSharedWith(scene.brushes));
+        EXPECT_NE(before,top->grab().toImage());
+        EXPECT_EQ(revision,studio->activeDraft()->revision());
+        QElapsedTimer timer;
+        QTimer heartbeat;
+        heartbeat.setTimerType(Qt::PreciseTimer);
+        qint64 last = 0, worst = 0;
+        auto sample = [&] {
+            const auto now = timer.nsecsElapsed();
+            worst = std::max(worst,now-last);
+            last = now;
+        };
+        QObject::connect(&heartbeat,&QTimer::timeout,sample);
+        timer.start();
+        if (rush) heartbeat.start(4);
+        QTest::mouseRelease(top,Qt::LeftButton,{},end);
+        qInfo() << "ridge-ms release" << timer.nsecsElapsed()/1.e6;
+        ASSERT_TRUE(editor->hasPendingEdit());
+        QTimer turn;
+        const bool turnDuringCommit = rush && qEnvironmentVariableIsSet("GAMS_RIDGE_TURN");
+        if (turnDuringCommit) {
+            turn.setSingleShot(true);
+            turn.setTimerType(Qt::PreciseTimer);
+            QObject::connect(&turn,&QTimer::timeout,[&] {
+                EXPECT_TRUE(editor->hasPendingEdit());
+                editor->setPerspectivePose({-2800,-2200,1600},30,-24,85);
+                qInfo() << "ridge-ms turn" << timer.nsecsElapsed()/1.e6;
+            });
+            turn.start(850);
+        }
+        if (commit=="cancel") QTest::keyClick(top,Qt::Key_Escape);
+        ASSERT_TRUE(QTest::qWaitFor([&]{ return !editor->hasPendingEdit(); },30000));
+        QApplication::processEvents();
+        qInfo() << "ridge-ms committed" << timer.nsecsElapsed()/1.e6;
+        EXPECT_FALSE(turn.isActive());
+        if (rush) {
+            sample();
+            qInfo() << "ridge-ms worst-gap" << worst/1.e6;
+            QTest::qWait(350);
+            sample();
+            heartbeat.stop();
+            qInfo() << "ridge-ms settled-gap" << worst/1.e6;
+            qInfo() << "ridge-map" << studio->activeDraft()->document().sha256();
+            for (const auto* name : {"topView","frontView","sideView","cameraView"}) {
+                auto* pane = editor->findChild<QWidget*>(name);
+                ASSERT_TRUE(pane);
+                const auto image = pane->grab().toImage();
+                qInfo() << "ridge-final" << name << QCryptographicHash::hash(
+                    QByteArrayView(reinterpret_cast<const char*>(image.constBits()),image.sizeInBytes()),
+                    QCryptographicHash::Sha256).toHex();
+            }
+        }
+        if (commit=="cancel") {
+            EXPECT_EQ(revision,studio->activeDraft()->revision());
+            EXPECT_EQ(original,studio->activeDraft()->document().originalBytes());
+            return;
+        }
+        ASSERT_EQ(revision+1,studio->activeDraft()->revision());
+        ASSERT_EQ(source.size(),scene.brushes.size());
+        ASSERT_EQ(scene.omitted,0);
+        float maxX = low.x();
+        for (qsizetype i=0;i<source.size();++i) {
+            const auto& b = scene.brushes[i];
+            if (!selected(int(i))) {
+                EXPECT_EQ(b.low,source[i].low);
+                EXPECT_EQ(b.high,source[i].high);
+            } else {
+                maxX = std::max(maxX,b.high.x());
+                EXPECT_NEAR(b.low.y(),source[i].low.y(),.01);
+                if (moving) EXPECT_NEAR(b.low.x()-source[i].low.x(),24/scale,1.);
+            }
+        }
+        EXPECT_NEAR(maxX,corner.x()+24/scale,1.);
+        timer.restart();
+        QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+        ASSERT_TRUE(QTest::qWaitFor([&]{
+            return studio->activeDraft()->document().originalBytes()==original;
+        },30000));
+        if (rush) qInfo() << "ridge-ms undo" << timer.nsecsElapsed()/1.e6;
+        return;
+    }
+    auto wheel = [](QWidget* pane,int sign) {
+        const auto pt = pane->rect().center()+QPoint(20,12);
+        QWheelEvent event(pt,pane->mapToGlobal(pt),{},QPoint(0,120*sign),Qt::NoButton,{},Qt::NoScrollPhase,false);
+        QApplication::sendEvent(pane,&event);
+    };
+    auto measure = [&](QWidget* pane,const char* phase,auto input) {
+        MotionProbe probe;
+        QTest::qWait(200);
+        const auto before = pane->grab().toImage();
+        pane->installEventFilter(&probe);
+        probe.clock.start();
+        QList<double> samples;
+        for (int i=0;i<32;++i) {
+            const auto start = probe.clock.nsecsElapsed();
+            const auto paints = probe.starts.size();
+            input(i);
+            do {
+                QApplication::processEvents();
+                if (probe.starts.size()!=paints) break;
+                QTest::qSleep(1);
+            } while (probe.clock.nsecsElapsed()-start<1000000000);
+            ASSERT_GT(probe.starts.size(),paints) << phase << i;
+            samples.append((probe.clock.nsecsElapsed()-start)/1.e6);
+        }
+        pane->removeEventFilter(&probe);
+        for (auto ms : samples) qInfo() << "ridge-ms" << phase << ms;
+        for (int i=1;i<probe.starts.size();++i)
+            qInfo() << "ridge-gap" << phase << (probe.starts[i]-probe.starts[i-1])/1.e6;
+        const auto after = pane->grab().toImage();
+        EXPECT_NE(before,after) << phase;
+        if (pane==top) {
+            const auto hasColor = [](const QImage& image,QRgb color) {
+                for (int y=0;y<image.height();++y)
+                    for (int x=0;x<image.width();++x)
+                        if (image.pixel(x,y)==color) return true;
+                return false;
+            };
+            // Four net zoom-in steps around an off-centre pointer can put
+            // the entire left column outside the pane. Check both directions.
+            const int anchor = top->rect().center().x()+20;
+            const auto right = anchor+(grip.x()-5-anchor)*std::pow(1.25,4);
+            const auto red = qRgb(255,69,69);
+            if (partial && QByteArrayView(phase)=="zoom" && right < -6) {
+                EXPECT_FALSE(hasColor(after,red));
+                for (int i=0;i<4;++i) wheel(top,-1);
+                QApplication::processEvents();
+                EXPECT_TRUE(hasColor(top->grab().toImage(),red));
+            } else EXPECT_TRUE(hasColor(after,red)) << phase;
+            if (QByteArrayView(phase)=="drag" || QByteArrayView(phase)=="stretch")
+                EXPECT_TRUE(hasColor(after,qRgb(255,211,107))) << phase;
+        }
+        qInfo() << "ridge-image" << phase << QCryptographicHash::hash(
+            QByteArrayView(reinterpret_cast<const char*>(after.constBits()),after.sizeInBytes()),
+            QCryptographicHash::Sha256).toHex();
+        EXPECT_EQ(studio->activeDraft()->revision(),revision);
+    };
+    auto* mode = camera->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(mode);
+    for (int id : {4,0}) {
+        mode->activated(mode->findData(id));
+        editor->setPerspectivePose({-2800,-2200,1600},30,-24,85);
+        QTest::qWait(200);
+        ASSERT_EQ(camera->property("viewMode").toInt(),id);
+        const auto start = camera->rect().center();
+        QTest::mousePress(camera,Qt::RightButton,{},start);
+        measure(camera,id ? "wire" : "shaded",[&](int i) {
+            move(camera,start+QPoint(12+i*2,i),Qt::RightButton);
+        });
+        QTest::mouseRelease(camera,Qt::RightButton,{},start+QPoint(74,31));
+    }
+    measure(camera,"fly",[&](int) { wheel(camera,1); });
+    measure(top,"zoom",[&](int i) { wheel(top,i%16<9 ? 1 : -1); });
+    QTest::qWait(220);
+    const auto idle = top->grab().toImage();
+    editor->refreshLanguageLabels();
+    QApplication::processEvents();
+    EXPECT_EQ(idle,top->grab().toImage());
+    editor->frame();
+    QTest::qWait(220);
+    QTest::mousePress(top,Qt::MiddleButton,{},drag);
+    measure(top,"pan",[&](int i) { move(top,drag+QPoint(i+1,i+1),Qt::MiddleButton); });
+    QTest::mouseRelease(top,Qt::MiddleButton,{},drag+QPoint(32,32));
+    editor->frame();
+    QTest::qWait(220);
+    for (auto start : {drag,grip}) {
+        QElapsedTimer press;
+        press.start();
+        QTest::mousePress(top,Qt::LeftButton,{},start);
+        qInfo() << "ridge-ms" << (start==drag ? "pick" : "grip") << press.nsecsElapsed()/1.e6;
+        ASSERT_EQ(top->cursor().shape(),start==drag ? Qt::SizeAllCursor : Qt::SizeHorCursor);
+        measure(top,start==drag ? "drag" : "stretch",[&](int i) {
+            move(top,start+QPoint(12+i,0),Qt::LeftButton);
+        });
+        QTest::mouseRelease(top,Qt::LeftButton,{},start);
+        QTest::qWait(200);
+        ASSERT_EQ(studio->activeDraft()->revision(),revision);
+    }
+}
+
+TEST(ViewPerformance, RidgeStretchLeavesOtherBrushesUntouchedAndUndoesOnce) {
+    exerciseRidge("partial","stretch");
+}
+
+TEST(ViewPerformance, RidgeDragMovesOnlyTheSelectedColumn) {
+    exerciseRidge("partial","move");
+}
+
+TEST(ViewPerformance, RidgeStretchCancelsBeforePublish) {
+    exerciseRidge("full","cancel");
+}
+
+TEST(ViewPerformance, RidgeGestures) {
+    const auto scenario = qEnvironmentVariable("GAMS_RIDGE");
+    if (scenario.isEmpty()) GTEST_SKIP();
+    exerciseRidge(scenario,qEnvironmentVariable("GAMS_RIDGE_COMMIT"));
+}
+
+TEST(ViewPerformance, ShadedRush105880) {
+    const auto output = qEnvironmentVariable("GAMS_RUSH_CSV");
+    if (output.isEmpty()) GTEST_SKIP();
+    QFile file(output);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+    QTextStream csv(&file);
+    csv << "phase,step,ms,paint_gap_ms,geometry_bytes\n";
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("rush.map");
+    const bool playerStart = qEnvironmentVariableIsSet("GAMS_RUSH_START");
+    ASSERT_NO_FATAL_FAILURE(makeTerrain(path,23,!qEnvironmentVariableIsSet("GAMS_RUSH_ROCKS"),playerStart));
+    const auto keep = qEnvironmentVariable("GAMS_RIDGE_COPY");
+    if (!keep.isEmpty()) ASSERT_TRUE(QFile::copy(path,keep));
+    QSettings settings(QSettings::defaultFormat(),QSettings::UserScope,"GAMS","CompilerStudio");
+    settings.setValue("editor/grid/followCamera",qEnvironmentVariableIsSet("GAMS_RUSH_FOLLOW"));
+    settings.setValue("editor/navigation/speed",5000);
+    settings.setValue("editor/navigation/acceleration",0);
+    QString renderer;
+    Window window;
+    window.resize(1916,1040);
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    editor->reportWalkRenderer = [&](const QString& name) { renderer = name; };
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    ASSERT_TRUE(studio && studio->openMap(path));
+    auto* pane = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(pane);
+    auto* modes = pane->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(modes);
+    modes->activated(modes->findData(0));
+    ASSERT_EQ(pane->property("viewMode").toInt(),0);
+    const auto& scene = editor->brushScene();
+    ASSERT_EQ(scene.brushes.size(),105880);
+    ASSERT_EQ(scene.omitted,0);
+    ASSERT_EQ(scene.points.size(),playerStart ? 1 : 0);
+    qint64 vertices = 0;
+    for (const auto& b : scene.brushes)
+        for (const auto& face : b.faces) vertices += 3*(face.vertices.size()-2);
+    QTest::qWait(300);
+    qInfo() << renderer << pane->size() << "vertices" << vertices << "bytes" << vertices*sizeof(BrushGpuVertex)
+            << studio->activeDraft()->document().sha256();
+    ASSERT_TRUE(renderer.contains("Vulkan"));
+    const auto anchor = pane->rect().center();
+    auto step = [&] {
+        QWheelEvent event(anchor,pane->mapToGlobal(anchor),{},QPoint(0,12*120),Qt::NoButton,{},
+                          Qt::NoScrollPhase,false);
+        QApplication::sendEvent(pane,&event);
+    };
+    for (int phase=0;phase<3;++phase) {
+        const char* name = phase==0 ? "straight" : phase==1 ? "turn" : "combined";
+        editor->setPerspectivePose({phase==1 ? 0.f : -9216.f,0,phase==0 ? 140.f : 420.f},0,0,85);
+        QTest::qWait(250);
+        const auto before = pane->grab().toImage();
+        if (phase==1) QTest::mousePress(pane,Qt::RightButton,{},anchor);
+        MotionProbe probe;
+        pane->installEventFilter(&probe);
+        probe.clock.start();
+        QPoint cursor = anchor;
+        for (int i=0;i<64;++i) {
+            const auto n = probe.starts.size();
+            const auto start = probe.clock.nsecsElapsed();
+            if (phase==1) {
+                cursor = anchor+QPoint((i%24<12 ? i%24+1 : 23-i%24)*24,0);
+                QMouseEvent event(QEvent::MouseMove,cursor,pane->mapToGlobal(cursor),Qt::NoButton,Qt::RightButton,{});
+                QApplication::sendEvent(pane,&event);
+            } else {
+                if (phase==2)
+                    editor->setPerspectivePose({-9216.f+288*i,0,420},105.f*std::sin(i*.24f),-12,85);
+                step();
+            }
+            do {
+                QApplication::processEvents();
+                if (probe.starts.size()!=n) break;
+                QTest::qSleep(1);
+            } while (probe.clock.nsecsElapsed()-start<3000000000LL);
+            const auto elapsed = probe.clock.nsecsElapsed()-start;
+            ASSERT_GT(probe.starts.size(),n) << name << i;
+            csv << name << ',' << i << ',' << elapsed/1.e6 << ',';
+            if (n) csv << (probe.starts[n]-probe.starts[n-1])/1.e6;
+            csv << ',' << pane->property("geometryUploadBytes").toString() << '\n';
+        }
+        pane->removeEventFilter(&probe);
+        csv.flush();
+        if (phase==1) QTest::mouseRelease(pane,Qt::RightButton,{},cursor);
+        const auto after = pane->grab().toImage();
+        EXPECT_NE(before,after) << name;
+        ASSERT_TRUE(after.save(output+"."+name+".png"));
+        ASSERT_TRUE(renderer.contains("Vulkan"));
+    }
+    // Also exercise the editor's own 16 ms timer, independent of the wheel loop.
+    editor->setPerspectivePose({-9216,0,140},0,0,85);
+    window.activateWindow();
+    pane->setFocus();
+    QTest::qWait(300);
+    ASSERT_TRUE(pane->hasFocus());
+    const auto beforeFlight = pane->grab().toImage();
+    MotionProbe flight;
+    pane->installEventFilter(&flight);
+    flight.clock.start();
+    QTest::keyPress(pane,Qt::Key_W);
+    QEventLoop loop;
+    QTimer::singleShot(2000,&loop,&QEventLoop::quit);
+    loop.exec();
+    QTest::keyRelease(pane,Qt::Key_W);
+    pane->removeEventFilter(&flight);
+    ASSERT_GT(flight.starts.size(),2);
+    EXPECT_NE(beforeFlight,pane->grab().toImage());
+    for (qsizetype i=1;i<flight.starts.size();++i)
+        csv << "flight," << i << ",," << (flight.starts[i]-flight.starts[i-1])/1.e6 << ",\n";
+    ASSERT_TRUE(renderer.contains("Vulkan"));
 }
 
 TEST(ViewPerformance, MapMotion) {

@@ -10,18 +10,7 @@
 
 namespace gams {
 class FgdCatalog;
-struct BrushSurface {
-    QVector3D inward;
-    float distance{};
-    QList<QVector3D> vertices;
-    QString texture;
-    QVector3D u, v;
-    QPointF shift;
-    void setTextureMapping(const MapFace& face);
-};
 using SurfacePreview = std::map<FaceKey, BrushSurface>;
-enum BrushDisplayGroup { NoDrawGroup = 1, HintGroup = 2, ClipGroup = 4, TriggerGroup = 8 };
-int textureDisplayGroup(const QString& name);
 struct WalkerHull {
     bool crouched{};
     float halfHeight() const { return crouched ? 18.f : 36.f; }

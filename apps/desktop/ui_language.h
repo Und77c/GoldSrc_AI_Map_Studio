@@ -12,6 +12,7 @@ void loadUiLanguage(const QSettings& settings);
 bool switchUiLanguage(const QString& code, QWidget& window);
 void populateLanguageChoice(QComboBox& choice, const QSettings& settings);
 QString uiLanguage();
+QString studioTitle();
 QString uiText(const char* source);
 QString manualSource(const QString& filename);
 }

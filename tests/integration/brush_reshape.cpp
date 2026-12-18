@@ -1397,6 +1397,8 @@ TEST(BrushReshape, ViewBadgeEdgeHandleAndClipTwoBrushesFromTop) {
     ASSERT_TRUE(QTest::qWaitForWindowActive(&w));
     for (int mode : {1,3,2,4,5,6,0,7,8,9,10,0}) {
         SCOPED_TRACE(mode);
+        if (mode == 10 && !picker->model()->index(picker->findData(mode),0).flags().testFlag(Qt::ItemIsEnabled))
+            continue;
         QTest::mouseClick(picker,Qt::LeftButton,{},QPoint(picker->width()-8,picker->height()/2));
         auto* list = picker->view();
         ASSERT_TRUE(QTest::qWaitFor([&] {return list->isVisible();}));

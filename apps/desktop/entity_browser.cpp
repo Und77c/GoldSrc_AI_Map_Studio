@@ -312,7 +312,7 @@ BspPage::BspPage(const QString& file, const BspSource& source, const BspProfile&
     setWindowFlags(Qt::Widget);
     setObjectName("bspPage");
     const auto title = QFileInfo(path).fileName() + " · " + uiText("BSP 只读");
-    setWindowTitle("GoldSrc AI Map Studio - [" + title + "]");
+    setWindowTitle(studioTitle() + " - [" + title + "]");
     auto* dock = new QDockWidget(uiText("对象与属性"), this);
     dock->setObjectName("bspEntitiesDock");
     dock->setAllowedAreas(Qt::RightDockWidgetArea | Qt::LeftDockWidgetArea);

@@ -14,7 +14,14 @@ Build → Run Map (F9) opens the build dialog for the current draft. Click **Sta
 
 ## Build models and terrain
 
-Select solids, right-click and choose **Convert to MDL…**. Enter a name. Solids are combined unless you choose one file per solid. Static models replace the selection in the draft and cannot seal rooms or preserve collision or entity behavior. Ctrl+Z restores the solids. Files stay in the project under `models/gams/`. A successful BSP build copies referenced models into `package/models/gams/`.
+Select solids, right-click and choose **Convert to MDL…**. Enter a name. You can combine solids or generate one model per solid.
+
+- **Convert now** (default) replaces the selected solids in the draft and saves files under `models/gams/` in the project.
+- **Convert when compiling the map** keeps the solids editable. Save the MAP to keep the selection marked. Use F9 in GAMS to generate models from the latest geometry and textures. Only the build copy gets model entities. Files are kept under `models/gams/` in that build.
+
+Both modes skip NULL and NODRAW by default. The dialog compares triangle counts after skipping tool faces. Within one MDL, opaque axis-aligned boxes can lose hidden faces or keep a single exposed rectangle when UVs remain exact. New conversions also split partly hidden slopes and irregular faces on closed opaque convex solids. Only the exposed pieces are exported when the cuts and texture coordinates are exact. Uncertain areas stay intact. A hole in the middle can increase the triangle count. Compare the preview with splitting on and off. Previously marked groups retain their saved behavior. Separate models cannot hide each other’s faces. Wall and floor trimming is off by default. Enable it only for fixed decorations. Moving a model away from the wall can expose holes. Deferred conversion checks the geometry again at build time.
+
+Ctrl+Z undoes the change to the draft. Existing files are kept. Static models cannot seal rooms or preserve collision or entity behavior. A successful BSP build copies the models into `package/models/gams/`.
 
 For a ring, select one solid and choose the 360° ring command. Ctrl-select a second solid to connect their end faces with a bend. Adjust the direction and segment count, or the inner radius for a ring. The dashed cyan lines show the pending geometry. Press Enter in a viewport or choose Create all previews to add the solids to the draft. Ctrl+Z undoes the operation.
 

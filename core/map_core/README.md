@@ -6,11 +6,15 @@
 
 Windows 使用系统 CNG 计算源文件和临时文件的 SHA-256。临时文件仍用同一个锁定的句柄做流式校验和禁止覆盖的重命名。保留源文件冲突检测、可选备份和目标目录限制。用 `MapCopy.*` 回归并参照[大图导出实测](../../docs/performance/SELECTION_ACTIONS.md)。
 
-## 已解析世界固体的分块平移
+## 已解析世界固体的分块平移和拉伸
+
+移动和拉伸共用一个分片内可重复使用的数字缓冲区。按坐标组、纹理组分别追加到 MAP，继续使用原来的整数格式与 17 位有效数字。测试 `MapDocument.ScaledSlicesMatchReparseAndRespectTextureLocks` 覆盖两次变换后重读，检查坐标、纹理轴、偏移、缩放和摘要。见[全选操作验证](../../docs/performance/SELECTION_CHAIN.md)。
 
 `translateMapBlock` 只处理已知语法的 MAP。用原面坐标和 Valve 220 纹理轴计算新坐标与锁纹理偏移，在写出可往返的十进制数时记录面、材质和固体的字节范围。未选固体保留原文，只校正位置。分片使用全图索引的选择掩码，复制时按原有规则重映射组。调用方检查闭合与地图边界，`joinMapBrushes` 检查预算并拼接各块。分片本身不能发布为用户地图。
 
-`tests/unit/map_document.cpp` 将分片拼接结果与完整重新解析结果对照。另见[整图移动和局部编辑实测](../../docs/performance/SELECTION_HANDOFF.md)。
+`scaleMapBlock` 复用这套分块写入流程，所有分片使用同一缩放中心，按各轴正比例缩放后再平移。打开纹理锁时，按各轴缩放比例的倒数换算纹理梯度，计算偏移后单独归一化纹理轴。关闭锁时直接保留纹理字段原文。零比例、负比例和非有限值不进入这条缩放路径。
+
+`tests/unit/map_document.cpp` 将分片拼接结果与完整重新解析结果对照，并检查纹理锁两种状态下的采样坐标。另见[整图移动和局部编辑实测](../../docs/performance/SELECTION_HANDOFF.md)和[全选松手与缩放实测](../../docs/performance/SELECTION_RELEASE.md)。
 
 ## 在实体末尾追加固体
 
@@ -195,3 +199,7 @@ MapDraft::addLayout 复用单体几何与纹理投影，先生成完整的固体
 多块固体同时绑定为实体时，转换操作为所有成员写入同一个组编号。实体归属和组合一次撤销，仍可从 MAP 重新读取。带生成记录的山脊可以在组合状态下继续调整形状。
 
 耗时的固体编辑可以在独立草稿上准备。副本沿用原文档和实体的编号。提交时检查文档编号和起始版本，成功后写入一条撤销记录。
+
+## 固体表面与模型转换
+
+`brush_mesh.h` 提供 `BrushSurface`、纹理投影及工具面分类。桌面预览与编译服务均通过 `meshBrushPlanes` 重建凸多面体，按源面的顺序应用 `setTextureMapping`，确保两种转换时机的贴图方向与偏移一致。

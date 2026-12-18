@@ -1,0 +1,13 @@
+F:\GoldSrc_AI_Map_Studio\apps\desktop\map_editor.cpp(4699): warning C4458: “camera”的声明隐藏了类成员
+F:\GoldSrc_AI_Map_Studio\apps\desktop\map_editor.cpp(4843): warning C4458: “candidates”的声明隐藏了类成员
+F:\GoldSrc_AI_Map_Studio\apps\desktop\map_editor.cpp(8371): warning C4458: “brush”的声明隐藏了类成员
+F:\GoldSrc_AI_Map_Studio\apps\desktop\map_editor.cpp(9290): warning C4458: “sides”的声明隐藏了类成员
+F:\GoldSrc_AI_Map_Studio\apps\desktop\map_editor.cpp(9344): warning C4458: “brush”的声明隐藏了类成员
+F:\GoldSrc_AI_Map_Studio\apps\desktop\map_editor.cpp(9771): warning C4458: “brush”的声明隐藏了类成员
+F:\GoldSrc_AI_Map_Studio\apps\desktop\map_editor.cpp(9779): warning C4458: “entity”的声明隐藏了类成员
+[6/10] Linking CXX executable gams_mcp.exe
+[7/10] Linking CXX executable gams.exe
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(2645): warning C4456: “visible”的声明隐藏了上一个本地声明
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3994): warning C4458: “prefs”的声明隐藏了类成员
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(7482): warning C4458: “prefs”的声明隐藏了类成员
+[9/10] Linking CXX executable gams_ui_tests.exe

@@ -121,6 +121,38 @@ TEST(VulkanPreview, DenseSelectionAbove128MiBReusesGeometryAcrossTurns) {
     EXPECT_EQ(gpu.staticBufferBytes(),0);
 }
 
+TEST(VulkanPreview, DenseShadedWorldReusesGeometryDuringFastMotion) {
+    if (sizeof(void*)<8 || QGuiApplication::platformName()=="offscreen") GTEST_SKIP();
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({64,-8,-8},{72,8,8},"GRID"));
+    ASSERT_TRUE(draft.addBox({-72,-8,-8},{-64,8,8},"GRID"));
+    auto scene = BrushScene::build(draft);
+    auto behind = scene.brushes.last();
+    for (int i=2;i<96000;++i) {
+        behind.index = i;
+        scene.brushes.append(behind);
+    }
+    ASSERT_GT(scene.brushes.size()*36*sizeof(BrushGpuVertex),192u<<20);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.cacheStaticBrushes = camera.largeCache = camera.spatialCulling = camera.cacheDenseWorld = true;
+    WalkGpu gpu(BrushApi::Vulkan);
+    auto draw = [&] {
+        return renderMapGpu(gpu,scene,camera,{96,96},{},-1,-1,{},{},RenderStyle::Shaded,true);
+    };
+    const auto first = draw();
+    ASSERT_FALSE(first.isNull());
+    camera.eye.setX(32);
+    camera.yaw = 5;
+    EXPECT_NE(first,draw());
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    camera.eye.setX(0);
+    camera.yaw = 0;
+    EXPECT_EQ(first,draw());
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    gpu.discardDocument();
+    EXPECT_EQ(gpu.staticBufferBytes(),0);
+}
+
 TEST(VulkanPreview, LargeStreamSelectionMatchesSerialPixelsAcrossChunks) {
     MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
     ASSERT_TRUE(draft.addBox({32,-8,-8},{48,8,8},"GRID"));

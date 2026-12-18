@@ -1,0 +1,29 @@
+Note: Google Test filter = EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover:EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane:EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings
+[==========] Running 5 tests from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 5 tests from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings
+[       OK ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings (1672 ms)
+[ RUN      ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+[       OK ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts (215 ms)
+[ RUN      ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3858): error: Value of: QTest::qWaitFor([&] { return QToolTip::isVisible() && QToolTip::text() == reason; }, 3000)
+  Actual: false
+Expected: true
+Google Test trace:
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3877): layoutMode10
+
+[  FAILED  ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover (6474 ms)
+[ RUN      ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking
+[       OK ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking (231 ms)
+[ RUN      ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane
+[       OK ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane (527 ms)
+[----------] 5 tests from EditorLayoutTest (9121 ms total)
+
+[----------] Global test environment tear-down
+[==========] 5 tests from 1 test suite ran. (9121 ms total)
+[  PASSED  ] 4 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] EditorLayoutTest.DisabledRayPreviewExplainsHardwareRequirementOnHover
+
+ 1 FAILED TEST

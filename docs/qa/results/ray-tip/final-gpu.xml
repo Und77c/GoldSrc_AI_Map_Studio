@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="12" failures="0" disabled="0" errors="0" time="20.597" timestamp="2026-12-18T22:10:16.893" name="AllTests">
+  <testsuite name="EditorLayoutTest" tests="11" failures="0" disabled="0" skipped="0" errors="0" time="13.917" timestamp="2026-12-18T22:10:16.893">
+    <testcase name="MainViewportIgnoresLegacyRendererSettings" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="1580" status="run" result="completed" time="3.173" timestamp="2026-12-18T22:10:16.893" classname="EditorLayoutTest">
+      <properties>
+        <property name="viewport_" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_auto" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="reopened_auto" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_auto" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_d3d11" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_d3d11" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_opengl" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_opengl" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_software" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_software" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_vulkan" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_vulkan" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="viewport_unknown" value="3D 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+        <property name="walk_unknown" value="F5 绘制方式 · Vulkan · NVIDIA GeForce RTX 5070"/>
+      </properties>
+    </testcase>
+    <testcase name="LanguagePreferenceUpdatesOpenPagesAndManual" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="2999" status="run" result="completed" time="0.976" timestamp="2026-12-18T22:10:20.066" classname="EditorLayoutTest" />
+    <testcase name="LanguageReviewDescribesChangesAndKeepsCommandsDistinct" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3122" status="run" result="completed" time="0.007" timestamp="2026-12-18T22:10:21.042" classname="EditorLayoutTest" />
+    <testcase name="LanguageCatalogsCoverDesktopStringsAndCompilerHelp" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3163" status="run" result="completed" time="0.717" timestamp="2026-12-18T22:10:21.050" classname="EditorLayoutTest" />
+    <testcase name="LanguageCompilerHelpAndStatusMessagesUseTheSelectedLanguage" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3216" status="run" result="completed" time="0.025" timestamp="2026-12-18T22:10:21.767" classname="EditorLayoutTest" />
+    <testcase name="LanguageResourcesHaveMatchingKeysArgumentsAndChapterLinks" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3256" status="run" result="completed" time="0.037" timestamp="2026-12-18T22:10:21.793" classname="EditorLayoutTest" />
+    <testcase name="RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3777" status="run" result="completed" time="0.895" timestamp="2026-12-18T22:10:21.830" classname="EditorLayoutTest">
+      <properties>
+        <property name="hardwareRayQuery" value="true"/>
+      </properties>
+    </testcase>
+    <testcase name="DisabledRayPreviewExplainsHardwareRequirementOnHover" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3845" status="run" result="completed" time="5.113" timestamp="2026-12-18T22:10:22.726" classname="EditorLayoutTest" />
+    <testcase name="IndependentRayPreviewReturnsToTraditionalIfDeviceCreationFails" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3905" status="run" result="completed" time="0.434" timestamp="2026-12-18T22:10:27.840" classname="EditorLayoutTest" />
+    <testcase name="FourViewsSplitMaximizeRenderAndReturnFromWalking" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3928" status="run" result="completed" time="0.424" timestamp="2026-12-18T22:10:28.274" classname="EditorLayoutTest" />
+    <testcase name="ClassicAndIndependentViewsKeepTheirOwnActivePane" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="8532" status="run" result="completed" time="2.112" timestamp="2026-12-18T22:10:28.699" classname="EditorLayoutTest" />
+  </testsuite>
+  <testsuite name="BrushReshape" tests="1" failures="0" disabled="0" skipped="0" errors="0" time="6.679" timestamp="2026-12-18T22:10:30.811">
+    <testcase name="ViewBadgeEdgeHandleAndClipTwoBrushesFromTop" file="F:\GoldSrc_AI_Map_Studio\tests\integration\brush_reshape.cpp" line="1361" status="run" result="completed" time="6.679" timestamp="2026-12-18T22:10:30.811" classname="BrushReshape" />
+  </testsuite>
+</testsuites>

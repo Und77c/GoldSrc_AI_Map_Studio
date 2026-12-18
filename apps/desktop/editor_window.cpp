@@ -910,9 +910,7 @@ void Window::changeEvent(QEvent* event) {
 void Window::updateMapWindowTitle() {
     const bool wasDirty = mapDirty;
     auto name = QFileInfo(studio.openedPath()).fileName();
-    QString title = "GoldSrc AI Map Studio";
-    const auto version = QCoreApplication::applicationVersion();
-    if (!version.isEmpty()) title += ' ' + version;
+    QString title = studioTitle();
     if (!project.root.isEmpty()) title += " · " + QDir(project.root).dirName();
     setWindowTitle(title + " - [" + name + "[*]]");
     mapDirty = studio.draft() && studio.draft()->dirty();

@@ -4,6 +4,10 @@
 
 启动约 2.5 秒后检查一次，此后每 6 小时检查，也可从「帮助 → 检查更新…」手动检查。离线时可照常编辑。客户端从 [GitHub 最新正式发布的 latest.json](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/latest/download/latest.json) 获取清单，允许最多五次 HTTPS 重定向。清单不超过 64 KiB。`payload` 和 `signature` 均为 Base64，Windows 客户端用内置的 RSA-3072 公钥验证原始 payload 的 PKCS#1 v1.5 / SHA-256 签名。程序按自身位数选择 `app` 的 x64 摘要或 `app.x86` 的 x86 摘要，再从同一仓库的 `v版本号` 标签下载对应 ZIP。缺少 x86 摘要时拒绝更新。
 
+## Beta版 22
+
+主程序和发布页显示「Beta版 22」，签名清单使用 `0.1.0-beta.22` 和序号 22，标签为 `v0.1.0-beta.22`。Beta 21 可直接检查更新。发布前检查两种 ZIP，签名脚本会拒绝包含 Qt OpenGL、软件 OpenGL 或 ANGLE 模块的包。旧版升级器会保留包外文件，旧目录中可能还留有未使用的 DLL。[发布与下载](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.22) · [发布验证](../../docs/qa/beta22.md)
+
 ## 发布 Beta 21 及后续版本
 
 1. 用户明确要求更新版本后，递增根 `CMakeLists.txt` 的 `GAMS_RELEASE_REVISION`，更新变更记录、手册及下载链接。构建和验证两种位数的便携包，命名为 `GAMS-版本号-win-x64.zip` 和 `GAMS-版本号-win-x86.zip`。把两个 ZIP 放在同一发布目录。

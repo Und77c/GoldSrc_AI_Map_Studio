@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites tests="1" failures="1" disabled="0" errors="0" time="6.495" timestamp="2026-12-18T22:08:00.670" name="AllTests">
+  <testsuite name="EditorLayoutTest" tests="1" failures="1" disabled="0" skipped="0" errors="0" time="6.495" timestamp="2026-12-18T22:08:14.190">
+    <testcase name="DisabledRayPreviewExplainsHardwareRequirementOnHover" file="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp" line="3845" status="run" result="completed" time="6.495" timestamp="2026-12-18T22:08:14.190" classname="EditorLayoutTest">
+      <failure message="F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp:3858&#x0A;Value of: QTest::qWaitFor([&amp;] { return QToolTip::isVisible() &amp;&amp; QToolTip::text() == reason; }, 3000)&#x0A;  Actual: false&#x0A;Expected: true&#x0A;Google Test trace:&#x0A;F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3877): layoutMode10&#x0A;" type=""><![CDATA[F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp:3858
+Value of: QTest::qWaitFor([&] { return QToolTip::isVisible() && QToolTip::text() == reason; }, 3000)
+  Actual: false
+Expected: true
+Google Test trace:
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3877): layoutMode10
+]]></failure>
+    </testcase>
+  </testsuite>
+</testsuites>

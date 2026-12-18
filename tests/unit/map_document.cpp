@@ -70,6 +70,71 @@ TEST(MapDocument, TranslatedSlicesPreserveTriviaSpansAndUnselectedFaces) {
     EXPECT_FALSE(translateMapBlock(src.value(),0,2,{INFINITY,0,0},true,false,mask,{}));
 }
 
+TEST(MapDocument, ScaledSlicesMatchReparseAndRespectTextureLocks) {
+    const QByteArray head = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n";
+    MapDraft seed(MapDocument::parse(head+"}").value());
+    ASSERT_TRUE(seed.addBox({-64,-32,0},{32,32,80},"GRID"));
+    const auto& doc = seed.document();
+    auto box = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    box.replace("GRID","\"GRID space\"");
+    const auto src = MapDocument::parse(head+(box+" // keep\n").repeated(2)+"}\n");
+    ASSERT_TRUE(src);
+    const QVector3D scale{1.25f,.725f,2}, pivot{-8,1,3}, delta{4.25f,0,-9};
+    for (bool lock : {false,true}) {
+        auto a = scaleMapBlock(src.value(),0,1,scale,pivot,delta,lock);
+        auto b = scaleMapBlock(src.value(),1,2,scale,pivot,delta,lock);
+        ASSERT_TRUE(a && b);
+        auto joined = joinMapBrushes(src.value(),{a.value(),b.value()},false);
+        ASSERT_TRUE(joined);
+        const auto& scaled = joined.value();
+        expectRoundtrip(a.value(),a.value().originalBytes());
+        expectRoundtrip(b.value(),b.value().originalBytes());
+        const auto second = scaleMapBlock(scaled,0,2,{.625f,1.25f,1},pivot,-delta,lock);
+        ASSERT_TRUE(second);
+        const auto reread = MapDocument::parse(second.value().originalBytes());
+        ASSERT_TRUE(reread);
+        ASSERT_EQ(reread.value().region(),MapRegion::Known);
+        EXPECT_EQ(reread.value().sha256(),second.value().sha256());
+        for (int i=0;i<2;++i) for (int j=0;j<6;++j) {
+            const auto& written = second.value().entities().first().brushes[i].faces[j];
+            const auto& checked = reread.value().entities().first().brushes[i].faces[j];
+            EXPECT_EQ(written.points,checked.points);
+            EXPECT_EQ(written.axes,checked.axes);
+            EXPECT_EQ(written.shift,checked.shift);
+            EXPECT_EQ(written.scale,checked.scale);
+        }
+        EXPECT_EQ(scaled.originalBytes().count("// keep"),2);
+        const auto parsed = MapDocument::parse(scaled.originalBytes());
+        ASSERT_TRUE(parsed);
+        ASSERT_EQ(parsed.value().region(),MapRegion::Known);
+        ASSERT_EQ(parsed.value().entities().first().brushes.size(),2);
+        for (int i=0;i<2;++i) for (int j=0;j<6;++j) {
+            const auto& f = scaled.entities().first().brushes[i].faces[j];
+            const auto& g = parsed.value().entities().first().brushes[i].faces[j];
+            const auto& old = src.value().entities().first().brushes[i].faces[j];
+            EXPECT_EQ(f.points,g.points);
+            EXPECT_EQ(f.axes,g.axes);
+            EXPECT_EQ(f.scale,g.scale);
+            EXPECT_EQ(f.shift,g.shift);
+            EXPECT_EQ(scaled.view(f.texture),QByteArrayView("GRID space"));
+            EXPECT_EQ(scaled.view(f.span),parsed.value().view(g.span));
+            for (int k=0;k<2;++k) {
+                const auto uv = textureVectors(f,{})[k];
+                const auto initial = textureVectors(old,{})[k];
+                double before = old.shift[k], after = f.shift[k];
+                for (int axis=0;axis<3;++axis) {
+                    before += initial[axis]*old.points[0][axis];
+                    after += uv[axis]*(lock ? f : old).points[0][axis];
+                }
+                EXPECT_NEAR(before,after,1.e-9);
+            }
+        }
+    }
+    EXPECT_FALSE(scaleMapBlock(src.value(),0,2,{0,1,1},pivot,delta,true));
+    EXPECT_FALSE(scaleMapBlock(src.value(),0,2,{-1,1,1},pivot,delta,true));
+    EXPECT_FALSE(scaleMapBlock(src.value(),0,2,scale,{INFINITY,0,0},delta,false));
+}
+
 TEST(MapDocument, BrushAppendSharesUnchangedFacesAndMatchesFullReparse) {
     const QByteArray source = "\xef\xbb\xbf// header\r\n{ \"classname\" \"worldspawn\"\r\n"
         "\"mapversion\" \"220\" /* } */ }\r\n{\"classname\" \"info_player_start\" \"origin\" \"20 0 0\"}\r\n";

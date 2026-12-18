@@ -211,9 +211,10 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
                         ? materialReflectance(bounceMaterials->value(name)) : QVector3D{});
             }
     }
-    if (mode == Shadows::Hardware && !sources.isEmpty())
+    if ((mode == Shadows::Hardware || (mode == Shadows::HardwareOnly && device)) && !sources.isEmpty())
         hardware = VulkanShadows::create(occluders, std::move(device));
-    const bool softwareShadows = !hardware && mode != Shadows::DirectLight && !sources.isEmpty();
+    const bool softwareShadows = !hardware && mode != Shadows::DirectLight &&
+                                 mode != Shadows::HardwareOnly && !sources.isEmpty();
     if (!occluders.isEmpty() && (!panels.isEmpty() || (softwareShadows && occluders.size() > 6))) {
         occluderOrder.resize(occluders.size());
         std::iota(occluderOrder.begin(), occluderOrder.end(), 0);
@@ -981,6 +982,10 @@ static bool blocksTile(const SceneBrush& brush, QVector3D center, QVector3D half
 }
 
 void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool shareAmbient) {
+    if (hardwareFailed()) {
+        for (auto& request : requests) request.result = {};
+        return;
+    }
     struct PendingTile {
         SurfaceRequest* request;
         std::unique_ptr<Surface> tile;
@@ -1012,7 +1017,8 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
     };
     auto accumulate = [&](std::vector<ShadowRay>& batch, std::vector<Sample>& targets, bool traced) {
         int blocker = -1;
-        for (size_t i = 0; i < batch.size(); ++i) {
+        const bool discard = !traced && shadowMode == Shadows::HardwareOnly;
+        for (size_t i = 0; !discard && i < batch.size(); ++i) {
             const auto& sample = targets[i];
             const bool visible = traced
                 ? (sample.sunlight ? hardware->sky(batch[i].hit) : batch[i].hit < 0)
@@ -1135,6 +1141,9 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
                     rays.push_back(ray);
                     samples.push_back({int(&item - pending.data()), int(pixel), gain, source.channel, sunlight});
                     if (rays.size() == VulkanShadows::batchCapacity) trace(false);
+                } else if (shadowMode == Shadows::HardwareOnly) {
+                    // An empty scene has no blockers or sky. Never retry a failed query on the CPU.
+                    if (occluders.isEmpty() && !sunlight) item.add(source.channel, pixel, gain);
                 } else if ((shadowMode == Shadows::DirectLight && (panels.isEmpty() || source.kind != Kind::Panel)) ||
                            visibleInSoftware(ray, sunlight, blocker,hint ? columns[x] : -1)) {
                     if (work.lights.size() == size_t(sources.size())) item.add(source.channel, pixel, gain);
@@ -1281,6 +1290,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
         }
         trace(true);
         for (auto& item : pending) {
+            if (hardwareFailed()) break;
             auto& request = *item.request;
             const auto& brush = *request.brush;
             const auto key = qMakePair(qMakePair(brush.entity, brush.index), request.faceIndex);
@@ -1303,7 +1313,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
         });
     for (auto& request : requests) {
         request.result = {};
-        if (!request.brush || !hasSurfaceLighting()) continue;
+        if (!request.brush || !hasSurfaceLighting() || hardwareFailed()) continue;
         if (const auto* map = cachedLightmap(*request.brush, request.faceIndex)) {
             request.result = *map;
             continue;

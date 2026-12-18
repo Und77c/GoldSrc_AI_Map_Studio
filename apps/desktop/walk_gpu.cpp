@@ -42,7 +42,11 @@ struct StaticBrushKey {
 };
 // Keep the existing streamed path for scenes that would require a large initial upload.
 constexpr qsizetype staticBufferLimit = 16 * 1024 * 1024;
-constexpr qsizetype selectionBufferLimit = 192ll << 20;
+// Dense MAP worlds and selections share the same resident buffer. A 100k
+// brush terrain can exceed 200 MiB even with just one material. Use the same
+// ceiling for the initial CPU build and the device allocation, otherwise
+// every camera movement falls back to rebuilding the visible triangles.
+constexpr qsizetype denseBufferLimit = 256ll << 20;
 constexpr size_t wireLimit(bool large) {
     return large && sizeof(void*)==8 ? 1536u<<20 : 128u<<20;
 }
@@ -67,7 +71,7 @@ size_t staticVertexBudget(const StaticBrushKey& key) {
             if (!key.fixedBspTextures && face.texture.startsWith('+')) return 0;
             bytes += qMax<qsizetype>(0, face.vertices.size() - 2) * 3 * sizeof(Vertex);
             // Bound the CPU-side copy separately from the resident GPU prefix.
-            if (bytes > (key.denseSelection ? selectionBufferLimit : 8*staticBufferLimit)) return 0;
+            if (bytes > (key.denseSelection ? denseBufferLimit : 8*staticBufferLimit)) return 0;
         }
     }
     qsizetype textureBytes = 0;
@@ -433,11 +437,11 @@ struct WalkGpu::State {
     void partitionWorld() {
         overflow.clear();
         if (models.wire || !staticKey) return;
-        // A large, stationary MAP selection is redrawn at every camera tick.
+        // A large, stationary MAP or selection is redrawn at every camera tick.
         // Try one contiguous allocation on roomy devices, retaining the usual
         // 64/32/16 MiB prefix and streamed tail if the request is rejected.
         const size_t bytesNeeded = vertices.size()*sizeof(Vertex);
-        if (staticKey->denseSelection && bytesNeeded>(64u<<20) && bytesNeeded<=selectionBufferLimit &&
+        if (staticKey->denseSelection && bytesNeeded>(64u<<20) && bytesNeeded<=denseBufferLimit &&
             backend->reserveWorld(bytesNeeded)) {
             reservedVertices = vertices.size();
             residentEnd = int(vertices.size());

@@ -1,19 +1,14 @@
 #pragma once
 #include "brush_scene.h"
-#include <QImage>
-#include <functional>
+#include "services/compiler/brush_mdl.h"
 
 namespace gams {
-struct BrushMdl {
-    QByteArray bytes;
-    QVector3D origin;
-    int parts{}, triangles{}, textures{};
-};
-// The loader returns original indexed WAD pixels, independent of viewport quality and brightness.
-using MdlTextureLoader = std::function<QImage(const QString&)>;
+enum class MdlTiming { Now, OnBuild };
 Result<BrushMdl> makeBrushMdl(const QList<const SceneBrush*>& brushes, const QString& filename,
-                              const MdlTextureLoader& load);
+                              const MdlTextureLoader& load, MdlFaceOptions options = {},
+                              const QList<MdlBrush>& world = {});
 Result<QStringList> convertBrushesToMdl(MapDraft& draft, const BrushScene& scene, const BrushKeys& keys,
                                         const QString& root, const QString& stem, bool separate,
-                                        const MdlTextureLoader& load);
+                                        const MdlTextureLoader& load, MdlTiming timing = MdlTiming::Now,
+                                        MdlFaceOptions options = {});
 } // namespace gams

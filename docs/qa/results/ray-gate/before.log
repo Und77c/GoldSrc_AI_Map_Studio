@@ -1,0 +1,171 @@
+Note: Google Test filter = EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+[==========] Running 1 test from 1 test suite.
+[----------] Global test environment set-up.
+[----------] 1 test from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3789): error: Expected equality of these values:
+  current->isEnabled()
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3790): error: Expected equality of these values:
+  create->isEnabled()
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3808): error: Expected equality of these values:
+  camera->property("viewMode").toInt()
+    Which is: 10
+  9
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3811): error: Expected equality of these values:
+  camera->property("viewMode").toInt()
+    Which is: 10
+  4
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3815): error: Value of: mdi->subWindowList().isEmpty()
+  Actual: false
+Expected: true
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3824): error: Expected equality of these values:
+  camera->property("viewMode").toInt()
+    Which is: 10
+  9
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3827): error: Expected equality of these values:
+  sub->widget()->property("viewMode").toInt()
+    Which is: 10
+  9
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3789): error: Expected equality of these values:
+  current->isEnabled()
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3790): error: Expected equality of these values:
+  create->isEnabled()
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3794): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsEnabled)
+    Which is: true
+  available
+    Which is: false
+
+F:\GoldSrc_AI_Map_Studio\tests\integration\editor_layout.cpp(3795): error: Expected equality of these values:
+  index.flags().testFlag(Qt::ItemIsSelectable)
+    Which is: true
+  available
+    Which is: false
+
+[  FAILED  ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts (1297 ms)
+[----------] 1 test from EditorLayoutTest (1297 ms total)
+
+[----------] Global test environment tear-down
+[==========] 1 test from 1 test suite ran. (1298 ms total)
+[  PASSED  ] 0 tests.
+[  FAILED  ] 1 test, listed below:
+[  FAILED  ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+
+ 1 FAILED TEST

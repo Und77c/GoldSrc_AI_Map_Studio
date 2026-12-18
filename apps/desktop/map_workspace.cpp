@@ -1,4 +1,5 @@
 #include "map_workspace.h"
+#include "ui_language.h"
 #include "bsp_page.h"
 #include "bsp_assets.h"
 #include "bsp_transfer.h"
@@ -421,7 +422,7 @@ void MapWorkspace::closePage(QMainWindow* document) {
         menuBar()->clear();
         menuBar()->addMenu(emptyFileMenu);
         setWindowModified(false);
-        setWindowTitle((QStringLiteral("GoldSrc AI Map Studio ") + QCoreApplication::applicationVersion()).trimmed());
+        setWindowTitle(studioTitle());
     }
     pages->removeWidget(document);
     updateBspLayout();

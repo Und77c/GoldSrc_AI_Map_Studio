@@ -10,7 +10,8 @@ namespace gams {
 // One table per worker. Keys borrow bytes only for the duration of a
 // document slice. Mesh faces own the decoded, case-preserving names.
 using SurfaceNames = QHash<QByteArrayView,QString>;
-bool meshSolid(const MapDocument&, const MapBrush&, SceneBrush&, const QString& classname, SurfaceNames*);
+bool meshSolid(const MapDocument&, const MapBrush&, SceneBrush&, const QString& classname, SurfaceNames*,
+               const SceneBrush* unchangedMaterials = nullptr);
 
 // Keep the draft read-only until every slice has passed validation. Join in
 // MAP order, so the first error is independent of thread scheduling.

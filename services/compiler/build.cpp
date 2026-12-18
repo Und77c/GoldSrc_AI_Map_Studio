@@ -1,4 +1,5 @@
 #include "build.h"
+#include "deferred_mdl.h"
 #include "carve_seams.h"
 #include "bsp_precision.h"
 #include "history.h"
@@ -307,7 +308,8 @@ Result<bool> seed(const BuildRequest& req, const QDir& dest, const BuildSnapshot
     }
     return true;
 }
-Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, QJsonObject& manifest, QStringList& rewritten) {
+Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, QJsonObject& manifest,
+                         QStringList& rewritten, QList<assets::PackageResource>& resources) {
     auto copy = materializeSnapshot(snapshot, dir);
     if (!copy)
         return copy;
@@ -364,6 +366,13 @@ Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, QJsonOb
             if (!map) return map.error();
             bytes.insert(map.value().entities().first().span.begin + 1, "\n\"wad\" \"" + encoded + "\"\n");
         }
+    }
+    if (!names.isEmpty())
+        return Error{"build.wad", "Configured WAD is absent from worldspawn", *names.begin()};
+    const auto models = stageDeferredModels(bytes, dir, rewritten, resources);
+    if (!models) return models.error();
+    if (models.value()) manifest["deferred_models"] = models.value();
+    if (field.value() || !rewritten.isEmpty() || models.value()) {
         // The staged input may have inherited the read-only bit from the original.
         QFile::setPermissions(staged.fileName(),
                               QFile::permissions(staged.fileName()) | QFileDevice::WriteOwner);
@@ -371,8 +380,6 @@ Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, QJsonOb
         if (!write)
             return write.error();
     }
-    if (!names.isEmpty())
-        return Error{"build.wad", "Configured WAD is absent from worldspawn", *names.begin()};
     auto h = hashFile(staged.fileName());
     if (!h)
         return h.error();
@@ -627,10 +634,13 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         if (adapter.isCancelled())
             return Error{"process.cancel", "Cancelled after input capture", dir.path()};
         QStringList mapWads;
-        auto copied = stageInputs(dir, *snapshot, manifest, mapWads);
+        auto resources = snapshot->archivedResources(dir);
+        auto copied = stageInputs(dir, *snapshot, manifest, mapWads, resources);
+        if (!copied && copied.error().code == "build.mdl") return copied;
+        const int converted = manifest.value("deferred_models").toInt();
+        if (converted) line(QStringLiteral("已从固体生成 %1 个 MDL。").arg(converted));
         if (copied && snapshot->identity.contains("automatic_compiler_wad"))
             line(QStringLiteral("自动载入工具 WAD：") + snapshot->identity["automatic_compiler_wad"].toString());
-        auto resources = snapshot->archivedResources(dir);
         const bool generatedModels = std::any_of(resources.cbegin(), resources.cend(), [](const auto& file) {
             return file.gamePath.startsWith("models/gams/", Qt::CaseInsensitive) &&
                    file.gamePath.endsWith(".mdl", Qt::CaseInsensitive);
@@ -652,10 +662,10 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         QHash<int, QByteArray> smallRows;
         auto* trackCarves = req.repairCarvedSurfaces && !req.map2Curve &&
                             req.smallBrushVolume == defaultSmallBrushVolume ? &smallCarves : nullptr;
-        if (req.draft) {
+        if (req.draft && !converted) {
             sourceFindings = checkMapInput(req.draft->map, checkOpening, req.fgd, req.smallBrushVolume, trackCarves);
         } else {
-            const auto inputMap = MapDocument::read(dir.filePath("snapshot/level.map"));
+            const auto inputMap = MapDocument::read(dir.filePath(converted ? "level.map" : "snapshot/level.map"));
             if (!inputMap) return inputMap.error();
             sourceFindings = checkMapInput(inputMap.value(), checkOpening, req.fgd, req.smallBrushVolume, trackCarves);
         }

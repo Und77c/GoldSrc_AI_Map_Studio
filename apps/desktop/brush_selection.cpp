@@ -197,6 +197,10 @@ Result<bool> BrushSelection::stageTransform(const MapDraft& d, const SceneBrush&
 }
 Result<bool> BrushSelection::transformComponents(MapDraft& d, const BrushScene& scene, const BrushKeys& keys,
                                                  const ComponentTransform& options) {
+    return transformComponents(d,scene,keys,options,nullptr);
+}
+Result<bool> BrushSelection::transformComponents(MapDraft& d, const BrushScene& scene, const BrushKeys& keys,
+                                                 const ComponentTransform& options, BrushScene* prepared) {
     for (int axis = 0; axis < 3; ++axis) {
         if (!std::isfinite(options.offset[axis]) || !std::isfinite(options.degrees[axis]) ||
             !std::isfinite(options.scale[axis]) || options.scale[axis] == 0)
@@ -213,14 +217,33 @@ Result<bool> BrushSelection::transformComponents(MapDraft& d, const BrushScene& 
     if (linear.isIdentity() && options.offset.isNull() && options.texture.isEmpty())
         return true;
     const auto pivot = options.pivot.value_or(boundsOf(selected.value()).center());
-    Replacements changes;
-    QHash<int, int> members;
-    for (const auto* b : selected.value()) {
-        auto result = stageTransform(d, *b, options.offset, linear, pivot, changes, true,options.lockMove,options.lockScale,options.texture);
-        if (!result)
-            return result.error();
-        ++members[b->entity];
+    // Dragging the scale handle uses one pivot and a single texture lock.
+    // Mixed owners, mirrors, rotations and independent UV locks keep the
+    // general path, including its explicit entity origin updates.
+    if (prepared && keys.size()>=512 && keys.size()==scene.brushes.size() &&
+        d.document().entities().size()==1 && keys.size()==d.document().entities().first().brushes.size() &&
+        !scene.omitted && options.texture.isEmpty() && options.lockMove==options.lockScale &&
+        options.degrees.isNull() && options.shear.factor==0 && options.scale!=QVector3D(1,1,1) &&
+        options.scale.x()>0 && options.scale.y()>0 && options.scale.z()>0) {
+        auto fast = transformWorld(d,d.document(),&keys,options.offset,false,options.lockMove,
+                                   &scene,prepared,options.scale,pivot);
+        if (!fast || fast.value()) return fast;
     }
+    const auto& items = selected.value();
+    std::array<Replacements,8> parts;
+    auto ready = prepareBrushBatch(items.size(), [&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
+        for (auto i=begin; i<end; ++i) {
+            auto result = stageTransform(d,*items[i],options.offset,linear,pivot,parts[slice],true,
+                                         options.lockMove,options.lockScale,options.texture);
+            if (!result) return result.error();
+        }
+        return true;
+    });
+    if (!ready) return ready.error();
+    auto& changes = parts.front();
+    for (size_t i=1; i<parts.size(); ++i) changes.insert(std::move(parts[i]));
+    QHash<int, int> members;
+    for (const auto* b : items) ++members[b->entity];
     // A brush entity's explicit pivot follows it only when all of its brushes participate.
     const auto& doc = d.document();
     for (auto it = members.cbegin(); it != members.cend(); ++it) {
@@ -288,6 +311,13 @@ Result<bool> BrushSelection::mirror(MapDraft& d, const BrushScene& scene, const 
 Result<bool> BrushSelection::translateWorld(MapDraft& d, const MapDocument& source, const BrushKeys* selection,
                                             QVector3D delta, bool append, bool lock,
                                             const BrushScene* previous, BrushScene* prepared) {
+    return transformWorld(d,source,selection,delta,append,lock,previous,prepared,{1,1,1},{});
+}
+Result<bool> BrushSelection::transformWorld(MapDraft& d, const MapDocument& source, const BrushKeys* selection,
+                                            QVector3D delta, bool append, bool lock,
+                                            const BrushScene* previous, BrushScene* prepared,
+                                            QVector3D scale, QVector3D pivot) {
+    const bool scaling = scale!=QVector3D(1,1,1);
     if (source.region()!=MapRegion::Known || d.document().region()!=MapRegion::Known ||
         source.entities().isEmpty() || d.document().entities().isEmpty()) return false;
     const auto& world = source.entities().first();
@@ -331,7 +361,7 @@ Result<bool> BrushSelection::translateWorld(MapDraft& d, const MapDocument& sour
     // metadata only for a complete, unfiltered, current world in MAP order.
     const auto& owner = d.document().entities().first();
     const auto prefix = append ? owner.brushes.size() : 0;
-    const bool retain = previous && prepared && count>=32768 && d.document().entities().size()==1 &&
+    const bool retain = previous && prepared && (count>=32768 || scaling) && d.document().entities().size()==1 &&
         !previous->omitted && previous->points.isEmpty() && previous->entityLabels.isEmpty() &&
         !owner.brushes.isEmpty() && previous->brushes.size()==owner.brushes.size() &&
         std::all_of(previous->brushes.cbegin(),previous->brushes.cend(),[&](const SceneBrush& b) {
@@ -346,7 +376,8 @@ Result<bool> BrushSelection::translateWorld(MapDraft& d, const MapDocument& sour
     }
     std::array<std::optional<MapDocument>,8> parts;
     auto ready = prepareBrushBatch(count,[&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
-        auto part = translateMapBlock(source,begin,end,delta,lock,append,mask,groups);
+        auto part = scaling ? scaleMapBlock(source,begin,end,scale,pivot,delta,lock)
+                            : translateMapBlock(source,begin,end,delta,lock,append,mask,groups);
         if (!part) return part.error();
         QList<BrushPolygon> polygons;
         QVector3D low, high;
@@ -367,7 +398,8 @@ Result<bool> BrushSelection::translateWorld(MapDraft& d, const MapDocument& sour
                 solid.renderEffect = worldSettings.renderEffect;
                 solid.renderMode = worldSettings.renderMode;
                 solid.lightmapStep = worldSettings.lightmapStep;
-                if (!meshSolid(part.value(),b,solid,{},&names)) return invalid(uiText("固体没有闭合。"));
+                const auto* unchanged = append ? nullptr : &previous->brushes.at(i);
+                if (!meshSolid(part.value(),b,solid,{},&names,unchanged)) return invalid(uiText("固体没有闭合。"));
                 low = solid.low;
                 high = solid.high;
             } else if (!meshBrushPlanes(b,polygons,low,high)) return invalid(uiText("固体没有闭合。"));
@@ -386,7 +418,7 @@ Result<bool> BrushSelection::translateWorld(MapDraft& d, const MapDocument& sour
     if (!joined) return joined.error();
     auto next = d.current_;
     next.document = joined.value();
-    d.publish(std::move(next),d.nextId_,append ? "paste_selection" : "move_selection");
+    d.publish(std::move(next),d.nextId_,scaling ? "transform_components" : append ? "paste_selection" : "move_selection");
     if (retain) {
         for (auto& solid : result.brushes) solid.sourceDigest = d.document().sha256();
         *prepared = std::move(result);

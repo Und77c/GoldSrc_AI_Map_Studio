@@ -1,0 +1,27 @@
+Note: Google Test filter = EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts:EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking:EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane:BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop:WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice:EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings
+[==========] Running 6 tests from 3 test suites.
+[----------] Global test environment set-up.
+[----------] 4 tests from EditorLayoutTest
+[ RUN      ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings
+[       OK ] EditorLayoutTest.MainViewportIgnoresLegacyRendererSettings (1889 ms)
+[ RUN      ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts
+[       OK ] EditorLayoutTest.RayPreviewRequiresHardwareAcrossMenusShortcutsAndSavedLayouts (243 ms)
+[ RUN      ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking
+[       OK ] EditorLayoutTest.FourViewsSplitMaximizeRenderAndReturnFromWalking (262 ms)
+[ RUN      ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane
+[       OK ] EditorLayoutTest.ClassicAndIndependentViewsKeepTheirOwnActivePane (586 ms)
+[----------] 4 tests from EditorLayoutTest (2983 ms total)
+
+[----------] 1 test from WalkEntities
+[ RUN      ] WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice
+[       OK ] WalkEntities.HardwareOnlyPreviewNeverSubstitutesSoftwareOrAnotherDevice (9 ms)
+[----------] 1 test from WalkEntities (9 ms total)
+
+[----------] 1 test from BrushReshape
+[ RUN      ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop
+[       OK ] BrushReshape.ViewBadgeEdgeHandleAndClipTwoBrushesFromTop (6040 ms)
+[----------] 1 test from BrushReshape (6040 ms total)
+
+[----------] Global test environment tear-down
+[==========] 6 tests from 3 test suites ran. (9033 ms total)
+[  PASSED  ] 6 tests.

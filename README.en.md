@@ -8,7 +8,7 @@ Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in fo
 
 Change the language under **F2 → General → Appearance → Language**. Open the [manual](docs/manual/en/getting-started.md) with **F1** and search with **Ctrl+F**. Press **Ctrl+Shift+D** to measure distances. [Keyboard shortcuts](docs/manual/en/shortcuts.md)
 
-**beta.21** · Right-click selected solids to convert them to an MDL. GAMS stores models in the project and delivers them after a successful BSP build. If you use beta.20 or earlier, download the ZIP from GitHub once and extract it into a new folder. Future x64 and x86 updates come from GitHub Releases.
+**Beta 22** · Convert selected solids to MDL now or at build time. The dialog can remove hidden faces, split partly covered slopes and preview the triangle count. Beta 21 users can update from Help. For older versions, extract the ZIP to a new folder.
 
 **beta.20** · Vulkan draws dense 3D wireframes faster. F5 walking checks nearby groups of solids and keeps the speed display in sync with movement. Open a BSP v30 file with Ctrl+O and press F5 to fly through it.
 
@@ -21,7 +21,7 @@ Change the language under **F2 → General → Appearance → Language**. Open t
 
 ## Download
 
-**0.1.0-beta.21** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.21/GAMS-0.1.0-beta.21-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.21/GAMS-0.1.0-beta.21-win-x86.zip)
+**0.1.0-beta.22** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.22/GAMS-0.1.0-beta.22-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.22/GAMS-0.1.0-beta.22-win-x86.zip)
 
 The x64 ZIP includes SDHLT and HLTools. The x86 ZIP includes SDHLT. Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map. The sample room comes with the source code.
 
