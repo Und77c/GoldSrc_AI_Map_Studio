@@ -23,6 +23,8 @@ class EntityStudio final : public QWidget {
     MapDraft* activeDraft() { return draft_ ? &*draft_ : nullptr; }
     bool takeOpeningScene(BrushScene& scene, BrushMeshCache& cache);
     void refreshDraft();
+    void refreshPointOrigin(int id);
+    const EntityIndex& entityIndex() const { return index_; }
     void refreshLanguageLabels();
     void selectEntity(int id);
     std::function<void()> documentChanged;
@@ -54,6 +56,7 @@ class EntityStudio final : public QWidget {
         bool mixed{};
     };
     void rebuild(const QList<int>& retain);
+    void publishDraft();
     void properties();
     void selectRow();
     void updateHint();

@@ -10,6 +10,8 @@ namespace gams {
 // One table per worker. Keys borrow bytes only for the duration of a
 // document slice. Mesh faces own the decoded, case-preserving names.
 using SurfaceNames = QHash<QByteArrayView,QString>;
+// The joined revision already has a validated, ordered world mesh.
+BrushScene buildWithWorld(const MapDraft&, QList<SceneBrush> world);
 bool meshSolid(const MapDocument&, const MapBrush&, SceneBrush&, const QString& classname, SurfaceNames*,
                const SceneBrush* unchangedMaterials = nullptr);
 

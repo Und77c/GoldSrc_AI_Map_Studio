@@ -147,7 +147,7 @@ class WalkCoverage {
         // Never approximate their outline when writing depth.
         if (poly.size()>edgeLimit || box.right-box.left<2 || box.bottom-box.top<2 ||
             (farClip>0 && farZ>=farClip*.9999f) ||
-            (write && masked && texture && !write->opaqueTexture(*texture))) return box;
+            (write && masked && texture && !opaqueTexture(*texture,write->opaqueTextures))) return box;
 
         // Intersect the inward half-planes of the convex face. Shrinking
         // each by the cell radius tests all four corners, even on slopes.
@@ -265,10 +265,10 @@ class WalkCoverage {
         return -1;
     }
 
-    bool opaqueTexture(const QImage& image) {
+  public:
+    static bool opaqueTexture(const QImage& image, QHash<qint64,bool>& cache) {
         if (!image.hasAlphaChannel()) return true;
         // A hidden face may never upload its texture. Keep this cache independent of GPU IDs.
-        auto& cache = opaqueTextures;
         const auto it = cache.constFind(image.cacheKey());
         if (it != cache.cend()) return it.value();
         const auto rgba = image.format() == QImage::Format_ARGB32 && Q_BYTE_ORDER == Q_LITTLE_ENDIAN
@@ -283,6 +283,7 @@ class WalkCoverage {
         cache.insert(image.cacheKey(),opaque);
         return opaque;
     }
+  private:
     QHash<qint64,bool> opaqueTextures;
     int step, width, height;
     QPointF center;

@@ -10,8 +10,10 @@
 #include "tests/fixtures/fan_model_files.h"
 #include <QtCore/private/qzipreader_p.h>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <numbers>
 #include <cmath>
@@ -283,6 +285,82 @@ TEST(MapDiagnostics, SmallCarvesKeepSourceWarningsAndRequireAnIntactStamp) {
     EXPECT_EQ(eligible.cbegin().value(), carveStamp(tiny));
     checkMapInput(test.value(), false, {}, 0., &eligible);
     EXPECT_TRUE(eligible.isEmpty());
+}
+
+TEST(MapDiagnostics, BoxPlanesAreNotCornersAndStillRequireValidTextureAxesAndWinding) {
+    const auto room = MapDocument::read(QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map"));
+    ASSERT_TRUE(room);
+    auto box = room.value().entities().first().brushes.first();
+    ASSERT_EQ(box.faces.size(), 6);
+    // The floor is 288 x 288 x 16. Its plane points describe unit triangles.
+    constexpr double volume = 288. * 288. * 16.;
+    ASSERT_EQ(convexBrushVolume(box), volume);
+    const auto data = QByteArray("{\n\"classname\" \"worldspawn\"\n") +
+                      room.value().view(box.span).toByteArray() + "\n}\n";
+    const auto doc = MapDocument::parse(data);
+    ASSERT_TRUE(doc);
+    for (const auto limit : {0., volume, volume + 1.}) {
+        const auto findings = checkMapInput(doc.value(), false, {}, limit);
+        EXPECT_EQ(std::count_if(findings.cbegin(), findings.cend(), [](const Finding& f) {
+            return f.rule_id == "map.small_brush";
+        }), limit > volume ? 1 : 0);
+    }
+    std::reverse(box.faces.begin(), box.faces.end());
+    EXPECT_TRUE(checkBrushInput(box, 2, 9).isEmpty());
+    auto broken = box;
+    broken.faces[3].axes[1] = broken.faces[3].axes[0];
+    const auto invalid = checkBrushInput(broken, 2, 9);
+    ASSERT_EQ(invalid.size(), 1);
+    EXPECT_EQ(invalid.first().rule_id, "map.invalid_texture_axes");
+    EXPECT_EQ(invalid.first().location, "entity 2, brush 9, side 3");
+    broken = box;
+    broken.faces[5] = broken.faces[0];
+    const auto duplicate = checkBrushInput(broken, 2, 9);
+    ASSERT_EQ(duplicate.size(), 1);
+    EXPECT_EQ(duplicate.first().rule_id, "map.duplicate_plane");
+    EXPECT_EQ(duplicate.first().location, "entity 2, brush 9, sides 0 and 5");
+    broken = box;
+    std::swap(broken.faces[0].points[1], broken.faces[0].points[2]);
+    const auto open = checkBrushInput(broken, 2, 9);
+    ASSERT_EQ(open.size(), 1);
+    EXPECT_EQ(open.first().rule_id, "map.open_brush");
+}
+
+TEST(MapDiagnostics, DISABLED_BrushPreflightTiming) {
+    const auto room = MapDocument::read(QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map"));
+    ASSERT_TRUE(room);
+    const auto& floor = room.value().entities().first().brushes.first();
+    for (const int shear : {0, 1}) {
+        QByteArray bytes = "{\n\"classname\" \"worldspawn\"\n";
+        for (int i = 0; i < 12000; ++i) {
+            bytes += "{\n";
+            for (const auto& face : floor.faces) {
+                for (const auto& p : face.points) {
+                    const int x = int(p[0]) + (i % 120 - 60) * 320 + shear * int(p[2]);
+                    const int y = int(p[1]) + (i / 120 - 50) * 320;
+                    bytes += "( " + QByteArray::number(x) + " " + QByteArray::number(y) + " " +
+                             QByteArray::number(int(p[2])) + " ) ";
+                }
+                bytes += room.value().view({face.texture.begin, face.span.end});
+                bytes += '\n';
+            }
+            bytes += "}\n";
+        }
+        const auto parsed = MapDocument::parse(bytes + "}\n{\"classname\" \"info_player_start\" \"origin\" \"0 0 128\"}\n");
+        ASSERT_TRUE(parsed);
+        const auto& doc = parsed.value();
+        ASSERT_EQ(doc.region(), MapRegion::Known);
+        const auto& brushes = doc.entities().first().brushes;
+        ASSERT_EQ(brushes.size(), 12000);
+        for (int i = 0; i < 10; ++i) {
+            QElapsedTimer timer;
+            timer.start();
+            const auto reports = checkMapInput(doc, false);
+            const auto ns = timer.nsecsElapsed();
+            ASSERT_TRUE(reports.isEmpty()) << reports.first().rule_id.toStdString();
+            RecordProperty(std::string(shear ? "shear_" : "box_") + std::to_string(i), std::to_string(ns));
+        }
+    }
 }
 
 TEST(MapDiagnostics, SmallBrushUsesClippedVolumeAndStrictThreshold) {
@@ -1439,6 +1517,37 @@ TEST_F(CompilerBuild, ExpertArgumentsAreVerifiedRecordedAndMatchedOnResume) {
     EXPECT_FALSE(QFileInfo::exists(rejected.directory + "/CSG.stdout.log"));
     EXPECT_EQ(read(req.project.map), data);
 }
+TEST_F(CompilerBuild, EachExactProbeRunsOncePerStageAndBuild) {
+    const auto old = qgetenv("GAMS_MOCK_TRACE_PROBES");
+    const auto restore = qScopeGuard([&] {
+        if (old.isNull()) qunsetenv("GAMS_MOCK_TRACE_PROBES");
+        else qputenv("GAMS_MOCK_TRACE_PROBES", old);
+    });
+    qputenv("GAMS_MOCK_TRACE_PROBES", "1");
+    req.options.fastVis = true;
+    for (int threads : {0, 1, 2}) {
+        SCOPED_TRACE(threads);
+        req.options.threads = threads;
+        const auto result = build(req, adapter);
+        ASSERT_EQ(result.status, "succeeded") << read(result.directory + "/build.log").toStdString();
+        const auto probes = read(result.directory + "/mock-probes.txt").split('\n');
+        for (const auto& stage : stageNames) {
+            const auto prefix = stage.toLower().toUtf8() + " ";
+            EXPECT_EQ(probes.count(prefix + "gamsprobeabsent"), 1);
+            EXPECT_EQ(probes.count(prefix + "-threads 1 gamsprobeabsent"), 1);
+            EXPECT_EQ(probes.count(prefix + "-threads 2 gamsprobeabsent"),
+                      threads == 2 && (stage == "CSG" || stage == "BSP") ? 1 : 0);
+        }
+        EXPECT_EQ(probes.count("vis -fast gamsprobeabsent"), 1);
+        EXPECT_EQ(probes.count("rad -lights input.rad gamsprobeabsent"), 1);
+        if (threads) {
+            const auto prefix = "-threads " + QByteArray::number(threads);
+            EXPECT_EQ(probes.count("vis " + prefix + " -fast gamsprobeabsent"), 1);
+            EXPECT_EQ(probes.count("rad " + prefix + " -lights input.rad gamsprobeabsent"), 1);
+        }
+    }
+}
+
 TEST_F(CompilerBuild, FullPipelineAndProvenance) {
     req.options = {2, true, true};
     auto r = build(req, adapter);

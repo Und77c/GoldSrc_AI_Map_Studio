@@ -1,4 +1,5 @@
 #include "map_diagnostics.h"
+#include "brush_box.h"
 #include "map_leak.h"
 #include "core/map_core/carve_stamp.h"
 #include "player_clearance.h"
@@ -52,7 +53,7 @@ bool onPlane(const Point& normal, const Point& anchor, const std::array<Point, 3
 // Power-of-two scaling preserves directions without overflowing the determinant products.
 Point scaledAxis(Point axis) {
     const double largest = std::max({std::abs(axis[0]), std::abs(axis[1]), std::abs(axis[2])});
-    if (largest != 0) {
+    if (largest != 0 && largest != 1) {
         const int exponent = std::ilogb(largest);
         for (double& value : axis)
             value = std::scalbn(value, -exponent);
@@ -93,6 +94,26 @@ QString textureAxisError(const MapFace& face, const Point& faceNormal) {
     if (missingU || missingV)
         return missingU ? "U 轴在面上没有方向" : "V 轴在面上没有方向";
     return "U、V 轴在面上落在同一条直线上";
+}
+
+// Only use float bounds for integral MAP points in the supported range. Their
+// coordinates and differences are exact, and distinct planes cannot be within
+// the coplanarity tolerance. All ambiguous cases keep the full diagnostics.
+std::optional<double> gridBoxVolume(const MapBrush& brush) {
+    QVector3D low, high;
+    std::array<int, 6> axes;
+    if (!detail::boxBounds(brush, low, high, &axes)) return {};
+    for (int side = 0; side < 6; ++side) {
+        const auto& face = brush.faces[side];
+        for (const auto& point : face.points)
+            for (double v : point)
+                if (std::abs(v) > 65535 || std::trunc(v) != v) return {};
+        Point normal{};
+        normal[axes[side]] = 1; // Reversing the normal does not change texture axis validity.
+        if (!textureAxisError(face, normal).isEmpty()) return {};
+    }
+    const auto size = high - low;
+    return double(size.x()) * size.y() * size.z();
 }
 
 bool checkBrushPlanes(const MapBrush& brush, qsizetype entity, qsizetype brushIndex, QList<Finding>& findings) {
@@ -267,10 +288,11 @@ QList<Finding> checkBrushInput(const MapBrush& brush, int entity, int brushIndex
     const auto where = QString("entity %1, brush %2").arg(entity).arg(brushIndex);
     if (brush.region != MapRegion::Known)
         return {{"map.unknown_brush","WARNING","无法完整读取笔刷。",where,"请先检查 MAP 面记录。"}};
-    if (!checkBrushPlanes(brush,entity,brushIndex,findings)) return findings;
-    if (brush.faces.size()<4 || hasUnboundedBrushInterior(brush)) {
+    const auto box = gridBoxVolume(brush);
+    if (!box && !checkBrushPlanes(brush,entity,brushIndex,findings)) return findings;
+    if (!box && (brush.faces.size()<4 || hasUnboundedBrushInterior(brush))) {
         findings.append({"map.open_brush","WARNING","笔刷未封闭。",where,"检查缺失的面和面的朝向。"});
-    } else if (const auto volume = convexBrushVolume(brush); !volume || *volume<=0) {
+    } else if (const auto volume = box ? box : convexBrushVolume(brush); !volume || *volume<=0) {
         findings.append({"map.invalid_brush","WARNING","无法确认笔刷有封闭的体积。",where,
                          "检查面的朝向、重合顶点和多余的切面。"});
     } else if (defaultSmallBrushVolume-*volume > 64*std::numeric_limits<double>::epsilon()*defaultSmallBrushVolume) {
@@ -352,9 +374,9 @@ QList<Finding> checkMapInput(const MapDocument& map, bool checkOpening, const Fg
                     brushLines.location(map, brush.span.begin, e) + QString(", brush %1").arg(b),
                     "将标记轴心的 ORIGIN 笔刷归入对应的笔刷实体，或删除多余的标记。"});
             }
-            const bool valid = checkBrushPlanes(brush, e, b, findings);
-            if (!valid) continue;
-            if (hasUnboundedBrushInterior(brush)) {
+            const auto box = gridBoxVolume(brush);
+            if (!box && !checkBrushPlanes(brush, e, b, findings)) continue;
+            if (!box && hasUnboundedBrushInterior(brush)) {
                 const auto name = classname.isEmpty() ? QStringLiteral("（无 classname）") : mapText(classname);
                 const auto label = targetname.isEmpty() ? name : QString("%1（targetname=%2）").arg(name, mapText(targetname));
                 brushWarnings.append({"map.open_brush", "WARNING",
@@ -364,7 +386,7 @@ QList<Finding> checkMapInput(const MapDocument& map, bool checkOpening, const Fg
                 continue;
             }
             if (smallBrushVolume <= 0) continue;
-            const auto volume = convexBrushVolume(brush);
+            const auto volume = box ? box : convexBrushVolume(brush);
             // A sloped face can place a mathematically equal volume a few ulps below the limit.
             const double roundoff = 64 * std::numeric_limits<double>::epsilon() * smallBrushVolume;
             if (volume && smallBrushVolume - *volume > roundoff) {

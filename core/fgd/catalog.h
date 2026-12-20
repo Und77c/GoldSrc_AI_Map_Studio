@@ -15,6 +15,7 @@ struct FgdField {
     std::optional<QString> defaultValue;
     QList<FgdOption> options;
     bool ambiguous{};
+    bool reconciled{}; // Multiple declarations resolved by a bundled FGD rule.
     QString hint(const QString& value) const;
     QString description(bool chinese = false) const;
 };
@@ -26,6 +27,7 @@ struct FgdVisual {
 };
 struct FgdClass {
     QString kind, name, description;
+    QString sourceFile; // File declaring this class, empty for in-memory text.
     QStringList bases;
     QMap<QString, FgdField> fields;
     std::optional<FgdBounds> bounds;

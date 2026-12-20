@@ -8,6 +8,8 @@
 class QVulkanInstance;
 struct QRhiVulkanNativeHandles;
 namespace gams {
+inline constexpr int spriteCell = 128, spriteColumns = 16;
+inline constexpr int spritePage = spriteColumns*spriteCell;
 // The streamed tail starts at a triangle boundary. The allocator is supplied
 // by the backend so a failed reservation can also be exercised without OOM.
 template<class Reserve>
@@ -70,6 +72,7 @@ class BrushBackend {
     virtual QString deviceName() const = 0;
     virtual qsizetype lastReadbackBytes() const { return 0; }
     virtual bool updateLightTexture(unsigned, const WalkLightmap&) { return false; }
+    virtual unsigned uploadSpriteCell(unsigned, int, const QImage&) { return 0; }
 };
 std::unique_ptr<BrushBackend> makeVulkanBrushBackend();
 std::shared_ptr<VulkanRayDevice> createViewportRayDevice(const std::shared_ptr<QVulkanInstance>& instance,

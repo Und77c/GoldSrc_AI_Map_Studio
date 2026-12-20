@@ -1,0 +1,1363 @@
+{
+  "pointclass": {
+    "aiscripted_sequence": {
+      "group": "触发逻辑",
+      "fields": ["m_iszEntity", "m_iszPlay", "m_iFinishSchedule"],
+      "zh-CN": ["让角色执行指定动作并设置结束后的行为。", "用 m_iszEntity 指定角色，m_iszPlay 填模型已有的动作名，再选择 m_iFinishSchedule。"],
+      "en": ["Directs an NPC action and follow-up behavior.", "Select an actor in m_iszEntity, an existing animation in m_iszPlay and a finish schedule in m_iFinishSchedule."]
+    },
+    "ambient_generic": {
+      "group": "声音",
+      "fields": ["message", "health", "spawnflags"]
+    },
+    "ammo_357": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["左轮手枪弹药补给。", "把左轮手枪弹药放在拿到 weapon_357 后的路线旁，检查拾取空间。"],
+      "en": ["Magnum ammunition pickup.", "Leave room to collect magnum ammunition after finding weapon_357."]
+    },
+    "ammo_9mmar": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["冲锋枪弹匣补给。", "把它放在 weapon_9mmAR 附近。需要补充副弹药时另放 ammo_ARgrenades。"],
+      "en": ["Automatic weapon magazine pickup.", "Place near weapon_9mmAR. Add ammo_ARgrenades for secondary ammo."]
+    },
+    "ammo_9mmbox": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["整箱 9 毫米弹药补给。", "在需要集中补给的地方放一箱。若只需要少量弹药，可换成 ammo_9mmclip。"],
+      "en": ["Box of 9mm ammunition pickup.", "Use a box for a large resupply or ammo_9mmclip for a smaller one."]
+    },
+    "ammo_9mmclip": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["手枪弹匣补给。", "把手枪弹匣放在拿到 weapon_9mmhandgun 后的路线旁，检查拾取空间。"],
+      "en": ["Pistol magazine pickup.", "Leave room to collect pistol magazine after finding weapon_9mmhandgun."]
+    },
+    "ammo_argrenades": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["冲锋枪榴弹补给。", "给 weapon_9mmAR 补充副弹药。普通弹匣另用 ammo_9mmAR。"],
+      "en": ["Secondary grenades pickup.", "Supplies secondary ammo for weapon_9mmAR. Use ammo_9mmAR for primary ammo."]
+    },
+    "ammo_buckshot": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["霰弹补给。", "把霰弹放在拿到 weapon_shotgun 后的路线旁，检查拾取空间。"],
+      "en": ["Shotgun shells pickup.", "Leave room to collect shotgun shells after finding weapon_shotgun."]
+    },
+    "ammo_crossbow": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["弩箭补给。", "把弩箭放在拿到 weapon_crossbow 后的路线旁，检查拾取空间。"],
+      "en": ["Crossbow bolts pickup.", "Leave room to collect crossbow bolts after finding weapon_crossbow."]
+    },
+    "ammo_gaussclip": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["能量弹药补给。", "高斯枪 weapon_gauss 和能量束武器 weapon_egon 都使用这类补给。"],
+      "en": ["Energy ammunition pickup.", "Supplies both weapon_gauss and weapon_egon."]
+    },
+    "ammo_rpgclip": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["火箭筒弹药补给。", "把火箭筒弹药放在拿到 weapon_rpg 后的路线旁，检查拾取空间。"],
+      "en": ["Rocket ammunition pickup.", "Leave room to collect rocket ammunition after finding weapon_rpg."]
+    },
+    "armoury_entity": {
+      "group": "物品",
+      "fields": ["item", "count"],
+      "zh-CN": ["CS 里可以捡取的地面装备。", "在地面上方放置，从 item 选择装备，count 填 1 表示一份。出生时直接发装备可查 game_player_equip。"],
+      "en": ["Pickups on the ground in CS.", "Choose equipment in item and set count to 1 for one pickup. See game_player_equip for spawn gear."]
+    },
+    "cycler": {
+      "group": "模型",
+      "fields": ["model", "angles"],
+      "zh-CN": ["用来测试模型动画。把模型放进场景，就能检查大小、朝向和动作。", "选中它按 Alt+Enter，在 model 填游戏目录下已有的模型路径，例如 models/demo.mdl。把示例换成自己的文件，再调 angles。看不到模型时先核对路径和放置高度。"],
+      "en": ["Tests model animations, size and orientation.", "Press Alt+Enter and set model to an existing file relative to the game folder, for example models/demo.mdl. Replace the sample path, adjust angles and check placement height."]
+    },
+    "cycler_sprite": {
+      "group": "模型",
+      "fields": ["model", "sequence", "framerate"],
+      "zh-CN": ["展示精灵或装饰模型，可用于循环动画。", "在 model 填精灵路径，用 framerate 调帧率。若模组支持 .mdl 且列出 sequence，还可以选模型动作。"],
+      "en": ["Displays a sprite or decorative model.", "Set model to a sprite path and framerate to its playback rate. If the mod supports .mdl and lists sequence, use it to select an animation."]
+    },
+    "cycler_weapon": {
+      "group": "模型",
+      "fields": ["model"],
+      "zh-CN": ["测试武器模型的动画。", "核对 model 所指的武器模型。要放可拾取武器，请查相应的 weapon_ 类。"],
+      "en": ["Tests weapon model animations.", "Verify the weapon model. Use a weapon_ class for an actual pickup."]
+    },
+    "cycler_wreckage": {
+      "group": "模型",
+      "fields": ["model", "scale", "framerate"],
+      "zh-CN": ["在指定位置展示残骸效果。", "先核对 model 指向的资源。使用精灵时从 scale = 1 开始，再调整 framerate。"],
+      "en": ["Displays a wreckage effect at a point.", "Verify the file in model. For sprites start with scale = 1 and adjust framerate."]
+    },
+    "env_beam": {
+      "group": "视觉效果",
+      "fields": ["LightningStart", "LightningEnd", "texture"],
+      "zh-CN": ["在两个命名端点间画光束或闪电。", "放两个 info_target，分别命名为 beam_a、beam_b。把它们填入 LightningStart 和 LightningEnd，再给 texture 选光束精灵。"],
+      "en": ["Draws a beam between two named endpoints.", "Name two info_target points beam_a and beam_b. Use them for LightningStart and LightningEnd and choose a beam sprite in texture."]
+    },
+    "env_beverage": {
+      "group": "物品",
+      "fields": ["health", "skin"],
+      "zh-CN": ["收到信号后在出货口生成饮料罐。", "放在售货机开口外，给按钮填上它的名字。用 health 设库存，skin 选罐子外观。"],
+      "en": ["Dispenses a drink can when activated.", "Place just outside the dispenser, target it from a button and set stock with health and appearance with skin."]
+    },
+    "env_blood": {
+      "group": "视觉效果",
+      "fields": ["color", "amount"],
+      "zh-CN": ["触发时在原点产生血迹效果。", "给效果命名，让触发器指向它。用 color 选颜色，从较小的 amount 开始检查范围。"],
+      "en": ["Creates a blood effect when triggered.", "Target it by name. Choose color and start with a small amount to check coverage."]
+    },
+    "env_explosion": {
+      "group": "视觉效果",
+      "fields": ["targetname", "iMagnitude", "spawnflags"],
+      "zh-CN": ["收到信号时在原点产生爆炸效果。", "取名 blast_a，让按钮的 target 填 blast_a。用 iMagnitude 调强度，只要视觉效果时检查无伤害选项。"],
+      "en": ["Creates an explosion at its origin on activation.", "Name it blast_a and target it from a button. Set iMagnitude and check the no-damage flag for a visual effect."]
+    },
+    "env_fade": {
+      "group": "视觉效果",
+      "fields": ["duration", "holdtime", "rendercolor"],
+      "zh-CN": ["让玩家画面逐渐被颜色覆盖或恢复。", "用 rendercolor 选黑色，duration 填 1，holdtime 填 2。检查淡变方向和是否只影响触发者。"],
+      "en": ["Fades the screen to or from a color.", "Choose black in rendercolor, set duration to 1 and holdtime to 2. Check direction and who sees the fade."]
+    },
+    "env_funnel": {
+      "group": "视觉效果",
+      "fields": ["targetname", "spawnflags"],
+      "zh-CN": ["让粒子聚成漏斗，可表现传送瞬间。", "放在传送出口附近，给它取名并触发。用标志位切换粒子运动方向。实际传送还要配置 trigger_teleport。"],
+      "en": ["Creates a funnel of particles.", "Trigger it near a teleport exit. Check the direction flag. Use trigger_teleport for the actual transfer."]
+    },
+    "env_global": {
+      "group": "触发逻辑",
+      "fields": ["globalstate", "triggermode", "initialstate"],
+      "zh-CN": ["记录一个命名的全局开关，供其他实体检查。", "把 globalstate 填为 power_on，用 triggermode 选开启。让需要检查供电的 multisource 读取同一个名字。"],
+      "en": ["Stores a named global state.", "Set globalstate to power_on, choose On in triggermode and have a multisource check the same state."]
+    },
+    "env_glow": {
+      "group": "视觉效果",
+      "fields": ["model", "scale", "renderamt"],
+      "zh-CN": ["让灯泡或指示灯看起来发亮。", "把 model 指向发光精灵，在灯罩前用 scale 调大小。需要照亮墙面时另放 light。"],
+      "en": ["Adds a visible glow to a lamp.", "Place a glow sprite in model just in front of the shade. Adjust scale and add light to illuminate walls."]
+    },
+    "env_laser": {
+      "group": "视觉效果",
+      "fields": ["LaserTarget", "texture", "width"],
+      "zh-CN": ["从自身位置向目标发出激光。", "给对面的 info_target 取名 beam_end，在 LaserTarget 填 beam_end。核对 texture 的精灵路径，再用 width 调整粗细。"],
+      "en": ["Projects a laser from this point to a target.", "Name an info_target beam_end, enter it in LaserTarget, check the sprite in texture and adjust width."]
+    },
+    "env_message": {
+      "group": "视觉效果",
+      "fields": ["message", "messagesound"],
+      "zh-CN": ["在屏幕上显示预先定义的消息。", "在 message 填 titles.txt 中已有的消息名。要直接输入一句话，可查 game_text。"],
+      "en": ["Shows a predefined screen message.", "Enter a titles.txt message ID in message. For literal text see game_text."]
+    },
+    "env_model": {
+      "group": "模型",
+      "fields": ["model", "sequence", "framerate"],
+      "zh-CN": ["在支持此类的模组中展示装饰模型。", "给 model 选已有的 .mdl 文件，核对 sequence 和 framerate。先确认游戏实现了这个类。"],
+      "en": ["Displays a decorative model in supporting mods.", "Choose an existing .mdl in model and check sequence and framerate. Verify game support."]
+    },
+    "env_rain": {
+      "group": "视觉效果",
+      "fields": [],
+      "zh-CN": ["为支持天气的 CS 地图启用降雨。", "在地图内部放置，检查室外上方的天空表面与客户端天气设置。避免同时启用 env_snow。"],
+      "en": ["Enables rain on CS maps with weather support.", "Place inside the map. Check the sky above outdoor areas and client weather settings. Avoid combining with env_snow."]
+    },
+    "env_render": {
+      "group": "视觉效果",
+      "fields": ["target", "rendermode", "renderamt"],
+      "zh-CN": ["收到信号后改变目标的显示方式。", "让 target 指向命名的玻璃实体。选择透明渲染模式并调整 renderamt，用忽略选项保留其他属性。"],
+      "en": ["Changes the appearance of a target on activation.", "Target a named glass panel. Select a transparent rendermode, adjust renderamt and mask properties to preserve."]
+    },
+    "env_shake": {
+      "group": "视觉效果",
+      "fields": ["amplitude", "radius", "duration"],
+      "zh-CN": ["让附近玩家的画面震动。", "放在震源处，先用较小的 amplitude 和短 duration，再按房间大小设 radius。"],
+      "en": ["Shakes the view of nearby players.", "Place at the source. Start with low amplitude and short duration, then set radius to fit the room."]
+    },
+    "env_shooter": {
+      "group": "视觉效果",
+      "fields": ["shootmodel", "m_iGibs", "scale"],
+      "zh-CN": ["从一点喷出指定模型的碎片。", "把 shootmodel 指向已有的小模型，m_iGibs 先填 3。调整朝向，给碎片留出空间。"],
+      "en": ["Emits debris using a chosen model.", "Use an existing small shootmodel, start with m_iGibs = 3 and leave space in the emission direction."]
+    },
+    "env_smoker": {
+      "group": "视觉效果",
+      "fields": ["health", "scale", "dmg"],
+      "zh-CN": ["在一点持续冒烟。", "放在烟囱出口，health 控制持续秒数，scale 调大小。这里的 dmg 表示烟雾扩散程度。"],
+      "en": ["Emits smoke at a point.", "Place at a chimney outlet. Use health for seconds, scale for size and dmg for dispersion."]
+    },
+    "env_snow": {
+      "group": "视觉效果",
+      "fields": [],
+      "zh-CN": ["为支持天气的 CS 地图启用降雪。", "在地图内部放置，检查庭院上方是否有天空表面。若显示成雨，核对 env_rain 和客户端天气设置。"],
+      "en": ["Enables snow on CS maps with weather support.", "Check the sky above the courtyard. If rain appears, check env_rain and client weather settings."]
+    },
+    "env_sound": {
+      "group": "声音",
+      "fields": ["radius", "roomtype"],
+      "zh-CN": ["改变附近听到的回声和空间感。", "放在走廊中间，用 roomtype 选房间效果，radius 限定范围。播放具体音频请用 ambient_generic。"],
+      "en": ["Applies a room sound effect nearby.", "Place in a corridor, choose roomtype and limit radius. Use ambient_generic to play a sound file."]
+    },
+    "env_spark": {
+      "group": "视觉效果",
+      "fields": ["MaxDelay", "spawnflags"],
+      "zh-CN": ["在电箱或破损线路旁产生火花。", "放在电线末端外侧，用 MaxDelay 调整最长间隔。需要开关控制时核对可切换和初始状态。"],
+      "en": ["Emits sparks at a point.", "Place just beyond a broken wire. Adjust MaxDelay and check the toggle and initial state flags."]
+    },
+    "env_sprite": {
+      "group": "视觉效果",
+      "fields": ["model", "scale", "framerate"]
+    },
+    "game_counter": {
+      "group": "触发逻辑",
+      "fields": ["frags", "health", "target"],
+      "zh-CN": ["累计信号，达到限值后触发目标。", "让 frags 从 0 开始，health 设为 3，target 填门名。再决定达到 3 次后是否重置。"],
+      "en": ["Fires a target when a counter reaches its limit.", "Start frags at 0, set health to 3 and target a door. Choose whether to reset after three signals."]
+    },
+    "game_counter_set": {
+      "group": "触发逻辑",
+      "fields": ["target", "frags"],
+      "zh-CN": ["把计数器直接设为指定值。", "让 target 指向命名的 game_counter，把 frags 填为 0，即可用一次信号清零。"],
+      "en": ["Sets a counter to a specific value.", "Target a named game_counter and set frags to 0 to reset it with a signal."]
+    },
+    "game_end": {
+      "group": "游戏规则",
+      "fields": ["targetname", "master"],
+      "zh-CN": ["在支持的多人模式中结束本场游戏。", "让最终目标完成后才触发它。用 master 限制条件，先核实模组如何处理结束信号。"],
+      "en": ["Ends a match in supported multiplayer modes.", "Trigger only after the final objective. Gate with master and check how the mod handles match end."]
+    },
+    "game_player_equip": {
+      "group": "游戏规则",
+      "fields": ["spawnflags", "master"],
+      "zh-CN": ["在出生或触发时给玩家发放装备。", "从属性中选择模组支持的装备和数量。若只想按按钮领取，检查仅使用时触发的标志。"],
+      "en": ["Provides starting or triggered gear.", "Choose supported items and quantities. For button pickup check the Use Only flag."]
+    },
+    "game_player_hurt": {
+      "group": "游戏规则",
+      "fields": ["dmg", "master"],
+      "zh-CN": ["对发出触发信号的玩家施加伤害。", "让玩家操作的按钮指向它，dmg 先填 5。按区域持续生效可用 trigger_hurt。"],
+      "en": ["Damages the activating player.", "Target it from a player button with dmg = 5. For an area effect use trigger_hurt."]
+    },
+    "game_player_team": {
+      "group": "游戏规则",
+      "fields": ["target", "master"],
+      "zh-CN": ["在支持换队的模式中改变触发玩家的队伍。", "让 target 指向设好队伍的 game_team_master，核对换队时是否会让玩家死亡的标志。"],
+      "en": ["Changes the activating player's team where supported.", "Target a configured game_team_master and check the kill-on-change flag."]
+    },
+    "game_score": {
+      "group": "游戏规则",
+      "fields": ["points", "master", "spawnflags"],
+      "zh-CN": ["在支持计分的模式中给玩家或队伍加分。", "让目标完成事件触发它，points 填 1。需要全队得分时检查队伍计分标志。"],
+      "en": ["Awards points to a player or team.", "Trigger on objective completion with points = 1. Check the team scoring flag for a shared reward."]
+    },
+    "game_team_master": {
+      "group": "游戏规则",
+      "fields": ["teamindex", "target", "triggerstate"],
+      "zh-CN": ["按队伍筛选信号，也能作为其他实体的主控条件。", "按当前模组选 teamindex，给它命名，再把受控实体的 master 填为这个名字。"],
+      "en": ["Filters activations by team.", "Choose teamindex for the mod, give this entity a name and use it in the controlled entity's master field."]
+    },
+    "game_team_set": {
+      "group": "游戏规则",
+      "fields": ["target", "spawnflags"],
+      "zh-CN": ["根据触发玩家的队伍更新队伍主控。", "把 target 指向 game_team_master，让占领按钮触发本实体，检查主控记录的队伍。"],
+      "en": ["Updates a team master from the activating player.", "Target a game_team_master and trigger this from a capture button. Check which team the master records."]
+    },
+    "game_text": {
+      "group": "视觉效果",
+      "fields": ["message", "holdtime", "channel"],
+      "zh-CN": ["直接在玩家屏幕上显示一段文字。", "在 message 填提示语，holdtime 填 3 秒。多条消息同时显示时给它们分配不同的 channel。"],
+      "en": ["Displays literal HUD text.", "Fill in message, set holdtime to 3 seconds and use separate channels for simultaneous messages."]
+    },
+    "gibshooter": {
+      "group": "视觉效果",
+      "fields": ["m_iGibs", "m_flGibLife"],
+      "zh-CN": ["触发后发射一批碎片。", "用 m_iGibs 设数量，m_flGibLife 设保留时间。要换用指定模型，可查 env_shooter。"],
+      "en": ["Fires a burst of debris.", "Set m_iGibs for count and m_flGibLife for lifetime. See env_shooter for custom models."]
+    },
+    "hostage_entity": {
+      "group": "场景物件",
+      "fields": ["model", "skin", "body"],
+      "zh-CN": ["CS 中等待救援的人质。", "在房间内留足站立和转身空间，核对 model，并检查通往 func_hostage_rescue 的路上有没有窄缝。"],
+      "en": ["Hostage awaiting rescue in CS.", "Leave room to turn, check model and allow a wide route to func_hostage_rescue."]
+    },
+    "info_angularfade": {
+      "group": "编译工具",
+      "fields": [],
+      "zh-CN": ["按纹理控制斜射光的衰减。", "用纹理名作键，从 1.0 开始，比较同一面在掠射光下的明暗。"],
+      "en": ["Controls angular light falloff per texture.", "Use the texture name as a key. Start at 1.0 and compare grazing light on the same face."]
+    },
+    "info_bigmomma": {
+      "group": "目标点",
+      "fields": ["targetname", "target", "radius"],
+      "zh-CN": ["为大头蟹母体标记行进节点。", "给第一个节点命名，用 target 串起下一个节点。按通道宽度检查 radius。"],
+      "en": ["Waypoint for the Gonarch.", "Name the first node, link the next with target and check radius against the passage width."]
+    },
+    "info_bomb_target": {
+      "group": "目标点",
+      "fields": [],
+      "zh-CN": ["CS 的点式安包目标。", "放在计划安包的位置。若要精确画出可安包的边界，可用 func_bomb_target。"],
+      "en": ["Point bomb site in CS.", "Place it at the plant location. Use func_bomb_target for a custom boundary."]
+    },
+    "info_compile_parameters": {
+      "group": "编译工具",
+      "fields": ["hlvis", "hlrad", "bounce"],
+      "zh-CN": ["为识别此实体的编译工具保存地图级选项。", "先查看 hlvis、hlrad 是否启用，再核对编译日志中的实际参数。不同工具可能忽略这些键。"],
+      "en": ["Stores per-map settings for compatible compilers.", "Check hlvis and hlrad, then verify the effective options in the build log. Tools may ignore these keys."]
+    },
+    "info_hostage_rescue": {
+      "group": "目标点",
+      "fields": [],
+      "zh-CN": ["CS 的点式人质救援目标。", "放在救援地点，检查人质能否抵达。需要自定区域形状时用 func_hostage_rescue。"],
+      "en": ["Point rescue location in CS.", "Place it where hostages can arrive. Use func_hostage_rescue to define the shape."]
+    },
+    "info_intermission": {
+      "group": "镜头",
+      "fields": ["target", "angles"],
+      "zh-CN": ["多人游戏局间画面的观察位置。", "放在能看清场景的位置，让 target 指向一个命名的 info_target，避免视线穿墙。"],
+      "en": ["Viewpoint between multiplayer rounds.", "Choose a clear view and aim target at a named info_target with no wall in between."]
+    },
+    "info_landmark": {
+      "group": "目标点",
+      "fields": ["targetname"],
+      "zh-CN": ["给相邻地图提供换图时对齐的位置。", "在两张地图的公共通道放置同名地标，保持与门框的相对位置一致。trigger_changelevel 的 landmark 填这个名字。"],
+      "en": ["Reference point for a level transition.", "Place identically named landmarks at matching locations relative to the doorway. Use that name in trigger_changelevel."]
+    },
+    "info_map_parameters": {
+      "group": "游戏规则",
+      "fields": ["buying", "bombradius"],
+      "zh-CN": ["集中设置 CS 的购买规则和炸弹影响范围。", "在 buying 选择允许购买的队伍。若某队不能买，连同 func_buyzone 的 team 一起检查。"],
+      "en": ["Sets CS purchasing rules and bomb radius.", "Choose allowed teams in buying. Check it alongside the team setting on func_buyzone."]
+    },
+    "info_minlights": {
+      "group": "编译工具",
+      "fields": [],
+      "zh-CN": ["按纹理指定最低亮度。", "用纹理名作键，先填 0.1，重新计算光照后检查暗部是否仍有层次。"],
+      "en": ["Sets a minimum light level per texture.", "Use the texture name as a key, try 0.1 and check shadow detail after rebuilding lighting."]
+    },
+    "info_node": {
+      "group": "目标点",
+      "fields": [],
+      "zh-CN": ["给地面角色规划行走路线的导航节点。", "在路口、拐角和门两边靠近地面放点，相邻点之间留出可走通的空间。飞行路线用 info_node_air。"],
+      "en": ["Ground navigation node for NPCs.", "Place near the floor at junctions, turns and both sides of doors. Keep neighboring nodes reachable. Use info_node_air for flight."]
+    },
+    "info_node_air": {
+      "group": "目标点",
+      "fields": [],
+      "zh-CN": ["给飞行角色标记空中的导航位置。", "在不同高度的通道中央放置，检查节点间的直线路径是否撞到梁或顶棚。"],
+      "en": ["Air navigation node for flying NPCs.", "Place at flight height and check direct paths for beams and ceilings."]
+    },
+    "info_null": {
+      "group": "目标点",
+      "fields": ["targetname"],
+      "zh-CN": ["给编译时的聚光灯标方向。", "把它放在要照亮的墙面前，命名为 wall_aim，再把 light_spot 的 target 设为 wall_aim。运行时的目标可用 info_target。"],
+      "en": ["Aiming marker for a baked spotlight.", "Place it in front of the wall, name it wall_aim and set the light_spot target to wall_aim. Use info_target for a runtime target."]
+    },
+    "info_overview_point": {
+      "group": "编译工具",
+      "fields": ["reverse"],
+      "zh-CN": ["为俯视图调整所在叶区的可见范围。", "放在俯视相机所在处，核对 reverse 的方向。重新计算 VIS 后检查是否看见了过多区域。"],
+      "en": ["Changes visibility at an overview position.", "Place at the overview camera, check reverse and inspect visible areas after VIS."]
+    },
+    "info_player_coop": {
+      "group": "出生点",
+      "fields": ["angles"],
+      "zh-CN": ["给支持合作模式的游戏指定玩家起点。", "在队友起点旁留出另一个完整站位，调整 angles，核对模组使用的合作出生点类名。"],
+      "en": ["Cooperative player spawn in supporting games.", "Allow a separate standing space beside the team, set angles and verify the mod's coop spawn class."]
+    },
+    "info_player_deathmatch": {
+      "group": "出生点",
+      "fields": ["angles"],
+      "zh-CN": ["多人死亡竞赛出生点，在 CS 中供恐怖分子（T）使用。", "每个出生点留出独立空间，避免相互重叠。CS 的 CT 出生点用 info_player_start。"],
+      "en": ["Deathmatch spawn and the Terrorist spawn in CS.", "Leave room for each player without overlap. Use info_player_start for the CT team in CS."]
+    },
+    "info_player_start": {
+      "group": "出生点",
+      "fields": ["angles"],
+      "zh-CN": ["玩家起点。在 CS 中是反恐精英（CT）出生点，在半条命单人模式中是玩家起点。", "在地面上方留出完整站立空间，调整 angles 让玩家面向出口。CS 还要给另一队放 info_player_deathmatch。"],
+      "en": ["Player start in single-player Half-Life and CT spawn in CS.", "Leave standing room above the floor. Face the exit using angles. Add info_player_deathmatch for the other team in CS."]
+    },
+    "info_portal": {
+      "group": "编译工具",
+      "fields": ["target", "oneway", "reverse"],
+      "zh-CN": ["在支持的 VIS 工具中调整两个叶区的可见关系。", "把 target 指向另一区域内的命名实体，检查 oneway 和 reverse，再从两端核对可见范围。"],
+      "en": ["Adjusts visibility between leaves in supported VIS tools.", "Target a named entity in the other leaf. Check oneway and reverse and inspect both directions."]
+    },
+    "info_smoothvalue": {
+      "group": "编译工具",
+      "fields": [],
+      "zh-CN": ["按纹理控制相邻表面的光照平滑角度。", "用纹理名作键，设置角度阈值，比较圆柱接缝和锐角边缘。"],
+      "en": ["Sets the lighting smoothing angle per texture.", "Enter an angle under a texture name. Compare cylinder seams and sharp edges."]
+    },
+    "info_sunlight": {
+      "group": "编译工具",
+      "fields": ["pitch", "angles", "_light"],
+      "zh-CN": ["给支持该设置的工具提供模型天空光参数。", "按场景日照设置 pitch 与 _light，检查模型与周围表面的明暗是否协调。"],
+      "en": ["Provides sunlight settings for model lighting.", "Match pitch and _light to the scene and compare models with nearby surfaces."]
+    },
+    "info_target": {
+      "group": "目标点",
+      "fields": ["targetname"],
+      "zh-CN": ["给光束或镜头标一个瞄准位置，本身没有外观。", "把它命名为 beam_end，在 env_laser 的 LaserTarget 填 beam_end。"],
+      "en": ["Marks a position for a beam or camera.", "Set targetname to beam_end and use beam_end as the LaserTarget of an env_laser."]
+    },
+    "info_teleport_destination": {
+      "group": "目标点",
+      "fields": ["targetname", "angles"],
+      "zh-CN": ["传送出口决定玩家到达的位置和朝向。", "在空地放一个出口，设 targetname 为 exit_a。入口 trigger_teleport 的 target 也填 exit_a，避免出口落在入口里。"],
+      "en": ["Sets the arrival point and facing after teleportation.", "Give it targetname exit_a and set the trigger_teleport target to exit_a. Keep the exit clear of the entrance."]
+    },
+    "info_texlights": {
+      "group": "编译工具",
+      "fields": [],
+      "zh-CN": ["按纹理名指定发光颜色和亮度。", "用实际纹理名作键，例如 LAMP_A，值填 255 220 180 100。重新计算光照，检查贴有这张纹理的表面。"],
+      "en": ["Defines light emitted by a named texture.", "Use a real texture name such as LAMP_A as the key and 255 220 180 100 as its value. Rebuild lighting."]
+    },
+    "info_translucent": {
+      "group": "编译工具",
+      "fields": [],
+      "zh-CN": ["设置光线透过某种纹理的比例。", "用纹理名作键，先试 0.5，比较表面背后的亮度。外观透明度另由渲染属性控制。"],
+      "en": ["Sets how much light passes through a texture.", "Try 0.5 under a texture name. Check light behind the face. Visible opacity uses separate render settings."]
+    },
+    "info_vip_start": {
+      "group": "出生点",
+      "fields": ["angles"],
+      "zh-CN": ["CS 护送模式里 VIP 的起点。", "放在护卫队附近，留出站立空间。把撤离终点划为 func_vip_safetyzone。"],
+      "en": ["VIP spawn for CS assassination maps.", "Place near the escorts with room to stand. Mark the extraction area with func_vip_safetyzone."]
+    },
+    "infodecal": {
+      "group": "视觉效果",
+      "fields": ["texture"],
+      "zh-CN": ["把污迹、标记等贴花放到表面。", "把原点贴近目标墙面，在 texture 填已存在的贴花名。墙角放偏时检查离哪一面更近。"],
+      "en": ["Places a decal on a surface.", "Place close to the intended face and enter a decal name in texture. At corners check which face is closer."]
+    },
+    "item_airtank": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["在水下为玩家补充氧气的气瓶。", "放在潜水路线中途，检查游泳时能否碰到它以及到下一处水面的距离。"],
+      "en": ["Underwater air supply.", "Place along a dive and check swimming access and distance to the next air pocket."]
+    },
+    "item_antidote": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["半条命中的解毒道具。", "放在毒害区域入口旁，先确认模组实现了中毒和解毒机制。"],
+      "en": ["Antidote pickup in Half-Life.", "Place before a toxic area. Check support for poisoning and antidotes in the mod."]
+    },
+    "item_assaultsuit": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["CS 中同时提供防弹衣和头盔的拾取物。", "在补给点留出拾取空间。只给防弹衣时改查 item_kevlar。"],
+      "en": ["Armor and helmet pickup in CS.", "Leave room to collect it at a supply point. See item_kevlar for armor alone."]
+    },
+    "item_battery": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["半条命中给 HEV 防护服补充能量的电池。", "放在拿到防护服之后的路线旁。墙上固定的充电站用 func_recharge。"],
+      "en": ["Battery for the Half-Life HEV suit.", "Place after suit acquisition. Use func_recharge for a wall charger."]
+    },
+    "item_healthkit": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的医疗包，供支持它的游戏恢复生命。", "放在受伤后能走到的位置，避免埋入地面。壁挂式补给可查 func_healthcharger。"],
+      "en": ["Portable health pickup in supporting games.", "Place above the floor along a recovery route. See func_healthcharger for a wall unit."]
+    },
+    "item_kevlar": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["CS 中的防弹背心。", "放在可接近的地面上方。要同时给头盔时用 item_assaultsuit。"],
+      "en": ["Kevlar vest in CS.", "Place above accessible ground. Use item_assaultsuit to include a helmet."]
+    },
+    "item_longjump": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["半条命中让穿防护服的玩家获得远跳能力。", "放在需要远跳的缺口之前，留出学习和起跳的空间。先确认模组支持远跳。"],
+      "en": ["Long jump module for suited Half-Life players.", "Place before the first long gap and allow room to practice. Verify mod support."]
+    },
+    "item_security": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["安全卡道具，具体门禁逻辑由游戏决定。", "把卡片放在拾取点，另查模组的开门条件。单放卡片不能保证门会自动解锁。"],
+      "en": ["Security card with mod-dependent behavior.", "Place at the pickup location and configure access logic separately. Check how the mod handles locks."]
+    },
+    "item_sodacan": {
+      "group": "物品",
+      "fields": ["skin"],
+      "zh-CN": ["可以拾取的饮料罐。", "用 skin 选外观。要让按钮控制出罐，可在出货口使用 env_beverage。"],
+      "en": ["Collectible soda can.", "Select a skin. Use env_beverage at the dispenser for button-operated delivery."]
+    },
+    "item_suit": {
+      "group": "物品",
+      "fields": ["spawnflags"],
+      "zh-CN": ["半条命的 HEV 防护服。", "放在第一块 item_battery 前，核对拾取时的语音标志。"],
+      "en": ["Half-Life HEV suit.", "Place before the first item_battery and check the pickup speech flag."]
+    },
+    "light": {
+      "group": "灯光",
+      "fields": ["_light", "style", "targetname"]
+    },
+    "light_bounce": {
+      "group": "编译工具",
+      "fields": ["target", "style", "convertto"],
+      "zh-CN": ["控制目标笔刷贡献的反射光。", "将 target 指向反光面所属的实体，核对 style，重新计算光照后对比周围墙面。"],
+      "en": ["Controls bounced light from a brush.", "Target the entity containing the reflecting face. Check style and compare nearby walls after lighting."]
+    },
+    "light_environment": {
+      "group": "灯光",
+      "fields": ["angles", "pitch", "_light"],
+      "zh-CN": ["从天空表面照进来的室外光。", "先检查天空纹理。用 angles 和 pitch 定方向，用 _light 调颜色与亮度。改完需要重新计算光照。"],
+      "en": ["Sunlight entering through sky surfaces.", "Check the sky texture. Set angles and pitch for direction and _light for color and intensity. Rebuild lighting."]
+    },
+    "light_shadow": {
+      "group": "编译工具",
+      "fields": ["target", "style", "convertto"],
+      "zh-CN": ["控制指定笔刷投下的可切换阴影。", "把 target 指向命名的遮挡物，核对 style 和 convertto。需要相应光照工具支持。"],
+      "en": ["Controls switchable shadows from a brush.", "Target a named occluder. Check style and convertto with a compatible lighting tool."]
+    },
+    "light_spot": {
+      "group": "灯光",
+      "fields": ["target", "_light", "_cone", "_cone2"],
+      "zh-CN": ["像手电筒一样照亮一个锥形区域。", "给墙前的 info_null 取名 wall_aim，把 target 填成 wall_aim。让内锥角 _cone 小于外锥角 _cone2，边缘就有过渡。"],
+      "en": ["Projects a cone of light.", "Aim target at an info_null named wall_aim. Keep the inner _cone narrower than _cone2 for a soft edge."]
+    },
+    "light_surface": {
+      "group": "编译工具",
+      "fields": ["_tex", "_light", "_frange"],
+      "zh-CN": ["筛选贴有指定纹理的表面作为光源。", "在 _tex 填灯面纹理，_light 设亮度。若同名纹理很多，用 _frange 限定距离。"],
+      "en": ["Selects textured faces as light sources.", "Set _tex to a lamp texture and _light to its brightness. Limit matches by distance with _frange."]
+    },
+    "monster_alien_controller": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["飞行控制者。", "给悬浮位置留出上下净空，沿飞行路线布置 info_node_air。"],
+      "en": ["Flying controller.", "Allow vertical space and place info_node_air along its route."]
+    },
+    "monster_alien_grunt": {
+      "group": "场景物件",
+      "fields": ["netname"],
+      "zh-CN": ["外星步兵。", "为宽大的身体留出转弯空间，核对编队名 netname。"],
+      "en": ["Alien grunt.", "Leave wide turns and check the squad netname."]
+    },
+    "monster_alien_slave": {
+      "group": "场景物件",
+      "fields": ["spawnflags"],
+      "zh-CN": ["弗地冈人。", "给角色留出站立空间，检查 spawnflags 中的初始行为。"],
+      "en": ["Vortigaunt.", "Allow standing room and check the initial behavior flags."]
+    },
+    "monster_apache": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["直升机。", "在空中放置，检查机身和旋翼经过路线时的净空。"],
+      "en": ["Helicopter.", "Place in the air and check rotor clearance along its path."]
+    },
+    "monster_babycrab": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["幼年猎头蟹。", "把原点放在地表上方，避免小模型被台阶遮住。"],
+      "en": ["Baby headcrab.", "Place above ground so steps do not hide the small model."]
+    },
+    "monster_barnacle": {
+      "group": "场景物件",
+      "fields": ["sequence"],
+      "zh-CN": ["藤壶怪。", "贴着天花板下方放置，检查舌头垂下的路径。"],
+      "en": ["Barnacle.", "Attach beneath the ceiling and check the tongue's path."]
+    },
+    "monster_barney": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["保安角色。", "检查跟随路线的门宽和转角，必要时补 info_node。"],
+      "en": ["Security guard.", "Check doorways and corners along the follow route. Add info_node where needed."]
+    },
+    "monster_barney_dead": {
+      "group": "场景物件",
+      "fields": ["pose"],
+      "zh-CN": ["保安遗体。", "用 pose 选姿势，检查四肢是否穿过墙角。"],
+      "en": ["Fallen guard.", "Choose pose and check limbs near walls."]
+    },
+    "monster_bigmomma": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["大头蟹母体。", "在宽敞区域放置，核对通往 info_bigmomma 的节点连接。"],
+      "en": ["Gonarch.", "Allow a large area and check the route to info_bigmomma."]
+    },
+    "monster_bloater": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["实验性外星角色。", "先确认模组提供对应模型与行为，再检查站立位置。"],
+      "en": ["Experimental alien.", "Check mod support for the model and behavior before positioning."]
+    },
+    "monster_bullchicken": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["鱿鱼怪。", "在地面留出足够宽的行走路线，检查转角处的节点。"],
+      "en": ["Bullsquid.", "Provide a wide ground route and check corner nodes."]
+    },
+    "monster_cockroach": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["蟑螂。", "放在地板上方，检查细小模型是否被地面装饰挡住。"],
+      "en": ["Cockroach.", "Place above the floor and check for obscuring floor trim."]
+    },
+    "monster_flyer_flock": {
+      "group": "场景物件",
+      "fields": ["iFlockSize", "flFlockRadius"],
+      "zh-CN": ["飞行生物群。", "用 iFlockSize 设数量，flFlockRadius 设分布半径，避免穿过屋顶。"],
+      "en": ["Flock of flyers.", "Set iFlockSize and flFlockRadius and check roof clearance."]
+    },
+    "monster_furniture": {
+      "group": "模型",
+      "fields": ["model", "angles"],
+      "zh-CN": ["用模型布置家具或道具。", "填写 model，调整 angles，单独检查家具附近的通行空间。"],
+      "en": ["Model-based furniture or scenery.", "Choose model and angles and check clearance around the prop."]
+    },
+    "monster_gargantua": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["巨型外星生物。", "先核对房间净高，再检查大型角色经过的门洞宽度。"],
+      "en": ["Gargantua.", "Check room height and the width of doors on the route."]
+    },
+    "monster_generic": {
+      "group": "模型",
+      "fields": ["model", "targetname", "body", "spawnflags"],
+      "zh-CN": ["用指定模型扮演剧情角色。", "选好 model，把 targetname 设为 actor_a。让 scripted_sequence 的 m_iszEntity 指向 actor_a，并选择该模型已有的动作。"],
+      "en": ["Uses a model as a scripted actor.", "Choose model and set targetname to actor_a. In scripted_sequence set m_iszEntity to actor_a and use an animation from that model."]
+    },
+    "monster_gman": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["神秘人角色。", "给角色命名，用 scripted_sequence 安排出场动作。"],
+      "en": ["G-Man actor.", "Give the actor a name and stage an entrance with scripted_sequence."]
+    },
+    "monster_grunt_repel": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["绳降士兵。", "放在预定落点正上方，保持整条垂直路线畅通。"],
+      "en": ["Rappelling soldier.", "Place directly above the landing spot with a clear vertical route."]
+    },
+    "monster_handgrenade": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["已激活的手雷实体。", "如果要布置可拾取的补给，请选 weapon_handgrenade。"],
+      "en": ["Live grenade.", "Use weapon_handgrenade for a collectible supply."]
+    },
+    "monster_headcrab": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["猎头蟹。", "放在平台表面上方，检查前方和头顶是否有跳跃空间。"],
+      "en": ["Headcrab.", "Place on a platform and allow room above and ahead for a jump."]
+    },
+    "monster_hevsuit_dead": {
+      "group": "场景物件",
+      "fields": ["pose", "body"],
+      "zh-CN": ["穿防护服的遗体。", "用 pose 调姿势，再核对 body 与地面接触位置。"],
+      "en": ["Fallen suited character.", "Choose pose and body and inspect ground contact."]
+    },
+    "monster_hgrunt_dead": {
+      "group": "场景物件",
+      "fields": ["pose", "body"],
+      "zh-CN": ["士兵遗体。", "调整 pose 和 body，检查姿势与周围掩体是否重叠。"],
+      "en": ["Fallen soldier.", "Adjust pose and body and check nearby cover for overlap."]
+    },
+    "monster_houndeye": {
+      "group": "场景物件",
+      "fields": ["netname"],
+      "zh-CN": ["猎犬眼。", "为成群的角色留出间距，检查 netname 与初始状态。"],
+      "en": ["Houndeye.", "Space the group apart and check netname and initial state."]
+    },
+    "monster_human_assassin": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["刺客角色。", "检查平台间的高度和顶部净空，给跳跃动作留出空间。"],
+      "en": ["Assassin.", "Check platform elevations and headroom for jumping."]
+    },
+    "monster_human_grunt": {
+      "group": "场景物件",
+      "fields": ["weapons", "netname"],
+      "zh-CN": ["人类士兵。", "在 weapons 选择装备，核对编队 netname 与行走节点。"],
+      "en": ["Human grunt.", "Choose weapons and check the squad netname and navigation nodes."]
+    },
+    "monster_ichthyosaur": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["鱼龙。", "放在深水里，确保整个模型和转弯路线都在水下。"],
+      "en": ["Ichthyosaur.", "Allow deep water around the entire model and its turns."]
+    },
+    "monster_leech": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["水蛭。", "把它放在水面下方，检查与池底的间距。"],
+      "en": ["Leech.", "Place underwater with clearance above the pool bottom."]
+    },
+    "monster_miniturret": {
+      "group": "场景物件",
+      "fields": ["orientation"],
+      "zh-CN": ["小型自动炮塔。", "用 orientation 选择顶装或地装，检查展开空间。"],
+      "en": ["Mini turret.", "Set orientation for ceiling or floor mounting and leave deployment space."]
+    },
+    "monster_nihilanth": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["巨型悬浮角色。", "核对专用关卡逻辑和垂直空间，单独放置无法复现完整剧情。"],
+      "en": ["Large hovering boss.", "Check the special level logic and vertical space. Placement alone does not stage the encounter."]
+    },
+    "monster_osprey": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["运兵运输机。", "沿空中路径检查两翼净空和下方的落点。"],
+      "en": ["Transport aircraft.", "Check wing clearance along the flight path and landing spaces below."]
+    },
+    "monster_rat": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["老鼠模型。", "放在地面附近，核对模组是否实现移动行为。"],
+      "en": ["Rat model.", "Place near the floor and check movement support in the mod."]
+    },
+    "monster_satchel": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["已投放的遥控炸药实体。", "要提供可拾取的同类道具，请用 weapon_satchel。"],
+      "en": ["Deployed satchel.", "For a pickup use weapon_satchel."]
+    },
+    "monster_scientist": {
+      "group": "场景物件",
+      "fields": ["body"],
+      "zh-CN": ["半条命中的科学家。CS 的部分定义也把它列为人质。", "在空地放置，用 body 选择外观。制作 CS 救援任务时先核对该模组的人质类。"],
+      "en": ["Half-Life scientist, also listed as a hostage in some CS definitions.", "Allow standing room and choose an appearance with body. Check the hostage class for your mod."]
+    },
+    "monster_scientist_dead": {
+      "group": "场景物件",
+      "fields": ["body", "pose"],
+      "zh-CN": ["科学家遗体。", "用 body 选外观、pose 选姿势，检查与桌面或地面是否贴合。"],
+      "en": ["Fallen scientist.", "Choose body and pose and check contact with the desk or floor."]
+    },
+    "monster_sentry": {
+      "group": "场景物件",
+      "fields": ["spawnflags"],
+      "zh-CN": ["哨戒炮塔。", "在平地放置，核对 spawnflags 的初始状态和周围净空。"],
+      "en": ["Sentry turret.", "Place on level ground and inspect starting flags and surrounding space."]
+    },
+    "monster_sitting_scientist": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["坐姿科学家。", "对齐座位高度，调整朝向，检查双腿和桌子的间距。"],
+      "en": ["Seated scientist.", "Match seat height, set facing and check clearance under the desk."]
+    },
+    "monster_snark": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["活动中的小型异星生物。", "要让玩家拾取这种生物，请改用 weapon_snark。"],
+      "en": ["Active snark.", "Use weapon_snark for a collectible one."]
+    },
+    "monster_tentacle": {
+      "group": "场景物件",
+      "fields": ["sweeparc"],
+      "zh-CN": ["触手怪。", "把根部放在井口，检查 sweeparc 范围内的活动空间。"],
+      "en": ["Tentacle.", "Align the base with a shaft and check clearance across sweeparc."]
+    },
+    "monster_tripmine": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["已部署的激光绊雷。", "检查表面贴合与朝向。作为拾取物时用 weapon_tripmine。"],
+      "en": ["Deployed tripmine.", "Check surface alignment and facing. Use weapon_tripmine for a pickup."]
+    },
+    "monster_turret": {
+      "group": "场景物件",
+      "fields": ["orientation"],
+      "zh-CN": ["自动炮塔。", "核对 orientation 和安装面，让展开后的模型避开横梁。"],
+      "en": ["Automatic turret.", "Match orientation to the mounting face and allow space below beams."]
+    },
+    "monster_zombie": {
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["僵尸角色。", "在通道里留出站立和转身空间，检查通往下一房间的地面节点。"],
+      "en": ["Zombie.", "Allow standing and turning room and check ground nodes into the next room."]
+    },
+    "monstermaker": {
+      "group": "出生点",
+      "fields": ["monstertype", "monstercount", "delay", "m_imaxlivechildren"],
+      "zh-CN": ["按条件在原点生成指定角色。", "在 monstertype 填支持的角色类名，先设 monstercount = 1，再核对 delay 和同时存活上限。"],
+      "en": ["Creates NPCs on demand.", "Enter a supported class in monstertype. Start with monstercount = 1 and check delay and the live limit."]
+    },
+    "multi_manager": {
+      "group": "触发逻辑",
+      "fields": ["targetname", "spawnflags"]
+    },
+    "multisource": {
+      "group": "触发逻辑",
+      "fields": ["targetname", "target", "globalstate"]
+    },
+    "path_corner": {
+      "group": "目标点",
+      "fields": ["targetname", "target", "wait"],
+      "zh-CN": ["给移动平台或镜头指定一个停靠点。", "先放站点 a、b。把 func_train 的 target 填为 a，再把 a 的 target 填为 b。用 wait 调整停留时间。"],
+      "en": ["Waypoint for a moving platform or camera.", "Name two stops a and b. Point func_train at a and a at b. Set wait for the stop duration."]
+    },
+    "path_track": {
+      "group": "目标点",
+      "fields": ["targetname", "target", "altpath"],
+      "zh-CN": ["轨道列车沿这些节点组成的轨道行驶。", "把轨道节点 rail_a 的 target 设为 rail_b，列车 func_tracktrain 从 rail_a 开始。分岔时再填 altpath。"],
+      "en": ["Defines a section of track for a train.", "Point rail_a at rail_b and start func_tracktrain at rail_a. Use altpath for a branch."]
+    },
+    "player_loadsaved": {
+      "group": "游戏规则",
+      "fields": ["message", "messagetime", "loadtime"],
+      "zh-CN": ["在单人剧情中触发读档。", "把失败提示写入 message，确保 loadtime 晚于 messagetime，给玩家留出阅读时间。"],
+      "en": ["Reloads a save during a single-player sequence.", "Set message for the failure notice and allow time between messagetime and loadtime to read it."]
+    },
+    "player_weaponstrip": {
+      "group": "游戏规则",
+      "fields": ["targetname"],
+      "zh-CN": ["在模组支持时移除触发玩家的武器。", "取名 strip_a，让入口 trigger_once 的 target 指向 strip_a。确认触发信号来自玩家。"],
+      "en": ["Removes weapons from the activating player in supported mods.", "Name it strip_a and target it from an entrance trigger_once. Check that a player activates it."]
+    },
+    "scripted_sentence": {
+      "group": "触发逻辑",
+      "fields": ["sentence", "entity", "listener", "radius"],
+      "zh-CN": ["让指定角色说出一句预设台词。", "用 entity 选说话人，sentence 填语音定义中的名字，listener 指向听众。"],
+      "en": ["Makes an actor deliver a predefined line.", "Set entity to the speaker, sentence to a sentence ID and listener to the intended audience."]
+    },
+    "scripted_sequence": {
+      "group": "触发逻辑",
+      "fields": ["m_iszEntity", "m_iszPlay", "m_fMoveTo"],
+      "zh-CN": ["安排角色在指定位置表演一段动画。", "给演员取名 actor_a，把 m_iszEntity 填为 actor_a。用 m_iszPlay 指定动作名，检查 m_fMoveTo 的到位方式。"],
+      "en": ["Stages an NPC animation at a chosen point.", "Name the actor actor_a and enter it in m_iszEntity. Choose m_iszPlay and check how m_fMoveTo brings the actor into position."]
+    },
+    "speaker": {
+      "group": "声音",
+      "fields": ["preset", "message", "health"],
+      "zh-CN": ["播报预设广播或语音组。", "先在 preset 选一组广播。使用自定义语音时核对 message 对应的语音定义。"],
+      "en": ["Plays announcement groups.", "Choose a preset first. For custom announcements check the sentence group in message."]
+    },
+    "target_cdaudio": {
+      "group": "声音",
+      "fields": ["radius"],
+      "zh-CN": ["让靠近此点的玩家听到指定音轨。", "用 radius 设触发距离。音轨编号依赖游戏，先核对当前版本是否支持旧式 CD 音频。"],
+      "en": ["Starts a music track near a point.", "Set the activation radius and check whether the game supports legacy CD tracks."]
+    },
+    "test_effect": {
+      "group": "视觉效果",
+      "fields": ["targetname"],
+      "zh-CN": ["用于试验黄色能量特效，支持情况取决于模组。", "放在空旷处，把 targetname 设为 fx_test，给按钮的 target 填同名。需要指定端点的光束时用 env_beam。"],
+      "en": ["Experimental yellow energy effect in supporting mods.", "Name it fx_test and target it from a button. For explicit endpoints see env_beam."]
+    },
+    "trigger_auto": {
+      "group": "触发逻辑",
+      "fields": ["target", "triggerstate", "globalstate"],
+      "zh-CN": ["地图载入时自动给目标发送信号。", "把 target 填为入口灯的名字，用 triggerstate 选开启。需要条件时再指定 globalstate。"],
+      "en": ["Sends a signal when the map loads.", "Target a named entrance light and set triggerstate to On. Set globalstate only for conditional activation."]
+    },
+    "trigger_camera": {
+      "group": "镜头",
+      "fields": ["targetname", "target", "wait", "moveto"],
+      "zh-CN": ["触发后临时把玩家视角切到摄像机。", "给镜头取名 cam_a，让按钮指向它。固定机位时取消从玩家位置开始和跟随玩家，把 target 指向命名的 info_target，wait 设为 3 秒。"],
+      "en": ["Temporarily switches the player view to a camera.", "Target cam_a from a button. For a fixed shot disable player start and tracking flags, aim at a named info_target and set wait to 3 seconds."]
+    },
+    "trigger_changetarget": {
+      "group": "触发逻辑",
+      "fields": ["target", "m_iszNewTarget"],
+      "zh-CN": ["改变另一个实体以后要触发的对象。", "把 target 填为按钮名，m_iszNewTarget 填为第二扇门的名字。触发后再按按钮，检查连接是否改到第二扇门。"],
+      "en": ["Redirects another entity's future signals.", "Set target to a button name and m_iszNewTarget to the second door. After activation, check the next button press."]
+    },
+    "trigger_relay": {
+      "group": "触发逻辑",
+      "fields": ["targetname", "target", "triggerstate"],
+      "zh-CN": ["接收一个信号，再按指定方式传给下一个实体。", "按钮指向 relay_a，把本实体的 targetname 填为 relay_a，target 填门名，triggerstate 选开启。"],
+      "en": ["Relays a signal with a chosen state.", "Have a button target relay_a. Use that name here, target a door and choose On in triggerstate."]
+    },
+    "weapon_357": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的左轮手枪。", "放在可到达的补给点，需要额外弹药时配合 ammo_357。"],
+      "en": ["Magnum pickup.", "Place within reach. Add ammo_357 for extra ammunition."]
+    },
+    "weapon_9mmar": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的 9 毫米冲锋枪。", "在附近放 ammo_9mmAR 补充普通弹药，副弹药用 ammo_ARgrenades。"],
+      "en": ["9mm automatic weapon pickup.", "Use ammo_9mmAR nearby for primary ammo and ammo_ARgrenades for secondary ammo."]
+    },
+    "weapon_9mmhandgun": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的 9 毫米手枪。", "放在可到达的补给点，需要额外弹药时配合 ammo_9mmclip。"],
+      "en": ["9mm pistol pickup.", "Place within reach. Add ammo_9mmclip for extra ammunition."]
+    },
+    "weapon_crossbow": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的弩。", "放在可到达的补给点，需要额外弹药时配合 ammo_crossbow。"],
+      "en": ["Crossbow pickup.", "Place within reach. Add ammo_crossbow for extra ammunition."]
+    },
+    "weapon_crowbar": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的撬棍。", "可放在第一处可打碎的木箱前，检查玩家能否在通过障碍前捡到撬棍。"],
+      "en": ["Crowbar pickup.", "Place before the first breakable crate so players can collect it before reaching the obstacle."]
+    },
+    "weapon_egon": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的能量束武器。", "它和 weapon_gauss 共用 ammo_gaussclip。两种武器都出现时，可在两条路线交会处放一份补给。"],
+      "en": ["Gluon gun pickup.", "Shares ammo_gaussclip with weapon_gauss. Place a shared pickup where the two routes meet."]
+    },
+    "weapon_gauss": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的高斯枪。", "放在可到达的补给点，需要额外弹药时配合 ammo_gaussclip。"],
+      "en": ["Gauss gun pickup.", "Place within reach. Add ammo_gaussclip for extra ammunition."]
+    },
+    "weapon_handgrenade": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的手雷。", "放在玩家能走到的补给架上。已激活的同名实体是 monster_handgrenade。"],
+      "en": ["Grenade pickup.", "Place on a reachable supply shelf. The active counterpart is monster_handgrenade."]
+    },
+    "weapon_hornetgun": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的蜂巢枪。", "放在能看到蜂巢枪外形的位置，避免被周围的异星植被遮住。"],
+      "en": ["Hivehand pickup.", "Keep the pickup visible among Xen plants so players can distinguish its shape."]
+    },
+    "weapon_rpg": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的火箭筒。", "放在可到达的补给点，需要额外弹药时配合 ammo_rpgclip。"],
+      "en": ["Rocket launcher pickup.", "Place within reach. Add ammo_rpgclip for extra ammunition."]
+    },
+    "weapon_satchel": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的遥控炸药。", "放在地面上方，核对类名前缀。monster_satchel 表示已经投放的道具。"],
+      "en": ["Satchel pickup.", "Place above ground. Check the prefix, since monster_satchel is already deployed."]
+    },
+    "weapon_shotgun": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的霰弹枪。", "放在可到达的补给点，需要额外弹药时配合 ammo_buckshot。"],
+      "en": ["Shotgun pickup.", "Place within reach. Add ammo_buckshot for extra ammunition."]
+    },
+    "weapon_snark": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的异星生物。", "放在玩家能走到的位置。需要活动中的生物时可查 monster_snark。"],
+      "en": ["Snark pickup.", "Place within reach. For an active creature see monster_snark."]
+    },
+    "weapon_tripmine": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可拾取的激光绊雷。", "放在补给箱旁的空地上。已部署的版本是 monster_tripmine。"],
+      "en": ["Tripmine pickup.", "Place beside the supply crate. The deployed version is monster_tripmine."]
+    },
+    "weaponbox": {
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["容纳武器和弹药的箱子。", "先检查模组如何填充箱子。要固定提供一件装备时可直接放对应武器类。"],
+      "en": ["Weapon and ammo container.", "Check how the mod fills the box. For a specific pickup place the corresponding weapon class."]
+    },
+    "world_items": {
+      "group": "物品",
+      "fields": ["type"],
+      "zh-CN": ["通过数字选择旧式物品类型。", "在 type 的选项里核对物品，例如半条命定义中 42 对应解毒剂。"],
+      "en": ["Legacy item selector.", "Check type against the active options. Half-Life uses 42 for an antidote."]
+    },
+    "xen_hair": {
+      "group": "场景物件",
+      "fields": ["spawnflags"],
+      "zh-CN": ["异星地表的细长植被。", "把根部对齐地面，检查 spawnflags 中的放置选项和相邻植被的间距。"],
+      "en": ["Fine Xen vegetation.", "Align the base with the ground and check spawnflags and spacing."]
+    },
+    "xen_plantlight": {
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["异星场景中的发光植物。", "给植物周围留出展示空间，检查附近是否还需要静态光源。"],
+      "en": ["Luminous Xen plant.", "Leave room around the plant and check whether the scene needs a separate baked light."]
+    },
+    "xen_spore_large": {
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["大型异星孢子。", "给顶部留出空间，检查玩家能否从两侧绕行。"],
+      "en": ["Large Xen spore.", "Check overhead clearance and walking space on either side."]
+    },
+    "xen_spore_medium": {
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["中型异星孢子。", "放在成组植被之间，检查顶部是否挡住行进视线。"],
+      "en": ["Medium Xen spore.", "Place among vegetation and check sight lines over the top."]
+    },
+    "xen_spore_small": {
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["小型异星孢子。", "放在岩石边缘，检查底部是否贴地，适合填补小空隙。"],
+      "en": ["Small Xen spore.", "Fit beside rocks and check ground contact in narrow gaps."]
+    },
+    "xen_tree": {
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["会活动的异星树。", "放在开阔地，给树枝活动留出空间，避免贴着狭窄入口。"],
+      "en": ["Animated Xen tree.", "Allow space for moving branches away from narrow entrances."]
+    }
+  },
+  "solidclass": {
+    "button_target": {
+      "group": "触发逻辑",
+      "fields": ["target", "spawnflags"],
+      "zh-CN": ["可以通过命中来切换的靶式开关。", "把靶面单独绑定，target 填灯名。检查初始状态及是否允许使用键操作。"],
+      "en": ["A target switch activated by hits.", "Bind the target face, point target at a light and check its initial state and use flag."]
+    },
+    "env_bubbles": {
+      "group": "视觉效果",
+      "fields": ["density", "frequency", "current"],
+      "zh-CN": ["在水下指定范围内产生气泡。", "用固体圈出水管口上方的冒泡范围，用 density 调数量，frequency 调频率。水体需要另做。"],
+      "en": ["Creates bubbles in an underwater volume.", "Cover the space above a pipe outlet. Adjust density and frequency. Provide the water separately."]
+    },
+    "func_bomb_target": {
+      "group": "区域",
+      "fields": ["target"],
+      "zh-CN": ["在 CS 中划出允许安放炸弹的范围。", "让区域覆盖可站立的安包地面和玩家身体高度，检查边缘是否伸到墙外。"],
+      "en": ["Defines a bomb plant zone in CS.", "Cover the plant floor up to player height. Keep the zone from extending through walls."]
+    },
+    "func_breakable": {
+      "group": "场景物件",
+      "fields": ["material", "health", "target"],
+      "zh-CN": ["可以被打碎的玻璃、木箱等。", "把玻璃单独绑定，material 选玻璃，health 填耐久。破碎后要响铃时让 target 指向声音实体。"],
+      "en": ["A breakable object such as glass or a crate.", "Bind the pane, choose glass in material and set health. Target a sound for an alarm on breakage."]
+    },
+    "func_button": {
+      "group": "触发逻辑",
+      "fields": ["target", "wait", "speed"]
+    },
+    "func_buyzone": {
+      "group": "区域",
+      "fields": ["team"],
+      "zh-CN": ["在 CS 中划出武器购买区。", "围住出生区，team 选对应队伍。检查 info_map_parameters 的购买规则是否允许该队购买。"],
+      "en": ["Defines a buy zone in CS.", "Cover the spawn area and choose team. Check purchasing rules in info_map_parameters."]
+    },
+    "func_conveyor": {
+      "group": "移动机构",
+      "fields": ["angles", "speed", "spawnflags"]
+    },
+    "func_detail": {
+      "group": "编译工具",
+      "fields": ["zhlt_detaillevel", "zhlt_noclip"],
+      "zh-CN": ["把小型装饰交给支持细节笔刷的编译器处理。", "可从踢脚线开始，检查 zhlt_detaillevel 和碰撞设置。外围封闭墙保留为世界固体。"],
+      "en": ["Marks small details for compatible compilers.", "Start with trim. Check zhlt_detaillevel and collision. Keep outer sealing walls as world brushes."]
+    },
+    "func_door": {
+      "group": "移动机构",
+      "fields": ["targetname", "speed", "wait", "lip"]
+    },
+    "func_door_rotating": {
+      "group": "移动机构",
+      "fields": ["distance", "speed", "spawnflags"],
+      "zh-CN": ["绕门轴转开的旋转门。", "在铰链处做 ORIGIN 固体，和门板一起绑定。设 distance = 90，检查门扇扫过的空间。"],
+      "en": ["Hinged door rotating about a pivot.", "Include an ORIGIN brush at the hinge. Set distance = 90 and leave space for the swing."]
+    },
+    "func_escapezone": {
+      "group": "区域",
+      "fields": [],
+      "zh-CN": ["在 CS 逃脱模式中标记撤离区域。", "用区域盖住出口通道，检查玩家从每条路线抵达时都能进入。"],
+      "en": ["Marks an escape zone in CS escape mode.", "Span the exit passage and check access from every route."]
+    },
+    "func_friction": {
+      "group": "区域",
+      "fields": ["modifier"],
+      "zh-CN": ["改变经过区域时的摩擦力，可做冰面。", "覆盖地面上方的通行空间，modifier 先试 15，表示正常摩擦力的 15%。"],
+      "en": ["Changes friction for a slippery surface.", "Cover the space just above the floor. Try modifier = 15 for 15% of standard friction."]
+    },
+    "func_grencatch": {
+      "group": "区域",
+      "fields": ["grenadetype", "triggerongrenade"],
+      "zh-CN": ["在支持的模组里检测指定类型的手雷。", "在练习区选择 grenadetype，把 triggerongrenade 填为提示实体的名字。"],
+      "en": ["Detects a selected grenade type in supporting mods.", "Choose grenadetype for a practice area and set triggerongrenade to a named message."]
+    },
+    "func_group": {
+      "group": "编译工具",
+      "fields": ["zhlt_coplanarpriority", "zhlt_noclip"],
+      "zh-CN": ["让支持的编译器把一组笔刷并入世界。", "把需要统一设置的笔刷绑定成组，检查共面优先级和 zhlt_noclip 是否符合碰撞要求。"],
+      "en": ["Groups brushes for merging into the world by supported compilers.", "Group brushes with shared settings and check coplanar priority and zhlt_noclip."]
+    },
+    "func_guntarget": {
+      "group": "移动机构",
+      "fields": ["target", "health", "message"],
+      "zh-CN": ["沿路径移动的射击靶。", "让 target 指向首个 path_corner，用 health 设耐久，message 填达标时要触发的实体名。"],
+      "en": ["A moving target on a path.", "Point target at the first path_corner, set health and enter a named response in message."]
+    },
+    "func_healthcharger": {
+      "group": "场景物件",
+      "fields": ["dmdelay"],
+      "zh-CN": ["玩家靠近使用的壁挂医疗站。", "把补给面放在玩家够得到的位置，核对模组是否支持 dmdelay 控制多人模式的补充时间。"],
+      "en": ["Wall-mounted health charger.", "Place the face within reach and check whether dmdelay controls multiplayer recharge time in this mod."]
+    },
+    "func_hostage_rescue": {
+      "group": "区域",
+      "fields": [],
+      "zh-CN": ["CS 中自定形状的人质救援区。", "让区域覆盖人质能走到的撤离地面，检查台阶和门框会不会把人质挡在外面。"],
+      "en": ["Brush-shaped hostage rescue zone in CS.", "Cover accessible ground at extraction. Check steps and doorways along the hostage route."]
+    },
+    "func_illusionary": {
+      "group": "场景物件",
+      "fields": ["skin", "rendermode"],
+      "zh-CN": ["显示可穿过的装饰，例如草丛或假墙。", "把装饰从实墙分开绑定，核对 skin 的空间内容。需要挡住玩家时另做碰撞。"],
+      "en": ["Passable scenery such as foliage or a false wall.", "Bind the decoration separately, check skin for contents and add collision if needed."]
+    },
+    "func_ladder": {
+      "group": "移动机构"
+    },
+    "func_monsterclip": {
+      "group": "区域",
+      "fields": [],
+      "zh-CN": ["给怪物划出不能通过的边界。", "用固体挡住不希望怪物进入的通道，分别检查怪物和玩家的通行情况。"],
+      "en": ["Blocks monster movement.", "Cover the restricted passage and check access separately for monsters and players."]
+    },
+    "func_mortar_field": {
+      "group": "场景物件",
+      "fields": ["m_iCount", "m_flSpread"],
+      "zh-CN": ["在划定区域内产生一组迫击炮效果。", "框出效果范围，m_iCount 设次数，m_flSpread 设分散程度，检查是否超出预定区域。"],
+      "en": ["Creates mortar effects within an area.", "Mark the area, set m_iCount and m_flSpread and check coverage at the edges."]
+    },
+    "func_pendulum": {
+      "group": "移动机构",
+      "fields": ["distance", "speed", "damp"],
+      "zh-CN": ["像钟摆一样绕轴来回摆动。", "把 ORIGIN 放在悬挂点，用 distance 设摆角，speed 调速度。检查两侧极限位置。"],
+      "en": ["Swings back and forth like a pendulum.", "Put ORIGIN at the suspension point, set distance and speed and check clearance at both extremes."]
+    },
+    "func_plat": {
+      "group": "移动机构",
+      "fields": ["height", "speed"],
+      "zh-CN": ["在两个高度之间往返的升降台。", "按上层位置制作平台，把楼层高差填入 height，再用 speed 调整升降速度。"],
+      "en": ["Lift between two elevations.", "Build at the upper stop, enter the floor difference in height and adjust speed."]
+    },
+    "func_platrot": {
+      "group": "移动机构",
+      "fields": ["height", "rotation", "speed"],
+      "zh-CN": ["升降时同时转动的平台。", "用 height 设高差，rotation 设旋转角度。核对转轴和抵达另一层时的平台朝向。"],
+      "en": ["Lift that turns as it moves.", "Set height and rotation. Check the pivot and final orientation at the other floor."]
+    },
+    "func_pushable": {
+      "group": "移动机构",
+      "fields": ["size", "friction", "buoyancy"],
+      "zh-CN": ["玩家可以推动的物体，例如木箱。", "用 size 选接近箱子的碰撞尺寸，调整 friction，检查箱子能否通过门洞。"],
+      "en": ["A movable object such as a crate.", "Choose a collision size near the crate dimensions, adjust friction and check doorway clearance."]
+    },
+    "func_recharge": {
+      "group": "场景物件",
+      "fields": ["dmdelay"],
+      "zh-CN": ["给 HEV 防护服补充能量的壁挂充电器。", "把充电器表面露在墙外，检查玩家能否使用防护服，以及 dmdelay 的补充间隔。"],
+      "en": ["Wall charger for the HEV suit.", "Expose the charger face and verify suit support and the dmdelay recharge interval."]
+    },
+    "func_rot_button": {
+      "group": "触发逻辑",
+      "fields": ["distance", "speed", "target"],
+      "zh-CN": ["按下时绕轴旋转的开关。", "把 ORIGIN 固体放在转轴处一起绑定。用 distance 设转角，speed 设速度，target 填门名。"],
+      "en": ["Switch that rotates around a pivot.", "Include an ORIGIN brush at the pivot. Set distance for the arc, speed for motion and target a door."]
+    },
+    "func_rotating": {
+      "group": "移动机构",
+      "fields": ["speed", "fanfriction", "spawnflags"],
+      "zh-CN": ["绕固定轴连续旋转的物体，例如风扇。", "把 ORIGIN 固体放在轮心一起绑定，设置非零 speed，核对旋转轴和初始是否启动。"],
+      "en": ["Rotates continuously around an axis, like a fan.", "Include an ORIGIN brush at the hub. Choose a nonzero speed, the axis and the initial state."]
+    },
+    "func_tank": {
+      "group": "场景物件",
+      "fields": ["bullet", "yawrange", "spawnflags"],
+      "zh-CN": ["能绕轴转动的机枪炮塔。", "设好 ORIGIN 转轴和 yawrange，选择 bullet。需要玩家操作时检查可控制标志和 func_tankcontrols。"],
+      "en": ["Rotating gun turret.", "Set the ORIGIN pivot, yawrange and bullet. Check the controllable flag and func_tankcontrols for player use."]
+    },
+    "func_tankcontrols": {
+      "group": "场景物件",
+      "fields": ["target"],
+      "zh-CN": ["玩家可以操作炮塔的控制区。", "包住操作位，把 target 填为炮塔名字，再检查炮塔是否勾选可控制。"],
+      "en": ["Player control volume for a turret.", "Cover the operating position, target the turret by name and enable its controllable flag."]
+    },
+    "func_tanklaser": {
+      "group": "场景物件",
+      "fields": ["laserentity", "yawrange"],
+      "zh-CN": ["借用命名激光实体的旋转炮塔。", "给 env_laser 取名 laser_a，在 laserentity 填 laser_a，核对转轴和朝向。"],
+      "en": ["Turret using a named laser.", "Name an env_laser laser_a. Set laserentity to laser_a and check the pivot and facing."]
+    },
+    "func_tankmortar": {
+      "group": "场景物件",
+      "fields": ["iMagnitude", "yawrange"],
+      "zh-CN": ["带爆炸效果的迫击炮塔。", "先设转轴和 yawrange，再用 iMagnitude 调整效果强度，检查转动范围。"],
+      "en": ["Mortar turret with an explosion effect.", "Set the pivot and yawrange, adjust iMagnitude and check the movement arc."]
+    },
+    "func_tankrocket": {
+      "group": "场景物件",
+      "fields": ["yawrange", "spawnflags"],
+      "zh-CN": ["使用火箭效果的笔刷炮塔。", "核对转轴与 yawrange，若要手动操作则检查 func_tankcontrols 的关联。"],
+      "en": ["Brush rocket turret.", "Check the pivot and yawrange and verify the func_tankcontrols link for manual operation."]
+    },
+    "func_trackautochange": {
+      "group": "移动机构",
+      "fields": ["train", "toptrack", "bottomtrack"],
+      "zh-CN": ["让列车自动在两条轨道之间换轨。", "把 train 填为列车名，toptrack、bottomtrack 填上下轨道节点，核对车辆进入时的对齐位置。"],
+      "en": ["Automatically transfers a train between tracks.", "Name the train in train and set toptrack and bottomtrack to the endpoints. Check alignment on arrival."]
+    },
+    "func_trackchange": {
+      "group": "移动机构",
+      "fields": ["toptrack", "bottomtrack", "train", "height"],
+      "zh-CN": ["受信号控制的换轨平台。", "填好 train、toptrack 和 bottomtrack，用 height 对齐两条轨道，再让按钮触发平台。"],
+      "en": ["Signal-operated track transfer platform.", "Set train, toptrack and bottomtrack. Match height to the tracks and target the platform from a button."]
+    },
+    "func_tracktrain": {
+      "group": "移动机构",
+      "fields": ["target", "speed", "startspeed"],
+      "zh-CN": ["沿 path_track 行驶并随轨道转向的列车。", "把 target 填为第一个轨道节点名，用 startspeed 设起步速度，检查弯道两侧的净空。"],
+      "en": ["Train that turns along a path_track route.", "Target the first track node. Set startspeed and check clearance on both sides of bends."]
+    },
+    "func_train": {
+      "group": "移动机构",
+      "fields": ["target", "speed"],
+      "zh-CN": ["沿 path_corner 之间的直线移动的平台。", "设两个停靠点 a、b。平台 target 指向 a，a 指向 b。若要往返，让 b 再指回 a。"],
+      "en": ["Platform traveling between path_corner stops.", "Target stop a, link a to b and link b back to a for a return trip."]
+    },
+    "func_traincontrols": {
+      "group": "移动机构",
+      "fields": ["target"],
+      "zh-CN": ["指定玩家可以操纵轨道列车的位置。", "把控制区放在驾驶室，target 填 func_tracktrain 的名字，检查列车是否禁止玩家控制。"],
+      "en": ["Defines where the player can operate a track train.", "Cover the cab and target the named func_tracktrain. Check whether player control is disabled."]
+    },
+    "func_vehicle": {
+      "group": "移动机构",
+      "fields": ["targetname", "length", "width", "speed"]
+    },
+    "func_vehiclecontrols": {
+      "group": "移动机构",
+      "fields": ["target"],
+      "zh-CN": ["指定驾驶载具时玩家需要站立的区域。", "让控制区包住驾驶位，target 填 func_vehicle 的 targetname。检查玩家身体能否进入。"],
+      "en": ["Defines the driver position in a vehicle.", "Cover the driver seat and set target to the func_vehicle name. Leave room for the player."]
+    },
+    "func_vip_safetyzone": {
+      "group": "区域",
+      "fields": [],
+      "zh-CN": ["CS 中 VIP 抵达后完成护送的安全区。", "把区域放在撤离终点，检查从 info_vip_start 走来的 VIP 能否进入整个区域。"],
+      "en": ["VIP extraction area in CS.", "Mark the extraction point and check the approach from info_vip_start."]
+    },
+    "func_wall": {
+      "group": "场景物件",
+      "fields": ["rendermode", "renderamt"],
+      "zh-CN": ["作为独立实体显示的固定墙体或装饰。", "把需要单独设置显示方式的栏杆绑为此类，检查 rendermode。封闭地图外壳仍用世界固体。"],
+      "en": ["Fixed scenery with independent render settings.", "Bind a railing and check rendermode. Keep the map sealed with world brushes."]
+    },
+    "func_wall_toggle": {
+      "group": "场景物件",
+      "fields": ["targetname", "spawnflags"],
+      "zh-CN": ["收到信号时让墙体出现或消失。", "取名 hidden_wall，让按钮指向它。核对初始状态，并在墙后保留封闭地图的世界固体。"],
+      "en": ["Wall that appears or disappears on activation.", "Name it hidden_wall and target it from a button. Check its initial state and retain the sealed world behind it."]
+    },
+    "func_water": {
+      "group": "场景物件",
+      "fields": ["skin", "WaveHeight"],
+      "zh-CN": ["用固体定义水或其他液体占据的空间。", "按水池内腔做固体，选择液体纹理和 skin，用 WaveHeight 调波浪。池壁和池底另用世界固体。"],
+      "en": ["Defines a liquid volume.", "Fill the pool cavity, choose a liquid texture and skin and adjust WaveHeight. Keep world walls and a floor."]
+    },
+    "game_zone_player": {
+      "group": "区域",
+      "fields": ["intarget", "outtarget", "incount", "outcount"],
+      "zh-CN": ["收到信号时分别检查区内和区外的玩家。", "用固体覆盖集合区，给 intarget 和 outtarget 填不同目标。要统计人数时再接 incount 和 outcount。"],
+      "en": ["Checks players inside and outside a zone on activation.", "Cover the assembly area. Use separate intarget and outtarget names. Connect incount and outcount for totals."]
+    },
+    "info_hullshape": {
+      "group": "编译工具",
+      "fields": ["targetname", "defaulthulls", "disabled"],
+      "zh-CN": ["给支持的编译器定义碰撞外壳形状。", "按所需形状制作固体并命名，确认 defaulthulls 的适用范围和 disabled 开关。"],
+      "en": ["Defines a collision hull shape for compatible tools.", "Build and name the shape. Verify the scope of defaulthulls and the disabled switch."]
+    },
+    "momentary_door": {
+      "group": "移动机构",
+      "fields": ["targetname", "speed", "lip"],
+      "zh-CN": ["按控制信号的比例移动，可以停在半途。", "给门命名，让 momentary_rot_button 的 target 指向它。检查手轮两端对应的门板位置。"],
+      "en": ["Moves proportionally and can stop partway.", "Name the door and target it from momentary_rot_button. Check door positions at both ends of the wheel travel."]
+    },
+    "momentary_rot_button": {
+      "group": "触发逻辑",
+      "fields": ["target", "distance", "returnspeed"],
+      "zh-CN": ["转动手轮时连续控制另一实体的位置。", "把手轮和轴心一起绑定，target 填 momentary_door 的名字，用 distance 限定转角。"],
+      "en": ["Handwheel providing continuous position control.", "Bind the wheel with its pivot. Target a momentary_door and limit travel with distance."]
+    },
+    "trigger_autosave": {
+      "group": "区域",
+      "fields": [],
+      "zh-CN": ["在支持自动存档的单人模式中设置存档位置。", "让触发区横跨安全通道，避免玩家在危险中存档。多人模式需另查支持情况。"],
+      "en": ["Saves progress in supported single-player games.", "Span a safe passage so the player saves out of danger. Verify support in multiplayer."]
+    },
+    "trigger_cdaudio": {
+      "group": "声音",
+      "fields": ["health"],
+      "zh-CN": ["进入区域时控制旧式 CD 音轨播放。", "把区域放在通道入口，用 health 选音轨编号。此处的 health 表示曲目。"],
+      "en": ["Controls legacy CD music on entry.", "Span the entrance and choose a track in health. Here health stores the track number."]
+    },
+    "trigger_changelevel": {
+      "group": "区域",
+      "fields": ["map", "landmark"],
+      "zh-CN": ["玩家进入后切换到另一张地图。", "在 map 填目标地图名，landmark 填两张地图共有的 info_landmark 名字，核对公共通道的位置。"],
+      "en": ["Changes to another map.", "Enter the destination in map and a shared info_landmark name in landmark. Align the common passage."]
+    },
+    "trigger_counter": {
+      "group": "触发逻辑",
+      "fields": ["count", "target"],
+      "zh-CN": ["收够指定次数的信号后触发目标。", "给它命名，让两个按钮指向它。设 count = 2，target 填门名。若必须两个不同开关都开启，可查 multisource。"],
+      "en": ["Fires after a set number of signals.", "Target it from two buttons. Set count = 2 and target a door. For two distinct active inputs see multisource."]
+    },
+    "trigger_endsection": {
+      "group": "区域",
+      "fields": ["section", "spawnflags"],
+      "zh-CN": ["结束指定的游戏章节。", "用 section 指定章节，核对触碰或信号触发的选项，先确认当前模式支持。"],
+      "en": ["Ends a game section.", "Choose section and check touch or use activation and game support."]
+    },
+    "trigger_gravity": {
+      "group": "区域",
+      "fields": ["gravity"],
+      "zh-CN": ["让经过的玩家改变重力比例。", "在入口设置较低的 gravity，出口再设一个 gravity = 1 的恢复区。检查所有离开路线。"],
+      "en": ["Changes gravity for players passing through.", "Lower gravity at the entrance and add a gravity = 1 reset volume at every exit."]
+    },
+    "trigger_hurt": {
+      "group": "区域",
+      "fields": ["dmg", "damagetype", "spawnflags"],
+      "zh-CN": ["让接触这片区域的对象持续受到伤害。", "用固体盖住危险地面，设置 dmg 和 damagetype，检查安全通道是否也被覆盖。"],
+      "en": ["Hurts objects touching a hazard volume.", "Cover the hazardous floor, set dmg and damagetype and leave the safe route clear."]
+    },
+    "trigger_monsterjump": {
+      "group": "区域",
+      "fields": ["speed", "height"],
+      "zh-CN": ["让支持跳跃的怪物经过时起跳。", "放在平台边缘，设 speed 和 height，检查上方净空和落点。"],
+      "en": ["Makes supported monsters jump.", "Place at a ledge, set speed and height and check headroom and landing."]
+    },
+    "trigger_multiple": {
+      "group": "区域",
+      "fields": ["target", "wait"],
+      "zh-CN": ["可以反复触发的感应区。", "让通道里的感应区指向一扇命名的门。把 wait 设为 2，给两次触发留出间隔。"],
+      "en": ["Reusable trigger volume.", "Target a named door from the corridor and set wait to 2 to space out activations."]
+    },
+    "trigger_once": {
+      "group": "区域",
+      "fields": ["target", "delay"],
+      "zh-CN": ["第一次触碰后发送一次信号。", "让区域横跨入口，target 填提示实体的名字。需要再次进入时也生效可用 trigger_multiple。"],
+      "en": ["Fires once on first contact.", "Span the entrance and target a named message. For repeated visits see trigger_multiple."]
+    },
+    "trigger_push": {
+      "group": "区域",
+      "fields": ["angles", "speed", "spawnflags"],
+      "zh-CN": ["在区域内沿指定方向推动玩家或物体。", "用固体覆盖风道，调整 angles 指向出口，从较低的 speed 开始检查落点。"],
+      "en": ["Pushes players or objects in a chosen direction.", "Cover a vent, point angles toward the exit and start with low speed to check the landing."]
+    },
+    "trigger_teleport": {
+      "group": "区域",
+      "fields": ["target"],
+      "zh-CN": ["传送入口，把进入区域的玩家移到指定出口。", "先放 info_teleport_destination，取名 exit_a。入口的 target 填 exit_a，确认出口有站立空间。"],
+      "en": ["Teleports players entering this volume.", "Name an info_teleport_destination exit_a. Set target to exit_a and leave room to stand there."]
+    },
+    "trigger_transition": {
+      "group": "区域",
+      "fields": ["targetname"],
+      "zh-CN": ["限制换图时可以一起转移的范围。", "包住两图共有的通道，把 targetname 填为相应 info_landmark 的名字。"],
+      "en": ["Limits what can transfer between maps.", "Enclose the shared corridor and set targetname to the matching info_landmark name."]
+    },
+    "worldspawn": {
+      "group": "场景物件",
+      "fields": ["skyname", "message"]
+    }
+  }
+}

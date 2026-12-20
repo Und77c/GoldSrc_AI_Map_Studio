@@ -190,10 +190,10 @@ Result<QList<Loop>> tessellateCoverage(QPainterPath coverage, bool integerPoints
     }
     if (coverage.isEmpty())
         return invalid("轮廓太窄，请扩大范围。");
-    const auto bounds = coverage.boundingRect();
-    if (bounds.left() < -32768 || bounds.top() < -32768 || bounds.right() > 32768 || bounds.bottom() > 32768)
-        return invalid("笔画超出地图坐标范围。");
-    const auto mesh = qTriangulate(coverage);
+    // Keep Qt's fixed-point triangulation local without shifting the rounding grid.
+    const auto center = coverage.boundingRect().center();
+    const QPointF offset(std::round(center.x()), std::round(center.y()));
+    const auto mesh = qTriangulate(coverage.translated(-offset));
     auto vertexIndex = [&](int index) -> qsizetype {
         if (mesh.indices.type() == QVertexIndexVector::UnsignedInt)
             return static_cast<const quint32*>(mesh.indices.data())[index];
@@ -204,7 +204,7 @@ Result<QList<Loop>> tessellateCoverage(QPainterPath coverage, bool integerPoints
         Loop triangle;
         for (int j = 0; j < 3; ++j) {
             const auto at = 2 * vertexIndex(i + j);
-            triangle.append(rounded({mesh.vertices[at], mesh.vertices[at + 1]}, double(integerPoints)));
+            triangle.append(rounded(offset + QPointF(mesh.vertices[at], mesh.vertices[at + 1]), double(integerPoints)));
         }
         const double area = turn(triangle[0], triangle[1], triangle[2]);
         if (std::abs(area) < epsilon)
@@ -303,7 +303,7 @@ Result<QList<PrimitiveSolid>> pathTerrain(const Loop& path, const FreehandStroke
 
     const double base = s.integerPoints ? std::round(s.base) : s.base;
     const double high = s.integerPoints ? std::round(s.base+s.depth) : s.base+s.depth;
-    if (base < -32768 || high > 32768 || high<=base) return invalid("笔画超出地图坐标范围。");
+    if (!std::isfinite(high) || high<=base) return invalid("笔画高度无效。");
     QList<double> crests, manualWeight(stations.size(),0.);
     for (double sectionPeak : sectionPeaks) crests.append((high-base)*sectionPeak/peak);
     const int count = int(stations.size()), controls = int(controlIndices.size());
@@ -332,7 +332,7 @@ Result<QList<PrimitiveSolid>> pathTerrain(const Loop& path, const FreehandStroke
         const double z = manualWeight[i]>0 ? base+crests[i]*ratio : base+(high-base)*p[s.axis]/peak;
         p[s.axis] = s.integerPoints ? std::max(base+1.,std::round(z)) : z;
         if (!(p[s.axis] > base)) return invalid("地形顶点与底面重合，请提高控制点高度。");
-        for (auto value : p) if (std::abs(value)>32768) return invalid("笔画超出地图坐标范围。");
+        for (auto value : p) if (!std::isfinite(value)) return invalid("笔画坐标无效。");
     }
     if (s.closed) stations.append(stations.first());
     QList<PrimitiveSolid> solids;
@@ -424,12 +424,11 @@ Result<QList<PrimitiveSolid>> freehandGeometry(const FreehandStroke& s, QList<Pr
     if (s.points.size() > 4096)
         return invalid("线条过于复杂，请分几笔绘制。");
     for (auto p : s.points)
-        if (!std::isfinite(p.x()) || !std::isfinite(p.y()) || std::abs(p.x()) > 32768 ||
-            std::abs(p.y()) > 32768)
-            return invalid("笔画超出地图坐标范围。");
+        if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
+            return invalid("笔画坐标无效。");
     const bool hasProfile = s.terrain != StrokeTerrain::None && !s.pointHeights.isEmpty();
     if (hasProfile && (s.pointHeights.size()!=s.points.size() ||
-        std::any_of(s.pointHeights.begin(),s.pointHeights.end(),[](double h){return !std::isfinite(h) || h<0 || h>65536;})))
+        std::any_of(s.pointHeights.begin(),s.pointHeights.end(),[](double h){return !std::isfinite(float(h)) || h<0;})))
         return invalid("控制点高度无效。");
     const bool heights = hasProfile && std::any_of(s.pointHeights.begin(),s.pointHeights.end(),[](double h){return h>0.;});
     const bool keepControls = heights || (s.pointsAreControls && s.terrain!=StrokeTerrain::None);
@@ -477,15 +476,15 @@ namespace {
 Result<QList<PrimitiveSolid>> extrudeLoops(const QList<Loop>& loops, const FreehandStroke& s) {
     const double low = s.integerPoints ? std::round(s.base) : s.base;
     const double high = s.integerPoints ? std::round(s.base + s.depth) : s.base + s.depth;
-    if (low < -32768 || high > 32768 || high <= low)
-        return invalid("笔画超出地图坐标范围。");
+    if (!std::isfinite(high) || high <= low)
+        return invalid("笔画高度无效。");
     QList<PrimitiveSolid> solids;
     for (const auto& loop : loops) {
         if (loop.size() < 3) return invalid("轮廓太窄，请扩大范围。");
         PrimitiveFace base, top;
         for (auto p : loop) {
-            if (std::abs(p.x()) > 32768 || std::abs(p.y()) > 32768)
-                return invalid("笔画超出地图坐标范围。");
+            if (!std::isfinite(p.x()) || !std::isfinite(p.y()))
+                return invalid("笔画坐标无效。");
             PrimitivePoint v{};
             v[(s.axis + 1) % 3] = p.x();
             v[(s.axis + 2) % 3] = p.y();

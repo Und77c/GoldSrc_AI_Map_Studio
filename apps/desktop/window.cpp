@@ -19,6 +19,8 @@
 #include <QDialogButtonBox>
 #include <QDesktopServices>
 #include <QDir>
+#include <QDirIterator>
+#include <QSet>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QFutureWatcher>
@@ -30,6 +32,7 @@
 #include <QMouseEvent>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QScreen>
 #include <QScrollArea>
@@ -39,11 +42,13 @@
 #include <QTemporaryFile>
 #include <QTextBlock>
 #include <QTimer>
+#include <QTimeZone>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <algorithm>
 namespace gams {
 namespace {
+constexpr int findingsPerPage = 32;
 QFormLayout* formSection(QBoxLayout& pageLayout, const QString& title) {
     auto* box = new QGroupBox(title);
     pageLayout.addWidget(box);
@@ -83,6 +88,31 @@ QWidget* picker(QLineEdit& field, QWidget* parent, bool directory, QString filte
 QByteArray readSmall(const QString& p, qint64 limit) {
     QFile f(p);
     return f.open(QIODevice::ReadOnly) ? f.read(limit) : QByteArray();
+}
+QList<BuildHistoryRow> readBuildHistory(const QString& root, const QList<BuildHistoryRow>& cached) {
+    QHash<QString, const BuildHistoryRow*> previous;
+    for (const auto& row : cached) previous.insert(row.directory, &row);
+    QList<BuildHistoryRow> rows;
+    for (const QString& group : {QStringLiteral("build_qa"), QStringLiteral("build_release")}) {
+        const QDir dir(QDir(root).filePath(group));
+        for (const auto& entry : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
+            const auto path = entry.filePath();
+            const QFileInfo manifest(path + "/manifest.json");
+            const auto modified = manifest.lastModified(QTimeZone::UTC);
+            if (!modified.isValid()) continue;
+            const auto bytes = manifest.size();
+            const auto* old = previous.value(path);
+            if (old && old->modified == modified && old->bytes == bytes) {
+                rows.append(*old);
+                continue;
+            }
+            const auto obj = QJsonDocument::fromJson(readSmall(manifest.filePath(), 4 * 1024 * 1024)).object();
+            if (obj.isEmpty()) continue;
+            rows.append({path, obj["started_utc"].toString(), obj["status"].toString(),
+                         obj["editor_profile"].toString(), modified, bytes, group == "build_release"});
+        }
+    }
+    return rows;
 }
 void showBuildCapacities(QWidget* parent, const QString& archive) {
     QDialog dialog(parent);
@@ -544,8 +574,23 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     auto* rv = new QVBoxLayout(reports);
     auto* reportActions = new QHBoxLayout;
     rv->addLayout(reportActions);
+    exportQa.setObjectName("exportQa");
     reportActions->addWidget(&exportQa);
     reportActions->addStretch();
+    previousPage.setObjectName("qaPrevious");
+    nextPage.setObjectName("qaNext");
+    reportPage.setObjectName("qaPage");
+    reportPage.setAccessibleName(uiText("报告页码"));
+    reportPage.setKeyboardTracking(false);
+    reportActions->addWidget(&reportRange);
+    reportActions->addWidget(&previousPage);
+    reportActions->addWidget(&reportPage);
+    reportActions->addWidget(&nextPage);
+    connect(&previousPage, &QPushButton::clicked, &reportPage, &QSpinBox::stepDown);
+    connect(&nextPage, &QPushButton::clicked, &reportPage, &QSpinBox::stepUp);
+    connect(&reportPage, &QSpinBox::valueChanged, this, &Window::showReportPage);
+    reportPage.setRange(1, 1);
+    showReportPage();
     entityWarnings.setObjectName("entityWarnings");
     entityWarnings.setAccessibleName(uiText("实体警告，双击定位"));
     entityWarnings.setToolTip(uiText("双击打开实体属性"));
@@ -626,7 +671,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     status.setObjectName("buildStatus");
     run.setObjectName("build");
     stop.setObjectName("cancel");
-    const auto profile = settings.value("editor/game/profile", "Counter-Strike").toString();
+    const auto profile = activeGameProfile(settings);
     const auto savedProfile = settings.value("editor/game/profiles").toMap().value(profile).toMap();
     family.setCurrentIndex(qBound(0, settings.value("family", int(profileCompilerFamily(profile, savedProfile))).toInt(),
                                   int(familyNames.size() - 1)));
@@ -733,8 +778,8 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             applyReport(v.report);
             inspected.setText(v.path);
             previewPath = v.kind == "build" ? QDir(v.path).filePath("level.bsp") : v.path;
-            if (v.kind == "build")
-                listHistory();
+            if (v.kind == "build" && v.historyGeneration == historyGeneration)
+                updateHistory(v.history);
         }
         if (closePending_)
             close();
@@ -916,7 +961,7 @@ void Window::bindProject(const Project& input, const QString& path) {
     inspected.clear();
     applyReport({});
     status.setText(uiText("已打开工程"));
-    listHistory();
+    loadProjectHistory();
     setBusy(false);
 }
 QMap<Stage, QString> Window::stagePaths(const QString& key) const {
@@ -1083,7 +1128,7 @@ void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<Game
                       ? req.draft->map.sha256() : QString();
     console.clear();
     applyReport({});
-    launch([this, req, a, playtest] {
+    launch([this, req, a, playtest, cached = historyRows, generation = ++historyGeneration] {
         auto log = [this](const QString& s) {
             QMutexLocker lock(&logMutex);
             pendingLog.append(s);
@@ -1096,7 +1141,8 @@ void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<Game
                               : uiText("编译成功，游戏测试启动失败：%1").arg(started.error().message + " " + started.error().location);
             log(message);
         }
-        return JobView{"build", r.status, r.directory, message, r.report};
+        return JobView{"build", r.status, r.directory, message, r.report,
+                       readBuildHistory(req.project.root, cached), generation};
     });
 }
 void Window::inspect(const QString& path) {
@@ -1108,12 +1154,32 @@ void Window::inspect(const QString& path) {
         return JobView{"inspect", r.failed() ? uiText("BSP 检查失败") : uiText("BSP 检查完成"), path, {}, r};
     });
 }
-void Window::refreshReportLabels() {
+void Window::showReportPage() {
     const auto& rep = currentReport;
     static const QHash<QString, ReportLanguage> languages{{"en", ReportLanguage::English}, {"ru", ReportLanguage::Russian},
                                                           {"ja", ReportLanguage::Japanese}, {"ko", ReportLanguage::Korean}};
-    if (rep.items.isEmpty()) qa.clear();
-    else qa.setHtml(rep.html(false, languages.value(uiLanguage(), ReportLanguage::Chinese)));
+    const int total = int(rep.items.size());
+    const int page = reportPage.value();
+    const int first = (page - 1) * findingsPerPage;
+    const bool paged = reportPage.maximum() > 1;
+    previousPage.setVisible(paged);
+    nextPage.setVisible(paged);
+    reportPage.setVisible(paged);
+    reportRange.setVisible(paged);
+    previousPage.setEnabled(page > 1);
+    nextPage.setEnabled(page < reportPage.maximum());
+    if (rep.items.isEmpty()) {
+        qa.clear();
+        return;
+    }
+    const Report visible{rep.items.mid(first, findingsPerPage), rep.stats};
+    reportRange.setText(QString("%1–%2 / %3").arg(first + 1).arg(first + visible.items.size()).arg(total));
+    qa.setHtml(visible.html(false, languages.value(uiLanguage(), ReportLanguage::Chinese)));
+    qa.moveCursor(QTextCursor::Start);
+}
+void Window::refreshReportLabels() {
+    showReportPage();
+    const auto& rep = currentReport;
     const auto tex = rep.stats["texture_summary"].toObject();
     const auto light = rep.stats["lightmap_summary"].toObject();
     resourceSummary.setVisible(!tex.isEmpty());
@@ -1128,6 +1194,13 @@ void Window::refreshReportLabels() {
 }
 void Window::applyReport(const Report& rep) {
     currentReport = rep;
+    {
+        const QSignalBlocker block(reportPage);
+        const int pages = rep.items.isEmpty() ? 1 : 1 + int((rep.items.size() - 1) / findingsPerPage);
+        reportPage.setRange(1, pages);
+        reportPage.setSuffix(QString(" / %1").arg(pages));
+        reportPage.setValue(1);
+    }
     issues.clear();
     entityWarnings.clear();
     const auto graph = rep.stats.value("entity_qa").toObject();
@@ -1168,27 +1241,61 @@ void Window::applyReport(const Report& rep) {
     }
     exportQa.setEnabled(!busy_ && !rep.items.isEmpty());
 }
-void Window::listHistory() {
+void Window::loadProjectHistory() {
+    const auto generation = ++historyGeneration;
     history.clear();
-    for (auto group : {"build_qa", "build_release"}) {
-        QDir d(QDir(historyRoot).filePath(group));
-        for (auto& f : d.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
-            auto obj =
-                QJsonDocument::fromJson(readSmall(f.filePath() + "/manifest.json", 4 * 1024 * 1024)).object();
-            if (obj.isEmpty())
-                continue;
-            QStringList summary{obj["started_utc"].toString(),
-                                QString(group) == "build_qa" ? uiText("检查构建") : uiText("发布构建"),
-                                buildStatus(obj["status"].toString())};
-            const auto profile = obj["editor_profile"].toString();
-            if (!profile.isEmpty())
-                summary << profile;
-            summary << f.fileName();
-            auto* item = new QListWidgetItem(summary.join("   "), &history);
-            item->setData(Qt::UserRole, f.filePath());
-            item->setData(Qt::UserRole + 1, QDateTime::fromString(obj["started_utc"].toString(), Qt::ISODate));
+    historyRows.clear();
+    // Small archives are immediately available to commands that open a project.
+    int count = 0;
+    for (const QString& group : {QStringLiteral("build_qa"), QStringLiteral("build_release")}) {
+        QDirIterator it(QDir(historyRoot).filePath(group), QDir::Dirs | QDir::NoDotAndDotDot);
+        while (it.hasNext()) {
+            it.next();
+            if (++count <= 32) continue;
+            auto* job = new QFutureWatcher<QList<BuildHistoryRow>>(this);
+            connect(job, &QFutureWatcherBase::finished, this, [this, job, generation] {
+                job->deleteLater();
+                if (generation == historyGeneration) updateHistory(job->result());
+            });
+            job->setFuture(QtConcurrent::run([root = historyRoot] { return readBuildHistory(root, {}); }));
+            return;
         }
     }
+    if (count) updateHistory(readBuildHistory(historyRoot, {}));
+}
+void Window::updateHistory(const QList<BuildHistoryRow>& rows) {
+    history.clearSelection();
+    history.setCurrentItem(nullptr);
+    QSet<QString> paths;
+    for (const auto& row : rows) paths.insert(row.directory);
+    QHash<QString, QListWidgetItem*> existing;
+    for (int i = history.count() - 1; i >= 0; --i) {
+        auto* item = history.item(i);
+        const auto path = item->data(Qt::UserRole).toString();
+        if (paths.contains(path)) existing.insert(path, item);
+        else delete history.takeItem(i);
+    }
+    int index = 0;
+    for (const auto& row : rows) {
+        auto* item = existing.value(row.directory);
+        const bool added = !item;
+        if (added) {
+            item = new QListWidgetItem;
+            item->setData(Qt::UserRole, row.directory);
+        }
+        QStringList summary{row.started, row.release ? uiText("发布构建") : uiText("检查构建"), buildStatus(row.status)};
+        if (!row.profile.isEmpty()) summary << row.profile;
+        summary << QFileInfo(row.directory).fileName();
+        const auto text = summary.join("   ");
+        if (added || item->text() != text) {
+            item->setText(text);
+            item->setData(Qt::UserRole + 1, QDateTime::fromString(row.started, Qt::ISODate));
+        }
+        if (added) history.insertItem(index, item);
+        else if (history.item(index) != item) history.insertItem(index, history.takeItem(history.row(item)));
+        ++index;
+    }
+    historyRows = rows;
 }
 void Window::restoreHistorySettings(bool rerun) {
     const auto selected = history.selectedItems();

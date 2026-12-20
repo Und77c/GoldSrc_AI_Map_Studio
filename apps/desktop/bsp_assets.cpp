@@ -9,7 +9,7 @@ namespace gams {
 BspProfile BspProfile::configured() {
     const auto settings = userPreferences::store();
     BspProfile profile;
-    profile.game = settings.value("editor/game/profile", "Counter-Strike").toString();
+    profile.game = activeGameProfile(settings);
     profile.fgds = activeGameFgds(settings);
     profile.resources = settings.value("editor/game/resources").toMap();
     profile.invertPitch = settings.value("editor/models/invertPitch").toBool();

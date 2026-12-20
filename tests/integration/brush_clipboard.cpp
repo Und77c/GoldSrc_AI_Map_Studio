@@ -50,6 +50,50 @@ TEST(BrushClipboard, LegacyBrushBytesCannotEnterUtf8DraftOrConsumeUndoHistory) {
     EXPECT_EQ(dest.firstValue(dest.entityIdAt(1), "targetname"), QStringLiteral("café"));
 }
 
+TEST(BrushClipboard, DenseSmallOwnersKeepOrderAcrossBatchesAndRejectAnInvalidTail) {
+    MapDraft seed(MapDocument::parse(emptyWorld()).value());
+    ASSERT_TRUE(seed.addBox({0,0,0},{16,16,16},"FIRST"));
+    ASSERT_TRUE(seed.addBox({32,0,0},{48,16,16},"SECOND"));
+    ASSERT_TRUE(seed.addBox({32736,0,0},{32752,16,16},"END"));
+    const auto& doc = seed.document();
+    auto box = [&](int i) { return doc.view(doc.entities().first().brushes[i].span).toByteArray()+'\n'; };
+    auto bytes = emptyWorld();
+    const auto pair = box(0)+box(1);
+    for (int i=0;i<1366;++i)
+        bytes += "{\n\"classname\" \"func_wall\"\n\"targetname\" \"p"+QByteArray::number(i)+"\"\n"+
+                 pair+box(i==1365 ? 2 : 0)+"}\n";
+    auto clip = BrushClipboard::read(bytes);
+    ASSERT_TRUE(clip);
+    MapDraft dest(MapDocument::parse(emptyWorld()).value());
+    EXPECT_FALSE(clip.value().paste(dest,{32,0,0}));
+    EXPECT_EQ(dest.document().originalBytes(),emptyWorld());
+    EXPECT_FALSE(dest.canUndo());
+    auto pasted = clip.value().paste(dest,{-64,0,0});
+    ASSERT_TRUE(pasted);
+    ASSERT_EQ(pasted.value().size(),4098);
+    BrushMeshCache cache;
+    const auto scene = BrushScene::build(dest,nullptr,&cache);
+    ASSERT_EQ(scene.brushes.size(),4098);
+    EXPECT_EQ(cache.reused,0);
+    const auto warm = BrushScene::build(dest,nullptr,&cache);
+    ASSERT_EQ(warm.brushes.size(),4098);
+    EXPECT_EQ(cache.reused,4098);
+    for (int i=0;i<1366;++i) {
+        const int owner = dest.entityIdAt(i+1);
+        EXPECT_EQ(dest.firstValue(owner,"targetname"),QString("p%1").arg(i));
+        for (int j=0;j<3;++j) {
+            const auto& b = scene.brushes.at(i*3+j);
+            EXPECT_EQ(b.entity,owner);
+            EXPECT_EQ(b.index,j);
+            EXPECT_TRUE(b.faces.isSharedWith(warm.brushes.at(i*3+j).faces));
+            EXPECT_TRUE(pasted.value().contains({owner,j}));
+            EXPECT_EQ(b.low.x(),j==1 ? -32 : i==1365 && j==2 ? 32672 : -64);
+        }
+    }
+    ASSERT_TRUE(dest.undo());
+    EXPECT_EQ(dest.document().originalBytes(),emptyWorld());
+}
+
 TEST(BrushClipboard, MixedGroupsAndOwnersSurviveCutAndTwoIndependentPastes) {
     MapDraft seed(MapDocument::parse(emptyWorld()).value());
     for (int i = 0; i < 7; ++i) {

@@ -20,6 +20,18 @@ class ViewPacing {
     bool late{}, earlyStart{};
     double headroomMs{};
   public:
+    static double flightInterval(double refreshHz, int fpsLimit) {
+        const double period = 1000. / std::clamp(refreshHz,60.,240.);
+        // Match the viewport's whole-ms cap. Keep sampling input on very
+        // low caps so a normal tick stays below the 100 ms stall guard.
+        return fpsLimit > 0 ? std::max(period,std::min(50.,std::ceil(1000./fpsLimit))) : period;
+    }
+    static double flightDistance(double elapsedMs, double stepMs, int speed, int accelerationMs) {
+        // Integrate the linear speed ramp, including steps crossing its end.
+        const double ramp = std::clamp(accelerationMs-elapsedMs,0.,stepMs);
+        const double fullSpeedMs = ramp > 0 ? stepMs-ramp + ramp*(elapsedMs+ramp*.5)/accelerationMs : stepMs;
+        return speed*fullSpeedMs/1000.;
+    }
     // The clock drives redraws only. Animation phase always comes from
     // elapsed time, including when a frame takes longer than this interval.
     static int animationInterval(bool vulkan, bool sprites, bool continuous, int fpsLimit) {

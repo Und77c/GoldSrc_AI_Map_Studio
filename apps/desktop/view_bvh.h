@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <vector>
+#if defined(_M_X64) || defined(__SSE2__)
+#include <emmintrin.h>
+#endif
 
 namespace gams {
 struct ViewBounds {
@@ -39,6 +42,33 @@ struct ViewBounds {
 class ViewFrustum {
     std::array<QVector4D,6> planes;
   public:
+    // Model instances each have a different matrix and only one box. Test
+    // all four side planes together without materializing a frustum per draw.
+    static bool intersectsModel(const QMatrix4x4& view,float lensX,float lensY,float farClip,const ViewBounds& b) {
+#if defined(_M_X64) || defined(__SSE2__)
+        const auto lens = _mm_setr_ps(lensX,-lensX,lensY,-lensY);
+        const auto* m = view.constData();
+        auto sides = [&](int i) {
+            const auto col = _mm_loadu_ps(m+4*i);
+            const auto xy = _mm_shuffle_ps(col,col,_MM_SHUFFLE(1,1,0,0));
+            return _mm_add_ps(_mm_set1_ps(m[4*i+2]),_mm_mul_ps(xy,lens));
+        };
+        auto support = [&](int i) {
+            const auto p = sides(i);
+            return _mm_max_ps(_mm_mul_ps(p,_mm_set1_ps(b.lo[i])),_mm_mul_ps(p,_mm_set1_ps(b.hi[i])));
+        };
+        const auto distance = _mm_add_ps(_mm_add_ps(_mm_add_ps(support(0),support(1)),support(2)),sides(3));
+        if (_mm_movemask_ps(_mm_cmplt_ps(distance,_mm_set1_ps(-.25f)))) return false;
+        auto depth = [&](int i,bool opposite) {
+            const auto z = opposite ? -m[i*4+2] : m[i*4+2];
+            return z*(z<0 ? b.lo[i] : b.hi[i]);
+        };
+        if (depth(0,false)+depth(1,false)+depth(2,false)+(m[14]-1.f)<-.25f) return false;
+        return farClip<=0 || !(depth(0,true)+depth(1,true)+depth(2,true)+(farClip-m[14])<-.25f);
+#else
+        return ViewFrustum(view,lensX,lensY,farClip)(b);
+#endif
+    }
     // brush_vulkan.vert emits (lensX*x, lensY*y, 1, z). Depth is reversed.
     ViewFrustum(const QMatrix4x4& view, float lensX, float lensY, float farClip) {
         const auto z = view.row(2), x = view.row(0)*lensX, y = view.row(1)*lensY;

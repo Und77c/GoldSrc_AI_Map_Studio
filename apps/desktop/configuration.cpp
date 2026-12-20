@@ -415,7 +415,7 @@ std::function<bool()> miscPage(QVBoxLayout* page, PreferenceEdits& edits) {
 } // namespace
 
 QVariantMap Window::compilerUpdateContext() const {
-    QVariantMap context{{"profile", settings.value("editor/game/profile", "Counter-Strike")},
+    QVariantMap context{{"profile", activeGameProfile(settings)},
                         {"family", family.currentData()}, {"tools", toolDir.text()},
                         {"architecture", settings.value("editor/compiler/architecture").toInt()},
                         {"programs", settings.value("editor/compiler/programs").toMap()}};
@@ -580,6 +580,9 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* rotation = row(opts, uiText("3D 旋转步长"));
     rotation->itemAt(0)->widget()->setMinimumWidth(210);
     edits.integer(rotation, "editor/grid/rotationStep", 15, 1, 180, uiText(" 度"));
+    auto* zoom = row(opts, uiText("实体名开始显示的缩放比例"));
+    auto* nameZoom = edits.integer(zoom,"editor/grid/entityNameZoom",10,0,200,"%");
+    nameZoom->setSpecialValueText(uiText("始终显示"));
     auto* grid = group(two, uiText("网格"));
     grid->setContentsMargins(9, 7, 9, 9);
     grid->setSpacing(3);
@@ -747,7 +750,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* profile = new QComboBox;
     profile->setObjectName("gameProfiles");
     auto profilesByName = gameProfiles(settings);
-    auto currentProfile = settings.value("editor/game/profile", "Counter-Strike").toString();
+    auto currentProfile = activeGameProfile(settings);
     profilesByName.insert(currentProfile, profilesByName.value(currentProfile));
     profile->addItems(profilesByName.keys());
     profile->setCurrentText(currentProfile);
@@ -1225,7 +1228,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         const auto programs = programValues();
         if (programs != settings.value("editor/compiler/programs").toMap())
             toolInfo.setPlainText(uiText("编译程序已更改，请重新检测。"));
-        const bool gameChanged = settings.value("editor/game/profile", "Counter-Strike").toString() != currentProfile;
+        const bool gameChanged = activeGameProfile(settings) != currentProfile;
         settings.setValue("editor/game/profile", currentProfile);
         settings.setValue("editor/game/enabled", active->isChecked());
         if (independent->isChecked() != layoutAction->isChecked()) layoutAction->trigger();

@@ -22,6 +22,21 @@ void main() {
     pickingId = camera.picking;
     diffuseIndex = camera.tint.z > 0.0 ? int(lightUv.x) : 0;
     vec3 p = camera.lensFarWorld.w != 0.0 ? (camera.viewMatrix * vec4(position,1)).xyz : position;
+    if (camera.lensFarWorld.w == 2.0) {
+        // Match CPU-clipped neighbours. Subtract the eye before multiplying
+        // and preserve the CPU dot product's order and rounding.
+        precise vec3 relative = position - camera.viewMatrix[3].xyz;
+        precise vec3 projected = relative.x * camera.viewMatrix[0].xyz +
+                                 relative.y * camera.viewMatrix[1].xyz +
+                                 relative.z * camera.viewMatrix[2].xyz;
+        p = projected;
+    }
+    // A negative uniform alpha marks a merged opaque marker run.
+    if (camera.picking.a < 0.0 || (camera.tint.y > 0.0 && abs(lightUv.y) > 0.5)) {
+        vec2 halves = camera.tint.y > 0.0 && lightUv.y > 0.0 ? base.rg : grid.xy;
+        uint id = uint(halves.x) | (uint(halves.y) << 16);
+        pickingId = vec4((id >> 16) & 255u, (id >> 8) & 255u, id & 255u, id >> 24) / 255.0;
+    }
     if (camera.tint.y > 0.0 && lightUv.y > 0.5) {
         // Each instance emits TL, TR, BR, TL, BR, BL, in the original order.
         diffuseIndex = int(base.b);

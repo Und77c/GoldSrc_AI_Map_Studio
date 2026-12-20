@@ -1,6 +1,8 @@
 #include "map_models.h"
 #include "editor_render.h"
 #include <algorithm>
+#include <atomic>
+#include <utility>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -181,10 +183,8 @@ void MapModels::refreshBsp(const QString& path, const QList<ScenePoint>& points,
 }
 void MapModels::refreshInstances(const QString& sourcePath, const QList<ScenePoint>& points,
                                  const FgdCatalog& catalog, const FieldLookup& field, bool bsp) {
-    instances.clear();
-    sprites.clear();
-    spriteIds.clear();
-    sparseSpriteIds.clear();
+    auto previous = std::exchange(instances,{});
+    sprites = {};
     timelines = 0;
     QHash<QPair<const spr::Sprite*,double>,int> clocks;
     animatedSprites = false;
@@ -255,14 +255,8 @@ void MapModels::refreshInstances(const QString& sourcePath, const QList<ScenePoi
             }
             const auto asset = path.isEmpty() ? bundledSprites.value(bundledKey) : retainedSprites.value(path);
             if (!asset) continue;
-            // Pack sprites in traversal order. Never size the lookup from an
-            // untrusted entity ID, which can be arbitrarily large or sparse.
-            if (spriteIds.isEmpty()) spriteIds.fill(-1,points.size()+1);
-            const int id = point.entity;
-            const int index = int(sprites.size());
-            if (id >= 0 && id < spriteIds.size()) spriteIds[id] = index;
-            else sparseSpriteIds.insert(id,index);
-            auto& preview = sprites.emplaceBack();
+            const int index = int(sprites.items.size());
+            auto& preview = sprites.append(point.entity,points.size());
             preview.asset = asset;
             preview.editorIcon = fromFgd && visual->helper == "iconsprite";
             const auto scale = field(point.entity, "scale").toFloat();
@@ -273,7 +267,7 @@ void MapModels::refreshInstances(const QString& sourcePath, const QList<ScenePoi
             const auto key = qMakePair(asset.get(),fps);
             const auto clock = clocks.constFind(key);
             if (clock != clocks.cend()) {
-                const auto& other = sprites.at(clock.value());
+                const auto& other = sprites.items.at(clock.value());
                 preview.timeline = other.timeline;
                 preview.frameEnds = other.frameEnds;
                 continue;
@@ -305,7 +299,7 @@ void MapModels::refreshInstances(const QString& sourcePath, const QList<ScenePoi
         const auto mesh = path.isEmpty() ? bundledModels.value(bundledKey) : retained.value(path);
         if (!mesh)
             continue;
-        auto& model = instances[point.entity];
+        auto& model = instances.append(point.entity,points.size());
         model.mesh = mesh;
         model.transform.translate(point.position);
         const auto xyz = modelRotation(field(point.entity, "angles"), field(point.entity, "angle"), invertPitch);
@@ -318,7 +312,15 @@ void MapModels::refreshInstances(const QString& sourcePath, const QList<ScenePoi
         model.sequence = field(point.entity, "sequence").toInt();
         model.skin = field(point.entity, "skin").toInt();
         model.body = qMax(0, field(point.entity, "body").toInt());
+        // Moving one point leaves the other models' world-space grid poses
+        // unchanged. A reloaded file has a different mesh even at the same path.
+        const auto* old = previous.get(point.entity);
+        if (old && old->mesh==mesh && old->transform==model.transform &&
+            old->sequence==model.sequence && old->skin==model.skin && old->body==model.body &&
+            old->scale==model.scale)
+            model = *old;
     }
+    previous = {};
     for (auto it = files.begin(); it != files.end();) {
         if (it.value().use_count() == 1)
             it = files.erase(it);
@@ -441,6 +443,10 @@ float MapModel::hitDistance(QVector3D eye, QVector3D ray, float nearest, double 
 const MapModel::GridMesh& MapModel::gridMesh() const {
     if (gridPose) return *gridPose;
     auto& grid = gridPose.emplace();
+    // Entity ids can be reused after undo or replacement. Only identical
+    // retained poses share a key across the three grid image caches.
+    static std::atomic<quint64> nextKey{1};
+    grid.cacheKey = nextKey.fetch_add(1, std::memory_order_relaxed);
     faces(0, [&](const auto& triangle, const auto&, const QImage*) {
         if (grid.triangles.isEmpty()) grid.low = grid.high = triangle[0];
         grid.triangles.append(triangle);

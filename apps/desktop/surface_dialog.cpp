@@ -928,8 +928,8 @@ void SurfacePanel::followSelection(bool reload) {
     applied.clear();
     QHash<QPair<int,int>, const SceneBrush*> byNumber;
     if (!keys.isEmpty())
-        for (const auto& brush : editor.scene.brushes) byNumber.insert({brush.entity, brush.index}, &brush);
-    for (const auto& key : keys) {
+        for (const auto& brush : std::as_const(editor.scene.brushes)) byNumber.insert({brush.entity, brush.index}, &brush);
+    for (const auto& key : std::as_const(keys)) {
         const auto [id, index, f] = key;
         const auto* it = byNumber.value({id, index});
         const int row = draft->rowOfEntity(id);

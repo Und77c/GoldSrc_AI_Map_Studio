@@ -3,6 +3,9 @@
 
 namespace gams {
 namespace {
+const QString retiredName = QStringLiteral("Sven Co-op 4.8");
+const QString retiredFile = QStringLiteral(":/fgd/Sven Co-op 4.8/sven-coop4.8.fgd");
+
 const QMap<QString, QStringList>& bundledProfiles() {
     static const auto profiles = [] {
         QMap<QString, QStringList> result;
@@ -49,6 +52,24 @@ QStringList bundledGameFgds(const QString& profile) {
 
 QVariantMap gameProfiles(const QSettings& settings) {
     auto profiles = settings.value("editor/game/profiles").toMap();
+    // A previously selected preset can have compiler and UI settings as well
+    // as the built-in path. Keep profiles that point to actual local files.
+    for (const auto& name : profiles.keys()) {
+        auto saved = profiles.value(name).toMap();
+        bool retired = false;
+        for (const auto* key : {"fgd", "fgds"}) {
+            auto paths = saved.value(key).toStringList();
+            if (!paths.removeAll(retiredFile)) continue;
+            saved.insert(key, paths);
+            retired = true;
+        }
+        if (!retired) continue;
+        if (name == retiredName && saved.value("fgds").toStringList().isEmpty() &&
+            saved.value("fgd").toStringList().isEmpty())
+            profiles.remove(name);
+        else
+            profiles.insert(name, saved);
+    }
     // Seed once so that applying a rename or deletion remains effective after restart.
     if (settings.value("editor/game/twhlProfilesAdded").toBool()) return profiles;
     for (const auto& [name, paths] : bundledProfiles().asKeyValueRange()) {
@@ -69,11 +90,27 @@ Family profileCompilerFamily(const QString& profile, const QVariantMap& saved) {
     return profile == "Counter-Strike" ? Family::SDHLT : Family::ZHLT;
 }
 
-QStringList activeGameFgds(const QSettings& settings) {
-    for (const auto* key : {"editor/game/fgds", "editor/game/fgd"})
-        if (settings.contains(key)) return settings.value(key).toStringList();
+QString activeGameProfile(const QSettings& settings) {
     const auto name = settings.value("editor/game/profile", "Counter-Strike").toString();
+    if (name != retiredName || gameProfiles(settings).contains(name)) return name;
+    const auto paths = settings.value("editor/game/fgds", settings.value("editor/game/fgd")).toStringList();
+    for (const auto& path : paths)
+        if (path != retiredFile) return name;
+    return "Counter-Strike";
+}
+
+QStringList activeGameFgds(const QSettings& settings) {
+    const auto name = activeGameProfile(settings);
+    for (const auto* key : {"editor/game/fgds", "editor/game/fgd"}) {
+        if (!settings.contains(key)) continue;
+        auto paths = settings.value(key).toStringList();
+        if (!paths.removeAll(retiredFile) || !paths.isEmpty() ||
+            settings.value("editor/game/profile").toString() == name) return paths;
+        break;
+    }
     const auto profile = gameProfiles(settings).value(name).toMap();
+    if (profile.isEmpty() && name == "Counter-Strike" &&
+        settings.value("editor/game/profile").toString() == retiredName) return {csFgdOriginal};
     return profile.value("fgds", profile.value("fgd")).toStringList();
 }
 }

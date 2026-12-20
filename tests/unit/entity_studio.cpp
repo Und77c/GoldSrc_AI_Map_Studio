@@ -217,6 +217,24 @@ TEST(Fgd, CyclesDuplicateFieldsAndDiamond) {
     EXPECT_TRUE(catalog.field("conflict", "shared")->ambiguous);
     EXPECT_TRUE(catalog.field("conflict", "dup")->ambiguous);
 }
+TEST(Fgd, LocalFilesMatchingBundledNamesKeepConflictDiagnostics) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile file(dir.filePath("op4.fgd"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    file.write(R"(@BaseClass = Door [ spawnflags(flags) = [ 1 : "Custom" : 0 ] ]
+        @SolidClass base(Door) = func_door_rotating [ spawnflags(flags) = [ 2 : "Local" : 1 ] ]
+        @SolidClass = func_plat [ speed(integer) : "Speed" : 100 speed(integer) : "Speed" : 50 ])");
+    file.close();
+    const auto result = FgdCatalog::read(file.fileName());
+    ASSERT_TRUE(result);
+    for (const auto* field : {result.value().field("func_door_rotating", "spawnflags"),
+                              result.value().field("func_plat", "speed")}) {
+        ASSERT_TRUE(field);
+        EXPECT_TRUE(field->ambiguous);
+        EXPECT_FALSE(field->reconciled);
+    }
+}
 TEST(Fgd, ConcatenationRequiresAnotherValueAndKeepsExplicitEmptyDefaults) {
     for (const auto* invalid : {R"(@PointClass = probe : "class" + [])",
                                 R"(@PointClass = probe [x(string) : "label" + : "0"])",
@@ -243,6 +261,9 @@ TEST(Fgd, RelativeIncludeCycleAndMalformedInput) {
     auto result = FgdCatalog::read(root);
     ASSERT_TRUE(result);
     EXPECT_TRUE(result.value().field("probe", "x"));
+    EXPECT_EQ(result.value().classes().value("probe").sourceFile, QFileInfo(root).canonicalFilePath());
+    EXPECT_EQ(result.value().classes().value("base").sourceFile, QFileInfo(base).canonicalFilePath());
+    EXPECT_TRUE(FgdCatalog::parse("@PointClass = probe []").value().classes().value("probe").sourceFile.isEmpty());
     ASSERT_TRUE(put(base, "@include \"root.fgd\""));
     EXPECT_FALSE(FgdCatalog::read(root));
     EXPECT_FALSE(FgdCatalog::parse("@PointClass = broken [key(choices) = [1 : \"one\""));

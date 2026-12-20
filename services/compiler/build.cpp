@@ -308,7 +308,7 @@ Result<bool> seed(const BuildRequest& req, const QDir& dest, const BuildSnapshot
     }
     return true;
 }
-Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, QJsonObject& manifest,
+Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, const MapDocument& source, QJsonObject& manifest,
                          QStringList& rewritten, QList<assets::PackageResource>& resources) {
     auto copy = materializeSnapshot(snapshot, dir);
     if (!copy)
@@ -324,10 +324,8 @@ Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, QJsonOb
         copied.insert(name.toCaseFolded(), name);
     }
     QFile staged(dir.filePath("level.map"));
-    if (!staged.open(QIODevice::ReadOnly))
-        return Error{"build.copy", staged.errorString(), staged.fileName()};
-    auto bytes = staged.readAll();
-    staged.close();
+    // materializeSnapshot verified the copy. Edits detach these bytes from the frozen document.
+    auto bytes = source.originalBytes();
     const auto encoding = !bytes.isValidUtf8()               ? "Unknown (non-UTF-8)"
                           : bytes.startsWith("\xef\xbb\xbf") ? "UTF-8 BOM"
                                                              : "UTF-8 compatible";
@@ -362,9 +360,9 @@ Result<bool> stageInputs(const QDir& dir, const BuildSnapshot& snapshot, QJsonOb
         if (field.value()) {
             bytes.replace(field.value()->start, field.value()->length, encoded);
         } else {
-            const auto map = MapDocument::parse(bytes);
-            if (!map) return map.error();
-            bytes.insert(map.value().entities().first().span.begin + 1, "\n\"wad\" \"" + encoded + "\"\n");
+            if (source.entities().isEmpty())
+                return Error{"map.worldspawn", "Cannot locate worldspawn for compiler WAD", "MAP"};
+            bytes.insert(source.entities().first().span.begin + 1, "\n\"wad\" \"" + encoded + "\"\n");
         }
     }
     if (!names.isEmpty())
@@ -606,12 +604,16 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
                 compilerWad = findCompilerResource(compilerResourceDirectories(directory, program), {"sdhlt.wad"});
             }
         }
-        auto captured = req.snapshotBuild.isEmpty()
-            ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, {}, compilerWad)
-            : reuseSnapshot(req.project, req.snapshotBuild, dir, req.expectedSnapshotId, req.fgd, problems, previousInputs);
-        if (!captured)
-            return captured.error();
-        snapshot = captured.value();
+        std::optional<MapDocument> inputMap;
+        {
+            const auto captured = req.snapshotBuild.isEmpty()
+                ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, {}, compilerWad)
+                : reuseSnapshot(req.project, req.snapshotBuild, dir, req.expectedSnapshotId, req.fgd, problems, previousInputs);
+            if (!captured)
+                return captured.error();
+            snapshot = captured.value().snapshot;
+            inputMap = captured.value().map;
+        }
         if (!hullFile.isEmpty()) {
             const auto sourceMap = snapshot->files.first().toObject()["source"].toString();
             const QFileInfo requested(QFileInfo(sourceMap).dir(), hullFile);
@@ -635,7 +637,7 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             return Error{"process.cancel", "Cancelled after input capture", dir.path()};
         QStringList mapWads;
         auto resources = snapshot->archivedResources(dir);
-        auto copied = stageInputs(dir, *snapshot, manifest, mapWads, resources);
+        auto copied = stageInputs(dir, *snapshot, *inputMap, manifest, mapWads, resources);
         if (!copied && copied.error().code == "build.mdl") return copied;
         const int converted = manifest.value("deferred_models").toInt();
         if (converted) line(QStringLiteral("已从固体生成 %1 个 MDL。").arg(converted));
@@ -662,13 +664,15 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         QHash<int, QByteArray> smallRows;
         auto* trackCarves = req.repairCarvedSurfaces && !req.map2Curve &&
                             req.smallBrushVolume == defaultSmallBrushVolume ? &smallCarves : nullptr;
-        if (req.draft && !converted) {
-            sourceFindings = checkMapInput(req.draft->map, checkOpening, req.fgd, req.smallBrushVolume, trackCarves);
-        } else {
-            const auto inputMap = MapDocument::read(dir.filePath(converted ? "level.map" : "snapshot/level.map"));
-            if (!inputMap) return inputMap.error();
-            sourceFindings = checkMapInput(inputMap.value(), checkOpening, req.fgd, req.smallBrushVolume, trackCarves);
+        if (converted) {
+            // Converted brushes were replaced by model entities in the working copy.
+            inputMap.reset();
+            const auto staged = MapDocument::read(dir.filePath("level.map"));
+            if (!staged) return staged.error();
+            inputMap = staged.value();
         }
+        sourceFindings = checkMapInput(*inputMap, checkOpening, req.fgd, req.smallBrushVolume, trackCarves);
+        inputMap.reset();
         bool warnedAboutSpawn = false;
         int invalidMapItems = 0;
         for (auto& finding : sourceFindings) {
@@ -776,12 +780,20 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             auto cmd = backend.buildCommand(probe.value(), req.options, hasRad, effective);
             if (!cmd)
                 return cmd.error();
-            auto verified = backend.verifyInvocation(s, cmd.value(), result.directory);
+            // Reuse only this stage's exact argument vector. A different value or
+            // combination of supported switches still needs its own sentinel run.
+            auto verify = [&](const Command& command) -> Result<bool> {
+                if (!backend.isCancelled() && command.program == probe.value().program &&
+                    probe.value().verifiedInvocations.contains(command.args))
+                    return true;
+                return backend.verifyInvocation(s, command, result.directory);
+            };
+            auto verified = verify(cmd.value());
             if (!verified && nativeEmbed && verified.error().code == "compiler.option") {
                 effective.removeLast(); // retry without the automatically added texture switch
                 cmd = backend.buildCommand(probe.value(), req.options, hasRad, effective);
                 if (!cmd) return cmd.error();
-                verified = backend.verifyInvocation(s, cmd.value(), result.directory);
+                verified = verify(cmd.value());
             }
             if (!verified && verified.error().code == "compiler.option" && !arguments.value().isEmpty())
                 return Error{"compiler.option", stageNames[int(s)] + " 未通过参数检查：" + req.stageArguments.value(s), cmd.value().program};
@@ -790,6 +802,8 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             auto programHash = hashFile(cmd.value().program);
             if (!programHash)
                 return programHash.error();
+            if (programHash.value() != probe.value().programSha256)
+                return Error{"build.tool", "Compiler changed during detection.", cmd.value().program};
             if (commands.size() < req.expectedStages.size()) {
                 const auto expected = req.expectedStages.at(commands.size()).toObject();
                 if (expected["stage"] != stageNames[int(s)] || expected["program"] != cmd.value().program ||

@@ -758,6 +758,79 @@ TEST(WalkEntities, WalkAmbientShortcutMatchesFullTilesAcrossLightCutoff) {
     EXPECT_GE(bypassed,5);
 }
 
+TEST(WalkEntities, WalkShadowedFacesDoNotEvictAnIlluminatedTileDuringTurns) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({128,-640,-640},{144,640,640},"FRONT"));
+    ASSERT_TRUE(d.addBox({512,-600,-600},{528,600,600},"BACK"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","0 0 0"}}));
+    const auto scene = BrushScene::build(d);
+    const auto& front = scene.brushes.first();
+    const auto& back = scene.brushes.last();
+    int index = 0;
+    while (index<front.faces.size() && front.faces[index].inward.x()<.99f) ++index;
+    ASSERT_LT(index,front.faces.size());
+    ASSERT_GT(back.faces[index].inward.x(),.99f);
+    WalkLighting lights(d,scene,{});
+    const auto* lit = lights.surface(front,index,0);
+    ASSERT_TRUE(lit && !lit->ambientOnly);
+    const auto samples = lit->colors;
+    // The same fully shadowed grid under distinct brush keys would cost
+    // over 32 MiB as full tiles. Keep the actual occluders fixed.
+    std::vector<SceneBrush> copies(1280,back);
+    std::vector<WalkLighting::SurfaceRequest> requests;
+    for (auto& brush : copies) {
+        brush.index = 1 + int(requests.size());
+        requests.push_back({&brush,index,0,{}});
+    }
+    for (int pass=0; pass<2; ++pass) {
+        lights.sampleSurfaces(requests,true);
+        for (const auto& r : requests) {
+            ASSERT_TRUE(r.result.ambientOnly);
+            ASSERT_EQ(r.result.colors.size(),48*48);
+        }
+        const auto* again = lights.cachedLightmap(front,index);
+        ASSERT_TRUE(again);
+        EXPECT_TRUE(samples.isSharedWith(again->colors));
+    }
+}
+
+TEST(WalkEntities, WalkAmbientReuseChecksGeometryAndPreservesSwitchedOffLightLayers) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({128,-48,-48},{144,48,48},"SCREEN"));
+    ASSERT_TRUE(d.addBox({256,-16,-16},{272,16,16},"BACK"));
+    ASSERT_TRUE(d.addBox({256,160,-16},{272,192,16},"SIDE"));
+    ASSERT_TRUE(d.createPoint(d.revision(), {{"classname","light"},{"origin","0 0 0"},
+                                             {"targetname","lamp"},{"spawnflags","1"}}));
+    const auto scene = BrushScene::build(d);
+    const auto& back = scene.brushes[1];
+    int index = 0;
+    while (index<back.faces.size() && back.faces[index].inward.x()<.99f) ++index;
+    ASSERT_LT(index,back.faces.size());
+    auto side = scene.brushes[2];
+    side.index = back.index;
+    WalkLighting lights(d,scene,{});
+    WalkLighting::SurfaceRequest request{&back,index,0,{}};
+    auto compare = [&](const SceneBrush& brush, bool enabled, bool dark) {
+        request.brush = &brush;
+        lights.sampleSurfaces({&request,1},true);
+        WalkLighting reference(d,scene,{});
+        if (enabled) ASSERT_TRUE(reference.toggle("lamp"));
+        const auto* full = reference.surface(brush,index,0);
+        ASSERT_TRUE(full);
+        EXPECT_EQ(request.result.colors,full->colors);
+        EXPECT_EQ(request.result.u0,full->u0);
+        EXPECT_EQ(request.result.ambientOnly,dark);
+    };
+    compare(back,false,true);
+    EXPECT_FALSE(lights.cachedLightmap(back,index));
+    compare(side,false,true);
+    EXPECT_TRUE(lights.cachedLightmap(side,index));
+    ASSERT_TRUE(lights.toggle("lamp"));
+    compare(side,true,false);
+    compare(back,true,true);
+    compare(side,true,false);
+}
+
 TEST(WalkEntities, WalkBatchSharesUnlitSamplesWithoutChangingLitFaces) {
     MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
     for (int x : {0,96,192})

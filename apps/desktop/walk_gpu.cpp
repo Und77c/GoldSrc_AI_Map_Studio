@@ -12,13 +12,16 @@
 #include "editor_sky.h"
 #include "walk_lighting.h"
 #include "walk_coverage.h"
+#include "coplanar_faces.h"
 #include <QMatrix4x4>
 #include <cstddef>
 #include <algorithm>
 #include <bit>
+#include <bitset>
 #include <array>
 #include <list>
 #include <map>
+#include <unordered_map>
 #include <vector>
 
 namespace gams {
@@ -83,6 +86,7 @@ size_t staticVertexBudget(const StaticBrushKey& key) {
 }
 } // namespace
 struct WalkGpu::State {
+    CoplanarFaces coplanar;
     bool bspMarkers{}, requireDepth{};
     std::unique_ptr<BrushBackend> backend;
     // The asset already owns indexed pixels. Retain only the GPU copy and
@@ -94,23 +98,129 @@ struct WalkGpu::State {
         unsigned id;
         qsizetype bytes;
         quint64 used;
+        int cell{-1};
     };
+    static_assert(spriteCell==128 && spriteColumns==16); // brush_vulkan.frag
+    static constexpr qsizetype pageBytes = spritePage*spritePage*4;
+    std::map<unsigned,std::bitset<spriteColumns*spriteColumns>> spritePages;
     std::list<SpriteTexture> spriteLru;
     QHash<SpriteKey, std::list<SpriteTexture>::iterator> spriteFrames;
     // A queued texture stays pinned until the next begin(). Most visible
     // sprites use one of a handful of timelines, even on very large maps.
-    struct SpriteSlot { const spr::Sprite* asset{}; int index{}; unsigned id{}; };
+    struct SpriteSlot { const spr::Sprite* asset{}; int index{}; unsigned id{}; int cell{-1}; };
     std::array<SpriteSlot,256> spriteSlots{};
+    struct PreparedSprite { SpriteKey key; QImage image; };
+    std::array<PreparedSprite,128> preparedSprites{};
     quint64 spriteEpoch{};
     qsizetype spriteBytes{};
     QList<float> overlayDepth;
     WalkBatch walk;
+    bool indexedWalk{};
     bool vulkan{};
     static constexpr unsigned white = 0;
-    ModelGpuFrame models;
+    ModelGpuFrame models, stagedSprites;
+    bool queueSprite(const MapSprite&,int index,const QRectF&,float z,int alpha,bool additive,
+                     bool batchTextures,bool selected,quint32 pickingId,bool atlas,bool stage);
+    // Reorder only contiguous runs of mutually disjoint opaque poses. An
+    // intersection with either box ends the proof, never the draw itself.
+    struct PoseRun {
+        size_t begin{}, end{};
+        ViewBounds row, previous;
+        int axis{-1};
+        bool multiple{}, increasing{};
+        bool extend(const ViewBounds& box) {
+            if ((multiple && previous.intersects(box)) || row.intersects(box)) return false;
+            if (axis < 0) {
+                for (int k=0; k<3; ++k)
+                    if (row.hi[k]<box.lo[k] || box.hi[k]<row.lo[k]) {
+                        axis = k;
+                        increasing = row.hi[k]<box.lo[k];
+                        break;
+                    }
+            }
+            // A clipped row may start farther back than the previous one.
+            if (increasing ? row.hi[axis]<box.lo[axis] : box.hi[axis]<row.lo[axis]) {
+                row.include(box);
+            } else {
+                if (multiple) previous.include(row);
+                else previous = row;
+                multiple = true;
+                row = box;
+            }
+            ++end;
+            return true;
+        }
+    } poseRun;
+    std::vector<ModelGpuDraw> grouped;
+    std::vector<size_t> offsets;
+    std::vector<int> usedBatches;
+    void flushPoses() {
+        const auto first = poseRun.begin, last = poseRun.end;
+        poseRun = {};
+        if (last-first < 16) return;
+        // Stable counting sort in first-use order. Reset only touched slots.
+        offsets.resize(models.batches.size());
+        usedBatches.clear();
+        for (size_t i=first; i<last; ++i) {
+            const int batch = models.draws[i].firstBatch;
+            if (!offsets[batch]++) usedBatches.push_back(batch);
+        }
+        if (usedBatches.size()>1 && usedBatches.size()<last-first) {
+            size_t next = 0;
+            for (int batch : usedBatches) next += std::exchange(offsets[batch],next);
+            // For a long final run, copy only the leading markers/draws and
+            // exchange the buffers instead of copying the entire sorted run back.
+            const bool swapTail = last==models.draws.size() && first<last-first;
+            const size_t prefix = swapTail ? first : 0;
+            grouped.resize(prefix+last-first);
+            std::copy_n(models.draws.begin(),prefix,grouped.begin());
+            for (size_t i=first; i<last; ++i) {
+                const auto& draw = models.draws[i];
+                grouped[prefix+offsets[draw.firstBatch]++] = draw;
+            }
+            if (swapTail) models.draws.swap(grouped);
+            else std::copy(grouped.begin(),grouped.end(),models.draws.begin()+first);
+        }
+        for (int batch : usedBatches) offsets[batch] = 0;
+    }
+    void queuePose(const ViewBounds& local, const QMatrix4x4& objectToWorld, const QMatrix4x4& eye) {
+        const auto center = (local.lo+local.hi)*.5f, half = (local.hi-local.lo)*.5f;
+        auto extent = [&](const QMatrix4x4& m,int i) {
+            return std::abs(m(i,0))*half.x()+std::abs(m(i,1))*half.y()+std::abs(m(i,2))*half.z();
+        };
+        const float z = eye.map(center).z(), radius = extent(eye,2);
+        if (!(z-radius>1.f)) return;
+        // Allow for rasterization and transform rounding at the far edge.
+        const auto p = objectToWorld.map(center);
+        const float pad = (z+radius)*.25f/(viewport.width()*focal) + .000002f*(1+p.length()+z+radius);
+        const QVector3D r(extent(objectToWorld,0)+pad,extent(objectToWorld,1)+pad,extent(objectToWorld,2)+pad);
+        const ViewBounds box{p-r,p+r};
+        const auto i = models.draws.size();
+        if (poseRun.end==i && poseRun.begin<i && poseRun.extend(box)) return;
+        flushPoses();
+        poseRun = {i,i+1,box};
+    }
+    // Keep transient marker geometry out of the resident pose prefix.
+    // Draws still occupy their original slots for equal-depth picking.
+    struct PendingMarker { size_t draw; int first, count; };
+    std::vector<PendingMarker> pendingMarkers;
+    std::vector<Vertex> markerVertices;
+    void appendMarkers() {
+        if (pendingMarkers.empty()) return;
+        const int base = int(models.vertices.size());
+        models.vertices.insert(models.vertices.end(),markerVertices.begin(),markerVertices.end());
+        for (const auto& marker : pendingMarkers) {
+            auto& draw = models.draws[marker.draw];
+            draw.firstBatch = int(models.batches.size());
+            draw.endBatch = draw.firstBatch+1;
+            models.batches.push_back({white,white,base+marker.first,marker.count});
+        }
+        pendingMarkers.clear();
+        markerVertices.clear();
+    }
     using ModelKey = std::tuple<const mdl::Model*, int, int, int, bool, bool, bool, bool>;
     using BatchRange = std::pair<int, int>;
-    struct FramePose { BatchRange batches; std::optional<ViewBounds> bounds; };
+    struct FramePose { BatchRange batches; std::optional<ViewBounds> bounds; bool indexed{}; };
     std::map<ModelKey, FramePose> modelBatches;
     struct ResidentPose {
         std::weak_ptr<const mdl::Model> mesh;
@@ -119,12 +229,60 @@ struct WalkGpu::State {
         std::vector<MapModel::BindVertex> bind;
         std::vector<ViewBounds> blocks;
         QList<QMatrix4x4> bones;
+        size_t firstVertex{};
+        bool indexed{};
+        // Build the index list once, in source triangle order. Key by bind
+        // position and bone, never the current pose: vertices that coincide
+        // today can move apart tomorrow. UV seams and material slots stay split.
+        void shareCorners(ModelGpuFrame& frame) {
+            // Bound temporary hash storage and skip tiny poses.
+            if (bind.size()<96 || bind.size()>262144) return;
+            using Key = std::array<quint32,8>;
+            struct Hash {
+                size_t operator()(const Key& key) const noexcept {
+                    return qHashBits(key.data(),key.size()*sizeof(quint32));
+                }
+            };
+            std::unordered_map<Key,quint32,Hash> unique;
+            unique.reserve(bind.size()/2);
+            const auto start = frame.actorIndices.size();
+            auto bits = [](float x) { return std::bit_cast<quint32>(x); };
+            for (size_t i=0;i<bind.size();++i) {
+                const auto& src = bind[i];
+                const auto& v = frame.vertices[firstVertex+i];
+                // Each corner uses either white textured colour or the same flat colour.
+                const Key key{bits(src.position.x()),bits(src.position.y()),bits(src.position.z()),
+                              quint32(src.bone),bits(v.u),bits(v.v),bits(v.s),bits(v.r)};
+                const auto it = unique.try_emplace(key,quint32(firstVertex+i)).first;
+                frame.actorIndices.push_back(it->second);
+            }
+            // When a mesh barely shares any corners, keep its linear draws.
+            if (unique.size()*sizeof(Vertex)+bind.size()*sizeof(quint32)>=bind.size()*sizeof(Vertex)) {
+                frame.actorIndices.resize(start);
+                return;
+            }
+            size_t kept = 0;
+            for (size_t i=0;i<bind.size();++i) {
+                auto& index = frame.actorIndices[start+i];
+                const size_t source = index-firstVertex;
+                if (source==i) {
+                    bind[kept] = bind[i];
+                    frame.vertices[firstVertex+kept] = frame.vertices[firstVertex+i];
+                    index = quint32(firstVertex+kept++);
+                } else index = frame.actorIndices[start+source];
+            }
+            bind.resize(kept);
+            frame.vertices.resize(firstVertex+kept);
+            for (int i=batches.first;i<batches.second;++i)
+                frame.batches[i].first += int(start)-int(firstVertex);
+            indexed = true;
+        }
         // Re-evaluate only blocks touched by a changed bone. Use posed
         // triangle corners for culling, just like the uncached path.
         void animate(ModelGpuFrame& frame, const MapModel& model, double seconds) {
             const auto next = model.poseAt(seconds);
             if (bones == next) return;
-            const size_t base = frame.batches[batches.first].first;
+            const size_t base = firstVertex;
             constexpr size_t stride = 96;
             const bool initial = bones.isEmpty();
             std::vector<quint8> moved(next.size(),initial);
@@ -265,7 +423,8 @@ struct WalkGpu::State {
                 if (solid.entity!=0 || solid.renderMode || solid.index!=i || solid.faces.isEmpty()) return false;
                 for (const auto& face : solid.faces) {
                     const auto name = face.texture.toUpper();
-                    if (name.startsWith('+') || name=="SKY" || textureDisplayGroup(name) ||
+                    if (name.startsWith('+') || name=="SKY" ||
+                        (staticKey->transparentToolTextures && isTransparentToolTexture(name)) ||
                         face.vertices.size()<3) return false;
                     count += size_t(face.vertices.size()-2)*3;
                     if (start+count > 8*staticBufferLimit/sizeof(Vertex)) return false;
@@ -288,7 +447,8 @@ struct WalkGpu::State {
         for (int j=0;j<solid.faces.size();++j) {
             const auto& a = old.at(change).faces.at(j);
             const auto& b = solid.faces.at(j);
-            if (a.texture!=b.texture || b.texture.startsWith('+') || textureDisplayGroup(b.texture.toUpper()) ||
+            if (a.texture!=b.texture || b.texture.startsWith('+') ||
+                (staticKey->transparentToolTextures && isTransparentToolTexture(b.texture.toUpper())) ||
                 b.texture.compare("SKY",Qt::CaseInsensitive)==0 || b.vertices.size()<3 ||
                 a.vertices.size()!=b.vertices.size()) return false;
             count += int(b.vertices.size()-2)*3;
@@ -501,6 +661,27 @@ struct WalkGpu::State {
         return tintVisible();
     }
     std::optional<StaticBrushKey> staticKey;
+    // Keep individual face lists shared. Holding the outer brush list would
+    // force a full scene copy every time a train changes position.
+    struct Terrain {
+        struct Row {
+            QList<BrushSurface> faces;
+            quint32 firstVertex{}, firstFace{};
+        };
+        // Stream the hot plane data in draw order. Texture names, UVs and
+        // polygon allocations are only needed when preparing the buffer.
+        struct Plane {
+            QVector3D inward;
+            float distance;
+            quint32 vertices;
+            int palette;
+        };
+        std::vector<Row> rows;
+        std::vector<Plane> planes;
+        std::vector<Batch> materials;
+        int lastPalette{-1};
+        QHash<QString,QImage> images;
+    } terrain;
     QList<qsizetype> compositedBrushes;
     std::vector<ToolFace> toolFaces;
     std::vector<size_t> toolOffsets;
@@ -510,18 +691,19 @@ struct WalkGpu::State {
     qsizetype staticBytes{};
 
     // Marker vertices already contain the face colours and world positions.
-    // Only their picking IDs differ. Keep the original order and never edit
-    // resident model batches, even if those use the same white texture.
-    void batchMarkers() {
+    // A mixed frame can keep IDs on the marker vertices. Never merge across
+    // a tint change or edit resident model batches using the white texture.
+    void batchMarkers(bool vertexIds) {
         size_t kept = 0;
         for (size_t i = 0; i < models.draws.size(); ++i) {
             const auto& draw = models.draws[i];
             if (draw.marker && kept) {
-                const auto& last = models.draws[kept-1];
+                auto& last = models.draws[kept-1];
                 if (last.marker && last.selectionTint == draw.selectionTint && last.view == draw.view) {
                     auto& run = models.batches[last.firstBatch];
                     const auto& next = models.batches[draw.firstBatch];
                     if (run.first + run.count == next.first) {
+                        if (vertexIds) last.pickingColor.setW(-1);
                         run.count += next.count;
                         continue;
                     }
@@ -534,8 +716,37 @@ struct WalkGpu::State {
     }
     // Share the same eight samplers for a run of sprites. Keep each quad's
     // bounds intact for the exact compositor's screen-tile dependencies.
+    bool bindAtlasPages(ModelGpuFrame& target) {
+        auto& layers = target.overlays;
+        // Atlas pages stay pinned until submission. Keep them in texture-ID
+        // order across camera turns instead of creating another descriptor
+        // set for every permutation between two transparent brush faces.
+        if (!spritePages.empty() && spritePages.size()<=8 &&
+            std::all_of(layers.begin(),layers.end(),[&](const auto& layer) {
+                // A packed frame has a nonzero extent above the sampler bits.
+                return !layer.batchSprite || target.vertices[layer.batch.first].b>=8;
+            })) {
+            std::array<unsigned,8> pages{};
+            int count = 0;
+            for (const auto& page : spritePages) pages[count++] = page.first;
+            for (auto& layer : layers) {
+                if (!layer.batchSprite) continue;
+                auto& batch = layer.batch;
+                const auto slot = std::find(pages.begin(),pages.end(),batch.diffuse)-pages.begin();
+                Q_ASSERT(slot<count);
+                target.vertices[batch.first].b += float(slot);
+                batch.diffuse = pages[0];
+                std::copy(pages.begin()+1,pages.end(),batch.extra.begin());
+                layer.batchSprite = false;
+            }
+            return true;
+        }
+        return false;
+    }
     void batchSprites() {
         auto& layers = models.overlays;
+        if (std::none_of(layers.begin(),layers.end(),[](const auto& b) { return b.batchSprite; }) ||
+            bindAtlasPages(models)) return;
         for (size_t i=0; i<layers.size();) {
             auto& first = layers[i];
             if (!first.batchSprite) { ++i; continue; }
@@ -548,7 +759,7 @@ struct WalkGpu::State {
                     while (slot < extra.size() && extra[slot] && extra[slot] != batch.diffuse) ++slot;
                     if (slot == extra.size()) break;
                     extra[slot] = batch.diffuse;
-                    models.vertices[batch.first].b = float(slot+1);
+                    models.vertices[batch.first].b += float(slot+1);
                 }
                 ++i;
             }
@@ -568,17 +779,26 @@ struct WalkGpu::State {
             staticBytes = bytes;
             staticBatches.swap(batches);
             std::vector<Vertex>().swap(vertices);
-            if (models.wire) std::vector<quint32>().swap(models.wallIndices);
+            std::vector<quint32>().swap(models.wallIndices);
         } else if (!checkedStatic) staticKey.reset();
     }
     auto retireSprite(std::list<SpriteTexture>::iterator it) {
-        backend->releaseTexture(it->id);
+        if (it->cell>=0) {
+            auto page = spritePages.find(it->id);
+            page->second.reset(it->cell);
+            if (page->second.none()) {
+                spritePages.erase(page);
+                backend->releaseTexture(it->id);
+                cacheBytes -= pageBytes;
+                spriteBytes -= pageBytes;
+            }
+        } else backend->releaseTexture(it->id);
         cacheBytes -= it->bytes;
         spriteBytes -= it->bytes;
         spriteFrames.remove(it->key);
         return spriteLru.erase(it);
     }
-    unsigned spriteTexture(const std::shared_ptr<const spr::Sprite>& asset, int index) {
+    unsigned spriteTexture(const std::shared_ptr<const spr::Sprite>& asset, int index, bool atlas, int& cell, unsigned timeline) {
         const SpriteKey key{asset.get(),index};
         if (const auto found = spriteFrames.constFind(key); found != spriteFrames.cend()) {
             auto it = found.value();
@@ -586,15 +806,51 @@ struct WalkGpu::State {
                 spriteLru.splice(spriteLru.end(),spriteLru,it);
                 it->used = spriteEpoch;
             }
+            cell = it->cell;
             return it->id;
         }
         const auto size = asset->frames[index].size;
         // Preserve the single-frame decode limit. A size cap alone does not
         // bound descriptor and allocation overhead for thousands of tiny frames.
         if (qint64((size.width()+3)&~3)*size.height() > (16ll<<20)) return 0;
-        auto pixels = asset->image(index);
-        if (pixels.isNull()) return 0;
-        const auto id = backend->colorTexture(pixels.convertToFormat(QImage::Format_RGBA8888));
+        auto& prepared = preparedSprites[timeline%preparedSprites.size()];
+        auto rgba = prepared.key==key ? std::move(prepared.image) : QImage{};
+        if (rgba.isNull()) rgba = asset->image(index).convertToFormat(QImage::Format_RGBA8888);
+        if (rgba.isNull()) return 0;
+        // Charge the full page up front. Reuse holes without replacing any
+        // frame still in the LRU, including quads queued for this submission.
+        if (atlas && size.width()<=spriteCell && size.height()<=spriteCell &&
+            size.width()*size.height()>=4096 && spriteLru.size()<4096) {
+            auto page = std::find_if(spritePages.begin(),spritePages.end(),
+                [](const auto& item) { return !item.second.all(); });
+            // A full page need not be evicted to fit a single new frame.
+            // Current-epoch nodes are pinned at the back of the list.
+            if (page==spritePages.end() && !spritePages.empty() && spriteBytes+pageBytes>textureLimit()/2) {
+                for (auto it=spriteLru.begin(); it!=spriteLru.end() && it->used!=spriteEpoch; ++it) {
+                    if (it->cell<0) continue;
+                    page = spritePages.find(it->id);
+                    retireSprite(it); // All pages were full, so this one remains live.
+                    break;
+                }
+            }
+            const bool create = page==spritePages.end();
+            if (!create || spriteBytes+pageBytes<=textureLimit()/2) {
+                int free = 0;
+                if (!create) while (page->second.test(free)) ++free;
+                if (auto id = backend->uploadSpriteCell(create ? 0 : page->first,free,rgba)) {
+                    if (create) {
+                        cacheBytes += pageBytes;
+                        spriteBytes += pageBytes;
+                    }
+                    cell = free;
+                    spritePages[id].set(cell);
+                    spriteLru.push_back({key,asset,id,0,spriteEpoch,cell});
+                    spriteFrames.insert(key,std::prev(spriteLru.end()));
+                    return id;
+                }
+            }
+        }
+        const auto id = backend->colorTexture(rgba);
         if (!id) return 0;
         const qsizetype bytes = qsizetype(size.width())*size.height()*4 + backend->mipBytes(id);
         while (spriteBytes+bytes > textureLimit()/2 || spriteLru.size() >= 4096) {
@@ -627,6 +883,8 @@ struct WalkGpu::State {
         return entry.id;
     }
     void clearGeometry() {
+        terrain = {};
+        models.terrainUpload = std::vector<Vertex>();
         clearModelGeometry();
         overflow = std::vector<Vertex>();
         models.wallIndices.clear();
@@ -639,6 +897,8 @@ struct WalkGpu::State {
     // materials. This runs before any geometry for the new key is submitted.
     void retireMaterials(const QHash<QString,QImage>& current) {
         if (!staticKey || staticKey->textures.isSharedWith(current)) return;
+        terrain = {};
+        models.terrainUpload = std::vector<Vertex>();
         QSet<qint64> retained;
         retained.reserve(current.size());
         for (const auto& image : current) retained.insert(image.cacheKey());
@@ -662,6 +922,7 @@ struct WalkGpu::State {
         QSet<unsigned> active;
         for (const auto& batch : pass == BrushPass::Stream ? batches : staticBatches) {
             active.insert(batch.diffuse);
+            for (auto id : batch.extra) if (id) active.insert(id);
             active.insert(batch.light);
         }
         for (const auto& draw : models.draws)
@@ -727,12 +988,24 @@ WalkGpu::WalkGpu(BrushApi api) : state(std::make_unique<State>()) {
     state->backend = makeVulkanBrushBackend();
 }
 WalkGpu::~WalkGpu() = default;
+
+CoplanarFaces& WalkGpu::coplanarFaces() { return state->coplanar; }
+
 void WalkGpu::discardDocument() {
     auto& s = *state;
+    s.coplanar = {};
     // Keep the device, window, pipelines and size-dependent targets.
     s.clearCache();
     s.backend->discardGeometry();
     s.models = {};
+    s.stagedSprites = {};
+    s.preparedSprites.fill({});
+    s.poseRun = {};
+    std::vector<ModelGpuDraw>().swap(s.grouped);
+    std::vector<size_t>().swap(s.offsets);
+    std::vector<int>().swap(s.usedBatches);
+    s.pendingMarkers = std::vector<State::PendingMarker>();
+    s.markerVertices = std::vector<Vertex>();
     s.modelBatches.clear();
     s.overlayDepth = {};
     s.walk = WalkBatch{};
@@ -820,6 +1093,7 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     s.frame = {};
     ++s.spriteEpoch;
     s.spriteSlots.fill({});
+    s.preparedSprites.fill({});
     for (auto it=s.spriteLru.begin(); it!=s.spriteLru.end();) {
         if (it->owner.expired()) it = s.retireSprite(it);
         else ++it;
@@ -836,11 +1110,19 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     s.models.batches.resize(s.residentBatches);
     s.models.vertices.resize(s.residentVertices);
     s.models.wire = false;
+    s.models.liveTerrain = false;
+    s.indexedWalk = false;
+    s.models.wallIndices.clear();
     s.models.shadeWorld = false;
     s.models.actorIndices.resize(s.residentIndices);
     s.models.hasInstances = false;
     s.models.draws.clear();
+    s.poseRun = {};
+    s.pendingMarkers.clear();
+    s.markerVertices.clear();
     s.models.overlays.clear();
+    s.stagedSprites.overlays.clear();
+    s.stagedSprites.vertices.clear();
     s.modelBatches.clear();
     // A cancelled frame may already have changed the CPU pose.
     if (!s.models.posePatches.empty()) {
@@ -863,6 +1145,110 @@ bool WalkGpu::begin(QSize size, float focal, bool filter, bool masked, int gridS
     if (s.ready && first) s.device = s.backend->deviceName();
     return s.ready;
 }
+bool WalkGpu::prepareLiveTerrain(const BrushScene& scene, const EditorCamera& camera,
+                                 const QHash<QString,QImage>& textures) {
+    auto& s = *state;
+    if (s.bspMarkers || !s.backend->largeHeap()) return false;
+    auto& cache = s.terrain;
+    auto& frame = s.models;
+    if (cache.rows.size()!=size_t(scene.brushes.size()) || !cache.images.isSharedWith(textures)) {
+        // Avoid preloading a large WAD when only a few of its faces are visible.
+        qsizetype bytes = 0;
+        for (const auto& image : textures) {
+            bytes += qsizetype(image.width())*image.height()*4;
+            if (bytes>textureCacheLimit) return false;
+        }
+        cache = {};
+        cache.images = textures;
+        cache.rows.resize(scene.brushes.size());
+        auto& vertices = frame.terrainUpload;
+        vertices.clear();
+        constexpr size_t limit = (sizeof(void*)==8 ? 64u<<20 : 16u<<20)/sizeof(Vertex);
+        // Keep texture slots stable across turns, even when faces disappear.
+        // Only ordinary, textured worldspawn surfaces enter the fixed buffer.
+        std::array<unsigned,8> ids{};
+        int slotsUsed = 0;
+        for (qsizetype i=0; i<scene.brushes.size(); ++i) {
+            const auto& solid = scene.brushes[i];
+            if (vertices.size()+3>limit) break;
+            if (solid.entity || solid.renderMode || solid.faces.empty()) continue;
+            auto& row = cache.rows[i];
+            row.firstVertex = quint32(vertices.size());
+            const auto start = cache.planes.size();
+            for (const auto& face : solid.faces) {
+                const auto name = face.texture.toUpper();
+                auto image = textures.constFind(name);
+                if (name.startsWith('+') || name.startsWith('!') || isTransparentToolTexture(name) ||
+                    image==textures.cend() || image->isNull() || face.vertices.size()<3 ||
+                    vertices.size()+face.vertices.size()>limit) break;
+                const auto id = s.diffuseTexture(*image);
+                int slot = 0;
+                while (slot<slotsUsed && ids[slot]!=id) ++slot;
+                if (slot==int(ids.size())) slot = slotsUsed = 0;
+                if (slot==slotsUsed) {
+                    ids[slotsUsed++] = id;
+                    if (!slot) cache.materials.push_back({id,s.white,0,0});
+                    else cache.materials.back().extra[slot-1] = id;
+                }
+                cache.planes.push_back({face.inward,face.distance,quint32(face.vertices.size()),
+                                        int(cache.materials.size())-1});
+                const float offset = s.filter ? .5f : 0.f;
+                for (auto p : face.vertices) {
+                    const auto u = QVector3D::dotProduct(p,face.u)+face.shift.x();
+                    const auto v = QVector3D::dotProduct(p,face.v)+face.shift.y();
+                    vertices.push_back({p.x(),p.y(),p.z(),float(u+offset)/image->width(),
+                                        float(v+offset)/image->height(),float(slot),0,1,1,1,0,0,0,0,0});
+                }
+            }
+            if (cache.planes.size()-start==size_t(solid.faces.size())) {
+                row.faces = solid.faces;
+                row.firstFace = quint32(start);
+            } else {
+                vertices.resize(row.firstVertex);
+                cache.planes.resize(start);
+            }
+        }
+    }
+    if (cache.planes.empty()) return false;
+    cache.lastPalette = -1;
+    const auto r = camera.right(), f = camera.forward();
+    frame.terrainView.setRow(0,QVector4D(r,camera.eye.x()));
+    frame.terrainView.setRow(1,QVector4D(QVector3D::crossProduct(r,f),camera.eye.y()));
+    frame.terrainView.setRow(2,QVector4D(f,camera.eye.z()));
+    frame.liveTerrain = true;
+    return true;
+}
+
+bool WalkGpu::submitTerrain(qsizetype index, const SceneBrush& solid, QVector3D eye) {
+    auto& s = *state;
+    auto& cache = s.terrain;
+    if (!s.models.liveTerrain || size_t(index)>=cache.rows.size()) return false;
+    const auto& row = cache.rows[index];
+    if (row.faces.isEmpty() || !row.faces.isSharedWith(solid.faces)) return false;
+    auto& indices = s.models.wallIndices;
+    auto first = row.firstVertex;
+    const auto end = row.firstFace + quint32(row.faces.size());
+    for (auto i=row.firstFace; i<end; ++i) {
+        const auto& face = cache.planes[i];
+        const auto base = first;
+        first += face.vertices;
+        if (QVector3D::dotProduct(face.inward,eye)>face.distance+.01f) continue;
+        if (s.batches.empty() || cache.lastPalette!=face.palette || !s.batches.back().terrain) {
+            cache.lastPalette = face.palette;
+            auto& batch = s.batches.emplace_back(cache.materials[face.palette]);
+            batch.terrain = true;
+            batch.first = int(indices.size());
+        }
+        for (quint32 j=base+2;j<first;++j) {
+            indices.push_back(base);
+            indices.push_back(j-1);
+            indices.push_back(j);
+        }
+        s.batches.back().count = int(indices.size())-s.batches.back().first;
+    }
+    return true;
+}
+
 WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const EditorCamera& camera,
                                                  const QHash<QString, QImage>& textures, RenderStyle style,
                                                  int hiddenGroups, int selectedBspEntity, bool denseSelection) {
@@ -938,10 +1324,11 @@ WalkGpu::BrushPass WalkGpu::prepareStaticBrushes(const BrushScene& scene, const 
                     if (!s.nativeSky && camera.dynamicSky && face.texture.compare("SKY", Qt::CaseInsensitive)==0)
                         composited = true;
                     if (camera.transparentToolTextures) {
-                        const int group = textureDisplayGroup(face.texture.toUpper());
-                        if (group) {
+                        const auto name = face.texture.toUpper();
+                        if (isTransparentToolTexture(name)) {
                             composited = true;
-                            if (cacheTools && !(hiddenGroups & group) && face.vertices.size() >= 3) {
+                            if (cacheTools && face.vertices.size() >= 3 &&
+                                !(hiddenGroups && (hiddenGroups & textureDisplayGroup(name)))) {
                                 QVector3D center;
                                 for (auto p : face.vertices) center += p;
                                 center /= float(face.vertices.size());
@@ -1114,13 +1501,22 @@ void WalkGpu::preloadLightmaps(WalkLighting& lighting) {
 
 void WalkGpu::reserveWalkVertices(bool last) {
     auto& s = *state;
-    // Reserve once for the surviving fans, keeping amortized growth across
-    // windows. Avoid copying large vertex streams during the first turn.
-    size_t count = s.vertices.size();
+    // Choose one addressing mode before the first opaque batch. A later
+    // window must keep it even if the remaining faces are all triangles.
+    size_t points = 0, corners = 0;
     for (const auto& q : s.walk.workers)
-        for (const auto& face : q.faces) count += (face.count-2)*3;
-    const auto cap = s.vertices.capacity();
-    if (count>cap) s.vertices.reserve(last ? count : std::max(count,cap+cap/2));
+        for (const auto& face : q.faces) {
+            points += face.count;
+            corners += (face.count-2)*3;
+        }
+    if (s.vertices.empty() && s.vulkan && s.pass == BrushPass::Stream && !s.models.wire)
+        s.indexedWalk = points*sizeof(Vertex)+corners*sizeof(quint32) < corners*sizeof(Vertex);
+    auto reserve = [last](auto& stream, size_t extra) {
+        const auto count = stream.size()+extra, cap = stream.capacity();
+        if (count>cap) stream.reserve(last ? count : std::max(count,cap+cap/2));
+    };
+    reserve(s.vertices,s.indexedWalk ? points : corners);
+    if (s.indexedWalk) reserve(s.models.wallIndices, corners);
 }
 
 void WalkGpu::groupLightmaps(const WalkQueue& queue, size_t first, size_t count) {
@@ -1160,7 +1556,8 @@ void WalkGpu::groupLightmaps(const WalkQueue& queue, size_t first, size_t count)
 }
 
 void WalkGpu::faceSpan(std::span<const WalkViewVertex> poly, FaceKey key, const QImage* image, QRgb flat, float shade,
-                   const WalkLightmap* lighting, bool selected, bool sky, QRect blendBounds, int alpha, bool transientWorld) {
+                   const WalkLightmap* lighting, SelectionTint tint, bool sky, QRect blendBounds, int alpha, bool transientWorld) {
+    if (poly.size()<3) return;
     auto& s = *state;
     unsigned diffuse = s.white, light = s.white;
     int layer = -1;
@@ -1206,8 +1603,13 @@ void WalkGpu::faceSpan(std::span<const WalkViewVertex> poly, FaceKey key, const 
     const float faceShade = sharedShade ? shade : 0.f;
     if (sharedShade) shade = 1.f;
     auto& vertices = overlay || transientWorld ? s.models.vertices : s.vertices;
-    const int start = int(vertices.size());
+    const bool indexed = s.indexedWalk && !overlay && !transientWorld;
+    auto& indices = s.models.wallIndices;
+    const int start = int(indexed ? indices.size() : vertices.size());
     const float offset = s.filter ? .5f : 0.f;
+    const bool selected = tint == SelectionTint::Object;
+    // Values above one request the editor's face mask after sky and grid shading.
+    const float highlight = tint == SelectionTint::Face ? 2.f : selected ? 2.f/3.f : 0.f;
     auto append = [&](const WalkViewVertex& p) {
         vertices.push_back(
             {p.view.x(), p.view.y(), p.view.z(), image ? float(p.uv.x() + offset) / image->width() : 0,
@@ -1216,15 +1618,26 @@ void WalkGpu::faceSpan(std::span<const WalkViewVertex> poly, FaceKey key, const 
                         (overlay ? float(alpha) : 0.f),
              lighting ? float((p.plane.y() - lighting->v0) * lighting->vs + .5) / lighting->height : faceShade,
              qRed(flat) * shade / 255.f, qGreen(flat) * shade / 255.f, qBlue(flat) * shade / 255.f,
-             layer>=0 ? float(-1-2*layer-int(selected)) : (selected ? 2.f / 3.f : 0.f),
+             layer>=0 ? float(-1-2*layer-int(selected)) : highlight,
              float(p.plane.x()), float(p.plane.y()), float(p.uv.x()), float(p.uv.y())});
     };
-    for (size_t i = 2; i < poly.size(); ++i) {
-        append(poly[0]);
-        append(poly[i - 1]);
-        append(poly[i]);
+    if (indexed) {
+        // Keep the original triangle order and each face's own UVs and tint.
+        const auto base = quint32(vertices.size());
+        for (const auto& point : poly) append(point);
+        for (quint32 i = 2; i < poly.size(); ++i) {
+            indices.push_back(base);
+            indices.push_back(base+i-1);
+            indices.push_back(base+i);
+        }
+    } else {
+        for (size_t i = 2; i < poly.size(); ++i) {
+            append(poly[0]);
+            append(poly[i - 1]);
+            append(poly[i]);
+        }
     }
-    const int count = int(vertices.size()) - start;
+    const int count = int((indexed ? indices.size() : vertices.size())) - start;
     if (transientWorld) {
         // The same transient buffer as the non-resident world tail. Keep
         // depth testing, material UVs and draw order, but never cache this range.
@@ -1243,7 +1656,8 @@ void WalkGpu::faceSpan(std::span<const WalkViewVertex> poly, FaceKey key, const 
         if (!range.second) range.first = absolute;
         range.second = absolute+count;
     }
-    if (!s.batches.empty() && s.batches.back().diffuse == diffuse && s.batches.back().light == light && s.batches.back().sky == sky)
+    if (!s.batches.empty() && !s.batches.back().terrain && s.batches.back().diffuse == diffuse &&
+        s.batches.back().light == light && s.batches.back().sky == sky)
         s.batches.back().count += count;
     else
         s.batches.push_back({diffuse, light, start, count, sky});
@@ -1252,54 +1666,129 @@ bool WalkGpu::bspMarkers() const { return state->bspMarkers; }
 void WalkGpu::requireOverlayDepth(bool enabled) { state->requireDepth = enabled; }
 bool WalkGpu::requiresOverlayDepth() const { return state->requireDepth; }
 void WalkGpu::setBspMarkers(bool enabled) { state->bspMarkers = enabled; }
+void WalkGpu::prepareSprite(const MapSprite& sprite, int index) {
+    // Called by the projection worker before any sprite submission. Limit
+    // temporary decoded pixels to 128 small frames (8 MiB).
+    if (!sprite.asset || index<0 || index>=sprite.asset->frames.size()) return;
+    const auto size = sprite.asset->frames.at(index).size;
+    if (size.width()>spriteCell || size.height()>spriteCell) return;
+    auto& prepared = state->preparedSprites[unsigned(sprite.timeline)%state->preparedSprites.size()];
+    const State::SpriteKey key{sprite.asset.get(),index};
+    if (!prepared.image.isNull() || state->spriteFrames.contains(key)) return;
+    prepared = {key,sprite.asset->image(index).convertToFormat(QImage::Format_RGBA8888)};
+}
 bool WalkGpu::spriteOverlay(const MapSprite& sprite, int index, const QRectF& bounds,
-                            float z, int alpha, bool additive, bool batchTextures, bool selected) {
-    auto& s = *state;
-    if (!s.vulkan || !sprite.asset || index < 0 || index >= sprite.asset->frames.size()) return false;
+                            float z, int alpha, bool additive, bool batchTextures, bool selected, quint32 pickingId, bool atlas) {
+    return state->queueSprite(sprite,index,bounds,z,alpha,additive,batchTextures,selected,pickingId,atlas,false);
+}
+bool WalkGpu::stageSprite(const MapSprite& sprite,int index,const QRectF& bounds,float z,int alpha,bool additive,bool selected) {
+    return state->queueSprite(sprite,index,bounds,z,alpha,additive,true,selected,0,true,true);
+}
+void WalkGpu::batchStagedSprites() {
+    // No page eviction while the projection worker owns the sprite cache.
+    // Finalize sampler indices before merging tool faces.
+    state->bindAtlasPages(state->stagedSprites);
+}
+void WalkGpu::submitStagedSprites(size_t first,size_t count) {
+    const auto& staged = state->stagedSprites;
+    auto& frame = state->models;
+    Q_ASSERT(first<=staged.vertices.size() && count<=staged.vertices.size()-first);
+    const auto offset = int(frame.vertices.size())-int(first);
+    const auto start = frame.overlays.size();
+    frame.vertices.insert(frame.vertices.end(),staged.vertices.begin()+first,staged.vertices.begin()+first+count);
+    frame.overlays.insert(frame.overlays.end(),staged.overlays.begin()+first,staged.overlays.begin()+first+count);
+    for (size_t i=start; i<frame.overlays.size(); ++i) frame.overlays[i].batch.first += offset;
+}
+bool WalkGpu::State::queueSprite(const MapSprite& sprite,int index,const QRectF& bounds,float z,int alpha,
+                                  bool additive,bool batchTextures,bool selected,quint32 pickingId,bool atlas,bool stage) {
+    if (!vulkan || !sprite.asset || index < 0 || index >= sprite.asset->frames.size()) return false;
     // The projection pass has already rejected off-screen sprites. For
     // interior quads avoid intersecting two floating point rectangles.
-    QRect visible;
+    QRect rect;
     if (bounds.width()>0 && bounds.height()>0 && bounds.left()>=0 && bounds.top()>=0 &&
-        bounds.right()<=s.viewport.width() && bounds.bottom()<=s.viewport.height()) {
+        bounds.right()<=viewport.width() && bounds.bottom()<=viewport.height()) {
         const int x = int(bounds.left()), y = int(bounds.top());
-        visible = QRect(x,y,int(std::ceil(bounds.right()))-x,int(std::ceil(bounds.bottom()))-y);
+        rect = QRect(x,y,int(std::ceil(bounds.right()))-x,int(std::ceil(bounds.bottom()))-y);
     } else {
-        visible = bounds.intersected(QRectF(QPointF(),s.viewport)).toAlignedRect();
+        rect = bounds.intersected(QRectF(QPointF(),viewport)).toAlignedRect();
     }
-    if (visible.isEmpty()) return true;
+    if (rect.isEmpty()) return !stage;
     const auto& info = sprite.asset->frames[index];
-    auto& slot = s.spriteSlots[unsigned(sprite.timeline)%s.spriteSlots.size()];
-    if (!slot.id || slot.asset != sprite.asset.get() || slot.index != index)
-        slot = {sprite.asset.get(),index,s.spriteTexture(sprite.asset,index)};
+    auto& slot = spriteSlots[unsigned(sprite.timeline)%spriteSlots.size()];
+    if (!slot.id || slot.asset != sprite.asset.get() || slot.index != index) {
+        // The worker owns sprite slots and the LRU until projection joins.
+        // Never allocate textures on this path, even for a single missing frame.
+        if (stage && !spriteFrames.contains({sprite.asset.get(),index})) return false;
+        slot = {sprite.asset.get(),index};
+        slot.id = spriteTexture(sprite.asset,index,atlas && batchTextures && allowLarge,slot.cell,unsigned(sprite.timeline));
+    }
     const auto diffuse = slot.id;
     if (!diffuse) return false;
-    const float k = z / (s.viewport.width() * s.focal);
-    auto& frame = s.models;
-    const auto start = int(frame.vertices.size());
+    const float k = z / (viewport.width() * focal);
+    auto& target = stage ? stagedSprites : models;
+    const auto start = int(target.vertices.size());
     // One record per sprite. Store opposite clipped corners in position.xy
     // and uv, leaving the original fractional bounds for pixel-center sampling.
-    const float cx = s.viewport.width()*.5f, cy = s.viewport.height()*.5f;
-    frame.vertices.push_back({(visible.left()-cx)*k, (cy-visible.top())*k, z,
-        (visible.right()+1-cx)*k, (cy-(visible.bottom()+1))*k,
-        float(alpha), additive ? 2.f : 1.f, 0,0,0,selected ? 1.f : 0.f,
+    const float cx = viewport.width()*.5f, cy = viewport.height()*.5f;
+    const int extent = slot.cell<0 ? 0 : info.size.width()+(info.size.height()-1)*spriteCell;
+    const int mode = (additive ? 2 : 1) + 2*std::max(0,slot.cell);
+    target.vertices.push_back({(rect.left()-cx)*k, (cy-rect.top())*k, z,
+        (rect.right()+1-cx)*k, (cy-(rect.bottom()+1))*k,
+        // Two exact halves leave the blue channel free for the texture slot.
+        float(alpha), float(mode), float(pickingId & 65535u),float(pickingId >> 16),float(extent*8),selected ? 1.f : 0.f,
         float(bounds.x()),float(bounds.y()),float(info.size.width()/bounds.width()),
         float(info.size.height()/bounds.height())});
-    frame.overlays.push_back({{diffuse,0,start,1},visible,batchTextures});
-    frame.overlays.back().batch.sprite = true;
+    target.overlays.push_back({{diffuse,0,start,1},rect,batchTextures});
+    target.overlays.back().batch.sprite = true;
     return true;
+}
+
+void WalkGpu::markerOverlay(std::span<const WalkViewVertex> face, QRgb color, const QRect& bounds,
+                            int alpha, quint32 id, bool selected, bool joinCube) {
+    auto& frame = state->models;
+    const int first = int(frame.vertices.size());
+    auto append = [&](const WalkViewVertex& p) {
+        // Negative light UV identifies a marker. Grid coordinates are unused
+        // on these faces, so carry the same two exact ID halves as sprites.
+        frame.vertices.push_back({p.view.x(),p.view.y(),p.view.z(),float(p.uv.x()),float(p.uv.y()),
+            float(alpha),selected ? -2.f : -1.f,qRed(color)/255.f,qGreen(color)/255.f,qBlue(color)/255.f,0,
+            float(id & 65535u),float(id >> 16),0,0});
+    };
+    for (size_t i=2; i<face.size(); ++i) {
+        append(face[0]);
+        append(face[i-1]);
+        append(face[i]);
+    }
+    const int count = int(frame.vertices.size())-first;
+    // Visible faces of a convex marker have disjoint interiors. They can
+    // share one previous-color copy. Direction arrows remain separate.
+    if (joinCube && !frame.overlays.empty()) {
+        auto& layer = frame.overlays.back();
+        layer.batch.count += count;
+        layer.bounds |= bounds;
+    } else frame.overlays.push_back({{state->white,0,first,count},bounds});
+    if (id) frame.hasInstances = true;
 }
 
 void WalkGpu::marker(const ScenePoint& point, const EditorCamera& camera, const QMatrix4x4& view, bool selected) {
     auto& frame = state->models;
+    // Once another transient span has broken the prefix there is no
+    // benefit to staging more markers. Bound the scratch space as well.
+    const bool defer = state->vulkan && !frame.wire && camera.largeCache && camera.batchTextures &&
+        camera.models && frame.vertices.size()==state->residentVertices &&
+        frame.batches.size()==state->residentBatches && state->pendingMarkers.size()<2048;
+    auto& vertices = defer ? state->markerVertices : frame.vertices;
     const auto eye = camera.eye - point.position;
     const bool teleport = point.isTeleportDestination();
     constexpr std::array<QRgb, 3> bspColors{qRgb(214, 0, 208), qRgb(255, 23, 229), qRgb(255, 110, 246)};
     const auto& colors = state->bspMarkers ? bspColors : teleport ? teleportMarkerColors : pointMarkerColors;
+    const quint32 id = quint32(point.entity)+1;
     constexpr QPoint corners[]{{-1,-1},{1,-1},{1,1},{-1,1}};
-    const int first = int(frame.vertices.size());
+    const int first = int(vertices.size());
     auto vertex = [&](QVector3D pos, QPoint uv, QRgb color) {
-        frame.vertices.push_back({pos.x(), pos.y(), pos.z(), float(uv.x()), float(uv.y()),
-                                  0, 0, qRed(color)/255.f, qGreen(color)/255.f, qBlue(color)/255.f, 0, 0, 0, 0, 0});
+        vertices.push_back({pos.x(), pos.y(), pos.z(), float(uv.x()), float(uv.y()),
+                                  0, 0, qRed(color)/255.f, qGreen(color)/255.f, qBlue(color)/255.f, 0,
+                                  float(id & 65535u),float(id >> 16),0,0});
     };
     for (int axis = 0; axis < 3; ++axis) {
         if (std::abs(eye[axis]) <= pointCubeHalfSize) continue;
@@ -1313,20 +1802,19 @@ void WalkGpu::marker(const ScenePoint& point, const EditorCamera& camera, const 
     }
     if (teleport && !point.forward.isNull())
         for (auto pos : teleportArrowTriangles(point, camera)) vertex(pos, {}, entityDirectionColor);
-    if (first == int(frame.vertices.size())) return;
+    const int count = int(vertices.size())-first;
+    if (!count) return;
     const int batch = int(frame.batches.size());
-    frame.batches.push_back({state->white,state->white,first,int(frame.vertices.size())-first});
-    const quint32 id = quint32(point.entity)+1;
+    if (defer) state->pendingMarkers.push_back({frame.draws.size(),first,count});
+    else frame.batches.push_back({state->white,state->white,first,count});
     frame.draws.push_back({view,{qRed(id)/255.f,qGreen(id)/255.f,qBlue(id)/255.f,qAlpha(id)/255.f},
-                           selected ? -1.f : 0.f,batch,batch+1,true});
+                           selected ? -1.f : 0.f,batch,defer ? batch : batch+1,true});
     state->modelFarClip = camera.farClip;
 }
-void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMatrix4x4& view,
-                    RenderStyle style, int entity, bool selected) {
+bool WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMatrix4x4& view,
+                    RenderStyle style, int entity, bool selected, bool residentOnly) {
     auto& s = *state;
     auto& frame = s.models;
-    frame.hasInstances = true;
-    ++s.frame.models;
     const auto& sequences = model.mesh->sequences;
     const bool animated = model.sequence >= 0 && model.sequence < sequences.size() &&
                           sequences[model.sequence].frames > 1;
@@ -1336,9 +1824,15 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
                                      style == RenderStyle::Flat, camera.batchTextures, updatePose, frame.wire);
     auto [entry, inserted] = s.modelBatches.try_emplace(key);
     const auto resident = inserted && cacheable ? s.residentPoses.find(key) : s.residentPoses.end();
+    if (residentOnly && inserted && resident==s.residentPoses.end()) {
+        s.modelBatches.erase(entry);
+        return false;
+    }
+    frame.hasInstances = true;
+    ++s.frame.models;
     if (inserted && resident != s.residentPoses.end()) {
         if (updatePose) resident->second.animate(frame,model,camera.modelSeconds);
-        entry->second = {resident->second.batches,resident->second.bounds};
+        entry->second = {resident->second.batches,resident->second.bounds,resident->second.indexed};
     } else if (inserted) {
         const int firstBatch = int(frame.batches.size());
         const size_t firstVertex = frame.vertices.size();
@@ -1411,6 +1905,9 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
                 auto& pose = s.residentPoses.emplace(key, State::ResidentPose{model.mesh, entry->second.batches, bounds}).first->second;
                 if (updatePose) {
                     pose.bind = model.bindVertices();
+                    pose.firstVertex = firstVertex;
+                    pose.shareCorners(frame);
+                    entry->second.indexed = pose.indexed;
                     pose.animate(frame,model,camera.modelSeconds);
                 }
                 s.residentVertices = frame.vertices.size();
@@ -1421,14 +1918,18 @@ void WalkGpu::model(const MapModel& model, const EditorCamera& camera, const QMa
     }
     const auto transform = view * model.transform;
     if (camera.spatialCulling && entry->second.bounds &&
-        !ViewFrustum(transform,2*s.focal,-2*s.focal*s.viewport.width()/s.viewport.height(),
-                     camera.farClip)(*entry->second.bounds)) return;
+        !ViewFrustum::intersectsModel(transform,2*s.focal,-2*s.focal*s.viewport.width()/s.viewport.height(),
+                                      camera.farClip,*entry->second.bounds)) return true;
     ++s.frame.visibleModels;
     const auto [first, end] = entry->second.batches;
     const quint32 id = quint32(entity) + 1;
     const QVector4D picking(qRed(id)/255.f, qGreen(id)/255.f, qBlue(id)/255.f, qAlpha(id)/255.f);
-    frame.draws.push_back({transform, picking, selected ? (frame.wire ? 1.f : 2.f/3.f) : 0.f, first, end});
+    if (entry->second.indexed && end==first+1 && entry->second.bounds)
+        s.queuePose(*entry->second.bounds,model.transform,transform);
+    frame.draws.push_back({transform, picking, selected ? (frame.wire ? 1.f : 2.f/3.f) : 0.f, first, end,
+                           false,entry->second.indexed});
     s.modelFarClip = camera.farClip;
+    return true;
 }
 bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds,
                       const BrushScene* stationarySelection) {
@@ -1456,13 +1957,18 @@ bool WalkGpu::resolve(QImage& image, QList<float>& depth, QImage* pointIds,
     const bool preserve = s.vulkan && stationarySelection && s.pass == BrushPass::Stream &&
         s.staticBytes && s.staticKey && s.staticKey->brushes.isSharedWith(stationarySelection->brushes) &&
         s.vertices.size() <= staticBufferLimit / sizeof(Vertex);
-    if (s.vulkan && !pointIds && s.models.draws.size() > 1) s.batchMarkers();
+    s.flushPoses();
+    s.appendMarkers();
+    if (s.vulkan && s.models.draws.size()>1 && (!pointIds || (!s.bspMarkers && !s.models.overlays.empty())))
+        s.batchMarkers(pointIds!=nullptr);
     if (s.vulkan && s.models.overlays.size() > 1) s.batchSprites();
     const auto mode = preserve ? BrushPass::StreamSelection : s.pass;
     s.ready = s.ready && s.backend->render(s.vertices, batches, mode, s.models, s.modelFarClip, image, depth, pointIds);
     if (s.ready) {
+        if (s.models.liveTerrain && !s.models.terrainUpload.empty())
+            s.models.terrainUpload = std::vector<Vertex>();
         s.models.uploadedVertices = s.residentVertices;
-        if (s.models.wire) s.models.uploadedIndices = s.residentIndices;
+        s.models.uploadedIndices = s.residentIndices;
         s.models.posePatches.clear();
     }
     if (s.changedBrush >= 0) {

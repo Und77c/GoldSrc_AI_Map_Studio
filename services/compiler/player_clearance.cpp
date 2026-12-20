@@ -1,4 +1,5 @@
 #include "player_clearance.h"
+#include "brush_box.h"
 #include "core/map_core/brush_mesh.h"
 #include <QHash>
 #include <QSet>
@@ -66,29 +67,6 @@ bool nonBlocking(const MapDocument& map, const MapBrush& brush) {
                 return true;
         return false;
     });
-}
-
-// Most rooms consist of axis-aligned blocks. Verify all six inward planes before
-// taking the fast path, since the three MAP plane points need not be brush corners.
-bool boxBounds(const MapBrush& brush, QVector3D& low, QVector3D& high) {
-    if (brush.region != MapRegion::Known || brush.faces.size() != 6)
-        return false;
-    int mask = 0;
-    for (const auto& face : brush.faces) {
-        const auto& p = face.points;
-        int i = 0;
-        while (i < 3 && (p[0][i] != p[1][i] || p[0][i] != p[2][i]))
-            ++i;
-        if (i == 3 || std::abs(p[0][i]) > 65535)
-            return false;
-        const int j = (i + 1) % 3, k = (i + 2) % 3;
-        const auto n = (p[1][j] - p[0][j]) * (p[2][k] - p[0][k]) - (p[1][k] - p[0][k]) * (p[2][j] - p[0][j]);
-        if (!std::isfinite(n) || n == 0)
-            return false;
-        (n > 0 ? low : high)[i] = float(p[0][i]);
-        mask |= 1 << (i + (n > 0 ? 0 : 3));
-    }
-    return mask == 63 && low.x() < high.x() && low.y() < high.y() && low.z() < high.z();
 }
 
 // Separating axes for an AABB and a convex brush: the three box axes (tested by
@@ -217,7 +195,7 @@ PlayerClearance probePlayerClearance(const MapDocument& map, const QList<QVector
                 continue;
             QVector3D low, high;
             QList<BrushPolygon> faces;
-            if (!boxBounds(brush, low, high) && !meshBrushPlanes(brush, faces, low, high)) {
+            if (!detail::boxBounds(brush, low, high) && !meshBrushPlanes(brush, faces, low, high)) {
                 ++report.skippedBrushes;
                 continue;
             }

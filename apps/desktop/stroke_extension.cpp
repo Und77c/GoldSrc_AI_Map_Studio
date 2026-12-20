@@ -342,7 +342,7 @@ Result<StrokeExtension> buildExtension(const MapDraft& draft, const BrushScene& 
         QPolygonF quad;
         for (auto p : {a.center-halfWidth*a.across,b.center-halfWidth*b.across,
                        b.center+halfWidth*b.across,a.center+halfWidth*a.across}) {
-            if (dot(p-origin,normal)<-epsilon || std::abs(p.x())>32768 || std::abs(p.y())>32768)
+            if (dot(p-origin,normal)<-epsilon || !std::isfinite(p.x()) || !std::isfinite(p.y()))
                 return invalid("路径折回选区或超出地图范围。");
             quad.append(p.toPointF());
         }

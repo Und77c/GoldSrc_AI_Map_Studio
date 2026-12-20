@@ -10,6 +10,7 @@
 #include <array>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QFutureWatcher>
 #include <QLabel>
 #include <QLineEdit>
@@ -32,9 +33,17 @@ class ResourceBrowser;
 class MapEditor;
 class MapWorkspace;
 enum class CompileAction;
+struct BuildHistoryRow {
+    QString directory, started, status, profile;
+    QDateTime modified;
+    qint64 bytes;
+    bool release;
+};
 struct JobView {
     QString kind, status, path, details;
     Report report;
+    QList<BuildHistoryRow> history;
+    quint64 historyGeneration{};
 };
 class Window final : public QMainWindow {
   public:
@@ -104,6 +113,7 @@ class Window final : public QMainWindow {
     void applyAppearance();
     void changeDisplayLanguage(const QString& code);
     void refreshReportLabels();
+    void showReportPage();
     QString untitledMapPath;
     static void updateAppearanceStyle();
     bool reviewEditorBuild(CompileAction action, const QString& visMode, const QString& radMode,
@@ -122,7 +132,8 @@ class Window final : public QMainWindow {
     void bindProject(const Project& input, const QString& path);
     void newDialog();
     void applyReport(const Report&);
-    void listHistory();
+    void loadProjectHistory();
+    void updateHistory(const QList<BuildHistoryRow>& rows);
     void showHistory();
     void historyDetails();
     void compareHistoryVisibility();
@@ -149,6 +160,8 @@ class Window final : public QMainWindow {
     QStringList previewWads;
     Project project;
     QString historyRoot;
+    QList<BuildHistoryRow> historyRows;
+    quint64 historyGeneration{};
     Report currentReport;
     BuildEvidence lastEditorBuild;
     void addToolWindow(QWidget* content, const QString& title);
@@ -168,6 +181,9 @@ class Window final : public QMainWindow {
     QPlainTextEdit toolInfo, console;
     QTableWidget lumps;
     QTextBrowser qa;
+    QPushButton previousPage{uiText("上一页")}, nextPage{uiText("下一页")};
+    QSpinBox reportPage;
+    QLabel reportRange;
     QListWidget history, issues;
     QPushButton compareVisibility{uiText("同视点比较 BSP…")};
     QPushButton compareTextures{uiText("按纹理比较世界面…")};

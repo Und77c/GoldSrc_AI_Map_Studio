@@ -1,4 +1,5 @@
 #include "draft.h"
+#include "document_edit.h"
 #include "source.h"
 #include <QFileInfo>
 #include <QSet>
@@ -376,7 +377,10 @@ Result<bool> MapDraft::apply(quint64 expected, const QList<PairEdit>& edits) {
         cursor = p.span.end;
     }
     updated += before.view({cursor, before.originalBytes().size()});
-    auto parsed = MapDocument::parse(updated);
+    const bool movingPoint = edits.size()==1 && edits.first().action==PairAction::Set &&
+                             edits.first().key=="origin" && patches.size()==1;
+    auto parsed = movingPoint ? reparseMapPoint(before,rowOfEntity(edits.first().entityId),std::move(updated))
+                              : MapDocument::parse(updated);
     if (!parsed)
         return parsed.error();
     if (parsed.value().entities().size() != ids.size() || !sameDiagnostics(before, parsed.value()))

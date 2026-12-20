@@ -3,6 +3,7 @@
 #include <QVarLengthArray>
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numeric>
 
 namespace gams {
@@ -151,7 +152,11 @@ bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3
         return false;
     faces.clear();
     faces.reserve(brush.faces.size());
+    double radius = 131072.;
     for (const auto& face : brush.faces) {
+        for (const auto& p : face.points)
+            for (double coordinate : p)
+                radius = std::max(radius, 4 * std::abs(coordinate));
         auto vertex = [&](int i) {
             const auto& p = face.points[i];
             return QVector3D(float(p[0]), float(p[1]), float(p[2]));
@@ -159,18 +164,32 @@ bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3
         auto normal = QVector3D::normal(vertex(0),vertex(1),vertex(2));
         if (normal.isNull() || !std::isfinite(normal.lengthSquared()))
             return false;
-        faces.append({normal, QVector3D::dotProduct(normal, vertex(0)), {}});
+        const float distance = QVector3D::dotProduct(normal, vertex(0));
+        if (!std::isfinite(distance)) return false;
+        faces.append({normal, distance, {}});
     }
-    low = QVector3D(65536, 65536, 65536);
+    constexpr auto limit = std::numeric_limits<float>::max();
+    low = QVector3D(limit, limit, limit);
     high = -low;
+    bool checkedClosure = false;
     for (auto& face : faces) {
-        const auto vertices = faceVertices(face, faces, 131072., 0.00001);
+        auto vertices = faceVertices(face, faces, radius, 0.00001);
+        // An artificial edge of the starting square is at least radius from the
+        // origin. Plane points need not be corners, so retry a closed brush.
+        while (std::any_of(vertices.begin(), vertices.end(), [radius](const MeshPoint& p) {
+            return std::max({std::abs(p[0]), std::abs(p[1]), std::abs(p[2])}) >= radius * .5;
+        })) {
+            if (radius > limit || (!checkedClosure && hasUnboundedBrushInterior(brush))) return false;
+            checkedClosure = true;
+            radius *= 2;
+            vertices = faceVertices(face, faces, radius, 0.00001);
+        }
         if (vertices.size() < 3)
             return false;
         face.vertices.reserve(vertices.size());
         for (const auto& p : vertices)
             for (int i = 0; i < 3; ++i) {
-                if (!std::isfinite(p[i]) || std::abs(p[i]) > 65535)
+                if (!std::isfinite(p[i]) || std::abs(p[i]) > limit)
                     return false;
                 low[i] = std::min(low[i], float(p[i]));
                 high[i] = std::max(high[i], float(p[i]));
@@ -279,8 +298,7 @@ std::optional<double> convexBrushVolume(const MapBrush& brush) {
     const auto planes = localBrushPlanes(brush, PlaneScale::UnitLength, &extent);
     if (planes.isEmpty()) return {};
     // Plane definition points need not be corners. Expand until no seed edge can contribute.
-    // The largest seed spans the editor's entire supported coordinate range.
-    constexpr double maxRadius = 524288.;
+    const double maxRadius = std::max(524288., 4 * extent);
     for (double radius = std::min(4 * extent, maxRadius); ; radius = std::min(2 * radius, maxRadius)) {
         std::optional<MeshPoint> corner;
         double sixVolume = 0;

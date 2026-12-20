@@ -1,5 +1,19 @@
 # Compiler Studio
 
+## F9 固体检查与工具参数
+
+编译前检查和选中笔刷检查共用长方体判断。仅当六个面沿坐标轴成对封闭、定义点都在 ±65535 内且为整数、贴图轴有效时，直接用三个方向上的平面间距计算体积。三个定义点可以位于面的任意位置。斜面、小数坐标、重复面、贴图轴异常等情况继续走通用检查。小笔刷阈值、报告中的源编号和行号保持原规则。
+
+工具探测只在本次构建的当前阶段复用已成功验证的完整参数列表。例如 `-threads 1` 验证成功后，`-threads 2` 或 `-threads 1 -fast` 仍须单独验证。工具在探测开始、参数检查结束和阶段执行前分别核对 SHA-256，检测到变化时停止。独立调用 `verifyInvocation` 仍会启动探测。不同阶段和后续构建不会沿用这些结果。
+
+用 `MapDiagnostics.*:SelectedBrush.*:PlayerClearance.*:CompilerBuild.EachExactProbe*:P15.*` 回归。[合成计时和探测次数](../../docs/qa/compiler-preflight.md)。
+
+## F9 编译前的 MAP 读取
+
+编译草稿时，资源收集、工作副本准备和输入诊断共用按下 F9 时的文档。磁盘输入与历史重编各解析一次原始 MAP。历史重编读取本轮从归档复制并校验的文件。解析结果只用于当前任务，输入检查后释放编译服务持有的引用。快照格式不变。
+
+工作副本仍逐文件核验。补入工具 WAD 时沿用原始文档的实体位置。若固体已转成 MDL，诊断会重新读取转换后的副本。用 `SnapshotBuild.*`、`CompilerBuild.ToolWad*`、`SnapshotDesktop.*` 和 `BrushMdl.Deferred*` 回归。[合成计时和复现步骤](../../docs/qa/compiler-map-input.md)。
+
 ## CSG 固体数超限
 
 当 CSG 明确输出 `Error: Exceeded MAX_MAP_BRUSHES` 时，构建报告以 `compiler.brush_limit` 标为错误，保留原文、位置和处理建议。不同工具的上限可能不同，运行前不按固定数量拦截。测试只在临时工程中编译合成数据。

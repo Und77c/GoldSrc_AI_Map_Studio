@@ -345,6 +345,18 @@ void EntityStudio::refreshDraft() {
     index_ = EntityIndex(*draft_, fgd_);
     rebuild(selected());
 }
+void EntityStudio::refreshPointOrigin(int id) {
+    // The tree and its search filters depend on class, target name, kind
+    // and identity. A coordinate-only move cannot change any of them.
+    if (!draft_ || draft_->revision()!=shownRevision_+1 || draft_->rowOfEntity(id)<0 ||
+        draft_->revisionReason()!="edit_fields" ||
+        EntityIndex::role("origin",draft_->firstValue(id,"origin"),
+                          fgd_.field(draft_->firstValue(id,"classname"),"origin"))!=EntityIndex::None) {
+        refreshDraft();
+        return;
+    }
+    publishDraft();
+}
 void EntityStudio::selectEntity(int id) {
     if (!draft_) return;
     search_.clear();
@@ -483,6 +495,9 @@ void EntityStudio::rebuild(const QList<int>& retain) {
         tree_.expandAll();
     if (tree_.selectedItems().isEmpty() && first)
         first->setSelected(true);
+    publishDraft();
+}
+void EntityStudio::publishDraft() {
     undo_.setEnabled(draft_ && draft_->canUndo());
     redo_.setEnabled(draft_ && draft_->canRedo());
     diff_.setEnabled(draft_.has_value());

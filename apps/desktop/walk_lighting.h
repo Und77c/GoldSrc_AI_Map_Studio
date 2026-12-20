@@ -6,8 +6,10 @@
 #include <QImage>
 #include <QSet>
 #include <array>
+#include <bitset>
 #include <deque>
 #include <functional>
+#include <vector>
 
 namespace gams {
 struct EditorCamera;
@@ -132,6 +134,15 @@ class WalkLighting {
     QList<Channel> channels;
     QMultiHash<QString, int> targets;
     QCache<QPair<QPair<int, int>, int>, Surface> cache{32*1024*1024};
+    // A bit only certifies that no light channel reached this sample grid.
+    // Keep the shared geometry to reject a reused brush index after a change.
+    struct AmbientBrush {
+        QList<BrushSurface> faces;
+        std::array<std::bitset<128>,3> unlit;
+    };
+    std::vector<AmbientBrush> ambientBrushes;
+    bool knownAmbient(const SceneBrush&, int face, int axis) const;
+    void rememberAmbient(const SceneBrush&, int face, int axis);
     QHash<QString, QVector3D> emission;
     QHash<QString, int> emissionChannels;
     qint64 tick{};

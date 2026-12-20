@@ -1,6 +1,7 @@
 #include "core/project/project.h"
 #include "core/map_core/source.h"
 #include "services/qa/qa.h"
+#include <QCryptographicHash>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QTemporaryDir>
@@ -46,6 +47,46 @@ TEST(MapInfo, EncodingIncludesLastByteAndRecognizesBom) {
     }
 }
 
+TEST(MapInfo, FileHashMatchesQtAcrossBlockBoundaries) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    for (int size : {0, 65535, 65536, 65537, 262144, 262145}) {
+        SCOPED_TRACE(size);
+        const auto path = tmp.filePath(QString("blocks-%1.bin").arg(size));
+        QByteArray bytes(size, Qt::Uninitialized);
+        for (int i = 0; i < size; ++i) bytes[i] = char((i + i / 65536) % 251);
+        const auto written = writeFile(path, bytes);
+        ASSERT_TRUE(written) << written.error().message.toStdString();
+        const auto actual = hashFile(path);
+        ASSERT_TRUE(actual);
+        EXPECT_EQ(actual.value(), QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex()));
+    }
+}
+
+TEST(MapInfo, DISABLED_CompilerInputTiming) {
+    QTemporaryDir tmp;
+    const auto path = tmp.filePath("input.map");
+    const QByteArray bytes = "{\"classname\" \"worldspawn\"\n" +
+        QByteArray("{ ( 0 0 0 ) ( 1 0 0 ) ( 1 1 0 ) brick 0 0 0 1 1 }\n").repeated(131072) +
+        "\"wad\" \"brick.wad\"}";
+    ASSERT_TRUE(writeFile(path, bytes));
+    const auto expected = QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    for (int i = 0; i < 10; ++i) {
+        QElapsedTimer timer;
+        timer.start();
+        const auto hash = hashFile(path);
+        const auto hashNs = timer.nsecsElapsed();
+        ASSERT_TRUE(hash);
+        ASSERT_EQ(hash.value(), expected);
+        timer.start();
+        const auto wad = worldWads(bytes);
+        const auto wadNs = timer.nsecsElapsed();
+        ASSERT_TRUE(wad && wad.value());
+        ASSERT_EQ(wad.value()->refs, QStringList{"brick.wad"});
+        RecordProperty("hash_" + std::to_string(i) + "_ns", std::to_string(hashNs));
+        RecordProperty("wad_" + std::to_string(i) + "_ns", std::to_string(wadNs));
+    }
+}
 TEST(MapInfo, DISABLED_LargeSyntheticReadTiming) {
     QTemporaryDir tmp;
     const auto path = tmp.filePath("large.map");
@@ -93,6 +134,18 @@ TEST(Project, RejectMalformedProject) {
     ASSERT_TRUE(writeFile(f, "{}"));
     EXPECT_FALSE(Project::open(f));
 }
+TEST(MapInfo, WadScanSkipsBrushTextButChecksCommentsQuotesAndDepth) {
+    const QByteArray prefix = "{\"classname\" \"worldspawn\"\n{ ";
+    const QByteArray suffix = " }\n\"wad\" \"real.wad\" }";
+    const auto field = worldWads(prefix + "dir/texture { \"}\" } // } \r\n/* } */" + suffix);
+    ASSERT_TRUE(field && field.value());
+    EXPECT_EQ(field.value()->refs, QStringList{"real.wad"});
+    EXPECT_FALSE(worldWads(prefix + "/* unfinished" + suffix));
+    EXPECT_FALSE(worldWads(prefix + "\"unfinished" + suffix));
+    EXPECT_FALSE(worldWads(prefix + "{" + suffix));
+    EXPECT_FALSE(worldWads(prefix + "/"));
+}
+
 TEST(MapInfo, ReliableWorldspawnKeys) {
     QTemporaryDir tmp;
     QString f = tmp.filePath("a.map");

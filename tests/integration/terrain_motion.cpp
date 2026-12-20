@@ -13,6 +13,7 @@
 #include <QLabel>
 #include <QPlainTextEdit>
 #include <QSettings>
+#include <QScreen>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -77,8 +78,10 @@ struct MotionProbe : QObject {
     MapEditor* editor{};
     std::optional<QVector3D> previous;
     int repeated{};
+    bool lostFocus{};
     double distance{};
     bool eventFilter(QObject*, QEvent* event) override {
+        if (event->type()==QEvent::FocusOut) lostFocus = true;
         if (event->type()==QEvent::Paint) {
             starts.append(clock.nsecsElapsed());
             if (editor) {
@@ -749,9 +752,11 @@ void exerciseRidge(QString scenario, QString commit) {
         QApplication::sendEvent(pane,&event);
     };
     const auto chain = qEnvironmentVariable("GAMS_RIDGE_CHAIN");
-    if (rush && !partial && !chain.isEmpty()) {
+    if (rush && !chain.isEmpty()) {
         const bool serial = qEnvironmentVariableIsSet("GAMS_RIDGE_SERIAL");
         const auto original = studio->activeDraft()->document().originalBytes();
+        const auto source = scene.brushes;
+        qInfo() << "ridge-chain bytes" << original.size();
         MotionProbe paints;
         paints.clock.start();
         top->installEventFilter(&paints);
@@ -785,8 +790,10 @@ void exerciseRidge(QString scenario, QString commit) {
                 if (!stretch) shift += dx;
                 right += dx;
             }
-            if (serial || i+1==chain.size())
+            if (serial || i+1==chain.size()) {
                 ASSERT_TRUE(QTest::qWaitFor([&]{return !editor->hasPendingEdit();},30000));
+                qInfo() << "ridge-chain wait" << i << gap.nsecsElapsed()/1.e6;
+            }
         }
         qInfo() << "ridge-chain ready" << chain << serial << total.nsecsElapsed()/1.e6;
         const auto steps = int(chain.size())-int(undo);
@@ -795,11 +802,16 @@ void exerciseRidge(QString scenario, QString commit) {
         ASSERT_EQ(scene.omitted,0);
         float leftX = high.x(),rightX = low.x();
         for (const auto& b : scene.brushes) {
+            if (!selected(b.index)) {
+                ASSERT_EQ(b.low,source.at(b.index).low);
+                ASSERT_EQ(b.high,source.at(b.index).high);
+                continue;
+            }
             leftX = std::min(leftX,b.low.x());
             rightX = std::max(rightX,b.high.x());
         }
         EXPECT_NEAR(leftX,low.x()+shift/scale,chain.size());
-        EXPECT_NEAR(rightX,high.x()+right/scale,chain.size());
+        EXPECT_NEAR(rightX,corner.x()+right/scale,chain.size());
         for (int i=steps;i>0;--i) {
             const auto hash = studio->activeDraft()->document().sha256();
             qInfo() << "ridge-chain hash" << i << hash;
@@ -1020,6 +1032,75 @@ TEST(ViewPerformance, RidgeGestures) {
     exerciseRidge(scenario,qEnvironmentVariable("GAMS_RIDGE_COMMIT"));
 }
 
+TEST(ViewPerformance, PerspectiveKeyboardMotion) {
+    const auto output = qEnvironmentVariable("GAMS_WASD_CSV");
+    if (output.isEmpty()) GTEST_SKIP() << "Opt-in Vulkan keyboard flight";
+    QFile file(output);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+    QTextStream csv(&file);
+    csv << "run,phase,ms\n";
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("flight.map");
+    ASSERT_NO_FATAL_FAILURE(makeTerrain(path,4,true));
+    QString renderer;
+    Window window;
+    window.resize(1240,800);
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(editor && studio);
+    editor->reportWalkRenderer = [&](const QString& name) { renderer = name; };
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    ASSERT_TRUE(studio->openMap(path));
+    auto* pane = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(pane);
+    window.activateWindow();
+    pane->setFocus();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return pane->hasFocus(); }));
+    const auto reset = [&] {
+        editor->setPerspectivePose({-1800,0,140},0,-10,85);
+        QTest::qWait(250);
+    };
+    for (int run=0; run<3; ++run) {
+        reset();
+        const auto before = pane->grab().toImage();
+        ASSERT_FALSE(before.isNull());
+        if (!run) {
+            std::cout << renderer.toStdString() << ' ' << pane->width() << 'x' << pane->height()
+                      << ' ' << pane->screen()->refreshRate() << " Hz "
+                      << editor->brushScene().brushes.size() << " brushes" << std::endl;
+            ASSERT_TRUE(renderer.contains("Vulkan"));
+        }
+        MotionProbe probe;
+        ASSERT_TRUE(pane->hasFocus()) << "Keyboard flight requires a focused camera";
+        pane->installEventFilter(&probe);
+        probe.clock.start();
+        QTest::keyPress(pane,Qt::Key_W);
+        QEventLoop loop;
+        QTimer::singleShot(2000,Qt::PreciseTimer,&loop,&QEventLoop::quit);
+        loop.exec();
+        QTest::keyRelease(pane,Qt::Key_W);
+        pane->removeEventFilter(&probe);
+        ASSERT_FALSE(probe.lostFocus) << "Keyboard flight interrupted on run " << run;
+        ASSERT_GT(probe.starts.size(),2);
+        for (qsizetype i=1;i<probe.starts.size();++i)
+            csv << run << ",paint," << (probe.starts[i]-probe.starts[i-1])/1.e6 << '\n';
+        EXPECT_NE(before,pane->grab().toImage());
+        reset();
+        EXPECT_EQ(before,pane->grab().toImage());
+        if (!run) ASSERT_TRUE(before.save(output+".png"));
+    }
+    for (int i=0;i<30;++i) {
+        QElapsedTimer click;
+        click.start();
+        QTest::mouseClick(pane,Qt::LeftButton,{},QPoint(pane->width()*(i%2 ? 9 : 1)/10,pane->height()/3));
+        csv << i << ",click," << click.nsecsElapsed()/1.e6 << '\n';
+        EXPECT_EQ(editor->selectedEntity(),0);
+        QApplication::processEvents();
+    }
+}
+
 TEST(ViewPerformance, ShadedRush105880) {
     const auto output = qEnvironmentVariable("GAMS_RUSH_CSV");
     if (output.isEmpty()) GTEST_SKIP();
@@ -1111,7 +1192,7 @@ TEST(ViewPerformance, ShadedRush105880) {
         ASSERT_TRUE(after.save(output+"."+name+".png"));
         ASSERT_TRUE(renderer.contains("Vulkan"));
     }
-    // Also exercise the editor's own 16 ms timer, independent of the wheel loop.
+    // Also exercise keyboard flight independently of the wheel loop.
     editor->setPerspectivePose({-9216,0,140},0,0,85);
     window.activateWindow();
     pane->setFocus();

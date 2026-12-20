@@ -30,6 +30,9 @@ struct Probe {
     QString program, version, help;
     QStringList flags;
     QStringList rejected;
+    // Successful sentinel probes for this detection only, expressed as build argv.
+    QList<QStringList> verifiedInvocations;
+    QString programSha256;
 };
 struct Command {
     QString program;

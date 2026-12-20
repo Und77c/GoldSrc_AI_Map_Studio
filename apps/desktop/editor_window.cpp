@@ -738,7 +738,7 @@ void Window::refreshEditorRoots() {
     }
     const auto resources = settings.value("editor/game/resources").toMap();
     editorAssetRoots = gameSearchRoots(resources, roots, context.root);
-    const auto profile = settings.value("editor/game/profile", "Counter-Strike").toString();
+    const auto profile = activeGameProfile(settings);
     const auto installed = installedModelRoots(profile, studio.fgdPaths(), resources, localSteamRoot());
     auto modelRoots = editorAssetRoots;
     if (editor->mdlProjectRoot && studio.draft()) {

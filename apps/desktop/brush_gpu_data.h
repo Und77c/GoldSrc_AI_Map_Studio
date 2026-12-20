@@ -16,6 +16,7 @@ struct BrushGpuBatch {
     bool highlighted{};
     bool streamed{}; // World-space vertices in the transient actor buffer.
     bool sprite{};   // first/count address quad instances instead of triangle vertices.
+    bool terrain{};  // Indices into the fixed part of a live MAP.
 };
 struct ModelGpuDraw {
     QMatrix4x4 view;
@@ -23,6 +24,7 @@ struct ModelGpuDraw {
     float selectionTint;
     int firstBatch, endBatch;
     bool marker{};
+    bool indexedPose{}; // All batches of this pose address actorIndices.
 };
 // Geometry is shared by all instances with the same model, body, skin and pose in this frame.
 struct ModelGpuFrame {
@@ -30,6 +32,9 @@ struct ModelGpuFrame {
     bool displayBlending{}; // Interactive color readback may use the same blend pass as direct presentation.
     bool wire{};
     bool shadeWorld{}; // Apply the static face shade to Vulkan world draws only.
+    bool liveTerrain{};
+    QMatrix4x4 terrainView;
+    std::vector<BrushGpuVertex> terrainUpload;
     std::vector<quint32> wallIndices, actorIndices;
     std::vector<BrushGpuVertex> vertices;
     std::vector<BrushGpuBatch> batches;
@@ -44,7 +49,7 @@ struct ModelGpuFrame {
     // Keep the requested ID attachment even when all instances fail the broad phase.
     bool hasInstances{};
     size_t uploadedVertices{}; // Resident prefix from the last successful submission.
-    size_t uploadedIndices{};  // Line indices for resident wireframe poses.
+    size_t uploadedIndices{};  // Shared prefix of wire lines and animated triangles.
     struct Patch { size_t first, end; };
     std::vector<Patch> posePatches; // Changes inside the previously uploaded prefix.
 };

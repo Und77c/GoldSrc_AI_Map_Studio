@@ -37,6 +37,7 @@ struct MapModel {
     std::vector<BindVertex> bindVertices() const;
     QList<QMatrix4x4> poseAt(double seconds) const;
     struct GridMesh {
+        quint64 cacheKey{};
         QList<std::array<QVector3D, 3>> triangles;
         QVector3D low, high;
     };
@@ -85,28 +86,37 @@ class MapModels {
     void refreshBsp(const QString& sourcePath, const QList<ScenePoint>& points, const FgdCatalog& catalog,
                     const FieldLookup& field);
     ModelLoadReport loadReport(const EditorCamera* camera = nullptr, QSize viewport = {}) const;
-    const MapModel* get(int id) const {
-        const auto it = instances.constFind(id);
-        return it == instances.cend() ? nullptr : &it.value();
-    }
-    const MapSprite* sprite(int id) const {
-        if (sprites.isEmpty()) return nullptr;
-        const int index = id >= 0 && id < spriteIds.size() ? spriteIds[id] : sparseSpriteIds.value(id,-1);
-        return index < 0 ? nullptr : &sprites[index];
-    }
+    const MapModel* get(int id) const { return instances.get(id); }
+    const MapSprite* sprite(int id) const { return sprites.get(id); }
     int spriteTimelines() const { return timelines; }
-    qsizetype spriteCount() const { return sprites.size(); }
+    qsizetype spriteCount() const { return sprites.items.size(); }
 
   private:
     void refreshInstances(const QString& sourcePath, const QList<ScenePoint>& points,
                           const FgdCatalog& catalog, const FieldLookup& field, bool bsp);
-    QHash<int, MapModel> instances;
+    // Keep both hot lists in scene traversal order. Bound the index by the
+    // number of points, never by a possibly sparse or malformed entity ID.
+    template<class T> struct PointAssets {
+        QList<T> items;
+        QList<int> ids;
+        QHash<int,int> sparse;
+        const T* get(int id) const {
+            if (items.isEmpty()) return nullptr;
+            const int index = id>=0 && id<ids.size() ? ids[id] : sparse.value(id,-1);
+            return index<0 ? nullptr : &items[index];
+        }
+        T& append(int id, qsizetype count) {
+            if (ids.isEmpty()) ids.fill(-1,count+1);
+            if (id>=0 && id<ids.size()) ids[id] = int(items.size());
+            else sparse.insert(id,int(items.size()));
+            return items.emplaceBack();
+        }
+    };
+    PointAssets<MapModel> instances;
     QHash<int, QString> loadPaths;
     QHash<QString, std::shared_ptr<const mdl::Model>> files;
     QFuture<FgdAssetCache> localFgdAssets;
-    QList<MapSprite> sprites;
-    QList<int> spriteIds;
-    QHash<int,int> sparseSpriteIds;
+    PointAssets<MapSprite> sprites;
     int timelines{};
     QHash<QString, std::shared_ptr<const spr::Sprite>> spriteFiles;
     QHash<QString, std::shared_ptr<const mdl::Model>> bundledModels;

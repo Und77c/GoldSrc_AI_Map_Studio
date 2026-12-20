@@ -2,11 +2,13 @@
 
 类说明、字段文字和选项标签可以用 `+` 拼接。若加号后缺少内容，读取器返回文件和行号，避免静默丢弃不完整的片段。显式空串 `""` 仍是合法值。用 `Fgd.ConcatenationRequiresAnotherValueAndKeepsExplicitEmptyDefaults` 核对。
 
-桌面版把 [TWHL 游戏定义](../../resources/fgd)随程序打包。每个游戏选择一份入口文件，启动和切换配置均使用同一 FGD 读取器。Counter-Strike 使用 `counter-strike.fgd`，Half-Life 使用 `half-life.fgd`，Sven Co-op 4.8 使用归档的 `sven-coop4.8.fgd`。当前版 Sven Co-op 可在配置中选择本机 `svencoop/sven-coop.fgd`。[来源与许可](../../THIRD_PARTY_NOTICES.md)
+桌面版把 [TWHL 游戏定义](../../resources/fgd)随程序打包。每个游戏选择一份入口文件，启动和切换配置均使用同一 FGD 读取器。Counter-Strike 使用 `counter-strike.fgd`，Half-Life 使用 `half-life.fgd`。13 个内置配置均可另外选择本机 FGD。[来源与许可](../../THIRD_PARTY_NOTICES.md)
 
 Counter-Strike 提供可选的简体中文版，和原版共用素材目录。选择记录在游戏配置的 FGD 路径中。SDHLT、ZHLT 按类名、字段名、类型和选项值匹配中文版说明，实际工具包决定字段、默认值、位掩码和可选项。工具包独有的扩展使用其原文。
 
 `FgdCatalog::read(path)` 读取用户选择的 FGD 和同目录树中的相对 `@include`。`FgdCatalog::parse(text)` 接受独立的内存文本。导入成功后，使用 `classes()` 枚举类，使用 `field(classname, key)` 查询继承后的字段。两项查找的类名与字段名均按大小写归一化。
+
+`FgdClass::sourceFile` 记录声明该类的文件规范路径。内置资源保留 `:/fgd/` 路径，通过 `@include` 读取的类指向被包含的文件，继承字段不改变子类的来源。直接解析内存文本时此值为空。实体百科据此区分不同模组中的同名类。用 `Fgd.RelativeIncludeCycleAndMalformedInput` 核对。
 
 支持 PointClass、SolidClass、BaseClass、多基类、字段标签/默认值、choices 的值和标签，以及 flags 的位值、标签和默认勾选状态。类头的 `size(宽 深 高)` 表示居中的尺寸，`size(最小坐标, 最大坐标)` 表示相对于实体原点的边界。子类可以覆盖继承的尺寸。3D 放置工具用这些边界贴合表面。字段类型原样记录，界面提供整数、浮点、坐标、选项和位掩码的提示。未收录的类型可按文本编辑。
 
@@ -16,7 +18,9 @@ Counter-Strike 提供可选的简体中文版，和原版共用素材目录。�
 
 基类与实体可以同名。例如 `@BaseClass = Light` 和 `@PointClass base(Light) = light` 同时存在时，`classes()["light"]` 返回点实体，`base(Light)` 从基类继承。两条声明可按任意顺序出现在所选文件中。
 
-循环继承、缺失基类、重复类、同类重复字段和相互冲突的继承字段可在 Diagnostics 中查看。共同祖先的同一字段经菱形继承只算一次。循环分支仅提供本类直接声明的字段。歧义字段回退到原始字符串。目录外 include、循环 include、语法不完整或超过单次导入预算时返回文件与行号，桌面保留上一次成功的目录。导入预算为总计 8 MiB、最多 128 个文件，单文件最多 400,000 个词法单元。
+`bundled_fields.cpp` 只处理同一份内置游戏资源中的重复声明。按位合并互补开关，保留勾选状态，同一位按已核对的实体或模组语义选择。非开关属性先比较声明，再按实体规则选择。例如 CZ 删除片段的水体使用水体自身的内容选项，Opposing Force 升降平台保留速度字段并取消互相矛盾的默认值。已处理的属性标记为 `reconciled`。参见[逐项复核记录](../../docs/qa/entity-guide-conflicts.md)。
+
+循环继承、缺失基类、重复类和未能判定的同名字段可在 Diagnostics 中查看。共同祖先的同一字段经菱形继承只算一次。循环分支仅提供本类直接声明的字段。歧义字段回退到原始字符串。目录外 include、循环 include、语法不完整或超过单次导入预算时返回文件与行号，桌面保留上一次成功的目录。导入预算为总计 8 MiB、最多 128 个文件，单文件最多 400,000 个词法单元。
 
 FGD 属于会话元数据。`defaultValue` 区分未指定与显式空串，`options[].checked` 记录 flags 的默认状态。导入、查询及选择字段均不提交草稿事务。调用方式和合成样例见 [单元测试](../../tests/unit/entity_studio.cpp)。
 

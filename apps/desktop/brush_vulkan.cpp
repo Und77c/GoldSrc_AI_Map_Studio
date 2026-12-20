@@ -42,6 +42,7 @@ struct Texture {
     static constexpr size_t submitted = std::numeric_limits<size_t>::max();
     size_t pendingIndex = submitted;
     std::vector<QByteArray> layers;
+    std::map<int,QImage> cells;
 };
 // Bindings refer to a specific uniform buffer. Grow by adding pages so a new
 // model in view cannot invalidate the bindings of already visible surfaces.
@@ -50,7 +51,8 @@ struct UniformPage {
     std::map<std::array<unsigned,9>, Resource<QRhiShaderResourceBindings>> materials;
 };
 constexpr quint32 blocksPerPage = 64;
-constexpr quint32 wallSlot = 0, skySlot = 1, overlaySlot = 2, selectedSlot = 3, selectedSky = 4, firstModelSlot = 5;
+constexpr quint32 wallSlot = 0, skySlot = 1, overlaySlot = 2, selectedSlot = 3, selectedSky = 4,
+                  terrainSlot = 5, firstModelSlot = 6;
 QShader loadShader(const char* path) {
     QFile file(QString::fromLatin1(path));
     return file.open(QIODevice::ReadOnly) ? QShader::fromSerialized(file.readAll()) : QShader{};
@@ -148,7 +150,7 @@ class BrushVulkan final : public BrushBackend {
         vk->vkCmdWriteTimestamp(h->commandBuffer,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,pool,2*query);
         return h->commandBuffer;
     }
-    Resource<QRhiBuffer> walls, selectionWalls, actors, wallIndices, actorIndices, instanceBuffer;
+    Resource<QRhiBuffer> walls, selectionWalls, terrain, actors, wallIndices, actorIndices, instanceBuffer;
     // Fingerprints cover final, material-packed bytes, including offsets
     // affected by insertions. Keep no second copy of the resident vertices.
     std::vector<QByteArray> wallPages;
@@ -192,6 +194,96 @@ class BrushVulkan final : public BrushBackend {
     unsigned nextTexture{1}, white{};
     int stride{};
     bool attemptedInit{}, initialized{};
+
+    // Offscreen color frames complete synchronously. Reuse one host-cached
+    // transfer destination instead of allocating and mapping it for every turn.
+    // Never give QImage a pointer into memory owned by the Vulkan device.
+    struct ColorTransfer {
+        VkBuffer buffer{};
+        VkDeviceMemory memory{};
+        void* mapped{};
+        QImage pixels;
+        bool attempted{};
+    } transfer;
+    void releaseTransfer() {
+        if (transfer.mapped) vk->vkUnmapMemory(device,transfer.memory);
+        if (transfer.buffer) vk->vkDestroyBuffer(device,transfer.buffer,nullptr);
+        if (transfer.memory) vk->vkFreeMemory(device,transfer.memory,nullptr);
+        transfer = {};
+    }
+    bool ensureTransfer(qsizetype bytes) {
+        if (!vk || !roomy || bytes<(4<<20) || bytes>(32<<20)) return false;
+        if (transfer.attempted) return transfer.mapped!=nullptr;
+        auto fail = [&] {
+            releaseTransfer();
+            transfer.attempted = true;
+            return false;
+        };
+        VkBufferCreateInfo info{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        info.size = VkDeviceSize(bytes);
+        info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        VkBuffer buffer{};
+        if (vk->vkCreateBuffer(device,&info,nullptr,&buffer)!=VK_SUCCESS) return fail();
+        transfer.buffer = buffer;
+        VkMemoryRequirements req;
+        vk->vkGetBufferMemoryRequirements(device,transfer.buffer,&req);
+        VkPhysicalDeviceMemoryProperties props;
+        instance->functions()->vkGetPhysicalDeviceMemoryProperties(physical,&props);
+        constexpr VkMemoryPropertyFlags flags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+            VK_MEMORY_PROPERTY_HOST_COHERENT_BIT | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+        uint32_t type = 0;
+        while (type<props.memoryTypeCount && (!(req.memoryTypeBits & (1u<<type)) ||
+               (props.memoryTypes[type].propertyFlags & flags)!=flags)) ++type;
+        if (type==props.memoryTypeCount) return fail();
+        VkMemoryAllocateInfo alloc{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        alloc.allocationSize = req.size;
+        alloc.memoryTypeIndex = type;
+        VkDeviceMemory memory{};
+        if (vk->vkAllocateMemory(device,&alloc,nullptr,&memory)!=VK_SUCCESS) return fail();
+        transfer.memory = memory;
+        void* mapped = nullptr;
+        if (vk->vkBindBufferMemory(device,buffer,memory,0)!=VK_SUCCESS ||
+            vk->vkMapMemory(device,memory,0,bytes,0,&mapped)!=VK_SUCCESS) return fail();
+        transfer.mapped = mapped;
+        transfer.attempted = true;
+        return true;
+    }
+    bool copyColor(QRhiCommandBuffer* cb,QSize size) {
+        cb->beginExternal();
+        const auto* h = static_cast<const QRhiVulkanCommandBufferNativeHandles*>(cb->nativeHandles());
+        const auto src = color->nativeTexture();
+        if (!h || !h->commandBuffer || !src.object || src.layout!=VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL) {
+            cb->endExternal();
+            return false;
+        }
+        auto cmd = h->commandBuffer;
+        VkImageMemoryBarrier image{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+        image.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+        image.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        image.oldLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        image.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        image.srcQueueFamilyIndex = image.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        image.image = (VkImage)src.object;
+        image.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        vk->vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 0,0,nullptr,0,nullptr,1,&image);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT,0,0,1};
+        region.imageExtent = {uint32_t(size.width()),uint32_t(size.height()),1};
+        vk->vkCmdCopyImageToBuffer(cmd,image.image,image.newLayout,transfer.buffer,1,&region);
+        // Restore the layout tracked by QRhi and make the copy visible to
+        // the host before endOffscreenFrame returns.
+        std::swap(image.srcAccessMask,image.dstAccessMask);
+        std::swap(image.oldLayout,image.newLayout);
+        VkMemoryBarrier host{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        host.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        host.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        vk->vkCmdPipelineBarrier(cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                 VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_HOST_BIT,
+                                 0,1,&host,0,nullptr,1,&image);
+        cb->endExternal();
+        return true;
+    }
 
     // Large groups of fresh images share one host allocation. QRhi still
     // owns the textures and generates their mip chains. Never wait for an
@@ -550,6 +642,7 @@ class BrushVulkan final : public BrushBackend {
     bool resize(QSize size) {
         if (target && twoSided && frontOnly && target->pixelSize() == size)
             return true;
+        releaseTransfer();
         presenter.resize();
         display.blend.reset();
         display.sprites.reset();
@@ -608,7 +701,8 @@ class BrushVulkan final : public BrushBackend {
 
   public:
     ~BrushVulkan() override {
-        if (rhi && (pool || staging)) rhi->finish();
+        if (rhi && (pool || staging || transfer.buffer)) rhi->finish();
+        releaseTransfer();
         releaseStaging();
         presenter.reset();
         if (pool) vk->vkDestroyQueryPool(device,pool,nullptr);
@@ -625,6 +719,7 @@ class BrushVulkan final : public BrushBackend {
     void discardGeometry() override {
         wallPages.clear();
         walls.reset();
+        terrain.reset();
         actors.reset();
         selectionWalls.reset();
         wallIndices.reset();
@@ -682,6 +777,17 @@ class BrushVulkan final : public BrushBackend {
         const auto rgba = pixels.convertToFormat(QImage::Format_RGBA8888);
         return texture(rgba.size(), QRhiTexture::RGBA8,
                        QByteArray(reinterpret_cast<const char*>(rgba.constBits()), rgba.sizeInBytes()), mipmaps);
+    }
+    unsigned uploadSpriteCell(unsigned id, int cell, const QImage& rgba) override {
+        if (!id) id = texture({spritePage,spritePage},QRhiTexture::RGBA8,{});
+        if (!id) return 0;
+        auto& tex = textures.at(id);
+        tex.cells[cell] = rgba;
+        if (tex.pendingIndex==Texture::submitted) {
+            tex.pendingIndex = pendingTextureUploads.size();
+            pendingTextureUploads.push_back(&tex);
+        }
+        return id;
     }
     qsizetype mipBytes(unsigned id) const override {
         const auto& tex = textures.at(id).gpu;
@@ -750,7 +856,7 @@ class BrushVulkan final : public BrushBackend {
     BrushTextureStats textureStats() const override {
         size_t pending = 0;
         for (const auto* tex : pendingTextureUploads)
-            pending += tex->layers.empty() ? 1 : std::count_if(tex->layers.begin(),tex->layers.end(),
+            pending += !tex->cells.empty() ? tex->cells.size() : tex->layers.empty() ? 1 : std::count_if(tex->layers.begin(),tex->layers.end(),
                 [](const QByteArray& layer) { return !layer.isEmpty(); });
         return {textures.size(), pending, textureUploads};
     }
@@ -787,7 +893,7 @@ class BrushVulkan final : public BrushBackend {
         frame.rebuilds = mode == WalkGpu::BrushPass::Upload;
         // Composite material keys belong to one static vertex layout. Do not
         // accumulate old texture combinations when users edit the map.
-        if (mode == WalkGpu::BrushPass::Upload)
+        if (mode == WalkGpu::BrushPass::Upload || !models.terrainUpload.empty())
             std::erase_if(pages.front().materials,[](const auto& pair) { return pair.first[2] != 0; });
         QElapsedTimer clock;
         clock.start();
@@ -796,7 +902,8 @@ class BrushVulkan final : public BrushBackend {
             return output.size() == size && output.depth() == 32 && output.bytesPerLine() == size.width() * 4;
         };
         const bool readDepth = !invDepth.isEmpty();
-        const bool readIds = pointIds && (models.hasInstances || !models.draws.empty());
+        const bool readIds = pointIds && (models.hasInstances || !models.draws.empty() ||
+            std::any_of(models.overlays.begin(),models.overlays.end(),[](const auto& o) { return o.batch.sprite; }));
         const bool colorOnly = !readDepth && !readIds;
         // Keep Qt compositing when direct presentation is disabled. If no
         // auxiliary plane is consumed, blend transparent surfaces in draw
@@ -810,20 +917,32 @@ class BrushVulkan final : public BrushBackend {
         for (const auto& layer : models.overlays) {
             if (layer.bounds.isEmpty() || !QRect(QPoint(),size).contains(layer.bounds)) return false;
         }
+        if (models.wallIndices.size() > std::numeric_limits<int>::max()/sizeof(quint32)) return false;
         const auto wallBytes = quint32(models.wallIndices.size()*sizeof(quint32));
+        // A walk streams triangles. The wire view keeps static line indices
+        // in the same slot, so capacity alone cannot establish compatibility.
+        const bool walkFans = !models.wire && wallBytes;
+        const auto terrainBytes = quint32(models.terrainUpload.size()*sizeof(BrushGpuVertex));
+        if (models.liveTerrain && (!vertexBuffer(terrain,terrainBytes,QRhiBuffer::Static) || !terrain))
+            return false;
+        if (!models.wire && mode == WalkGpu::BrushPass::Upload) wallIndices.reset();
         const auto actorBytes = quint32(models.actorIndices.size()*sizeof(quint32));
         const auto keptIndexBytes = actorIndices && actorBytes <= quint32(actorIndices->size())
             ? quint32(models.uploadedIndices*sizeof(quint32)) : 0u;
-        if (models.wire) {
+        if (models.wire || walkFans || actorBytes) {
             auto elements = [&](Resource<QRhiBuffer>& buffer, quint32 bytes, QRhiBuffer::Type type) {
-                if (!bytes || (buffer && buffer->size() >= bytes)) return true;
+                if (!bytes || (buffer && buffer->type() == type && buffer->size() >= bytes)) return true;
+                // Moving terrain frequently gains a handful of visible faces.
+                if (&buffer==&wallIndices && walkFans) bytes += std::min(bytes/4,128u*1024);
                 Resource<QRhiBuffer> next(rhi->newBuffer(type,QRhiBuffer::IndexBuffer,bytes));
                 if (!createViewResource(next.get(),"indices",next->size())) return false;
                 buffer = std::move(next);
                 return true;
             };
-            if (!elements(wallIndices,wallBytes,QRhiBuffer::Static) ||
+            if (!elements(wallIndices,wallBytes,walkFans ? QRhiBuffer::Dynamic : QRhiBuffer::Static) ||
                 !elements(actorIndices,actorBytes,QRhiBuffer::Dynamic)) return false;
+        }
+        if (models.wire) {
             if (displayReadback && !display.wire && !pipeline(display.wire,false,display.pass.get(),true,false,true)) {
                 display.wire.reset();
                 displayReadback = false;
@@ -847,7 +966,7 @@ class BrushVulkan final : public BrushBackend {
                 i = end;
             }
         }
-        instances.clear();
+        bool useInstances = false;
         if (canInstance && models.draws.size()-markers > 1) {
             if (!vertexBuffer(instanceBuffer,models.draws.size()*sizeof(Instance)) ||
                 (!instanced && !pipeline(instanced,false,pass.get(),false,false,false,Input::Models)) ||
@@ -855,13 +974,7 @@ class BrushVulkan final : public BrushBackend {
                  !pipeline(display.instanced,false,display.pass.get(),true,false,false,Input::Models))) {
                 std::fill(runLengths.begin(),runLengths.end(),1);
             } else {
-                instances.resize(models.draws.size());
-                for (size_t i=0;i<instances.size();++i) {
-                    const auto& draw = models.draws[i];
-                    memcpy(instances[i].matrix,draw.view.constData(),sizeof(instances[i].matrix));
-                    instances[i].id = draw.pickingColor;
-                    instances[i].tint = {draw.selectionTint,0,0,0};
-                }
+                useInstances = true;
             }
         }
         const size_t modelBytes = models.vertices.size() * sizeof(BrushGpuVertex);
@@ -879,7 +992,7 @@ class BrushVulkan final : public BrushBackend {
         if (!vertexBuffer(brushBuffer, geometry.size_bytes(), stationary ? QRhiBuffer::Static : QRhiBuffer::Dynamic, wallSpace) ||
             !vertexBuffer(actors, modelBytes, QRhiBuffer::Dynamic, markerSpace))
             return false;
-        const auto modelSlots = instances.empty() ? models.draws.size() : markers+1;
+        const auto modelSlots = useInstances ? markers+1 : models.draws.size();
         if (modelSlots > std::numeric_limits<int>::max() / size_t(stride) - firstModelSlot ||
             !ensureUniformPages(firstModelSlot + quint32(modelSlots)))
             return false;
@@ -917,7 +1030,20 @@ class BrushVulkan final : public BrushBackend {
             // Count uploaded images, including each dirty array slice. The
             // number of allocated Vulkan textures is tracked separately.
             int images = 1;
-            if (!tex->layers.empty()) {
+            if (!tex->cells.empty()) {
+                std::vector<QRhiTextureUploadEntry> entries;
+                for (const auto& [cell,pixelsRgba] : tex->cells) {
+                    QRhiTextureSubresourceUploadDescription part(pixelsRgba);
+                    part.setDestinationTopLeft({cell%spriteColumns*spriteCell,cell/spriteColumns*spriteCell});
+                    entries.emplace_back(0,0,part);
+                    frame.textureBytes += pixelsRgba.sizeInBytes();
+                }
+                QRhiTextureUploadDescription desc;
+                images = int(entries.size());
+                desc.setEntries(entries.begin(),entries.end());
+                upload->uploadTexture(tex->gpu.get(),desc);
+                tex->cells.clear();
+            } else if (!tex->layers.empty()) {
                 std::vector<QRhiTextureUploadEntry> entries;
                 for (int i=0; i<int(tex->layers.size()); ++i) {
                     auto& layer = tex->layers[i];
@@ -947,11 +1073,33 @@ class BrushVulkan final : public BrushBackend {
         }
         pendingTextureUploads.clear();
         const auto imagesQueued = trace ? clock.nsecsElapsed() : 0;
-        if (models.wire) {
+        if (models.liveTerrain) {
+            frame.bufferBytes += terrain->size();
+            if (terrainBytes) {
+                upload->uploadStaticBuffer(terrain.get(),0,terrainBytes,models.terrainUpload.data());
+                frame.geometryBytes += terrainBytes;
+            }
+        }
+        // Streamed buffers have no retained prefix. Only their used range
+        // is read, and it is replaced completely after acquiring each frame.
+        auto stream = [&](QRhiBuffer* buffer,quint32 bytes,const void* data) {
+            if (auto* mapped = buffer->beginFullDynamicBufferUpdateForCurrentFrame()) {
+                memcpy(mapped,data,bytes);
+                buffer->endFullDynamicBufferUpdateForCurrentFrame();
+            } else upload->updateDynamicBuffer(buffer,0,bytes,data);
+        };
+        if (walkFans) {
+            stream(wallIndices.get(),wallBytes,models.wallIndices.data());
+            frame.geometryBytes += wallBytes;
+            frame.bufferBytes += wallIndices->size();
+        } else if (models.wire) {
             if (mode != WalkGpu::BrushPass::Reuse && wallBytes) {
                 upload->uploadStaticBuffer(wallIndices.get(),0,wallBytes,models.wallIndices.data());
                 frame.geometryBytes += wallBytes;
             }
+        }
+        if (actorBytes) {
+            frame.bufferBytes += actorIndices->size();
             if (actorBytes > keptIndexBytes) {
                 upload->updateDynamicBuffer(actorIndices.get(),keptIndexBytes,actorBytes-keptIndexBytes,
                                             models.actorIndices.data()+keptIndexBytes/sizeof(quint32));
@@ -1014,7 +1162,7 @@ class BrushVulkan final : public BrushBackend {
                 wallPages.swap(digests);
             }
         } else if (mode != WalkGpu::BrushPass::Reuse && !geometry.empty())
-            upload->updateDynamicBuffer(brushBuffer.get(), 0, quint32(geometry.size_bytes()), geometry.data());
+            stream(brushBuffer.get(),quint32(geometry.size_bytes()),geometry.data());
         for (const auto& patch : models.posePatches) {
             if (patch.first >= retained) continue; // A grown buffer gets a full upload.
             const auto offset = quint32(patch.first * sizeof(BrushGpuVertex));
@@ -1033,6 +1181,13 @@ class BrushVulkan final : public BrushBackend {
         if (camera.worldSpace) wall.tint.setZ(1);
         if (models.shadeWorld) wall.tint.setW(1);
         uploadBlock(wallSlot, wall);
+        if (models.liveTerrain) {
+            auto fixed = camera;
+            fixed.worldSpace = 2;
+            fixed.tint.setZ(1);
+            memcpy(fixed.matrix,models.terrainView.constData(),sizeof(fixed.matrix));
+            uploadBlock(terrainSlot,fixed);
+        }
         if (camera.worldSpace) {
             wall.tint.setX(models.wire ? 1.f : 2.f/3.f);
             uploadBlock(selectedSlot,wall);
@@ -1043,9 +1198,26 @@ class BrushVulkan final : public BrushBackend {
             overlayCamera.tint.setY(single ? 2 : 1);
             uploadBlock(overlaySlot, overlayCamera);
         }
-        if (!instances.empty()) {
-            const auto bytes = quint32(instances.size()*sizeof(Instance));
-            upload->updateDynamicBuffer(instanceBuffer.get(),0,bytes,instances.data());
+        if (useInstances) {
+            // This dynamic buffer is rewritten in full and used only for instances.
+            // Map after frame acquisition so QRhi selects the current in-flight slot.
+            const auto bytes = quint32(models.draws.size()*sizeof(Instance));
+            char* dst = instanceBuffer->beginFullDynamicBufferUpdateForCurrentFrame();
+            const bool mapped = dst!=nullptr;
+            if (!mapped) {
+                instances.resize(models.draws.size());
+                dst = reinterpret_cast<char*>(instances.data());
+            }
+            for (const auto& draw : models.draws) {
+                Instance item;
+                memcpy(item.matrix,draw.view.constData(),sizeof(item.matrix));
+                item.id = draw.pickingColor;
+                item.tint = {draw.selectionTint,0,0,0};
+                memcpy(dst,&item,sizeof(item));
+                dst += sizeof(item);
+            }
+            if (mapped) instanceBuffer->endFullDynamicBufferUpdateForCurrentFrame();
+            else upload->updateDynamicBuffer(instanceBuffer.get(),0,bytes,instances.data());
             frame.modelBytes += bytes;
         }
         auto block = camera;
@@ -1056,10 +1228,10 @@ class BrushVulkan final : public BrushBackend {
         // Matrices, tint and IDs already live in the instance stream. Only
         // markers and the non-instanced fallback need individual camera blocks.
         quint32 nextSlot = firstModelSlot;
-        if (!instances.empty()) uploadBlock(nextSlot++,block);
+        if (useInstances) uploadBlock(nextSlot++,block);
         for (size_t i = 0; i < models.draws.size(); i+=runLengths[i]) {
             const auto& draw = models.draws[i];
-            if (!instances.empty() && !draw.marker) continue;
+            if (useInstances && !draw.marker) continue;
             memcpy(block.matrix, draw.view.constData(), sizeof(block.matrix));
             block.picking = draw.pickingColor;
             block.tint.setX(draw.selectionTint);
@@ -1091,7 +1263,7 @@ class BrushVulkan final : public BrushBackend {
         bool ok = true;
         // Instanced draws share a single camera block. Resolve each model
         // material once even when different meshes alternate in draw order.
-        modelBindings.assign(instances.empty() ? 0 : models.batches.size(),nullptr);
+        modelBindings.assign(useInstances ? models.batches.size() : 0,nullptr);
         auto drawBatch = [&](const BrushGpuBatch& batch, quint32 slot, quint32 count = 1, quint32 firstInstance = 0,
                              int modelBatch = -1) {
             auto* resources = modelBatch < 0 ? nullptr : modelBindings[modelBatch];
@@ -1107,11 +1279,11 @@ class BrushVulkan final : public BrushBackend {
             const QRhiCommandBuffer::DynamicOffset dynamicOffset(0, uniformOffset(slot));
             cb->setShaderResources(resources, 1, &dynamicOffset);
             ++frame.draws;
-            if (indexed) frame.lines += batch.count/2;
+            if (indexed && models.wire) frame.lines += batch.count/2;
             else frame.triangles += batch.sprite ? batch.count*2 : batch.count/3*count;
             frame.modelDraws += slot >= firstModelSlot;
             frame.overlayDraws += slot == overlaySlot;
-            if (indexed) cb->drawIndexed(batch.count,1,batch.first);
+            if (indexed) cb->drawIndexed(batch.count,count,batch.first,0,firstInstance);
             else if (batch.sprite) cb->draw(6,batch.count,0,batch.first);
             else cb->draw(batch.count, count, batch.first, firstInstance);
         };
@@ -1121,38 +1293,40 @@ class BrushVulkan final : public BrushBackend {
         if (!batches.empty()) {
             QRhiBuffer* current = nullptr;
             for (const auto& batch : batches) {
-                auto* buffer = batch.streamed ? actors.get() : brushBuffer.get();
+                auto* buffer = batch.terrain ? terrain.get() : batch.streamed ? actors.get() : brushBuffer.get();
                 if (current != buffer) {
                     current = buffer;
                     if (models.wire) bind(buffer,lines,wallIndices.get());
-                    else bind(buffer, camera.worldSpace ? front : both);
+                    else bind(buffer, camera.worldSpace ? front : both,
+                              walkFans && !batch.streamed && (!models.liveTerrain || batch.terrain) ? wallIndices.get() : nullptr);
                 }
                 if (batch.streamed) {
                     frame.geometryBytes += batch.count * sizeof(BrushGpuVertex);
                     frame.modelBytes -= batch.count * sizeof(BrushGpuVertex);
                 }
-                drawBatch(batch, batch.highlighted ? (batch.sky ? selectedSky : selectedSlot)
+                drawBatch(batch, batch.terrain ? terrainSlot : batch.highlighted ? (batch.sky ? selectedSky : selectedSlot)
                                                    : (batch.sky ? skySlot : wallSlot));
             }
         }
         if (!models.draws.empty()) {
             bool wasGroup = false;
-            nextSlot = firstModelSlot + !instances.empty();
+            nextSlot = firstModelSlot + useInstances;
             for (size_t i = 0; i < models.draws.size(); i+=runLengths[i]) {
                 const auto& draw = models.draws[i];
                 const bool edges = models.wire && !draw.marker;
+                const bool useIndices = edges || draw.indexedPose;
                 const auto count = runLengths[i];
-                const bool group = !instances.empty() && !draw.marker;
-                if (group && !wasGroup) {
-                    indexed = false;
+                const bool group = useInstances && !draw.marker;
+                if (group && (!wasGroup || indexed!=useIndices)) {
+                    indexed = useIndices;
                     ++frame.pipelines;
                     cb->setGraphicsPipeline(single ? display.instanced.get() : instanced.get());
                     cb->setViewport({0,0,float(size.width()),float(size.height())});
                     const QRhiCommandBuffer::VertexInput inputs[] = {
                         {actors.get(),0},{instanceBuffer.get(),0}};
-                    cb->setVertexInput(0,2,inputs);
-                } else if (!group && (!i || indexed != edges || wasGroup))
-                    bind(actors.get(),edges ? lines : both,edges ? actorIndices.get() : nullptr);
+                    cb->setVertexInput(0,2,inputs,indexed ? actorIndices.get() : nullptr,0,QRhiCommandBuffer::IndexUInt32);
+                } else if (!group && (!i || indexed!=useIndices || wasGroup))
+                    bind(actors.get(),edges ? lines : both,useIndices ? actorIndices.get() : nullptr);
                 wasGroup = group;
                 const auto slot = group ? firstModelSlot : nextSlot++;
                 for (int b = draw.firstBatch; b < draw.endBatch; ++b)
@@ -1240,6 +1414,8 @@ class BrushVulkan final : public BrushBackend {
             }
         }
         QRhiReadbackResult rgb, z, id;
+        const qsizetype bytes = pixels * 4;
+        bool copied = false;
         if (present) {
             cb->endPass();
             presenter.composite(rhi.get(),cb);
@@ -1249,6 +1425,14 @@ class BrushVulkan final : public BrushBackend {
             }
             ++frame.draws;
             ++frame.triangles;
+        } else if (colorOnly && !pointIds && ensureTransfer(bytes)) {
+            cb->endPass();
+            copied = copyColor(cb,size);
+            if (!copied) {
+                auto* read = rhi->nextResourceUpdateBatch();
+                read->readBackTexture(color.get(),&rgb);
+                cb->resourceUpdate(read);
+            }
         } else {
             auto* read = rhi->nextResourceUpdateBatch();
             read->readBackTexture(color.get(), &rgb);
@@ -1269,11 +1453,10 @@ class BrushVulkan final : public BrushBackend {
         const auto recorded = clock.nsecsElapsed();
         frame.recordMs = recorded/1.e6;
         if (trace)
-            qInfo("record textures=%d prepare_us=%lld images_us=%lld buffers_us=%lld pass_us=%lld draws_us=%lld staged=%d",
+            qInfo("record textures=%d prepare_us=%lld images_us=%lld buffers_us=%lld pass_us=%lld draws_us=%lld staged=%d models=%d overlays=%d sprite_sets=%zu cached_read=%d",
                   frame.textureUploads, prepared/1000, (imagesQueued-prepared)/1000, (buffersQueued-imagesQueued)/1000,
-                  (passStarted-buffersQueued)/1000, (recorded-passStarted)/1000, int(staged));
+                  (passStarted-buffersQueued)/1000, (recorded-passStarted)/1000, int(staged),frame.modelDraws,frame.overlayDraws,spriteMaterials.size(),int(copied));
         clock.restart();
-        const qsizetype bytes = qsizetype(size.width()) * size.height() * 4;
         if (present) {
             onScreen = presenter.submit(rhi.get()) && ok;
             if (staged) {
@@ -1309,6 +1492,22 @@ class BrushVulkan final : public BrushBackend {
         if (staged) {
             if (status != QRhi::FrameOpSuccess) rhi->finish();
             releaseStaging(); // Successful offscreen frames are synchronous.
+        }
+        if (copied) {
+            if (status != QRhi::FrameOpSuccess || !ok) {
+                rhi->finish();
+                releaseTransfer();
+                return false;
+            }
+            // A caller retaining a previous frame must see immutable pixels.
+            auto& result = transfer.pixels;
+            if (result.isNull() || !result.isDetached()) result = QImage(size,QImage::Format_RGB32);
+            if (result.isNull()) return false;
+            memcpy(result.bits(),transfer.mapped,bytes);
+            image = result;
+            frame.finishMs = clock.nsecsElapsed()/1.e6;
+            frame.readbackBytes = readbackBytes = bytes;
+            return true;
         }
         if (status != QRhi::FrameOpSuccess || !ok || rgb.data.size() != bytes ||
             (readDepth && z.data.size() != bytes) || (readIds && id.data.size() != bytes))

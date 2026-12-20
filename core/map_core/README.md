@@ -1,5 +1,31 @@
 # MAP Core
 
+## 批量平移时复用已验证的固体
+
+`parseMapWithBrushes` 接收以新文件中固体起始字节为键的已解析片段。外层解析器读到固体时，检查片段结构、语法状态和完整固体字节。命中后修正固体、面和纹理的区间，面数仍计入原有预算。其余固体沿用普通解析。实体边界、键值、文件摘要和节点限制仍按整份文件处理。
+
+`MapDocument.ValidatedBrushFragmentsMatchFullParseAndIgnoreStaleHints` 用普通解析结果对照原片段、纹理被修改和结尾被截断三种情况。另见[混合选择平移测试](../../docs/qa/all-release.md)。
+
+## 拖动点实体时修改坐标
+
+单次设置 `origin` 且只产生一处替换时，`MapDraft::apply` 可用 `reparseMapPoint` 重读该点实体。要求源文件语法已识别、实体前后字节未变、新旧边界与字段数可核对。按字节长度差修正后续实体、键值对、固体、面及纹理的区间，重新计算完整文件摘要。遇到其他改动或结构异常时仍走完整解析和草稿校验。
+
+回归包括 `MapDocument.PointOriginKeepsWorldAndRelocatesFollowingBrushSpans` 和 `MapDocument.PointEditFallsBackWhenTheRestOfTheDocumentChanged`，见[松手耗时对照](../../docs/qa/mdl-release.md)。
+
+## 混合选区平移
+
+`joinMapBrushes` 可在合并已校验的世界固体时，一起替换后续实体中的坐标或固体。所有替换位置都以旧 MAP 原文为准。先记录新世界实体的实际结束位置，再解析后续实体，避免坐标变长时产生偏移。越过世界实体边界的替换会失败。见 [混合拖动验证](../../docs/performance/SELECTION_MIXED.md)。
+
+## 大坐标固体
+
+基本几何、自由绘制和地形创建不再按 ±32768 拒绝坐标。仍校验非有限值和退化尺寸。自由绘制以局部坐标划分三角形，再恢复原位置。MAP 面片重建根据定义点扩大初始裁剪方形，接触外沿时检查固体是否开放，避免缺面的固体产生虚假外边。BSP 单元重建和编译检查沿用原规则。见[大坐标回归](../../docs/qa/grid-local.md)。
+
+## 编译输入校验
+
+`hashFile` 在 Windows 上对至少 64 KiB 的普通文件优先用系统 CNG 分块计算 SHA-256，每次重新读取文件。小文件、其他平台和无法初始化 CNG 的情况走 Qt。读取或计算中途失败会报错。`worldWads` 在固体内跳过普通坐标与材质文本，继续识别注释、引号和嵌套花括号，也会检查固体后面的 WAD 字段。
+
+用 `MapInfo.*` 核对分块边界、截断输入和注释内的括号。[合成计时和复现步骤](../../docs/qa/compiler-map-input.md)。
+
 ## 后台导出移动后的 MAP
 
 `PendingMapCopy::prepare` 和 `publish` 可在独立草稿快照上执行。成功后，界面线程用 `recordPublication` 把已保存的哈希、版本号和路径同步到同一文档。未发布或来自其他文档的结果不能更新保存记录。若后续编辑改变了内容，草稿仍标记为有修改。
@@ -8,11 +34,13 @@ Windows 使用系统 CNG 计算源文件和临时文件的 SHA-256。临时文�
 
 ## 已解析世界固体的分块平移和拉伸
 
+每个分片首次遇到小数时分配 4,096 个缓存位置。按数值的哈希查找，只有数值相同才复用十进制原文，冲突时重新格式化并覆盖旧条目。这样处理到后面的地形时仍能复用附近的坐标和贴图偏移。`MapDocument.FractionalWorldEditsKeepExactDecimalsAfterThousandsOfDistinctValues` 用 4,200 个固体核对重读结果。见[连续变换测试](../../docs/performance/SELECTION_QUEUE.md)。
+
 移动和拉伸共用一个分片内可重复使用的数字缓冲区。按坐标组、纹理组分别追加到 MAP，继续使用原来的整数格式与 17 位有效数字。测试 `MapDocument.ScaledSlicesMatchReparseAndRespectTextureLocks` 覆盖两次变换后重读，检查坐标、纹理轴、偏移、缩放和摘要。见[全选操作验证](../../docs/performance/SELECTION_CHAIN.md)。
 
 `translateMapBlock` 只处理已知语法的 MAP。用原面坐标和 Valve 220 纹理轴计算新坐标与锁纹理偏移，在写出可往返的十进制数时记录面、材质和固体的字节范围。未选固体保留原文，只校正位置。分片使用全图索引的选择掩码，复制时按原有规则重映射组。调用方检查闭合与地图边界，`joinMapBrushes` 检查预算并拼接各块。分片本身不能发布为用户地图。
 
-`scaleMapBlock` 复用这套分块写入流程，所有分片使用同一缩放中心，按各轴正比例缩放后再平移。打开纹理锁时，按各轴缩放比例的倒数换算纹理梯度，计算偏移后单独归一化纹理轴。关闭锁时直接保留纹理字段原文。零比例、负比例和非有限值不进入这条缩放路径。
+`scaleMapBlock` 复用这套分块写入流程，所有分片使用同一缩放中心，按各轴正比例缩放后再平移。可传入与世界固体总数等长的选择掩码，按全图编号处理非零项。空掩码表示全选，长度不符则拒绝分片。打开纹理锁时，按各轴缩放比例的倒数换算纹理梯度，计算偏移后单独归一化纹理轴。关闭锁时直接保留纹理字段原文。零比例、负比例和非有限值不进入这条缩放路径。见[局部选区测试](../../docs/performance/SELECTION_PARTIAL.md)。
 
 `tests/unit/map_document.cpp` 将分片拼接结果与完整重新解析结果对照，并检查纹理锁两种状态下的采样坐标。另见[整图移动和局部编辑实测](../../docs/performance/SELECTION_HANDOFF.md)和[全选松手与缩放实测](../../docs/performance/SELECTION_RELEASE.md)。
 

@@ -174,18 +174,25 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
 BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
     return build(draft,catalog,nullptr);
 }
-BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog, BrushMeshCache* cache) {
+static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, BrushMeshCache* cache,
+                             QList<SceneBrush> world) {
     BrushScene scene;
+    // A mixed transform has just meshed the world during closure checks.
+    // Read the remaining owners and point origins from the published bytes.
+    const auto prepared = world.size();
+    scene.brushes = std::move(world);
     BrushMeshCache next;
-    SurfaceNames names;
-    if (cache) {
-        next.bytes = draft.document().originalBytes();
-        // Duplicating a world can double the table. Reserve for the new
-        // document so inserting the copies does not rehash all originals.
-        qsizetype capacity = 0;
-        for (const auto& owner : draft.document().entities()) capacity += owner.brushes.size();
-        next.entries.reserve(capacity);
-    }
+    // Split the work by brush count across entity boundaries. Thousands of
+    // small func_detail owners otherwise never reach the parallel threshold.
+    struct Owner {
+        const MapEntity* entity;
+        qsizetype first;
+        int id, step, mode, opacity, effect;
+        QString classname;
+        bool trigger;
+    };
+    QList<Owner> owners;
+    qsizetype total = 0;
     int worldStep = 16;
     for (int row = 0; row < draft.document().entities().size(); ++row) {
         const int id = draft.entityIdAt(row);
@@ -210,60 +217,12 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog, B
         const int effect = draft.firstValue(id, "renderfx").toInt();
         const int step = draft.firstValue(id, "zhlt_texturestep").toInt();
         const bool trigger = classname.startsWith("trigger_",Qt::CaseInsensitive);
-        const auto first = scene.brushes.size();
-        auto buildBrush = [&](int index, SurfaceNames& table) {
-            SceneBrush brush{id, index};
-            const auto& source = entity.brushes[index];
-            if (cache && source.region == MapRegion::Known) {
-                const auto entry = cache->entries.constFind({id,index});
-                if (entry != cache->entries.cend() && entry->trigger == trigger &&
-                    QByteArrayView(cache->bytes).sliced(entry->source.begin,entry->source.end-entry->source.begin)
-                        == draft.document().view(source.span)) {
-                    brush = entry->brush;
-                    brush.sourceDigest = draft.document().sha256();
-                }
-            }
-            brush.lightmapStep = step >= 2 && step <= 64 ? step : worldStep;
-            brush.renderMode = mode;
-            brush.renderAmount = opacity;
-            brush.renderEffect = effect;
-            if (brush.faces.isEmpty() && !meshSolid(draft.document(), source, brush, classname, &table))
-                brush.index = -1;
-            return brush;
-        };
-        const int count = int(entity.brushes.size());
-        if (count >= 512 && !QThreadPool::globalInstance()->contains(QThread::currentThread())) {
-            // Workers only read the draft. Each writes a disjoint slice in source order.
-            const auto base = scene.brushes.size();
-            scene.brushes.resize(base + count);
-            auto* output = scene.brushes.data() + base;
-            constexpr std::array<int, 8> slices{0,1,2,3,4,5,6,7};
-            QtConcurrent::blockingMap(slices.begin(), slices.end(), [&](int slice) {
-                SurfaceNames localNames;
-                for (int i = count * slice / 8; i < count * (slice + 1) / 8; ++i)
-                    output[i] = buildBrush(i,localNames);
-            });
-            auto end = std::remove_if(output, output + count, [](const auto& b) { return b.index < 0; });
-            scene.omitted += int(output + count - end);
-            scene.brushes.resize(base + (end - output));
-        } else {
-            for (int i = 0; i < count; ++i) {
-                auto brush = buildBrush(i,names);
-                if (brush.index < 0) ++scene.omitted;
-                else scene.brushes.append(std::move(brush));
-            }
-        }
-        if (cache) {
-            for (qsizetype i=first; i<scene.brushes.size(); ++i) {
-                const auto& brush = scene.brushes.at(i);
-                const auto key = qMakePair(id,brush.index);
-                const auto before = cache->entries.constFind(key);
-                if (before != cache->entries.cend() && brush.faces.isSharedWith(before->brush.faces)) ++next.reused;
-                next.entries.insert(key,{brush,entity.brushes[brush.index].span,trigger});
-            }
-        }
-        if (!entity.brushes.isEmpty())
+        if (!entity.brushes.isEmpty()) {
+            owners.append({&entity,total,id,step >= 2 && step <= 64 ? step : worldStep,
+                           mode,opacity,effect,classname,trigger});
+            total += entity.brushes.size();
             continue;
+        }
         const auto values = draft.firstValue(id, "origin").simplified().split(' ');
         if (values.size() != 3)
             continue;
@@ -276,9 +235,70 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog, B
         }
         if (valid) scene.points << ScenePoint{id, position, classname, mode, opacity, effect};
     }
-    if (cache) *cache = std::move(next);
+    scene.brushes.resize(total);
+    auto* output = scene.brushes.data();
+    const auto build = [&](qsizetype begin, qsizetype end) {
+        SurfaceNames names;
+        for (const auto& owner : std::as_const(owners)) {
+            if (owner.first>=end) break;
+            const auto& sources = owner.entity->brushes;
+            const auto limit = std::min(end-owner.first,sources.size());
+            for (auto i=std::max<qsizetype>(0,begin-owner.first); i<limit; ++i) {
+                const auto& source = sources.at(i);
+                auto& brush = output[owner.first+i];
+                brush.entity = owner.id;
+                brush.index = int(i);
+                if (cache && source.region==MapRegion::Known) {
+                    const auto entry = cache->entries.constFind({owner.id,int(i)});
+                    if (entry!=cache->entries.cend() && entry->trigger==owner.trigger &&
+                        QByteArrayView(cache->bytes).sliced(entry->source.begin,entry->source.end-entry->source.begin)
+                            == draft.document().view(source.span)) {
+                        brush = entry->brush;
+                        brush.sourceDigest = draft.document().sha256();
+                    }
+                }
+                brush.lightmapStep = owner.step;
+                brush.renderMode = owner.mode;
+                brush.renderAmount = owner.opacity;
+                brush.renderEffect = owner.effect;
+                if (brush.faces.isEmpty() && !meshSolid(draft.document(),source,brush,owner.classname,&names))
+                    brush.index = -1;
+            }
+        }
+    };
+    const auto remaining = total-prepared;
+    if (remaining>=512 && !QThreadPool::globalInstance()->contains(QThread::currentThread())) {
+        constexpr std::array<int,8> slices{0,1,2,3,4,5,6,7};
+        QtConcurrent::blockingMap(slices.begin(),slices.end(),[&](int i) {
+            build(prepared+remaining*i/8,prepared+remaining*(i+1)/8);
+        });
+    } else build(prepared,total);
+    if (cache) {
+        next.bytes = draft.document().originalBytes();
+        next.entries.reserve(total);
+        for (const auto& owner : std::as_const(owners)) {
+            const auto& sources = owner.entity->brushes;
+            for (qsizetype i=0; i<sources.size(); ++i) {
+                const auto& brush = scene.brushes.at(owner.first+i);
+                if (brush.index<0) continue;
+                const auto key = qMakePair(owner.id,brush.index);
+                const auto before = cache->entries.constFind(key);
+                if (before!=cache->entries.cend() && brush.faces.isSharedWith(before->brush.faces)) ++next.reused;
+                next.entries.insert(key,{brush,sources.at(i).span,owner.trigger});
+            }
+        }
+        *cache = std::move(next);
+    }
+    // Compact only after the cache has recorded each original owner/index.
+    scene.omitted = int(scene.brushes.removeIf([](const SceneBrush& b) { return b.index<0; }));
     if (catalog) scene.refreshTeleportDirections(draft, *catalog);
     return scene;
+}
+BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog, BrushMeshCache* cache) {
+    return buildScene(draft,catalog,cache,{});
+}
+BrushScene buildWithWorld(const MapDraft& draft, QList<SceneBrush> world) {
+    return buildScene(draft,nullptr,nullptr,std::move(world));
 }
 void BrushScene::refreshTeleportDirections(const MapDraft& draft, const FgdCatalog& catalog) {
     for (auto& point : points)

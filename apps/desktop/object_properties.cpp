@@ -53,20 +53,34 @@ QString assetReference(const QFileInfo& file, const QStringList& roots, const QS
 constexpr int implicitDefaultRole = Qt::UserRole + 2;
 constexpr int legacyEmptyChoiceRole = Qt::UserRole + 3;
 
-bool isRenderColor(const QString& key) {
-    return key.compare("rendercolor", Qt::CaseInsensitive) == 0;
+bool isLightColor(const QString& key) {
+    return key.compare("_light", Qt::CaseInsensitive) == 0 ||
+           key.compare("_diffuse_light", Qt::CaseInsensitive) == 0;
 }
 
-QColor renderColor(const QString& value) {
-    const auto parts = value.simplified().split(' ');
-    if (parts.size() != 3) return {};
+struct PropertyColor {
+    QColor rgb;
+    QString brightness;
+};
+
+PropertyColor propertyColor(const QString& key, const QString& value) {
+    const auto parts = value.simplified().split(' ', Qt::SkipEmptyParts);
+    // A single light value is white at the given intensity. Keep the original
+    // intensity token outside QColor, including zero, decimals and values > 255.
+    if (parts.size() == 1 && isLightColor(key)) {
+        bool ok;
+        const auto power = parts.first().toDouble(&ok);
+        if (ok && std::isfinite(power)) return {QColor(Qt::white), parts.first()};
+    }
+    if (parts.size() != 3 && parts.size() != 4) return {};
+    const auto brightness = parts.size() == 4 ? parts.last() : QString{};
     int rgb[3];
     for (int i = 0; i < 3; ++i) {
         bool ok;
         rgb[i] = parts[i].toInt(&ok);
-        if (!ok || rgb[i] < 0 || rgb[i] > 255) return {};
+        if (!ok || rgb[i] < 0 || rgb[i] > 255) return {QColor{}, brightness};
     }
-    return QColor(rgb[0], rgb[1], rgb[2]);
+    return {QColor(rgb[0], rgb[1], rgb[2]), brightness};
 }
 
 void updateColorSwatch(QToolButton& button, const QColor& color) {
@@ -484,6 +498,8 @@ void Window::showMapProperties(int id) {
         name->setData(implicitDefaultRole, value);
     };
     auto resourceType = [&](const QString& key) -> QString {
+        if (isLightColor(key) || key.compare("rendercolor", Qt::CaseInsensitive) == 0)
+            return "color255";
         const auto* field = studio.catalog().field(classes.currentText(), key);
         if (field && field->type != "string") return field->type;
         if (key.compare("message", Qt::CaseInsensitive) == 0 &&
@@ -574,11 +590,14 @@ void Window::showMapProperties(int id) {
         message.clear();
     };
     auto pickColor = [&](const QPersistentModelIndex& target) {
-        const auto initial = renderColor(table.item(target.row(), 1)->text());
-        const auto color = selectRenderColor(dialog, initial);
+        const auto initial = propertyColor(target.data().toString(), table.item(target.row(), 1)->text());
+        const auto color = selectRenderColor(dialog, initial.rgb);
         if (!color.isValid() || !target.isValid()) return;
-        if (!initial.isValid() || color.rgb() != initial.rgb())
-            table.item(target.row(), 1)->setText(QString("%1 %2 %3").arg(color.red()).arg(color.green()).arg(color.blue()));
+        if (color != initial.rgb) {
+            auto result = QString("%1 %2 %3").arg(color.red()).arg(color.green()).arg(color.blue());
+            if (!initial.brightness.isEmpty()) result += " " + initial.brightness;
+            table.item(target.row(), 1)->setText(result);
+        }
         table.setCurrentCell(target.row(), 1);
     };
     auto isSky = [&](const QString& key) { return world && key.compare("skyname", Qt::CaseInsensitive) == 0; };
@@ -595,8 +614,8 @@ void Window::showMapProperties(int id) {
         const auto* key = table.item(row, 0);
         const auto* value = table.item(row, 1);
         if (!key || !value) return;
-        const bool color = isRenderColor(key->text());
         const auto type = resourceType(key->text());
+        const bool color = type == "color255";
         const bool sky = isSky(key->text());
         if (!sky && !color && type != "studio" && type != "sprite" && type != "sound") {
             if (table.cellWidget(row, 2)) table.removeCellWidget(row, 2);
@@ -612,9 +631,10 @@ void Window::showMapProperties(int id) {
             connect(button, &QToolButton::clicked, bindings.get(), [&, target] {
                 if (!target.isValid()) return;
                 const auto key = target.data().toString();
+                const auto pickerType = resourceType(key);
                 if (isSky(key)) pickSky(target);
-                else if (isRenderColor(key)) pickColor(target);
-                else pickResource(target.row(), resourceType(key));
+                else if (pickerType == "color255") pickColor(target);
+                else pickResource(target.row(), pickerType);
             });
         }
         button->setObjectName(sky ? "browseSkybox" : "");
@@ -638,7 +658,7 @@ void Window::showMapProperties(int id) {
         button->setToolTip(sky ? uiText("天空盒浏览…") : (color ? uiText("选择调色板颜色") : uiText("浏览…")) + " " +
                            (label.isEmpty() ? key->text() : label));
         button->setAccessibleName(button->toolTip());
-        updateColorSwatch(*button, color ? renderColor(value->text()) : QColor{});
+        updateColorSwatch(*button, color ? propertyColor(key->text(), value->text()).rgb : QColor{});
     };
     auto soundRow = [&] {
         int only = -1;
@@ -751,7 +771,7 @@ void Window::showMapProperties(int id) {
             refreshSound();
         } else if (item->column() == 1) {
             syncYaw();
-            if (isRenderColor(table.item(item->row(), 0)->text()))
+            if (resourceType(table.item(item->row(), 0)->text()) == "color255")
                 refreshPickerButton(item->row());
             if (auto* box = qobject_cast<QComboBox*>(table.cellWidget(item->row(), 1)))
                 syncChoice(*box, item->text());

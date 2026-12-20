@@ -13,7 +13,7 @@ struct Game {
 };
 constexpr Game games[] = {
     {"Counter-Strike", "10", "cstrike"}, {"Half-Life", "70", "valve"},
-    {"Sven Co-op 4.8", "225840", "svencoop"}, {"Opposing Force", "50", "gearbox"},
+    {"Opposing Force", "50", "gearbox"},
     {"Blue Shift", "130", "bshift"}, {"Day of Defeat", "30", "dod"},
     {"Team Fortress Classic", "20", "tfc"}, {"Deathmatch Classic", "40", "dmc"},
     {"Ricochet", "60", "ricochet"}, {"Counter-Strike Condition Zero Deleted Scenes", "80", "czeror"}
@@ -86,7 +86,7 @@ QStringList installedModelRoots(const QString& profile, const QStringList& fgds,
         if (gameName.compare(game.profile, Qt::CaseInsensitive) != 0) continue;
         auto addInstallation = [&](const QDir& install) {
             add(install.filePath(game.mod));
-            if (QLatin1StringView(game.mod) != u"svencoop") add(install.filePath("valve"));
+            add(install.filePath("valve"));
         };
         // Localized mod directories often provide only part of the game's models.
         if (!mod.isEmpty()) addInstallation(QFileInfo(mod).dir());

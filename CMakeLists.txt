@@ -18,7 +18,8 @@ endif()
 
 add_library(gams_project core/project/project.cpp)
 add_library(gams_map core/map_core/source.cpp core/map_core/document.cpp core/map_core/draft.cpp
-  core/map_core/entity_index.cpp core/map_core/entity_link.cpp core/map_core/brush_edit.cpp core/map_core/brush_mesh.cpp core/map_core/primitive_profile.cpp core/map_core/freehand.cpp core/map_core/map_copy.cpp core/map_core/autosave.cpp core/fgd/catalog.cpp)
+  core/map_core/entity_index.cpp core/map_core/entity_link.cpp core/map_core/brush_edit.cpp core/map_core/brush_mesh.cpp core/map_core/primitive_profile.cpp core/map_core/freehand.cpp core/map_core/map_copy.cpp core/map_core/autosave.cpp
+  core/fgd/catalog.cpp core/fgd/bundled_fields.cpp)
 add_library(gams_bsp core/bsp_core/visibility.cpp core/bsp_core/bsp.cpp core/bsp_core/scene.cpp)
 add_library(gams_wad core/wad_core/archive.cpp core/wad_core/image_texture.cpp)
 target_link_libraries(gams_wad PUBLIC gams_settings Qt6::Gui)
@@ -98,6 +99,7 @@ qt_add_resources(gams_ui gams_brush_shaders PREFIX "/shaders" BASE "${CMAKE_CURR
 target_sources(gams_ui PRIVATE apps/desktop/game_fgd_profiles.cpp apps/desktop/installed_game_models.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/game_playtest.cpp)
 file(GLOB game_fgd_files CONFIGURE_DEPENDS "resources/fgd/*/*.fgd")
+list(FILTER game_fgd_files EXCLUDE REGEX "/Sven Co-op 4[.]8/")
 file(GLOB_RECURSE game_fgd_assets CONFIGURE_DEPENDS "resources/fgd/*.mdl" "resources/fgd/*.spr")
 qt_add_resources(gams_ui gams_fgd PREFIX "/fgd" BASE "resources/fgd"
   FILES ${game_fgd_files} ${game_fgd_assets} resources/fgd/LICENSE)
@@ -150,7 +152,7 @@ qt_add_resources(gams gams_icon PREFIX "/icons" BASE "resources/icons" FILES res
 if(WIN32)
   target_sources(gams PRIVATE resources/icons/gams.rc)
 endif()
-set(GAMS_RELEASE_REVISION 22)
+set(GAMS_RELEASE_REVISION 23)
 set(GAMS_RELEASE_VERSION "${PROJECT_VERSION}-beta.${GAMS_RELEASE_REVISION}")
 target_sources(gams_compiler PRIVATE services/updates/compiler_install.cpp)
 target_link_libraries(gams_compiler PRIVATE Qt6::Network)
@@ -163,7 +165,7 @@ target_sources(gams_ui PRIVATE apps/desktop/sky_browser.cpp apps/desktop/resourc
 target_sources(gams_ui PRIVATE apps/desktop/object_distance.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/player_clearance_dialog.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/diagnostics.cpp apps/desktop/diagnostic_session.cpp)
-target_sources(gams_ui PRIVATE apps/desktop/entity_guide.cpp)
+target_sources(gams_ui PRIVATE apps/desktop/entity_guide.cpp apps/desktop/entity_field_help.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/door_lesson.cpp apps/desktop/workshop_lessons.cpp apps/desktop/first_map.cpp apps/desktop/door_guidance.cpp apps/desktop/lesson_focus.cpp)
 qt_add_resources(gams_ui gams_courses PREFIX "/guidance" BASE "resources/guidance"
   FILES resources/guidance/courses.json)
@@ -196,6 +198,9 @@ if(GAMS_GEMINI_ASSISTANT)
       tests/integration/desktop.cpp tests/integration/assistant_questions.cpp
       APPEND PROPERTY COMPILE_DEFINITIONS GAMS_GEMINI_ASSISTANT)
 endif()
+qt_add_resources(gams_ui gams_entity_guide PREFIX "/tutorials" BASE "resources/tutorials"
+  FILES resources/tutorials/entity_guide.json resources/tutorials/mod_entities.json
+        resources/tutorials/entity_fields.zh-CN.json)
 qt_add_resources(gams_ui gams_lessons PREFIX "/lessons" BASE "resources/tutorials"
   FILES resources/tutorials/button-door.map resources/tutorials/door-walk.map resources/tutorials/first-map.map resources/tutorials/tool-practice.map)
 qt_add_resources(gams_ui gams_practice_textures PREFIX "/lessons" BASE "tests/fixtures/wad"

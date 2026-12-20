@@ -35,8 +35,18 @@ void main() {
         ivec2 texel = ivec2(floor((gl_FragCoord.xy - gridCoord.xy) * gridCoord.zw));
         // Each animated frame can have its own dimensions. Use constant
         // sampler indices just as for brush textures below.
+        // Atlas sprites retain the exact frame bounds, even for partially
+        // occupied cells. Bits 0..2 always select the sampler.
+        int extent = diffuseIndex >> 3;
+        int mode = int(round(lightCoord.y))-1;
+        if (extent > 0) {
+            ivec2 size = ivec2((extent-1)&127,(extent-1)>>7)+1;
+            if (any(lessThan(texel,ivec2(0))) || any(greaterThanEqual(texel,size))) discard;
+            int cell = mode >> 1;
+            texel += ivec2(cell&15,cell>>4)*128;
+        }
         ivec4 pixel;
-        switch (diffuseIndex) {
+        switch (diffuseIndex & 7) {
         case 1: pixel = spritePixel(diffuse[1],texel); break;
         case 2: pixel = spritePixel(diffuse[2],texel); break;
         case 3: pixel = spritePixel(diffuse[3],texel); break;
@@ -47,7 +57,7 @@ void main() {
         default: pixel = spritePixel(diffuse[0],texel); break;
         }
         int alpha = int(round(lightCoord.x))*pixel.a/255;
-        bool additive = lightCoord.y > 1.5;
+        bool additive = (mode & 1) != 0;
         if (alpha == 0 || (additive && all(equal(pixel.rgb,ivec3(0))))) discard;
         // Match the editor's integer selection tint after testing holes and
         // black additive texels so highlighting cannot fill a transparent area.
@@ -65,7 +75,7 @@ void main() {
         ivec3 blended = additive ? min(ivec3(255),dst+alpha*pixel.rgb/255)
                                  : (alpha*pixel.rgb+(255-alpha)*dst)/255;
         result = vec4(vec3(blended)/255.0,1);
-        entityId = vec4(0);
+        entityId = pickingId;
         reciprocalDepth = invZ;
         return;
     }
@@ -88,7 +98,9 @@ void main() {
         ? textureLod(lightLayers,vec3(lightCoord,float(-1-diffuseIndex)),0.0).rgb
         : textureLod(lightmap,lightCoord,0.0).rgb);
     vec3 rgb = clamp(sampleColor.rgb * color.rgb * light,0.0,1.0);
-    rgb = camera.tint.x == 1.0 ? vec3(255,69,69)/255.0 : mix(rgb,vec3(1,0,0),max(color.a,camera.tint.x));
+    bool faceMask = color.a > 1.5;
+    if (!faceMask)
+        rgb = camera.tint.x == 1.0 ? vec3(255,69,69)/255.0 : mix(rgb,vec3(1,0,0),max(color.a,camera.tint.x));
     if (camera.sky.x > 0.0) {
         vec2 pixel = gl_FragCoord.xy - vec2(.5);
         float height = clamp(.5 - (pixel.y - camera.sky.y*.5)/camera.focalGridMask.x + camera.sky.z, 0.0, 1.0);
@@ -104,7 +116,11 @@ void main() {
         if (onLine(gridCoord.z,16.0,texelWidth.x)) rgb = vec3(245,58,44)/255.0;
         if (onLine(gridCoord.w,16.0,texelWidth.y)) rgb = vec3(77,238,68)/255.0;
     }
-    if (camera.tint.x < 0.0 && max(abs(diffuseCoord.x), abs(diffuseCoord.y)) > .92)
+    // Mask the final texel (including grid lines), before transparent-layer blending.
+    if (faceMask)
+        rgb = vec3((2 * ivec3(round(rgb*255.0)) + ivec3(255,0,0)) / 3) / 255.0;
+    if ((camera.tint.x < 0.0 || (overlay && lightCoord.y < -1.5)) &&
+        max(abs(diffuseCoord.x), abs(diffuseCoord.y)) > .92)
         rgb = vec3(255,69,69)/255.0;
     if (camera.tint.y > 1.5) {
         float a = round(lightCoord.x)/255.0;

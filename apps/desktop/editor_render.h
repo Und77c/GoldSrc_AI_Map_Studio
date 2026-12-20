@@ -1,5 +1,6 @@
 #pragma once
 #include "brush_scene.h"
+#include "target_links.h"
 #include <QHash>
 #include <QImage>
 #include <QPolygonF>
@@ -7,6 +8,15 @@
 #include <array>
 #include <stop_token>
 namespace gams {
+// Rendering uses uppercase texture keys. Display groups control hiding separately.
+inline constexpr std::array<QStringView,6> transparentToolTextureNames{
+    u"AAATRIGGER", u"BEVEL", u"CLIP", u"HINT", u"ORIGIN", u"SKIP"
+};
+inline bool isTransparentToolTexture(QStringView upperName) {
+    for (auto name : transparentToolTextureNames)
+        if (upperName == name) return true;
+    return false;
+}
 inline constexpr float pointCubeHalfSize = 5.f;
 inline constexpr QRgb pointMarkerLight = qRgb(204, 138, 255);
 inline constexpr QRgb pointMarkerDark = qRgb(132, 68, 185);
@@ -36,7 +46,7 @@ struct EditorCamera {
     double modelSeconds{}, skySeconds{}, spriteSeconds{};
     QImage* pointIds{}; // Per-pixel 3D picking, zero for background/brushes, entity ID + 1 otherwise.
     const SurfacePreview* surfacePreview{};
-    QList<QPair<QVector3D,QVector3D>> targetLinks;
+    QList<TargetLine> targetLinks;
     // One opaque world-space primitive, valid only for the current GPU draw.
     const SceneBrush* previewBrush{};
     bool cacheDenseWorld{}; // Preload large MAP geometry before the first marquee.

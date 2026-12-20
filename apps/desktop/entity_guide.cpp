@@ -1,7 +1,11 @@
 #include "entity_guide.h"
+#include "entity_field_help.h"
 #include "ui_language.h"
 #include "core/map_core/draft.h"
 #include "services/tutorials/reading.h"
+#include <QDesktopServices>
+#include <QFile>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -35,6 +39,101 @@ QString paragraph(const QString& text) {
 }
 QString heading(const QString& text) {
     return "<h3>" + text.toHtmlEscaped() + "</h3>";
+}
+
+const QUrl pointReference("https://developer.valvesoftware.com/wiki/Point_entity");
+const QUrl modelReference("https://the303.org/tutorials/gold_mdl_comp.htm");
+
+struct GuideEntry {
+    QString game, category, purpose, example;
+    QStringList fields;
+    bool separator{};
+};
+
+QJsonObject readEntries(const QString& path) {
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QJsonDocument::fromJson(file.readAll()).object();
+}
+
+GuideEntry entryFor(const FgdClass& cls, const QString& language) {
+    static const auto guide = readEntries(":/tutorials/entity_guide.json");
+    static const auto mods = readEntries(":/tutorials/mod_entities.json");
+    const auto key = cls.name.toLower();
+    GuideEntry result;
+    auto entry = guide.value(cls.kind).toObject().value(key).toObject();
+    // Match the file that declared the class, even when multiple FGDs were merged.
+    if (cls.sourceFile.startsWith(":/fgd/")) {
+        const auto game = cls.sourceFile.section('/', 2, 2);
+        const auto specific = mods.value(game).toObject().value(key).toObject();
+        if (!specific.isEmpty() && specific.value("kind").toString() == cls.kind) {
+            entry = specific;
+            result.game = game;
+            result.separator = entry.value("separator").toBool();
+        }
+    }
+    auto notes = entry.value(language).toArray();
+    if (notes.isEmpty()) notes = entry.value("en").toArray();
+    const auto group = entry.value("group").toString();
+    if (!group.isEmpty()) result.category = uiText(group.toUtf8().constData());
+    if (notes.size() == 2) {
+        result.purpose = notes.at(0).toString();
+        result.example = notes.at(1).toString();
+    }
+    for (const auto& name : entry.value("fields").toArray())
+        result.fields << name.toString().toLower();
+    return result;
+}
+
+QString kindLabel(const FgdClass& cls) {
+    if (cls.kind == "pointclass") return uiText("点实体");
+    if (cls.kind == "solidclass" && cls.name.compare("worldspawn", Qt::CaseInsensitive) != 0)
+        return uiText("固体实体");
+    return {};
+}
+
+QString fieldLinks(const FgdClass& cls, const GuideEntry& entry) {
+    QStringList links;
+    auto append = [&](const FgdField& field) {
+        if (field.ambiguous || links.size() >= 4) return;
+        const auto href = QString::fromLatin1(QUrl::toPercentEncoding(field.key));
+        const auto label = field.label.isEmpty() ? QString() : " · " + field.label;
+        links << "<a href=\"field:" + href + "\">" + field.key.toHtmlEscaped() + "</a>" + label.toHtmlEscaped();
+    };
+    for (const auto& key : entry.fields) {
+        const auto it = cls.fields.constFind(key);
+        if (it != cls.fields.cend()) append(*it);
+    }
+    if (links.isEmpty()) {
+        // Prefer the mod's own keys over common inherited settings.
+        for (const auto& field : cls.fields)
+            if (field.origin == cls.name) append(field);
+        if (links.isEmpty())
+            for (const auto& field : cls.fields) append(field);
+    }
+    if (links.isEmpty()) return {};
+    return heading(uiText("关键属性")) + "<p>" + links.join("<br>") + "</p>";
+}
+
+QString reference(const QUrl& url, const QString& label) {
+    return "<p><a href=\"" + url.toString().toHtmlEscaped() + "\">" + label.toHtmlEscaped() + "</a></p>";
+}
+
+QString fieldHint(const FgdClass& cls, const FgdField& field) {
+    const auto name = field.key.toLower();
+    const auto key = cls.name.toLower();
+    if (field.type == "studio" || field.type == "sprite")
+        return uiText("从游戏目录开始写相对路径，包含文件夹和扩展名。检查文件是否存在。");
+    if (field.type == "target_destination")
+        return uiText("它指向谁？通常填写对方的 targetname。");
+    if (cls.kind != "pointclass") return {};
+    if (name == "angles")
+        return uiText("依次填写俯仰角、偏航角和翻滚角。例如 0 90 0 表示水平转向 90 度。");
+    if (key == "cycler_sprite" && name == "sequence")
+        return uiText("模型动作的编号，从 0 开始。可用的编号取决于模型文件。");
+    if (key == "cycler_sprite" && name == "framerate")
+        return uiText("播放精灵动画时每秒显示的帧数。");
+    return {};
 }
 } // namespace
 
@@ -141,6 +240,17 @@ EntityGuide::EntityGuide(QWidget* parent) : QDialog(parent) {
     split->addWidget(left);
     auto* tabs = new QTabWidget;
     overview = reader("guideOverview");
+    connect(overview, &QTextBrowser::anchorClicked, this, [this, tabs](const QUrl& url) {
+        if (url == pointReference || url == modelReference) {
+            QDesktopServices::openUrl(url);
+        } else if (url.scheme() == "field") {
+            const auto key = url.path();
+            const auto* field = catalog.field(current, key);
+            if (!field || field->ambiguous) return;
+            fieldSearch->setText(field->key);
+            tabs->setCurrentIndex(1);
+        }
+    });
     tabs->addTab(overview, uiText("是什么 · 怎么用"));
     auto* props = new QWidget;
     auto* body = new QVBoxLayout(props);
@@ -199,8 +309,12 @@ void EntityGuide::present(const FgdCatalog& definitions, const MapDraft* draft, 
         const QSignalBlocker block(classes);
         classes->clear();
         QMap<QString, QString> entries;
-        for (const auto& cls : catalog.classes())
-            if (cls.kind != "baseclass") entries.insert(cls.name.toLower(), cls.description);
+        for (const auto& cls : catalog.classes()) {
+            if (cls.kind == "baseclass") continue;
+            const auto entry = entryFor(cls, language);
+            entries.insert(cls.name.toLower(), QStringList{cls.description, entry.game, entry.category,
+                entry.separator ? QString() : kindLabel(cls), entry.purpose}.join(" "));
+        }
         for (auto it = lessons.cbegin(); it != lessons.cend(); ++it)
             entries[it.key()] += " " + uiText(it->purpose);
         for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
@@ -233,9 +347,14 @@ void EntityGuide::browse(const QString& key) {
     auto cls = catalog.classes().value(key);
     if (cls.kind == "baseclass") cls = {};
     const auto lesson = lessons.value(key);
+    const auto entry = entryFor(cls, language);
     QString html = "<h2>" + key.toHtmlEscaped() + "</h2>";
+    QStringList labels{entry.game, entry.separator ? QString() : kindLabel(cls), entry.category};
+    labels.removeAll(QString());
+    if (!cls.description.isEmpty()) labels << "FGD · " + cls.description;
+    if (!labels.isEmpty()) html += paragraph(labels.join("   /   "));
     if (lesson.purpose) html += paragraph(uiText(lesson.purpose));
-    if (!cls.description.isEmpty()) html += paragraph("FGD · " + cls.description);
+    if (!entry.purpose.isEmpty()) html += paragraph(entry.purpose);
     if (cls.kind.isEmpty()) html += paragraph(uiText("当前 FGD 没有此类定义，无法核实游戏支持情况。"));
     if (key == selected) {
         html += heading(uiText("当前草稿"));
@@ -245,6 +364,10 @@ void EntityGuide::browse(const QString& key) {
                 html += paragraph(name + " = " + (value.isEmpty() ? uiText("空字符串") : value));
         if (cls.kind == "solidclass" && !brushCount && key != "worldspawn")
             html += paragraph(uiText("这个实体需要固体，但草稿里没有绑定任何固体。"));
+    }
+    if (entry.separator) {
+        overview->setHtml(html + paragraph(entry.example));
+        return;
     }
     if (lesson.article || cls.kind == "pointclass" || cls.kind == "solidclass")
         html += heading(uiText("操作示例"));
@@ -256,7 +379,18 @@ void EntityGuide::browse(const QString& key) {
     }
     if (key == "func_door" || key == "func_button")
         html += paragraph(uiText("先选按钮，按住 Ctrl 加选门，再按 Ctrl+K 连接。"));
+    if (!entry.example.isEmpty()) html += paragraph(entry.example);
+    html += fieldLinks(cls, entry);
     if (lesson.article) html += lessonText(lesson.article, language);
+    if (cls.kind == "pointclass") {
+        html += heading(uiText("点实体基础"));
+        html += paragraph(uiText("点实体用 origin 定位，无需绑定固体。它可以显示模型，也可以只给其他实体标记位置。"));
+        html += reference(pointReference, "Valve Developer Community · Point entity ↗");
+        if (key == "cycler" || key == "cycler_sprite")
+            html += reference(modelReference, "The303 · GoldSrc Model Export Tutorial ↗");
+    }
+    const bool dark = overview->palette().color(QPalette::Base).lightness() < 128;
+    overview->document()->setDefaultStyleSheet(dark ? "a { color: #8dcaff; }" : "a { color: #145d9c; }");
     overview->setHtml(html);
 }
 
@@ -270,16 +404,49 @@ void EntityGuide::showFields() {
     const auto query = fieldSearch->text().trimmed();
     QString html;
     QSet<QString> written;
+    const bool chinese = language == "zh-CN";
     auto add = [&](const QString& name, const QString* value, const FgdField* def) {
+        FieldHelp help;
+        std::optional<FgdField> localized;
+        if (chinese) {
+            help = def ? chineseFieldHelp(cls, *def)
+                       : rawFieldHelp(current, name.toLower(), value ? *value : QString());
+            if (def && !def->options.isEmpty() && cls.sourceFile.startsWith(":/fgd/")) {
+                localized = *def;
+                for (auto& option : localized->options)
+                    option.label = chineseOptionLabel(option.label);
+                def = &*localized;
+            }
+        } else if (!def || !def->ambiguous) {
+            help.meaning = explainField(current, name.toLower());
+            if (def && help.meaning.isEmpty()) help.meaning = fieldHint(cls, *def);
+        }
         QString notes;
         if (def) {
-            notes = def->ambiguous ? uiText("FGD 定义冲突，仅显示原值。") :
-                def->type + " · " + def->description(language == "zh-CN");
+            if (def->ambiguous && chinese) {
+                notes = "仅列出 " + def->origin + " 的声明，不推断草稿取值。";
+                for (const auto& option : def->options)
+                    notes += " | " + (option.value.isEmpty() ? QString("空字符串") : option.value)
+                             + " = " + option.label;
+            } else if (def->ambiguous) {
+                notes = uiText("FGD 定义冲突，仅显示原值。");
+            } else {
+                notes = def->type + " · " + def->description(chinese);
+            }
         }
-        const QString explanation = def && def->ambiguous ? QString() : explainField(current, name.toLower());
-        if (!(name + " " + notes + " " + explanation).contains(query, Qt::CaseInsensitive)) return;
+        QString example;
+        if (!help.range.isEmpty()) {
+            example = name + " = " + help.example;
+            if (!help.effect.isEmpty()) example += "（" + help.effect + "）";
+        }
+        if (!(name + " " + notes + " " + help.meaning + " " + help.range + " " + example)
+                 .contains(query, Qt::CaseInsensitive)) return;
         html += heading(name);
-        if (!explanation.isEmpty()) html += paragraph(explanation);
+        if (!help.range.isEmpty()) {
+            html += "<p style='line-height:135%'><b>中文说明</b>&nbsp;&nbsp; " + help.meaning.toHtmlEscaped()
+                  + "<br><b>取值范围</b>&nbsp;&nbsp; " + help.range.toHtmlEscaped()
+                  + "<br><b>使用示例</b>&nbsp;&nbsp; " + example.toHtmlEscaped() + "</p>";
+        } else if (!help.meaning.isEmpty()) html += paragraph(help.meaning);
         if (value) {
             html += paragraph(uiText("当前草稿") + " · " + (value->isEmpty() ? uiText("空字符串") : *value));
             if (def && !def->ambiguous && !value->isEmpty()) {

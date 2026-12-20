@@ -1,4 +1,5 @@
 #include "adapter.h"
+#include "core/map_core/source.h"
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
@@ -10,6 +11,13 @@
 #include <QtEndian>
 namespace gams {
 namespace {
+QStringList stageInvocation(Family family, Stage stage, QStringList options) {
+    if (family == Family::UnifiedHLTools)
+        options.prepend(stageNames.at(int(stage)).toLower());
+    options << (family == Family::UnifiedHLTools && stage == Stage::CSG ? "level.map" : "level");
+    return options;
+}
+
 // Cold tools and concurrent builds can take several seconds to print help.
 // These commands never receive the project MAP. Keep their deadline separate
 // from the user-configured timeout of an actual compile stage.
@@ -254,6 +262,8 @@ Result<Probe> CompilerAdapter::detect(Stage stage, const QString& directory, con
         return Error{"compiler.missing", architecture == ToolArchitecture::X64 ? "x64 compiler executable missing" :
                      architecture == ToolArchitecture::X86 ? "x86 compiler executable missing" : "Compiler executable not configured or missing",
                      explicitProgram.isEmpty() ? stageNames.at(int(stage)) : explicitProgram};
+    const auto programHash = hashFile(program);
+    if (!programHash) return programHash.error();
     QByteArray help;
     const bool unified = family() == Family::UnifiedHLTools;
     const auto sub = stageNames.at(int(stage)).toLower();
@@ -305,7 +315,8 @@ Result<Probe> CompilerAdapter::detect(Stage stage, const QString& directory, con
         return Error{"compiler.probe",
                      v.value() + " cannot verify positional input. " + diagnostic,
                      program};
-    QStringList verified, rejected;
+    Probe result{stage, program, v.value(), usage, {}, {}, {}, programHash.value()};
+    result.verifiedInvocations.append(stageInvocation(family(), stage, {}));
     for (const auto& flag : candidateFlags(stage, usage)) {
         QStringList args{flag};
         if (flag == "-threads")
@@ -317,9 +328,14 @@ Result<Probe> CompilerAdapter::detect(Stage stage, const QString& directory, con
         auto ok = accepts(stage, program, args, work);
         if (!ok)
             return ok.error();
-        (ok.value() ? verified : rejected) << flag;
+        if (ok.value()) {
+            result.flags << flag;
+            result.verifiedInvocations.append(stageInvocation(family(), stage, args));
+        } else {
+            result.rejected << flag;
+        }
     }
-    return Probe{stage, program, v.value(), usage, verified, rejected};
+    return result;
 }
 Result<bool> CompilerAdapter::accepts(Stage stage, const QString& program, QStringList args,
                                       const QString& work, QString* diagnostic) {
@@ -478,11 +494,8 @@ Result<Command> CompilerAdapter::buildCommand(const Probe& p, const Options& o, 
         args << "-extra";
     if (p.stage == Stage::RAD && rad)
         args << "-lights" << "input.rad";
-    if (family() == Family::UnifiedHLTools)
-        args.prepend(stageNames.at(int(p.stage)).toLower());
     args << extraArguments;
-    args << (family() == Family::UnifiedHLTools && p.stage == Stage::CSG ? "level.map" : "level");
-    return Command{p.program, args};
+    return Command{p.program, stageInvocation(family(), p.stage, std::move(args))};
 }
 std::optional<Finding> CompilerAdapter::parseOutput(const QString& line, const QString& at, std::optional<Stage> stage) const {
     static const QRegularExpression leak(R"(^\s*!!!\s+LEAK\s*-\s*map is not sealed\b)",

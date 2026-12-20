@@ -81,6 +81,11 @@ int main(int argc, char** argv) {
         return 1;
     }
     if (app.arguments().last().startsWith("gamsprobeabsent")) {
+        if (qEnvironmentVariableIsSet("GAMS_MOCK_TRACE_PROBES")) {
+            QFile trace("../mock-probes.txt");
+            if (!trace.open(QIODevice::WriteOnly | QIODevice::Append)) return 2;
+            trace.write(stage.toUtf8() + " " + app.arguments().mid(1).join(' ').toUtf8() + "\n");
+        }
         if (releaseHelp) {
             puts(app.arguments().value(1) == "csg" ? "could not read map source 'gamsprobeabsent.map'"
                                                     : "failed to load bsp 'gamsprobeabsent.bsp'");

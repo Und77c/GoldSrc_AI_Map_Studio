@@ -14,6 +14,7 @@ inline const QString csFgdOriginal = QStringLiteral(":/fgd/Counter-Strike/counte
 inline const QString csFgdChinese = QStringLiteral(":/fgd/Counter-Strike/counter-strike.zh-CN.fgd");
 QStringList bundledGameFgds(const QString& profile);
 QVariantMap gameProfiles(const QSettings& settings);
+QString activeGameProfile(const QSettings& settings);
 Family profileCompilerFamily(const QString& profile, const QVariantMap& saved);
 QStringList activeGameFgds(const QSettings& settings);
 }

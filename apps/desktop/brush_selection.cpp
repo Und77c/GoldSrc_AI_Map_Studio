@@ -54,15 +54,51 @@ Bounds boundsOf(const QList<const SceneBrush*>& selected) {
         bounds.include(*brush);
     return bounds;
 }
+Result<bool> stagePoints(const MapDraft& d, const QSet<int>& points, QVector3D delta,
+                         const BrushLinearTransform& linear, QVector3D pivot, MapReplacements& changes) {
+    const auto& doc = d.document();
+    for (int id : points) {
+        if (!d.editable(id) || d.firstValue(id,"classname")=="worldspawn")
+            return invalid(uiText("无法安全写入整组选区。"));
+        const auto& owner = doc.entities().at(d.rowOfEntity(id));
+        const auto origin = std::find_if(owner.pairs.cbegin(),owner.pairs.cend(),[&](const auto& pair) {
+            return doc.view(pair.key)=="origin";
+        });
+        if (!owner.brushes.isEmpty() || origin==owner.pairs.cend())
+            return invalid(uiText("无法安全写入整组选区。"));
+        auto value = movedOrigin(doc.view(origin->value),delta,linear,pivot);
+        if (!value) return value.error();
+        changes.insert(origin->value.begin,{origin->value,value.value()});
+    }
+    return true;
+}
+// Only the first entity can use the block writer. Everything following it
+// must be staged separately and passed to the same atomic document join.
+qsizetype worldPrefix(const MapDraft& d, const QList<const SceneBrush*>& items) {
+    if (items.size()<512) return 0;
+    const auto id = d.entityIdAt(0);
+    if (d.firstValue(id,"classname")!="worldspawn") return 0;
+    qsizetype n = 0;
+    while (n<items.size() && items[n]->entity==id) ++n;
+    if (n<512 || std::any_of(items.cbegin()+n,items.cend(),[&](const auto* b){return b->entity==id;}))
+        return 0;
+    return n;
+}
 } // namespace
 Result<bool> BrushSelection::commit(MapDraft& d, const Replacements& changes, QString reason,
                                     const QSet<int>& removedOwners, int appendedOwners) {
+    return commitValidated(d,changes,std::move(reason),removedOwners,appendedOwners,{});
+}
+Result<bool> BrushSelection::commitValidated(MapDraft& d, const Replacements& changes, QString reason,
+                                             const QSet<int>& removedOwners, int appendedOwners,
+                                             const QHash<qsizetype,MapDocument>& checked) {
     if (changes.isEmpty())
         return true;
     auto out = rewriteMapSpans(d.document().originalBytes(), 0, changes);
     if (!out)
         return out.error();
-    auto parsed = MapDocument::parse(out.value());
+    auto parsed = checked.isEmpty() ? MapDocument::parse(out.value())
+                                    : parseMapWithBrushes(std::move(out.value()),checked);
     if (!parsed ||
         parsed.value().entities().size() !=
             d.document().entities().size() - removedOwners.size() + appendedOwners ||
@@ -169,7 +205,7 @@ Result<bool> BrushSelection::setGroup(MapDraft& d, const BrushScene& scene, cons
 Result<bool> BrushSelection::stageTransform(const MapDraft& d, const SceneBrush& brush, QVector3D delta,
                                             const BrushLinearTransform& matrix, QVector3D pivot,
                                             Replacements& changes, bool fitClassic, bool lockMove,
-                                            bool lockScale, const QString& texture) {
+                                            bool lockScale, const QString& texture, QHash<qsizetype,MapDocument>* fragments) {
     // resolve() already checked the revision and index. Use the parsed source
     // planes directly instead of serializing and parsing the old brush again.
     const auto& owner = d.document().entities()[d.rowOfEntity(brush.entity)];
@@ -193,6 +229,7 @@ Result<bool> BrushSelection::stageTransform(const MapDraft& d, const SceneBrush&
     }
     const auto span = spanOf(d, brush);
     changes.insert(span.begin, {span, bytes});
+    if (fragments) fragments->insert(span.begin,checked.value().doc_);
     return true;
 }
 Result<bool> BrushSelection::transformComponents(MapDraft& d, const BrushScene& scene, const BrushKeys& keys,
@@ -200,7 +237,8 @@ Result<bool> BrushSelection::transformComponents(MapDraft& d, const BrushScene& 
     return transformComponents(d,scene,keys,options,nullptr);
 }
 Result<bool> BrushSelection::transformComponents(MapDraft& d, const BrushScene& scene, const BrushKeys& keys,
-                                                 const ComponentTransform& options, BrushScene* prepared) {
+                                                 const ComponentTransform& options, BrushScene* prepared,
+                                                 const QSet<int>& points) {
     for (int axis = 0; axis < 3; ++axis) {
         if (!std::isfinite(options.offset[axis]) || !std::isfinite(options.degrees[axis]) ||
             !std::isfinite(options.scale[axis]) || options.scale[axis] == 0)
@@ -216,34 +254,19 @@ Result<bool> BrushSelection::transformComponents(MapDraft& d, const BrushScene& 
     const auto linear = options.linear();
     if (linear.isIdentity() && options.offset.isNull() && options.texture.isEmpty())
         return true;
-    const auto pivot = options.pivot.value_or(boundsOf(selected.value()).center());
-    // Dragging the scale handle uses one pivot and a single texture lock.
-    // Mixed owners, mirrors, rotations and independent UV locks keep the
-    // general path, including its explicit entity origin updates.
-    if (prepared && keys.size()>=512 && keys.size()==scene.brushes.size() &&
-        d.document().entities().size()==1 && keys.size()==d.document().entities().first().brushes.size() &&
-        !scene.omitted && options.texture.isEmpty() && options.lockMove==options.lockScale &&
-        options.degrees.isNull() && options.shear.factor==0 && options.scale!=QVector3D(1,1,1) &&
-        options.scale.x()>0 && options.scale.y()>0 && options.scale.z()>0) {
-        auto fast = transformWorld(d,d.document(),&keys,options.offset,false,options.lockMove,
-                                   &scene,prepared,options.scale,pivot);
-        if (!fast || fast.value()) return fast;
-    }
     const auto& items = selected.value();
+    const auto pivot = options.pivot ? *options.pivot : boundsOf(items).center();
     std::array<Replacements,8> parts;
-    auto ready = prepareBrushBatch(items.size(), [&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
-        for (auto i=begin; i<end; ++i) {
-            auto result = stageTransform(d,*items[i],options.offset,linear,pivot,parts[slice],true,
-                                         options.lockMove,options.lockScale,options.texture);
-            if (!result) return result.error();
-        }
-        return true;
-    });
-    if (!ready) return ready.error();
     auto& changes = parts.front();
-    for (size_t i=1; i<parts.size(); ++i) changes.insert(std::move(parts[i]));
+    auto origins = stagePoints(d,points,options.offset,linear,pivot,changes);
+    if (!origins) return origins.error();
+    const bool scaleDrag = prepared && !scene.omitted && options.texture.isEmpty() &&
+        options.lockMove==options.lockScale && options.degrees.isNull() && options.shear.factor==0 &&
+        options.scale!=QVector3D(1,1,1) && options.scale.x()>0 && options.scale.y()>0 && options.scale.z()>0;
+    const bool worldOnly = d.document().entities().size()==1 && d.firstValue(d.entityIdAt(0),"classname")=="worldspawn";
+    const auto prefix = !scaleDrag ? 0 : worldOnly ? items.size() : worldPrefix(d,items);
     QHash<int, int> members;
-    for (const auto* b : items) ++members[b->entity];
+    for (auto i=prefix;i<items.size();++i) ++members[items[i]->entity];
     // A brush entity's explicit pivot follows it only when all of its brushes participate.
     const auto& doc = d.document();
     for (auto it = members.cbegin(); it != members.cend(); ++it) {
@@ -259,7 +282,34 @@ Result<bool> BrushSelection::transformComponents(MapDraft& d, const BrushScene& 
             changes.insert(pair.value.begin, {pair.value, origin.value()});
         }
     }
-    return commit(d, changes, "transform_components");
+    auto stage = [&](qsizetype first, qsizetype last) -> Result<bool> {
+        auto ready = prepareBrushBatch(last-first,[&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
+            for (auto i=begin; i<end; ++i) {
+                auto result = stageTransform(d,*items[first+i],options.offset,linear,pivot,parts[slice],true,
+                                             options.lockMove,options.lockScale,options.texture);
+                if (!result) return result.error();
+            }
+            return true;
+        });
+        if (!ready) return ready.error();
+        for (size_t i=1;i<parts.size();++i) changes.insert(std::move(parts[i]));
+        return true;
+    };
+    auto ready = stage(prefix,items.size());
+    if (!ready) return ready.error();
+    if (prefix) {
+        BrushKeys world;
+        if (prefix!=items.size()) {
+            world.reserve(prefix);
+            for (qsizetype i=0;i<prefix;++i) world.insert({items[i]->entity,items[i]->index});
+        }
+        auto fast = transformWorld(d,doc,world.isEmpty() ? &keys : &world,options.offset,false,options.lockMove,
+                                   &scene,prepared,options.scale,pivot,changes);
+        if (!fast || fast.value()) return fast;
+        ready = stage(0,prefix);
+        if (!ready) return ready.error();
+    }
+    return commit(d,changes,"transform_components");
 }
 Result<bool> BrushSelection::align(MapDraft& d, const BrushScene& scene, const BrushKeys& keys, int axis,
                                    BrushAlignment alignment,bool lock) {
@@ -316,7 +366,7 @@ Result<bool> BrushSelection::translateWorld(MapDraft& d, const MapDocument& sour
 Result<bool> BrushSelection::transformWorld(MapDraft& d, const MapDocument& source, const BrushKeys* selection,
                                             QVector3D delta, bool append, bool lock,
                                             const BrushScene* previous, BrushScene* prepared,
-                                            QVector3D scale, QVector3D pivot) {
+                                            QVector3D scale, QVector3D pivot, const MapReplacements& following) {
     const bool scaling = scale!=QVector3D(1,1,1);
     if (source.region()!=MapRegion::Known || d.document().region()!=MapRegion::Known ||
         source.entities().isEmpty() || d.document().entities().isEmpty()) return false;
@@ -361,10 +411,12 @@ Result<bool> BrushSelection::transformWorld(MapDraft& d, const MapDocument& sour
     // metadata only for a complete, unfiltered, current world in MAP order.
     const auto& owner = d.document().entities().first();
     const auto prefix = append ? owner.brushes.size() : 0;
-    const bool retain = previous && prepared && (count>=32768 || scaling) && d.document().entities().size()==1 &&
-        !previous->omitted && previous->points.isEmpty() && previous->entityLabels.isEmpty() &&
-        !owner.brushes.isEmpty() && previous->brushes.size()==owner.brushes.size() &&
-        std::all_of(previous->brushes.cbegin(),previous->brushes.cend(),[&](const SceneBrush& b) {
+    const bool mixed = d.document().entities().size()>1;
+    const bool retain = previous && prepared && (!append || (!mixed && count>=32768)) &&
+        !previous->omitted && !owner.brushes.isEmpty() && previous->brushes.size()>=owner.brushes.size() &&
+        (mixed || (previous->points.isEmpty() && previous->entityLabels.isEmpty() &&
+                   previous->brushes.size()==owner.brushes.size())) &&
+        std::all_of(previous->brushes.cbegin(),previous->brushes.cbegin()+owner.brushes.size(),[&](const SceneBrush& b) {
             return b.entity==id && b.index==&b-previous->brushes.constData() && b.sourceDigest==d.document().sha256();
         });
     BrushScene result;
@@ -376,7 +428,7 @@ Result<bool> BrushSelection::transformWorld(MapDraft& d, const MapDocument& sour
     }
     std::array<std::optional<MapDocument>,8> parts;
     auto ready = prepareBrushBatch(count,[&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
-        auto part = scaling ? scaleMapBlock(source,begin,end,scale,pivot,delta,lock)
+        auto part = scaling ? scaleMapBlock(source,begin,end,scale,pivot,delta,lock,mask)
                             : translateMapBlock(source,begin,end,delta,lock,append,mask,groups);
         if (!part) return part.error();
         QList<BrushPolygon> polygons;
@@ -414,26 +466,28 @@ Result<bool> BrushSelection::transformWorld(MapDraft& d, const MapDocument& sour
     QList<MapDocument> blocks;
     for (auto& part : parts)
         if (part) blocks.append(std::move(*part));
-    auto joined = joinMapBrushes(d.document(),std::move(blocks),append);
+    auto joined = joinMapBrushes(d.document(),std::move(blocks),append,following);
     if (!joined) return joined.error();
     auto next = d.current_;
     next.document = joined.value();
     d.publish(std::move(next),d.nextId_,scaling ? "transform_components" : append ? "paste_selection" : "move_selection");
     if (retain) {
         for (auto& solid : result.brushes) solid.sourceDigest = d.document().sha256();
-        *prepared = std::move(result);
+        *prepared = mixed ? buildWithWorld(d,std::move(result.brushes)) : std::move(result);
     }
     return true;
 }
 
 Result<bool> BrushSelection::transform(MapDraft& d, const BrushScene& scene, const BrushKeys& keys,
-                                       QVector3D delta, int h, int v, int quarter,bool lock,BrushScene* prepared) {
+                                       QVector3D delta, int h, int v, int quarter,bool lock,BrushScene* prepared,
+                                       const QSet<int>& points) {
     if (h < 0 || h > 2 || v < 0 || v > 2 || h == v || quarter < -1 || quarter > 1)
         return invalid(uiText("旋转平面无效。"));
     auto selected = resolve(d, scene, keys);
     if (!selected)
         return selected.error();
-    if (!quarter && (keys.size()>=512 || scene.brushes.size()>=32768)) {
+    if (!quarter && points.isEmpty() && (keys.size()>=512 || scene.brushes.size()>=32768 ||
+                                         (prepared && d.document().entities().size()==1))) {
         auto fast = translateWorld(d,d.document(),&keys,delta,false,lock,&scene,prepared);
         if (!fast || fast.value()) return fast;
     }
@@ -441,15 +495,55 @@ Result<bool> BrushSelection::transform(MapDraft& d, const BrushScene& scene, con
     const auto rotation = BrushRotation::plane(h, v, quarter * 90);
     const auto& items = selected.value();
     std::array<Replacements,8> changes;
-    auto ready = prepareBrushBatch(items.size(), [&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
-        for (auto i = begin; i < end; ++i) {
-            auto result = stageTransform(d, *items[i], delta, {rotation}, pivot, changes[slice],false,lock,lock);
-            if (!result) return result.error();
-        }
+    std::array<QHash<qsizetype,MapDocument>,8> checked;
+    const bool reuse = !quarter && items.size()>=512 && !points.isEmpty();
+    // Keep the origins and the brush spans in one rewrite and one undo entry.
+    auto origins = stagePoints(d,points,delta,{rotation},pivot,changes.front());
+    if (!origins) return origins.error();
+    // resolve() preserves scene order. Stage the entity brushes first so a
+    // validated world block and every origin can be joined in one revision.
+    const auto worldId = d.entityIdAt(0);
+    auto worldCount = quarter ? 0 : worldPrefix(d,items);
+    if (worldCount==items.size() && points.isEmpty()) worldCount = 0;
+    auto stage = [&](qsizetype first, qsizetype last) -> Result<bool> {
+        auto ready = prepareBrushBatch(last-first,[&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
+            for (auto i = begin; i < end; ++i) {
+                auto result = stageTransform(d,*items[first+i],delta,{rotation},pivot,changes[slice],false,lock,lock,
+                                             {},reuse ? &checked[slice] : nullptr);
+                if (!result) return result.error();
+            }
+            return true;
+        });
+        if (!ready) return ready.error();
+        for (int i=1; i<changes.size(); ++i) changes.front().insert(std::move(changes[i]));
         return true;
-    });
+    };
+    auto ready = stage(worldCount,items.size());
     if (!ready) return ready.error();
-    for (int i=1; i<changes.size(); ++i) changes.front().insert(std::move(changes[i]));
+    if (worldCount) {
+        BrushKeys world;
+        world.reserve(worldCount);
+        for (qsizetype i=0; i<worldCount; ++i) world.insert({worldId,items[i]->index});
+        auto fast = transformWorld(d,d.document(),&world,delta,false,lock,&scene,prepared,{1,1,1},{},changes.front());
+        if (!fast || fast.value()) return fast;
+        // Classic or interleaved world fields still use the general writer.
+        ready = stage(0,worldCount);
+        if (!ready) return ready.error();
+    }
+    if (reuse) {
+        // Point origins and brushes may be interleaved. Account for every
+        // replacement when translating old offsets to the published file.
+        QHash<qsizetype,MapDocument> relocated;
+        relocated.reserve(items.size());
+        for (size_t i=1;i<checked.size();++i) checked.front().insert(checked[i]);
+        qsizetype shift = 0;
+        for (const auto& [span,bytes] : std::as_const(changes.front())) {
+            const auto fragment = checked.front().constFind(span.begin);
+            if (fragment!=checked.front().cend()) relocated.insert(span.begin+shift,fragment.value());
+            shift += bytes.size()-(span.end-span.begin);
+        }
+        return commitValidated(d,changes.front(),"move_selection",{},0,relocated);
+    }
     return commit(d, changes.front(), quarter ? "rotate_selection" : "move_selection");
 }
 } // namespace gams

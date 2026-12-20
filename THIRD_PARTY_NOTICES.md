@@ -25,7 +25,7 @@ The map import helper uses Sledge.Formats.Map 1.2.8 and Sledge.Formats 1.3.3 by 
 
 随同 Counter-Strike 定义打包的 2 个 MDL 和 50 个 SPR 来自同一上游提交，保留了 `models/CS` 和 `sprites/CS` 的原文件与目录结构。
 
-编辑器内置 14 个游戏各自的实体定义，来源固定在提交 `aea30eb56e0e7794cb87254c490d5e92c888b80e`。各 FGD 保留原文件和作者署名。随附的 Half Life 1 SDK LICENSE 同时嵌入程序并安装到 `licenses/GoldSrcFGDCollection/LICENSE`。[上游版本](https://github.com/twhl-community/GoldSrcFGDCollection/tree/aea30eb56e0e7794cb87254c490d5e92c888b80e) · [许可原文](resources/fgd/LICENSE)
+编辑器内置 13 个游戏各自的实体定义，来源固定在提交 `aea30eb56e0e7794cb87254c490d5e92c888b80e`。各 FGD 保留原文件和作者署名。随附的 Half Life 1 SDK LICENSE 同时嵌入程序并安装到 `licenses/GoldSrcFGDCollection/LICENSE`。[上游版本](https://github.com/twhl-community/GoldSrcFGDCollection/tree/aea30eb56e0e7794cb87254c490d5e92c888b80e) · [许可原文](resources/fgd/LICENSE)
 
 ## FGD 简体中文本地化
 

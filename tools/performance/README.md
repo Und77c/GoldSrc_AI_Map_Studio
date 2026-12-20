@@ -1,5 +1,39 @@
 # 本机视口测试
 
+## 动态模型和移动场景
+
+复测偶发掉帧时，用 `GAMS_ANIMATED_CYCLES=120` 在同一进程记录 21,600 帧。先核对两版相同步号的画面摘要和工作量，再用步号对 180 取余，比较同一视点反复经过时的帧时。同步回读已包含在计时中。逐帧超时和连续 60 帧平均速度分开统计，详见[120 圈实测和命令](../../docs/qa/motion-120.md)。
+
+运行 `ViewPerformance.VulkanAnimatedWorldRoute` 时，`GAMS_ANIMATED_CYCLES` 控制同一进程连续移动的圈数。未设置时仍跑原来的 180 步，保留原 CSV 列。设为 60 时，镜头每 180 步重复相同路线，动画时间继续前进，测试中途不换图或清空缓存。每步都回读画面并核对摘要，只在第一圈保存代表截图。多圈 CSV 增加命令记录、结束帧等待、贴图上传、纹理缓存和分组绘制计数。正式计时不打开跟踪日志。逐帧核对和复现命令见[最高负载长测](../../docs/qa/motion-endurance.md)。
+
+评估[最高负载能否稳定在 60 FPS 以上](../../docs/qa/motion-60.md)时，用 `animated_world.py` 的 `--fleet` 选项，主测 `fleet16384.map`。每版按相同路线跑两轮，每轮 180 步。用总帧数除以总耗时，并统计 `ns * 60 > 1000000000` 的帧数、P95、最长帧及步号。每步对齐画面摘要、可见数、三角形和回读量。对照诊断轮的 `models` 与 `overlays` 可以区分模型和透明层绘制次数。
+
+复测[动画模型索引与地形筛选](../../docs/qa/motion-indexed.md)时，逐步对齐 `hash`、`visible`、`triangles`、`world_bytes` 和 `read_bytes`。模型上传量 `model_bytes` 是观察指标，包含模型、实例和临时实体数据。对比时分开统计开了跟踪日志的诊断轮和正常计时轮。
+
+使用 `python -B tools/performance/animated_world.py build_qa/fleet-repeat/input --fleet` 额外生成 `fleet8192.map` 与 `fleet16384.map`。每张共 16 列三节火车、16 部电梯、16 对重合闪烁面板、16 块动画箭头牌及一处动态水池。保留文件名，测试会检查相应数量。每轮给下述测试指定独立空目录。CSV 记录每帧时间、上传量、绘制次数和像素摘要，图像校验和截图在计时结束后进行。详见[对照结果和重跑方法](../../docs/qa/train-motion.md)。
+
+使用已有的合成底图 `build_qa/round12/turbine` 和 `build_qa/round14/assets`。运行 `python -B tools/performance/animated_world.py build_qa/world-repeat/input`，目标必须是新目录。动态模型大图按实例数命名，`motion8192.map` 和 `motion16384.map` 另含水面、循环箭头、三节车厢、升降台和重叠闪烁面板。请勿编译到游戏目录。
+
+实窗对照使用 `EditorLayoutTest.FixedCameraViewportBenchmark` 的 `GAMS_BENCH_MOTION_TIMING`。混合效果使用 `ViewPerformance.VulkanAnimatedWorldRoute`，设置 `GAMS_ANIMATED_WORLD` 为生成的 motion MAP，`GAMS_ANIMATED_OUTPUT` 为新建的空目录。此用例在测试中推进水纹和移动固体，保存逐帧耗时及截图。详见[测量条件与复测命令](../../docs/qa/mdl-motion.md)。
+
+## 混合纹理与大量点实体
+
+在项目根目录运行 `python tools/performance/texture_overlap.py build_qa/mixed-overlap/sample --mixed`，目标目录必须是新目录。保留 MAP、WAD 及 sprites 子目录。打开明暗纹理视图，启用特殊纹理透明、实体透明和过滤。分别在 (0, 0, 0) 和 (0, 1800, 0) 朝 +X 快速转头。两处都能看到两侧真实分层的透明板，中央共面区域应稳定显示蓝灰色普通墙面。
+
+将 `GAMS_MIXED_OVERLAP_MAP` 设为生成的 MAP 绝对路径，执行 `gams_ui_tests.exe --gtest_also_run_disabled_tests --gtest_filter=VulkanMixedOverlap.*`。每行 `mixed` 后依次记录场景、帧号、渲染纳秒、点选纳秒、串色点数、命中固体号、叠加绘制次数、读回字节数。见[快转路线与回归](../../docs/qa/mixed-overlap.md)。
+
+## 普通纹理与斜面
+
+从项目根目录运行 `python tools/performance/texture_overlap.py build_qa/solid-overlap/sample --solid`，指定新目录。生成的 MAP 和 WAD 放在一起。地图内有 12,096 个固体，包含两组各 48 层的板。用纹理或明暗纹理视图，分别从 (0, 0, 0) 和 (0, 1152, 0) 朝 +X 转动，检查直墙和斜墙。测试不需要编译地图。
+
+把 `GAMS_SOLID_OVERLAP_MAP` 设为该 MAP 的绝对路径，运行 `gams_ui_tests.exe --gtest_also_run_disabled_tests --gtest_filter=VulkanCoplanar.*`。日志每行 `solid` 后依次是场景、帧号、渲染纳秒、点选纳秒、串色点数、命中的固体号、三角形数和几何上传字节数。参见[大地图实测](../../docs/qa/solid-overlap.md)。
+
+## 多层特殊纹理与精灵
+
+在项目根目录执行 `python tools/performance/texture_overlap.py build_qa/overlap/sample`。输出目录必须是新目录。脚本生成 Valve 220 地图和八张合成纹理的 WAD，并复制项目里的测试精灵。一起保留三个文件。打开 `overlap.map`，使用明暗纹理视图，打开特殊纹理透明和过滤，在原点朝 +X 左右转头。第一对面部分重合，后面还有十层独立的面。
+
+给 `GAMS_OVERLAP_MAP` 设置合成 MAP 的绝对路径，运行 `gams_ui_tests.exe --gtest_also_run_disabled_tests --gtest_filter=VulkanToolTransparency.DISABLED_LargeOverlapRoute`。每条 `route` 依次记录场景、帧号、渲染纳秒、中心点选纳秒、叠加绘制次数、读回字节数和中心颜色。四组场景只改内存副本。见[测试报告](../../docs/qa/texture-overlap.md)。
+
 ## 全选 105,880 个固体后连续拖动
 
 用 `ViewPerformance.RidgeGestures`，设置 `GAMS_RIDGE=rush`、`GAMS_RIDGE_COMMIT=move`、`QT_FORCE_STDERR_LOGGING=1` 和 `GAMS_RIDGE_CHAIN=ms`。操作串中 `m` 表示平移，`s` 表示拉伸右侧手柄，长度至少两步时检查能否在提交中接收下一步。连续动作依次向右 18、向左 13 像素，循环使用这两个位移。测试检查手势光标、顶视图绘制、版本数、边界、固体数、遗漏数和逐步撤销，输出每一步 MAP 的 SHA-256。

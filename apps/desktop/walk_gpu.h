@@ -30,11 +30,13 @@ struct MapModel;
 struct MapSprite;
 struct EditorCamera;
 enum class RenderStyle;
+enum class SelectionTint { None, Object, Face, CubeEdges };
 struct WalkViewVertex {
     QVector3D view;
     QPointF uv, plane;
 };
 
+class CoplanarFaces;
 // Opaque brushes and models share depth. The editor composites translucent surfaces afterwards.
 class WalkGpu {
   public:
@@ -42,12 +44,15 @@ class WalkGpu {
     ~WalkGpu();
     // Call between frames when the owning editor replaces its document.
     void discardDocument();
+    CoplanarFaces& coplanarFaces();
     std::shared_ptr<VulkanRayDevice> rayDevice();
     bool begin(QSize size, float focalRatio, bool filter, bool masked, int gridStep = 0, bool uvGrid = false);
     enum class BrushPass { Stream, Upload, Reuse, StreamSelection };
     BrushPass prepareStaticBrushes(const BrushScene&, const EditorCamera&, const QHash<QString, QImage>&,
                                    RenderStyle, int hiddenGroups, int selectedBspEntity = -1,
                                    bool denseSelection = false);
+    bool prepareLiveTerrain(const BrushScene&, const EditorCamera&, const QHash<QString,QImage>&);
+    bool submitTerrain(qsizetype index, const SceneBrush&, QVector3D eye);
     void wireBrush(const SceneBrush&, int hiddenGroups);
     void wireSprite(QRectF bounds, float z, bool selected);
     void stationaryHighlight(const BrushKeys& selection, int entity, int brush);
@@ -63,14 +68,17 @@ class WalkGpu {
     void face(const QList<WalkViewVertex>& polygon, FaceKey key, const QImage* texture, QRgb flat, float shade,
               const WalkLightmap* lighting, bool selected, bool sky = false,
               QRect blendBounds = {}, int alpha = 255, bool transientWorld = false) {
-        faceSpan({polygon.constData(),size_t(polygon.size())},key,texture,flat,shade,lighting,selected,sky,
+        faceSpan({polygon.constData(),size_t(polygon.size())},key,texture,flat,shade,lighting,
+                 selected ? SelectionTint::Object : SelectionTint::None,sky,
                  blendBounds,alpha,transientWorld);
     }
     void faceSpan(std::span<const WalkViewVertex> polygon, FaceKey key, const QImage* texture, QRgb flat, float shade,
-                  const WalkLightmap* lighting, bool selected, bool sky,
+                  const WalkLightmap* lighting, SelectionTint tint, bool sky,
                   QRect blendBounds = {}, int alpha = 255, bool transientWorld = false);
     bool configureSky(const EditorCamera&, QSize pixels);
-    void model(const MapModel&, const EditorCamera&, const QMatrix4x4& view, RenderStyle, int entity, bool selected);
+    // A resident-only pass can run alongside opaque terrain. Stop before any GPU resource access.
+    bool model(const MapModel&, const EditorCamera&, const QMatrix4x4& view, RenderStyle, int entity, bool selected,
+               bool residentOnly = false);
     // Vulkan skips depth readback for an empty list. The image may own new storage.
     bool resolve(QImage& image, QList<float>& depth, QImage* pointIds = nullptr,
                  const BrushScene* stationarySelection = nullptr);
@@ -78,9 +86,16 @@ class WalkGpu {
     bool bspMarkers() const;
     void requireOverlayDepth(bool enabled);
     bool requiresOverlayDepth() const;
+    // The projection worker can build resident quads without touching QRhi.
+    bool stageSprite(const MapSprite&,int frame,const QRectF&,float z,int alpha,bool additive,bool selected);
+    void batchStagedSprites();
+    void submitStagedSprites(size_t first,size_t count);
+    void prepareSprite(const MapSprite&, int frame);
     bool spriteOverlay(const MapSprite&, int frame, const QRectF& bounds, float z, int alpha, bool additive,
-                       bool batchTextures, bool selected);
+                       bool batchTextures, bool selected, quint32 pickingId = 0, bool atlas = false);
     void marker(const ScenePoint&, const EditorCamera&, const QMatrix4x4& view, bool selected);
+    void markerOverlay(std::span<const WalkViewVertex> face, QRgb color, const QRect& bounds,
+                       int alpha, quint32 id, bool selected, bool joinCube);
     void configurePresentation(QWindow* parent, const QRect& area = {}, const QRegion& mask = {});
     void configurePresentation(QWindow* parent, const QRect& area, const QRegion& mask, const QImage& guides);
     void setDisplayBlending(bool enabled);

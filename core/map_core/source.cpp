@@ -2,6 +2,11 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QFileInfo>
+#ifdef Q_OS_WIN
+#include <QScopeGuard>
+#include <windows.h>
+#include <bcrypt.h>
+#endif
 namespace gams {
 qsizetype sourceLineBreaks(QByteArrayView text) {
     return text.count('\n') + text.count('\r') - text.count("\r\n");
@@ -9,8 +14,31 @@ qsizetype sourceLineBreaks(QByteArrayView text) {
 
 Result<QString> hashFile(const QString& path) {
     QFile f(path);
+    if (!f.open(QIODevice::ReadOnly))
+        return Error{"source.read", f.errorString(), path};
+#ifdef Q_OS_WIN
+    // Stream large inputs from the same open file on every verification pass.
+    BCRYPT_HASH_HANDLE sha{};
+    if (!f.isSequential() && f.size() >= 65536 &&
+        BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &sha, nullptr, 0, nullptr, 0, 0) >= 0) {
+        const auto release = qScopeGuard([&] { BCryptDestroyHash(sha); });
+        QByteArray buffer(64 * 1024, Qt::Uninitialized);
+        for (;;) {
+            const auto count = f.read(buffer.data(), buffer.size());
+            if (count < 0 || f.error() != QFile::NoError)
+                return Error{"source.read", f.errorString(), path};
+            if (!count) break;
+            if (BCryptHashData(sha, reinterpret_cast<PUCHAR>(buffer.data()), ULONG(count), 0) < 0)
+                return Error{"source.read", "Could not compute file SHA-256", path};
+        }
+        QByteArray digest(32, Qt::Uninitialized);
+        if (BCryptFinishHash(sha, reinterpret_cast<PUCHAR>(digest.data()), 32, 0) < 0)
+            return Error{"source.read", "Could not finalize file SHA-256", path};
+        return QString::fromLatin1(digest.toHex());
+    }
+#endif
     QCryptographicHash hash(QCryptographicHash::Sha256);
-    if (!f.open(QIODevice::ReadOnly) || !hash.addData(&f) || f.error() != QFile::NoError)
+    if (!hash.addData(&f) || f.error() != QFile::NoError)
         return Error{"source.read", f.errorString(), path};
     return QString::fromLatin1(hash.result().toHex());
 }
@@ -64,9 +92,14 @@ Result<std::optional<WadField>> worldWads(const QByteArray& b) {
         }
         if (b[p] == '{') {
             int depth = 0;
+            const auto* data = b.constData();
+            const auto size = b.size();
             do {
-                skip();
-                if (p >= b.size())
+                // Within a brush only comments, quotes and braces affect nesting.
+                while (p < size && data[p] != '/' && data[p] != '"' && data[p] != '{' && data[p] != '}')
+                    ++p;
+                if (p < size && data[p] == '/') skip();
+                if (p >= size)
                     return bad;
                 if (b[p] == '"') {
                     qsizetype start;

@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "brush_selection.h"
+#include "editor_render.h"
 #include "entity_studio.h"
 #include "map_editor.h"
 #include <QComboBox>
@@ -525,11 +526,24 @@ void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build
     group(QColor("#3a7954"));
     add(build, "▶");
     toggle("barMasked", uiText("显示透明纹理的镂空区域"), "α", maskedTextures, "editor/render/alpha", rendering);
-    toggle("barToolTransparency", uiText("特殊纹理透明"), {}, transparentToolTextures,
-           "editor/bar/transparentToolTextures", repaint);
+    auto* transparency = toggle("barToolTransparency", uiText("特殊纹理透明"), {}, transparentToolTextures,
+                                "editor/bar/transparentToolTextures", repaint);
+    QStringList toolNames;
+    for (auto name : transparentToolTextureNames) toolNames.append(name.toString());
+    const auto updateToolTip = [transparency, names=toolNames.join(", ")] {
+        const auto tip = transparency->text() + "\n" + names;
+        if (transparency->toolTip()!=tip) transparency->setToolTip(tip);
+    };
+    updateToolTip();
+    connect(transparency,&QAction::changed,transparency,updateToolTip);
     toggle("barOpacity", uiText("按实体的 rendermode 和 renderamt 显示透明度"), {}, entityOpacity,
            "editor/bar/opacity", repaint);
-    toggle("barLinks", uiText("显示实体目标连线"), {}, drawLinks, "editor/bar/links", refresh);
+    auto* links = toggle("barLinks", uiText("显示实体目标连线"), {}, drawLinks, "editor/bar/links", [this] {
+        rebuildTargetLinks();
+        if (drawLinks) entityLinks.select(selectedEntity());
+        updateViews();
+    });
+    links->setToolTip(uiText("显示实体目标连线") + "\n" + uiText("选中实体后，金色箭头指向目标，蓝色箭头来自触发它的实体"));
     toggle("barSoundRange", uiText("音域预览（选中声源时显示）"), {}, showSoundRange, "editor/bar/soundRange", repaint);
     toggle("barModels", uiText("二维视图显示模型"), {}, gridModels, "editor/grid/models", repaint);
     toggle("barSky", uiText("在 SKY 表面预览动态天空"), {}, dynamicSky, "editor/bar/sky", rendering);

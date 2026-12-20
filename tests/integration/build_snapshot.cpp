@@ -7,6 +7,7 @@
 #include <thread>
 #endif
 #include <QCryptographicHash>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -133,6 +134,52 @@ TEST_F(SnapshotBuild, BuildingRevisionDoesNotFollowFurtherDraftEdits) {
         }
     }
 }
+TEST_F(SnapshotBuild, DiskDraftAndReplayKeepTheirOwnMapAndWadOffsets) {
+    const auto room = contents(QStringLiteral(GAMS_FIXTURE_DIR "/room/room.map"));
+    const auto begin = room.indexOf("{", 1);
+    const auto end = room.indexOf('}', begin);
+    ASSERT_GT(begin, 0);
+    ASSERT_GT(end, begin);
+    const bool benchmark = qEnvironmentVariableIsSet("GAMS_SNAPSHOT_BENCH");
+    const auto brush = room.mid(begin, end - begin + 1) + "\n";
+    const auto disk = QByteArray("\xef\xbb\xbf// synthetic\n{\n\"classname\" \"worldspawn\"\n") +
+                      brush.repeated(benchmark ? 12000 : 1) +
+                      "/* } */ \"wad\" \"C:\\old\\brick.wad;\"\n}\n";
+    const auto edited = QByteArray(disk).replace("// synthetic", "// longer draft header");
+    ASSERT_TRUE(writeFile(req.project.map, disk));
+    const auto parsed = MapDocument::parse(edited);
+    ASSERT_TRUE(parsed);
+    ASSERT_EQ(parsed.value().region(), MapRegion::Known);
+    draft.emplace(parsed.value(), req.project.map);
+    req.single = Stage::CSG;
+    for (int i = 0; i < (benchmark ? 10 : 1); ++i) {
+        req.snapshotBuild.clear();
+        req.draft.reset();
+        QString archive;
+        for (const auto mode : {"disk", "draft", "replay"}) {
+            if (QByteArrayView(mode) == "draft") req.draft = BuildMapRevision::capture(*draft);
+            if (QByteArrayView(mode) == "replay") {
+                req.draft.reset();
+                req.snapshotBuild = archive;
+            }
+            QElapsedTimer timer;
+            timer.start();
+            const auto result = run();
+            const auto elapsed = timer.nsecsElapsed();
+            ASSERT_EQ(result.status, "succeeded") << contents(result.directory + "/build.log").toStdString();
+            if (req.draft) archive = result.directory;
+            const auto& expected = QByteArrayView(mode) == "disk" ? disk : edited;
+            EXPECT_EQ(contents(result.directory + "/snapshot/level.map"), expected);
+            EXPECT_EQ(contents(result.directory + "/level.map"),
+                      QByteArray(expected).replace("C:\\old\\brick.wad;", "brick.wad"));
+            if (benchmark)
+                RecordProperty(QString("%1_%2_ns").arg(mode).arg(i).toStdString(), std::to_string(elapsed));
+        }
+    }
+    EXPECT_EQ(contents(req.project.map), disk);
+    EXPECT_EQ(draft->document().originalBytes(), edited);
+}
+
 TEST_F(SnapshotBuild, ResourcesAndOptionsHaveSeparateIdentitiesAndVerifiedReplay) {
     req.draft = BuildMapRevision::capture(*draft);
     auto first = run();

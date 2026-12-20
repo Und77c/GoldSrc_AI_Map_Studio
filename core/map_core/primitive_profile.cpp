@@ -631,9 +631,9 @@ Result<QList<PrimitiveSolid>> primitiveGeometry(BrushPrimitive shape, Point low,
             low[i] = std::round(low[i]);
             high[i] = std::round(high[i]);
         }
-        if (!std::isfinite(low[i]) || !std::isfinite(high[i]) || low[i] >= high[i] || low[i] < -32768 ||
-            high[i] > 32768)
-            return Error{"brush.edit", "固体的各边必须有长度，坐标范围为 ±32768。", "MAP"};
+        if (!std::isfinite(float(low[i])) || !std::isfinite(float(high[i])) ||
+            !std::isfinite(float(high[i] - low[i])) || float(low[i]) >= float(high[i]))
+            return Error{"brush.edit", "固体的坐标必须有限，各边必须有长度。", "MAP"};
     }
     if (shape == BrushPrimitive::Rock && seed && rockProfile == RockProfile::Boulder) {
         auto stone = boulderGeometry(low,high,drawAxis,sides,integerPoints,seed);

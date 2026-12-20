@@ -58,6 +58,7 @@ Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std
     BrushClipboard clip(doc.value());
     clip.assembly_ = assembly;
     QVector3D low, high;
+    QList<const MapBrush*> brushes;
     for (int row = 0; row < clip.source.entities().size(); ++row) {
         const auto& e = clip.source.entities()[row];
         int classes = 0;
@@ -89,12 +90,19 @@ Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std
             if (!point) return invalid(uiText("点实体需要唯一的有效 origin。"));
             clip.points.append(*point);
         }
+        for (const auto& brush : e.brushes) brushes.append(&brush);
+    }
+    // Many small brush entities together form a large selection. Partition
+    // in MAP order across owners, retaining that order for preview and paste.
+    clip.stamps.reserve(brushes.size());
+    clip.ghosts.reserve(brushes.size());
+    if (!brushes.isEmpty()) {
         std::array<QList<BrushStamp>,8> parts;
-        auto ready = prepareBrushBatch(e.brushes.size(), [&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
+        auto ready = prepareBrushBatch(brushes.size(), [&](qsizetype begin, qsizetype end, int slice) -> Result<bool> {
             parts[slice].reserve(end-begin);
             for (auto i = begin; i < end; ++i) {
                 if (stop.stop_requested()) return Error{"shape.cancelled", {}, {}};
-                auto stamp = BrushStamp::fromParsed(clip.source, e.brushes[i]);
+                auto stamp = BrushStamp::fromParsed(clip.source, *brushes.at(i));
                 if (!stamp) return stamp.error();
                 parts[slice].append(stamp.value());
             }
@@ -321,21 +329,23 @@ Result<bool> BrushClipboard::appendCopy(const MapDraft& d, int world, QVector3D 
                                         QByteArray& owners) const {
     QHash<QUuid, QUuid> groups;
     const auto budget = maxMapBytes - d.document().originalBytes().size();
-    int member = 0;
-    for (int row = 0; row < source.entities().size(); ++row) {
-        const auto& e = source.entities()[row];
-        BrushSelection::Replacements patches;
-        const auto count = e.brushes.size();
+    // A group can span several owners or batches. Allocate its new identity
+    // once, and never mutate the table while a batch is running.
+    qsizetype member = 0, first = 0;
+    QList<QByteArray> prepared;
+    const auto prepare = [&]() -> Result<bool> {
+        first = member;
+        const auto count = std::min<qsizetype>(4096,stamps.size()-first);
         for (qsizetype i=0; i<count; ++i) {
-            const auto old = stamps[member+i].mesh_.group;
+            const auto old = stamps[first+i].mesh_.group;
             if (!old.isNull() && !groups.contains(old))
                 groups.insert(old, QUuid::createUuid());
         }
-        QList<QByteArray> prepared(count);
+        prepared.resize(count);
         auto* output = prepared.data();
-        auto ready = prepareBrushBatch(count, [&](qsizetype begin, qsizetype end, int) -> Result<bool> {
+        return prepareBrushBatch(count, [&](qsizetype begin, qsizetype end, int) -> Result<bool> {
             for (auto i = begin; i < end; ++i) {
-                const auto& stamp = stamps[member+i];
+                const auto& stamp = stamps[first+i];
                 auto raw = stamp.placedBytes(d, world, delta, groups.value(stamp.mesh_.group), rotation, anchor);
                 if (!raw) return raw.error();
                 auto checked = BrushStamp::read(raw.value());
@@ -344,11 +354,17 @@ Result<bool> BrushClipboard::appendCopy(const MapDraft& d, int world, QVector3D 
             }
             return true;
         });
-        if (!ready) return ready.error();
-        member += int(count);
-        for (qsizetype i=0; i<count; ++i) {
-            const auto& raw = prepared.at(i);
-            const auto& b = e.brushes[i];
+    };
+    for (int row = 0; row < source.entities().size(); ++row) {
+        const auto& e = source.entities()[row];
+        BrushSelection::Replacements patches;
+        for (const auto& b : e.brushes) {
+            if (member-first == prepared.size()) {
+                auto ready = prepare();
+                if (!ready) return ready.error();
+            }
+            const auto& raw = prepared.at(member-first);
+            ++member;
             if (worldBrushes.size() + owners.size() + raw.size() + 1 > budget)
                 return invalid(uiText("结果超出 MAP 大小限制。"));
             if (!row)

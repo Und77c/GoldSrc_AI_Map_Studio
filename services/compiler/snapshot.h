@@ -34,13 +34,18 @@ struct BuildSnapshot {
     QList<assets::PackageResource> archivedResources(const QDir& workspace) const;
 };
 bool validBuildFileName(const QString& name);
+// Keep the parsed source only through preflight. It is never part of the saved manifest.
+struct CapturedInputs {
+    BuildSnapshot snapshot;
+    MapDocument map;
+};
 // Each build owns a complete private snapshot. The compiler only sees derived working copies.
-Result<BuildSnapshot> freezeInputs(const Project&, const std::optional<BuildMapRevision>&,
+Result<CapturedInputs> freezeInputs(const Project&, const std::optional<BuildMapRevision>&,
                                    const QDir& workspace, const FgdCatalog& fgd, QList<Error>& problems,
                                    const QString& hullFile = {}, const SeedResourceReferences* seedInputs = nullptr,
                                    const QString& pendingModelDirectory = {}, const QString& compilerWad = {});
 Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expectedId);
-Result<BuildSnapshot> reuseSnapshot(const Project&, const QString& previousBuild, const QDir& workspace,
+Result<CapturedInputs> reuseSnapshot(const Project&, const QString& previousBuild, const QDir& workspace,
                                     const QString& expectedId, const FgdCatalog& fgd, QList<Error>& problems,
                                     const SeedResourceReferences* seedInputs = nullptr, const QString& pendingModelDirectory = {});
 Result<bool> materializeSnapshot(const BuildSnapshot&, const QDir& workspace);

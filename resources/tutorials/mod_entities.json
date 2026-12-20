@@ -1,0 +1,3476 @@
+{
+  "Blue Shift": {
+    "env_warpball": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["radius", "warp_target"],
+      "zh-CN": ["模拟传送到达时的闪光和光束。", "在到达处放特效，用 radius 限定光束范围。真正搬移玩家需要另设传送逻辑。"],
+      "en": ["Teleport arrival effect.", "Place at the arrival point and tune radius for the beams. Configure actual teleportation separately."]
+    },
+    "item_armorvest": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["sequence"],
+      "zh-CN": ["给玩家补充防护的背心。", "把背心放在低柜上，与 item_helmet 分开放，检查两个物品能否分别拾取。"],
+      "en": ["Protective vest pickup.", "Place on a low shelf apart from item_helmet and check that each can be collected separately."]
+    },
+    "item_helmet": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["sequence"],
+      "zh-CN": ["可以捡起的头盔护具。", "把头盔放在能看见的台面，查看属性中是否有 sequence 可选摆放姿势。"],
+      "en": ["Helmet pickup.", "Place on a visible shelf and check for orientation choices in sequence."]
+    },
+    "monster_rosenberg": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["body", "targetname"],
+      "zh-CN": ["蓝色行动中的罗森伯格博士。", "用 body 核对外观，取名 doc_a。安排对话时让 scripted_sentence 的 entity 指向 doc_a。"],
+      "en": ["Dr. Rosenberg in Blue Shift.", "Check body, name him doc_a and use that name in the entity field of scripted_sentence."]
+    },
+    "monster_satchelcharge": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname"],
+      "zh-CN": ["已经放下的遥控炸药实体。", "检查原点是否贴近支撑面。需要玩家拾取的版本时查 weapon_satchel。"],
+      "en": ["Deployed satchel charge.", "Check its position against the supporting surface. Use weapon_satchel for a pickup."]
+    },
+    "trigger_playerfreeze": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname", "target"],
+      "zh-CN": ["剧情中暂时限制玩家移动的开关。", "命名为 pause_actor，让剧情事件触发它。预先安排恢复控制的信号，避免玩家一直停在原地。"],
+      "en": ["Player movement lock for a scripted scene.", "Name it pause_actor, trigger it at scene start and plan a release signal at the end."]
+    }
+  },
+  "Counter-Strike Condition Zero Deleted Scenes": {
+    "ammo_338magnum": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": [".338 Lapua Magnum弹药补给。", "在拿到 weapon_awp 后的路线上放置 ammo_338magnum，确认能单独拾取。"],
+      "en": [".338 Lapua Magnum ammunition.", "Place ammo_338magnum along the route after weapon_awp. Leave room to collect it separately."]
+    },
+    "ammo_357sig": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": [".357 SIG弹药补给。", "在拿到 weapon_p228 后的路线上放置 ammo_357sig，确认能单独拾取。"],
+      "en": [".357 SIG ammunition.", "Place ammo_357sig along the route after weapon_p228. Leave room to collect it separately."]
+    },
+    "ammo_45acp": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": [".45 ACP弹药补给。", "在拿到 weapon_mac10、weapon_ump45、weapon_usp 后的路线上放置 ammo_45acp，确认能单独拾取。"],
+      "en": [".45 ACP ammunition.", "Place ammo_45acp along the route after weapon_mac10, weapon_ump45, weapon_usp. Leave room to collect it separately."]
+    },
+    "ammo_50ae": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": [".50 Action Express弹药补给。", "在拿到 weapon_deagle 后的路线上放置 ammo_50ae，确认能单独拾取。"],
+      "en": [".50 Action Express ammunition.", "Place ammo_50ae along the route after weapon_deagle. Leave room to collect it separately."]
+    },
+    "ammo_556nato": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["5.56mm NATO弹药补给。", "在拿到 weapon_aug、weapon_m4a1、weapon_sg552 后的路线上放置 ammo_556nato，确认能单独拾取。"],
+      "en": ["5.56mm NATO ammunition.", "Place ammo_556nato along the route after weapon_aug, weapon_m4a1, weapon_sg552. Leave room to collect it separately."]
+    },
+    "ammo_556natobox": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["5.56mm NATO 整箱弹药补给。", "在拿到 weapon_m249 后的路线上放置 ammo_556natobox，确认能单独拾取。"],
+      "en": ["5.56mm NATO Box ammunition.", "Place ammo_556natobox along the route after weapon_m249. Leave room to collect it separately."]
+    },
+    "ammo_57mm": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["5.7mm弹药补给。", "在拿到 weapon_fiveseven、weapon_p90 后的路线上放置 ammo_57mm，确认能单独拾取。"],
+      "en": ["5.7mm ammunition.", "Place ammo_57mm along the route after weapon_fiveseven, weapon_p90. Leave room to collect it separately."]
+    },
+    "ammo_762nato": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["7.62mm NATO弹药补给。", "在拿到 weapon_ak47、weapon_g3sg1、weapon_scout 后的路线上放置 ammo_762nato，确认能单独拾取。"],
+      "en": ["7.62mm NATO ammunition.", "Place ammo_762nato along the route after weapon_ak47, weapon_g3sg1, weapon_scout. Leave room to collect it separately."]
+    },
+    "ammo_762natobox": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["7.62 NATO 整箱弹药补给。", "在拿到 weapon_m60 后的路线上放置 ammo_762natobox，确认能单独拾取。"],
+      "en": ["7.62 NATO Box ammunition.", "Place ammo_762natobox along the route after weapon_m60. Leave room to collect it separately."]
+    },
+    "ammo_9mm": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["9mm Parabellum弹药补给。", "在拿到 weapon_glock18、weapon_tmp、weapon_elite 后的路线上放置 ammo_9mm，确认能单独拾取。"],
+      "en": ["9mm Parabellum ammunition.", "Place ammo_9mm along the route after weapon_glock18, weapon_tmp, weapon_elite. Leave room to collect it separately."]
+    },
+    "ammo_generic": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["通用弹药拾取物。", "先核对任务需要哪种补给。要明确提供 9 毫米弹药可用 ammo_9mm。"],
+      "en": ["Generic ammo pickup.", "Check which ammo the mission expects. Use ammo_9mm for an explicit 9 mm pickup."]
+    },
+    "env_debris": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["MaxDelay", "spawnflags"],
+      "zh-CN": ["模拟飞溅火花的效果点。", "放在破损电器附近，用 MaxDelay 控制最长间隔并检查启动标志。"],
+      "en": ["Spark effect.", "Place beside damaged equipment. Adjust MaxDelay and startup flags."]
+    },
+    "env_fog": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["density", "fadein", "fogStartDistance", "fogStopDistance"],
+      "zh-CN": ["任务中的全局雾效。", "先设置雾的起止距离，再调整 density 与 fadein，检查从清晰到起雾的变化。"],
+      "en": ["Global mission fog.", "Choose start and end distances, then adjust density and fadein to check the transition."]
+    },
+    "env_liveammoshooter": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["type", "shootsounds", "quiet"],
+      "zh-CN": ["发射任务场景中的投射物。", "核对 type 选择的效果和 shootsounds 声音，演出需要静音时检查 quiet。"],
+      "en": ["Scripted projectile effect.", "Check the effect in type, select shootsounds and review quiet for a silent scene."]
+    },
+    "env_missionfailure": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["message", "music", "rendercolor"],
+      "zh-CN": ["任务失败时显示提示并播放音乐。", "在 message 写失败原因，选 music 和淡变颜色，再由失败条件触发。"],
+      "en": ["Mission failure presentation.", "Set message to the reason, choose music and a fade color and trigger on failure."]
+    },
+    "env_particle_emitter": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["frequency", "scale_speed", "fade_speed"],
+      "zh-CN": ["持续发射并逐渐淡出粒子。", "在排气口放置，先降低 frequency，再调整 scale_speed 与 fade_speed。"],
+      "en": ["Particle source.", "Place at a vent. Start at a low frequency and adjust scale_speed and fade_speed."]
+    },
+    "env_rain": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["rendercolor"],
+      "zh-CN": ["用固体指定降雨范围。", "框住露天庭院，边界停在屋檐外。再按当前属性调整雨滴外观。"],
+      "en": ["Brush-defined rainfall.", "Enclose the courtyard and stop at the eaves. Use the available appearance settings for the drops."]
+    },
+    "env_snow": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["spawnflags", "rendercolor"],
+      "zh-CN": ["用固体划出飘雪区域。", "让固体覆盖室外上空，避开封闭房间，核对 spawnflags 中的雪景选项。"],
+      "en": ["Snow volume.", "Cover outdoor space, exclude interiors and check the snow flags."]
+    },
+    "func_model_brush": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["target"],
+      "zh-CN": ["与目标关联的模型笔刷。", "给参照对象命名，在 target 核对引用。当前定义没有提供模型文件字段。"],
+      "en": ["Model brush with a target reference.", "Name the referenced object and check target. This definition has no model path field."]
+    },
+    "info_camera": {
+      "kind": "pointclass",
+      "group": "镜头",
+      "fields": ["targetname", "target"],
+      "zh-CN": ["可命名的任务摄像机位置。", "命名为 cam_a，把 target 指向一个命名的观察点，核对两点之间的视线。"],
+      "en": ["Named camera position.", "Name the camera cam_a, aim target at a named point and check the line of sight."]
+    },
+    "info_player_start": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": [],
+      "zh-CN": ["单人任务的起始位置。", "把起点放在第一段剧情能到达的位置，检查玩家站立空间和初始视线。"],
+      "en": ["Single-player mission start.", "Leave standing room at the entrance to the first scene and check the initial view."]
+    },
+    "item_armor": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["model", "Angles"],
+      "zh-CN": ["可以拾取的护甲。", "放在装备柜前，核对 model 和 angles，留出拾取空间。"],
+      "en": ["Armor pickup.", "Place in front of a locker, check model and angles and leave room for collection."]
+    },
+    "item_generic": {
+      "kind": "pointclass",
+      "group": "模型",
+      "fields": ["model", "sequencename", "scale", "removeonuse"],
+      "zh-CN": ["可播放动作的装饰道具。", "model 选已有模型，sequencename 填动作名，检查 removeonuse 是否会让道具消失。"],
+      "en": ["Animated scene prop.", "Choose model and sequencename and check whether removeonuse hides the prop after interaction."]
+    },
+    "monster_counter_terrorist_repel": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["type", "repelskin", "repelhead"],
+      "zh-CN": ["绳降的反恐方角色。", "放在着陆位置正上方，核对 type，使用 repelskin 和 repelhead 区分外观。"],
+      "en": ["Rappelling CT actor.", "Place above the landing, choose type and adjust repelskin and repelhead."]
+    },
+    "monster_ct_gsg9_assaultrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 步枪手，用于单人任务场景。", "给这个角色取名 gsg9_assaultrifle，方便剧情单独引用。检查模型的 body 与 skin 是否相配。"],
+      "en": ["CT - GSG9 - Assault Rifle mission actor.", "Name the actor gsg9_assaultrifle for scene references. Match the body and skin settings."]
+    },
+    "monster_ct_gsg9_grenader": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["hegrenadeonly", "classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 掷弹兵，用于单人任务场景。", "给这个角色取名 gsg9_grenader，方便剧情单独引用。核对 hegrenadeonly 开关与角色分类。"],
+      "en": ["CT - GSG9 - Grenadier mission actor.", "Name the actor gsg9_grenader for scene references. Review hegrenadeonly and the actor class."]
+    },
+    "monster_ct_gsg9_kamikaze": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 冲锋角色，用于单人任务场景。", "给这个角色取名 gsg9_kamikaze，方便剧情单独引用。核对 classtype，给角色留出完整站位。"],
+      "en": ["CT - GSG9 - Kamikaze mission actor.", "Name the actor gsg9_kamikaze for scene references. Check classtype and leave standing room."]
+    },
+    "monster_ct_gsg9_law": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 LAW 装备角色，用于单人任务场景。", "给这个角色取名 gsg9_law，方便剧情单独引用。检查模型和动作是否穿过门框。"],
+      "en": ["CT - GSG9 - M72 LAW mission actor.", "Name the actor gsg9_law for scene references. Check clearance through door frames."]
+    },
+    "monster_ct_gsg9_machinegun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 机枪手，用于单人任务场景。", "给这个角色取名 gsg9_machinegun，方便剧情单独引用。预留模型转身的空间，核对 skin。"],
+      "en": ["CT - GSG9 - Machine Gun mission actor.", "Name the actor gsg9_machinegun for scene references. Leave turning space and check skin."]
+    },
+    "monster_ct_gsg9_melee": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 近战角色，用于单人任务场景。", "给这个角色取名 gsg9_melee，方便剧情单独引用。检查到下一个导航点的通路。"],
+      "en": ["CT - GSG9 - Melee mission actor.", "Name the actor gsg9_melee for scene references. Check the route to the next navigation node."]
+    },
+    "monster_ct_gsg9_mp5": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 MP5 角色，用于单人任务场景。", "给这个角色取名 gsg9_mp5，方便剧情单独引用。用 angles 调整角色出场时的朝向。"],
+      "en": ["CT - GSG9 - MP5 mission actor.", "Name the actor gsg9_mp5 for scene references. Set the initial facing with angles."]
+    },
+    "monster_ct_gsg9_pistol": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 手枪角色，用于单人任务场景。", "给这个角色取名 gsg9_pistol，方便剧情单独引用。放在剧情起点，核对 model 与默认外观。"],
+      "en": ["CT - GSG9 - Pistol mission actor.", "Name the actor gsg9_pistol for scene references. Place at scene start and verify model and appearance."]
+    },
+    "monster_ct_gsg9_shotgun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "TriggerCondition"],
+      "zh-CN": ["反恐方 GSG9 霰弹枪角色，用于单人任务场景。", "给这个角色取名 gsg9_shotgun，方便剧情单独引用。给角色起名并检查剧情触发条件 TriggerCondition。"],
+      "en": ["CT - GSG9 - Shotgun mission actor.", "Name the actor gsg9_shotgun for scene references. Name the actor and check TriggerCondition for scripted events."]
+    },
+    "monster_ct_gsg9_smg": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 冲锋枪角色，用于单人任务场景。", "给这个角色取名 gsg9_smg，方便剧情单独引用。检查角色的 classtype 和初始姿态。"],
+      "en": ["CT - GSG9 - SMG mission actor.", "Name the actor gsg9_smg for scene references. Check classtype and the initial pose."]
+    },
+    "monster_ct_gsg9_sniperrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 GSG9 狙击步枪角色，用于单人任务场景。", "给这个角色取名 gsg9_sniperrifle，方便剧情单独引用。把模型放在平台表面上方，检查脚下和头顶净空。"],
+      "en": ["CT - GSG9 - Sniper Rifle mission actor.", "Name the actor gsg9_sniperrifle for scene references. Place above a platform and check foot and head clearance."]
+    },
+    "monster_ct_spetsnaz_assaultrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ 步枪手，用于单人任务场景。", "给这个角色取名 spetsnaz_assaultrifle，方便剧情单独引用。检查模型的 body 与 skin 是否相配。"],
+      "en": ["CT - Spetsnaz - Assault Rifle mission actor.", "Name the actor spetsnaz_assaultrifle for scene references. Match the body and skin settings."]
+    },
+    "monster_ct_spetsnaz_grenader": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["hegrenadeonly", "classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ 掷弹兵，用于单人任务场景。", "给这个角色取名 spetsnaz_grenader，方便剧情单独引用。核对 hegrenadeonly 开关与角色分类。"],
+      "en": ["CT - Spetsnaz - Grenadier mission actor.", "Name the actor spetsnaz_grenader for scene references. Review hegrenadeonly and the actor class."]
+    },
+    "monster_ct_spetsnaz_kamikaze": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ 冲锋角色，用于单人任务场景。", "给这个角色取名 spetsnaz_kamikaze，方便剧情单独引用。核对 classtype，给角色留出完整站位。"],
+      "en": ["CT - Spetsnaz - Kamikaze mission actor.", "Name the actor spetsnaz_kamikaze for scene references. Check classtype and leave standing room."]
+    },
+    "monster_ct_spetsnaz_law": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ LAW 装备角色，用于单人任务场景。", "给这个角色取名 spetsnaz_law，方便剧情单独引用。检查模型和动作是否穿过门框。"],
+      "en": ["CT - Spetsnaz - M72 LAW mission actor.", "Name the actor spetsnaz_law for scene references. Check clearance through door frames."]
+    },
+    "monster_ct_spetsnaz_machinegun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ 机枪手，用于单人任务场景。", "给这个角色取名 spetsnaz_machinegun，方便剧情单独引用。预留模型转身的空间，核对 skin。"],
+      "en": ["CT - Spetsnaz - Machine Gun mission actor.", "Name the actor spetsnaz_machinegun for scene references. Leave turning space and check skin."]
+    },
+    "monster_ct_spetsnaz_melee": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ 近战角色，用于单人任务场景。", "给这个角色取名 spetsnaz_melee，方便剧情单独引用。检查到下一个导航点的通路。"],
+      "en": ["CT - Spetsnaz - Melee mission actor.", "Name the actor spetsnaz_melee for scene references. Check the route to the next navigation node."]
+    },
+    "monster_ct_spetsnaz_mp5": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ MP5 角色，用于单人任务场景。", "给这个角色取名 spetsnaz_mp5，方便剧情单独引用。用 angles 调整角色出场时的朝向。"],
+      "en": ["CT - Spetsnaz - MP5 mission actor.", "Name the actor spetsnaz_mp5 for scene references. Set the initial facing with angles."]
+    },
+    "monster_ct_spetsnaz_pistol": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ 手枪角色，用于单人任务场景。", "给这个角色取名 spetsnaz_pistol，方便剧情单独引用。放在剧情起点，核对 model 与默认外观。"],
+      "en": ["CT - Spetsnaz - Pistol mission actor.", "Name the actor spetsnaz_pistol for scene references. Place at scene start and verify model and appearance."]
+    },
+    "monster_ct_spetsnaz_shotgun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "TriggerCondition"],
+      "zh-CN": ["反恐方 SPETSNAZ 霰弹枪角色，用于单人任务场景。", "给这个角色取名 spetsnaz_shotgun，方便剧情单独引用。给角色起名并检查剧情触发条件 TriggerCondition。"],
+      "en": ["CT - Spetsnaz - Shotgun mission actor.", "Name the actor spetsnaz_shotgun for scene references. Name the actor and check TriggerCondition for scripted events."]
+    },
+    "monster_ct_spetsnaz_smg": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ 冲锋枪角色，用于单人任务场景。", "给这个角色取名 spetsnaz_smg，方便剧情单独引用。检查角色的 classtype 和初始姿态。"],
+      "en": ["CT - Spetsnaz - SMG mission actor.", "Name the actor spetsnaz_smg for scene references. Check classtype and the initial pose."]
+    },
+    "monster_ct_spetsnaz_sniperrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SPETSNAZ 狙击步枪角色，用于单人任务场景。", "给这个角色取名 spetsnaz_sniperrifle，方便剧情单独引用。把模型放在平台表面上方，检查脚下和头顶净空。"],
+      "en": ["CT - Spetsnaz - Sniper Rifle mission actor.", "Name the actor spetsnaz_sniperrifle for scene references. Place above a platform and check foot and head clearance."]
+    },
+    "monster_ct_swat_assaultrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT 步枪手，用于单人任务场景。", "给这个角色取名 swat_assaultrifle，方便剧情单独引用。检查模型的 body 与 skin 是否相配。"],
+      "en": ["CT - SWAT - Assault Rifle mission actor.", "Name the actor swat_assaultrifle for scene references. Match the body and skin settings."]
+    },
+    "monster_ct_swat_grenader": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["hegrenadeonly", "classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT 掷弹兵，用于单人任务场景。", "给这个角色取名 swat_grenader，方便剧情单独引用。核对 hegrenadeonly 开关与角色分类。"],
+      "en": ["CT - SWAT - Grenadier mission actor.", "Name the actor swat_grenader for scene references. Review hegrenadeonly and the actor class."]
+    },
+    "monster_ct_swat_kamikaze": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT 冲锋角色，用于单人任务场景。", "给这个角色取名 swat_kamikaze，方便剧情单独引用。核对 classtype，给角色留出完整站位。"],
+      "en": ["CT - SWAT - Kamikaze mission actor.", "Name the actor swat_kamikaze for scene references. Check classtype and leave standing room."]
+    },
+    "monster_ct_swat_law": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT LAW 装备角色，用于单人任务场景。", "给这个角色取名 swat_law，方便剧情单独引用。检查模型和动作是否穿过门框。"],
+      "en": ["CT - SWAT - M72 LAW mission actor.", "Name the actor swat_law for scene references. Check clearance through door frames."]
+    },
+    "monster_ct_swat_machinegun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT 机枪手，用于单人任务场景。", "给这个角色取名 swat_machinegun，方便剧情单独引用。预留模型转身的空间，核对 skin。"],
+      "en": ["CT - SWAT - Machine Gun mission actor.", "Name the actor swat_machinegun for scene references. Leave turning space and check skin."]
+    },
+    "monster_ct_swat_melee": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT 近战角色，用于单人任务场景。", "给这个角色取名 swat_melee，方便剧情单独引用。检查到下一个导航点的通路。"],
+      "en": ["CT - SWAT - Melee mission actor.", "Name the actor swat_melee for scene references. Check the route to the next navigation node."]
+    },
+    "monster_ct_swat_mp5": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT MP5 角色，用于单人任务场景。", "给这个角色取名 swat_mp5，方便剧情单独引用。用 angles 调整角色出场时的朝向。"],
+      "en": ["CT - SWAT - MP5 mission actor.", "Name the actor swat_mp5 for scene references. Set the initial facing with angles."]
+    },
+    "monster_ct_swat_pistol": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT 手枪角色，用于单人任务场景。", "给这个角色取名 swat_pistol，方便剧情单独引用。放在剧情起点，核对 model 与默认外观。"],
+      "en": ["CT - SWAT - Pistol mission actor.", "Name the actor swat_pistol for scene references. Place at scene start and verify model and appearance."]
+    },
+    "monster_ct_swat_shotgun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "TriggerCondition"],
+      "zh-CN": ["反恐方 SWAT 霰弹枪角色，用于单人任务场景。", "给这个角色取名 swat_shotgun，方便剧情单独引用。给角色起名并检查剧情触发条件 TriggerCondition。"],
+      "en": ["CT - SWAT - Shotgun mission actor.", "Name the actor swat_shotgun for scene references. Name the actor and check TriggerCondition for scripted events."]
+    },
+    "monster_ct_swat_smg": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT 冲锋枪角色，用于单人任务场景。", "给这个角色取名 swat_smg，方便剧情单独引用。检查角色的 classtype 和初始姿态。"],
+      "en": ["CT - SWAT - SMG mission actor.", "Name the actor swat_smg for scene references. Check classtype and the initial pose."]
+    },
+    "monster_ct_swat_sniperrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["反恐方 SWAT 狙击步枪角色，用于单人任务场景。", "给这个角色取名 swat_sniperrifle，方便剧情单独引用。把模型放在平台表面上方，检查脚下和头顶净空。"],
+      "en": ["CT - SWAT - Sniper Rifle mission actor.", "Name the actor swat_sniperrifle for scene references. Place above a platform and check foot and head clearance."]
+    },
+    "monster_hostage": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["rescuetarget", "skin", "head"],
+      "zh-CN": ["任务中的可救援人质。", "用 rescuetarget 连接救援后的事件，skin 和 head 设置人质外观。"],
+      "en": ["Mission hostage.", "Link rescuetarget to the rescue event and choose skin and head."]
+    },
+    "monster_npc": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["model", "classtype", "targetname"],
+      "zh-CN": ["可指定模型和分类的剧情人物。", "给人物命名，选择已有的 model，再核对 classtype 与剧情阵营是否一致。"],
+      "en": ["Custom mission actor.", "Name the actor, choose an existing model and match classtype to the intended faction."]
+    },
+    "monster_npc_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["model", "pose"],
+      "zh-CN": ["静态倒地人物。", "在 model 选人物模型，pose 选姿势，检查手脚与地面接触。"],
+      "en": ["Fallen NPC.", "Choose model and pose and check ground contact at hands and feet."]
+    },
+    "monster_terrorist_arctic_assaultrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组步枪手，用于单人任务场景。", "给这个角色取名 arctic_assaultrifle，方便剧情单独引用。检查模型的 body 与 skin 是否相配。"],
+      "en": ["Terrorist - Arctic - Assault Rifle mission actor.", "Name the actor arctic_assaultrifle for scene references. Match the body and skin settings."]
+    },
+    "monster_terrorist_arctic_grenader": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["hegrenadeonly", "classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组掷弹兵，用于单人任务场景。", "给这个角色取名 arctic_grenader，方便剧情单独引用。核对 hegrenadeonly 开关与角色分类。"],
+      "en": ["Terrorist - Arctic - Grenadier mission actor.", "Name the actor arctic_grenader for scene references. Review hegrenadeonly and the actor class."]
+    },
+    "monster_terrorist_arctic_kamikaze": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组冲锋角色，用于单人任务场景。", "给这个角色取名 arctic_kamikaze，方便剧情单独引用。核对 classtype，给角色留出完整站位。"],
+      "en": ["Terrorist - Arctic - Kamikaze mission actor.", "Name the actor arctic_kamikaze for scene references. Check classtype and leave standing room."]
+    },
+    "monster_terrorist_arctic_law": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组LAW 装备角色，用于单人任务场景。", "给这个角色取名 arctic_law，方便剧情单独引用。检查模型和动作是否穿过门框。"],
+      "en": ["Terrorist - Arctic - M72 LAW mission actor.", "Name the actor arctic_law for scene references. Check clearance through door frames."]
+    },
+    "monster_terrorist_arctic_machinegun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组机枪手，用于单人任务场景。", "给这个角色取名 arctic_machinegun，方便剧情单独引用。预留模型转身的空间，核对 skin。"],
+      "en": ["Terrorist - Arctic - Machine Gun mission actor.", "Name the actor arctic_machinegun for scene references. Leave turning space and check skin."]
+    },
+    "monster_terrorist_arctic_melee": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组近战角色，用于单人任务场景。", "给这个角色取名 arctic_melee，方便剧情单独引用。检查到下一个导航点的通路。"],
+      "en": ["Terrorist - Arctic - Melee mission actor.", "Name the actor arctic_melee for scene references. Check the route to the next navigation node."]
+    },
+    "monster_terrorist_arctic_mp5": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组MP5 角色，用于单人任务场景。", "给这个角色取名 arctic_mp5，方便剧情单独引用。用 angles 调整角色出场时的朝向。"],
+      "en": ["Terrorist - Arctic - MP5 mission actor.", "Name the actor arctic_mp5 for scene references. Set the initial facing with angles."]
+    },
+    "monster_terrorist_arctic_pistol": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组手枪角色，用于单人任务场景。", "给这个角色取名 arctic_pistol，方便剧情单独引用。放在剧情起点，核对 model 与默认外观。"],
+      "en": ["Terrorist - Arctic - Pistol mission actor.", "Name the actor arctic_pistol for scene references. Place at scene start and verify model and appearance."]
+    },
+    "monster_terrorist_arctic_shotgun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "TriggerCondition"],
+      "zh-CN": ["恐怖分子雪地组霰弹枪角色，用于单人任务场景。", "给这个角色取名 arctic_shotgun，方便剧情单独引用。给角色起名并检查剧情触发条件 TriggerCondition。"],
+      "en": ["Terrorist - Arctic - Shotgun mission actor.", "Name the actor arctic_shotgun for scene references. Name the actor and check TriggerCondition for scripted events."]
+    },
+    "monster_terrorist_arctic_smg": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组冲锋枪角色，用于单人任务场景。", "给这个角色取名 arctic_smg，方便剧情单独引用。检查角色的 classtype 和初始姿态。"],
+      "en": ["Terrorist - Arctic - SMG mission actor.", "Name the actor arctic_smg for scene references. Check classtype and the initial pose."]
+    },
+    "monster_terrorist_arctic_sniperrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子雪地组狙击步枪角色，用于单人任务场景。", "给这个角色取名 arctic_sniperrifle，方便剧情单独引用。把模型放在平台表面上方，检查脚下和头顶净空。"],
+      "en": ["Terrorist - Arctic - Sniper Rifle mission actor.", "Name the actor arctic_sniperrifle for scene references. Place above a platform and check foot and head clearance."]
+    },
+    "monster_terrorist_desert_assaultrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组步枪手，用于单人任务场景。", "给这个角色取名 desert_assaultrifle，方便剧情单独引用。检查模型的 body 与 skin 是否相配。"],
+      "en": ["Terrorist - Desert - Assault Rifle mission actor.", "Name the actor desert_assaultrifle for scene references. Match the body and skin settings."]
+    },
+    "monster_terrorist_desert_grenader": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["hegrenadeonly", "classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组掷弹兵，用于单人任务场景。", "给这个角色取名 desert_grenader，方便剧情单独引用。核对 hegrenadeonly 开关与角色分类。"],
+      "en": ["Terrorist - Desert - Grenadier mission actor.", "Name the actor desert_grenader for scene references. Review hegrenadeonly and the actor class."]
+    },
+    "monster_terrorist_desert_kamikaze": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组冲锋角色，用于单人任务场景。", "给这个角色取名 desert_kamikaze，方便剧情单独引用。核对 classtype，给角色留出完整站位。"],
+      "en": ["Terrorist - Desert - Kamikaze mission actor.", "Name the actor desert_kamikaze for scene references. Check classtype and leave standing room."]
+    },
+    "monster_terrorist_desert_law": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组LAW 装备角色，用于单人任务场景。", "给这个角色取名 desert_law，方便剧情单独引用。检查模型和动作是否穿过门框。"],
+      "en": ["Terrorist - Desert - M72 LAW mission actor.", "Name the actor desert_law for scene references. Check clearance through door frames."]
+    },
+    "monster_terrorist_desert_machinegun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组机枪手，用于单人任务场景。", "给这个角色取名 desert_machinegun，方便剧情单独引用。预留模型转身的空间，核对 skin。"],
+      "en": ["Terrorist - Desert - Machine Gun mission actor.", "Name the actor desert_machinegun for scene references. Leave turning space and check skin."]
+    },
+    "monster_terrorist_desert_melee": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组近战角色，用于单人任务场景。", "给这个角色取名 desert_melee，方便剧情单独引用。检查到下一个导航点的通路。"],
+      "en": ["Terrorist - Desert - Melee mission actor.", "Name the actor desert_melee for scene references. Check the route to the next navigation node."]
+    },
+    "monster_terrorist_desert_mp5": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组MP5 角色，用于单人任务场景。", "给这个角色取名 desert_mp5，方便剧情单独引用。用 angles 调整角色出场时的朝向。"],
+      "en": ["Terrorist - Desert - MP5 mission actor.", "Name the actor desert_mp5 for scene references. Set the initial facing with angles."]
+    },
+    "monster_terrorist_desert_pistol": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组手枪角色，用于单人任务场景。", "给这个角色取名 desert_pistol，方便剧情单独引用。放在剧情起点，核对 model 与默认外观。"],
+      "en": ["Terrorist - Desert - Pistol mission actor.", "Name the actor desert_pistol for scene references. Place at scene start and verify model and appearance."]
+    },
+    "monster_terrorist_desert_shotgun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "TriggerCondition"],
+      "zh-CN": ["恐怖分子沙漠组霰弹枪角色，用于单人任务场景。", "给这个角色取名 desert_shotgun，方便剧情单独引用。给角色起名并检查剧情触发条件 TriggerCondition。"],
+      "en": ["Terrorist - Desert - Shotgun mission actor.", "Name the actor desert_shotgun for scene references. Name the actor and check TriggerCondition for scripted events."]
+    },
+    "monster_terrorist_desert_smg": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组冲锋枪角色，用于单人任务场景。", "给这个角色取名 desert_smg，方便剧情单独引用。检查角色的 classtype 和初始姿态。"],
+      "en": ["Terrorist - Desert - SMG mission actor.", "Name the actor desert_smg for scene references. Check classtype and the initial pose."]
+    },
+    "monster_terrorist_desert_sniperrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子沙漠组狙击步枪角色，用于单人任务场景。", "给这个角色取名 desert_sniperrifle，方便剧情单独引用。把模型放在平台表面上方，检查脚下和头顶净空。"],
+      "en": ["Terrorist - Desert - Sniper Rifle mission actor.", "Name the actor desert_sniperrifle for scene references. Place above a platform and check foot and head clearance."]
+    },
+    "monster_terrorist_jungle_assaultrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组步枪手，用于单人任务场景。", "给这个角色取名 jungle_assaultrifle，方便剧情单独引用。检查模型的 body 与 skin 是否相配。"],
+      "en": ["Terrorist - Jungle - Assault Rifle mission actor.", "Name the actor jungle_assaultrifle for scene references. Match the body and skin settings."]
+    },
+    "monster_terrorist_jungle_grenader": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["hegrenadeonly", "classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组掷弹兵，用于单人任务场景。", "给这个角色取名 jungle_grenader，方便剧情单独引用。核对 hegrenadeonly 开关与角色分类。"],
+      "en": ["Terrorist - Jungle - Grenadier mission actor.", "Name the actor jungle_grenader for scene references. Review hegrenadeonly and the actor class."]
+    },
+    "monster_terrorist_jungle_kamikaze": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组冲锋角色，用于单人任务场景。", "给这个角色取名 jungle_kamikaze，方便剧情单独引用。核对 classtype，给角色留出完整站位。"],
+      "en": ["Terrorist - Jungle - Kamikaze mission actor.", "Name the actor jungle_kamikaze for scene references. Check classtype and leave standing room."]
+    },
+    "monster_terrorist_jungle_law": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组LAW 装备角色，用于单人任务场景。", "给这个角色取名 jungle_law，方便剧情单独引用。检查模型和动作是否穿过门框。"],
+      "en": ["Terrorist - Jungle - M72 LAW mission actor.", "Name the actor jungle_law for scene references. Check clearance through door frames."]
+    },
+    "monster_terrorist_jungle_machinegun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组机枪手，用于单人任务场景。", "给这个角色取名 jungle_machinegun，方便剧情单独引用。预留模型转身的空间，核对 skin。"],
+      "en": ["Terrorist - Jungle - Machine Gun mission actor.", "Name the actor jungle_machinegun for scene references. Leave turning space and check skin."]
+    },
+    "monster_terrorist_jungle_melee": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组近战角色，用于单人任务场景。", "给这个角色取名 jungle_melee，方便剧情单独引用。检查到下一个导航点的通路。"],
+      "en": ["Terrorist - Jungle - Melee mission actor.", "Name the actor jungle_melee for scene references. Check the route to the next navigation node."]
+    },
+    "monster_terrorist_jungle_mp5": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组MP5 角色，用于单人任务场景。", "给这个角色取名 jungle_mp5，方便剧情单独引用。用 angles 调整角色出场时的朝向。"],
+      "en": ["Terrorist - Jungle - MP5 mission actor.", "Name the actor jungle_mp5 for scene references. Set the initial facing with angles."]
+    },
+    "monster_terrorist_jungle_pistol": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组手枪角色，用于单人任务场景。", "给这个角色取名 jungle_pistol，方便剧情单独引用。放在剧情起点，核对 model 与默认外观。"],
+      "en": ["Terrorist - Jungle - Pistol mission actor.", "Name the actor jungle_pistol for scene references. Place at scene start and verify model and appearance."]
+    },
+    "monster_terrorist_jungle_shotgun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "TriggerCondition"],
+      "zh-CN": ["恐怖分子丛林组霰弹枪角色，用于单人任务场景。", "给这个角色取名 jungle_shotgun，方便剧情单独引用。给角色起名并检查剧情触发条件 TriggerCondition。"],
+      "en": ["Terrorist - Jungle - Shotgun mission actor.", "Name the actor jungle_shotgun for scene references. Name the actor and check TriggerCondition for scripted events."]
+    },
+    "monster_terrorist_jungle_smg": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组冲锋枪角色，用于单人任务场景。", "给这个角色取名 jungle_smg，方便剧情单独引用。检查角色的 classtype 和初始姿态。"],
+      "en": ["Terrorist - Jungle - SMG mission actor.", "Name the actor jungle_smg for scene references. Check classtype and the initial pose."]
+    },
+    "monster_terrorist_jungle_sniperrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子丛林组狙击步枪角色，用于单人任务场景。", "给这个角色取名 jungle_sniperrifle，方便剧情单独引用。把模型放在平台表面上方，检查脚下和头顶净空。"],
+      "en": ["Terrorist - Jungle - Sniper Rifle mission actor.", "Name the actor jungle_sniperrifle for scene references. Place above a platform and check foot and head clearance."]
+    },
+    "monster_terrorist_russian_assaultrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组步枪手，用于单人任务场景。", "给这个角色取名 russian_assaultrifle，方便剧情单独引用。检查模型的 body 与 skin 是否相配。"],
+      "en": ["Terrorist - Russian - Assault Rifle mission actor.", "Name the actor russian_assaultrifle for scene references. Match the body and skin settings."]
+    },
+    "monster_terrorist_russian_grenader": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["hegrenadeonly", "classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组掷弹兵，用于单人任务场景。", "给这个角色取名 russian_grenader，方便剧情单独引用。核对 hegrenadeonly 开关与角色分类。"],
+      "en": ["Terrorist - Russian - Grenadier mission actor.", "Name the actor russian_grenader for scene references. Review hegrenadeonly and the actor class."]
+    },
+    "monster_terrorist_russian_kamikaze": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组冲锋角色，用于单人任务场景。", "给这个角色取名 russian_kamikaze，方便剧情单独引用。核对 classtype，给角色留出完整站位。"],
+      "en": ["Terrorist - Russian - Kamikaze mission actor.", "Name the actor russian_kamikaze for scene references. Check classtype and leave standing room."]
+    },
+    "monster_terrorist_russian_law": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组LAW 装备角色，用于单人任务场景。", "给这个角色取名 russian_law，方便剧情单独引用。检查模型和动作是否穿过门框。"],
+      "en": ["Terrorist - Russian - M72 LAW mission actor.", "Name the actor russian_law for scene references. Check clearance through door frames."]
+    },
+    "monster_terrorist_russian_machinegun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组机枪手，用于单人任务场景。", "给这个角色取名 russian_machinegun，方便剧情单独引用。预留模型转身的空间，核对 skin。"],
+      "en": ["Terrorist - Russian - Machine Gun mission actor.", "Name the actor russian_machinegun for scene references. Leave turning space and check skin."]
+    },
+    "monster_terrorist_russian_melee": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组近战角色，用于单人任务场景。", "给这个角色取名 russian_melee，方便剧情单独引用。检查到下一个导航点的通路。"],
+      "en": ["Terrorist - Russian - Melee mission actor.", "Name the actor russian_melee for scene references. Check the route to the next navigation node."]
+    },
+    "monster_terrorist_russian_mp5": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组MP5 角色，用于单人任务场景。", "给这个角色取名 russian_mp5，方便剧情单独引用。用 angles 调整角色出场时的朝向。"],
+      "en": ["Terrorist - Russian - MP5 mission actor.", "Name the actor russian_mp5 for scene references. Set the initial facing with angles."]
+    },
+    "monster_terrorist_russian_pistol": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组手枪角色，用于单人任务场景。", "给这个角色取名 russian_pistol，方便剧情单独引用。放在剧情起点，核对 model 与默认外观。"],
+      "en": ["Terrorist - Russian - Pistol mission actor.", "Name the actor russian_pistol for scene references. Place at scene start and verify model and appearance."]
+    },
+    "monster_terrorist_russian_shotgun": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "TriggerCondition"],
+      "zh-CN": ["恐怖分子俄罗斯组霰弹枪角色，用于单人任务场景。", "给这个角色取名 russian_shotgun，方便剧情单独引用。给角色起名并检查剧情触发条件 TriggerCondition。"],
+      "en": ["Terrorist - Russian - Shotgun mission actor.", "Name the actor russian_shotgun for scene references. Name the actor and check TriggerCondition for scripted events."]
+    },
+    "monster_terrorist_russian_smg": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组冲锋枪角色，用于单人任务场景。", "给这个角色取名 russian_smg，方便剧情单独引用。检查角色的 classtype 和初始姿态。"],
+      "en": ["Terrorist - Russian - SMG mission actor.", "Name the actor russian_smg for scene references. Check classtype and the initial pose."]
+    },
+    "monster_terrorist_russian_sniperrifle": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["classtype", "Angles", "skin"],
+      "zh-CN": ["恐怖分子俄罗斯组狙击步枪角色，用于单人任务场景。", "给这个角色取名 russian_sniperrifle，方便剧情单独引用。把模型放在平台表面上方，检查脚下和头顶净空。"],
+      "en": ["Terrorist - Russian - Sniper Rifle mission actor.", "Name the actor russian_sniperrifle for scene references. Place above a platform and check foot and head clearance."]
+    },
+    "trigger_cdaudio": {
+      "kind": "pointclass",
+      "group": "声音",
+      "fields": ["trackname", "loop"],
+      "zh-CN": ["收到信号后播放音乐音轨。", "在 trackname 填音轨名，短过场先关闭 loop，避免循环播放。"],
+      "en": ["Triggered music track.", "Set trackname and disable loop for a short scene."]
+    },
+    "trigger_changekeyvalue": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "angles"],
+      "zh-CN": ["触发后调整目标实体的属性。", "在 target 指定要改的实体。只改朝向时设置 angles，留空表示不改该项。"],
+      "en": ["Changes target properties.", "Set target to the object to edit. Set angles to rotate it or leave that field empty to keep its orientation."]
+    },
+    "trigger_counter": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["count", "target"],
+      "zh-CN": ["点式计数器，收到足够信号才触发。", "把 count 设为 2，让两个开关指向它，target 填完成后要启动的实体名。"],
+      "en": ["Point counter.", "Set count to 2, direct two switches to it and set target to the completion event."]
+    },
+    "trigger_endmission": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["nextmap", "music"],
+      "zh-CN": ["任务结束时选择后续地图和音乐。", "在 nextmap 核对下一关的名字，music 选结尾音乐，再连接最后一个任务目标。"],
+      "en": ["Mission ending.", "Set nextmap, select ending music and link from the last objective."]
+    },
+    "trigger_freezeplayer": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname"],
+      "zh-CN": ["剧情期间控制玩家行动的开关。", "命名为 scene_lock，让过场事件引用这个名字，检查结束时能否恢复行动。"],
+      "en": ["Player movement control.", "Name it scene_lock and reference it from a cutscene. Check that movement returns afterward."]
+    },
+    "trigger_hud": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["display", "targetname"],
+      "zh-CN": ["切换屏幕上的游戏信息显示。", "给过场开头和结尾各设一个触发点，核对 display 的显示与隐藏选项。"],
+      "en": ["HUD visibility switch.", "Check display settings for separate hide and restore events around the scene."]
+    },
+    "trigger_killtarget": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "targetname"],
+      "zh-CN": ["触发后移除指定的游戏实体。", "用唯一的 targetname 标记临时道具，把名字填入 target，避免误选同名对象。"],
+      "en": ["Removes an entity on activation.", "Give the temporary prop a unique name and put it in target. Check for duplicate names."]
+    },
+    "trigger_objective": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["objective", "state", "notransition"],
+      "zh-CN": ["更新关卡任务目标。", "在 objective 填当前地图 .seq 中已有的目标名。定义对 state 标注存疑，先核对任务脚本。"],
+      "en": ["Mission objective update.", "Use an objective from the map's .seq file. Check the script for state because the FGD marks it uncertain."]
+    },
+    "trigger_sequence": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["sequence_file", "sequence_id", "spawnflags"],
+      "zh-CN": ["从序列文件启动指定演出。", "在 sequence_file 填实际 .seq 文件，在 sequence_id 填文件中的序列名，再核对是否只触发一次。"],
+      "en": ["Starts a named sequence.", "Choose an existing .seq in sequence_file, set sequence_id to an entry inside it and check the once flag."]
+    },
+    "trigger_stealth": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["showicon", "cover"],
+      "zh-CN": ["潜行状态相关区域。", "用固体框出隐蔽位置，检查 showicon 图标开关和 cover 选项。"],
+      "en": ["Stealth zone.", "Enclose the hiding spot and review showicon and cover."]
+    },
+    "trigger_usetool": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["toolname", "target", "tooltarget"],
+      "zh-CN": ["指定玩家可以使用任务工具的位置。", "用固体框住交互点，在 toolname 选相机等道具，target 接使用成功后的事件。"],
+      "en": ["Mission tool interaction zone.", "Cover the interaction spot, select a tool such as the camera in toolname and link target to the success event."]
+    },
+    "weapon_ak47": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的AK47步枪。", "将 weapon_ak47 放在方便接近的补给架上，另放 ammo_762nato 作为配套弹药。"],
+      "en": ["AK47 pickup.", "Place weapon_ak47 on a reachable supply shelf and add ammo_762nato for a refill."]
+    },
+    "weapon_aug": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的AUG步枪。", "将 weapon_aug 放在方便接近的补给架上，另放 ammo_556nato 作为配套弹药。"],
+      "en": ["AUG pickup.", "Place weapon_aug on a reachable supply shelf and add ammo_556nato for a refill."]
+    },
+    "weapon_awp": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的AWP狙击步枪。", "将 weapon_awp 放在方便接近的补给架上，另放 ammo_338magnum 作为配套弹药。"],
+      "en": ["AWP/AWM pickup.", "Place weapon_awp on a reachable supply shelf and add ammo_338magnum for a refill."]
+    },
+    "weapon_blowtorch": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["任务焊炬。", "在维修任务的工具台放置，核对 trigger_usetool 支持的工具列表。"],
+      "en": ["Blow Torch.", "Place on a maintenance bench and check the trigger_usetool list."]
+    },
+    "weapon_briefcase": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["任务公文包。", "给公文包留出单独拾取的位置，检查交付任务引用。"],
+      "en": ["Briefcase.", "Reserve a separate pickup space and check delivery references."]
+    },
+    "weapon_camera": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["任务相机。", "在拍照点前布置，检查交互区 toolname 是否选 weapon_camera。"],
+      "en": ["Camera.", "Place before the photo objective and verify weapon_camera in toolname."]
+    },
+    "weapon_deagle": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的沙漠之鹰手枪。", "将 weapon_deagle 放在方便接近的补给架上，另放 ammo_50ae 作为配套弹药。"],
+      "en": ["Deagle pistol pickup.", "Place weapon_deagle on a reachable supply shelf and add ammo_50ae for a refill."]
+    },
+    "weapon_elite": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的双持手枪。", "将 weapon_elite 放在方便接近的补给架上，另放 ammo_9mm 作为配套弹药。"],
+      "en": ["Elite pistol pickup.", "Place weapon_elite on a reachable supply shelf and add ammo_9mm for a refill."]
+    },
+    "weapon_famas": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的FAMAS步枪。", "将 weapon_famas 放在方便接近的补给架上，另放 ammo_556nato 作为配套弹药。"],
+      "en": ["FAMAS pickup.", "Place weapon_famas on a reachable supply shelf and add ammo_556nato for a refill."]
+    },
+    "weapon_fiberopticcamera": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["光纤观察相机。", "放在观察点前，对照 trigger_usetool 的 toolname 选择光纤相机。"],
+      "en": ["Fiber-Optic Camera.", "Place before the viewpoint and select the fiber-optic camera in toolname."]
+    },
+    "weapon_fiveseven": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的Five-SeveN手枪。", "将 weapon_fiveseven 放在方便接近的补给架上，另放 ammo_57mm 作为配套弹药。"],
+      "en": ["Fiveseven pickup.", "Place weapon_fiveseven on a reachable supply shelf and add ammo_57mm for a refill."]
+    },
+    "weapon_flashbang": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["闪光弹拾取物。", "在补给点检查外观，避免和 weapon_smokegrenade 放在同一坐标。"],
+      "en": ["Flashbang.", "Set aside a pickup position clear of weapon_smokegrenade."]
+    },
+    "weapon_g3sg1": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的G3SG1步枪。", "将 weapon_g3sg1 放在方便接近的补给架上，另放 ammo_762nato 作为配套弹药。"],
+      "en": ["G3SG1 pickup.", "Place weapon_g3sg1 on a reachable supply shelf and add ammo_762nato for a refill."]
+    },
+    "weapon_galil": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的Galil步枪。", "将 weapon_galil 放在方便接近的补给架上，另放 ammo_556nato 作为配套弹药。"],
+      "en": ["Galil pickup.", "Place weapon_galil on a reachable supply shelf and add ammo_556nato for a refill."]
+    },
+    "weapon_glock18": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的Glock18手枪。", "将 weapon_glock18 放在方便接近的补给架上，另放 ammo_9mm 作为配套弹药。"],
+      "en": ["Glock 18 pickup.", "Place weapon_glock18 on a reachable supply shelf and add ammo_9mm for a refill."]
+    },
+    "weapon_hegrenade": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["高爆手雷拾取物。", "在补给桌放置，和已激活的实体 monster_handgrenade 区分。"],
+      "en": ["HE Grenade.", "Use for a supply pickup rather than a live grenade."]
+    },
+    "weapon_knife": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["小刀拾取物。", "把小刀放在较浅的台面上，从玩家经过的方向确认能看见模型。"],
+      "en": ["Knife pickup.", "Place on a shallow shelf and check visibility from the approach."]
+    },
+    "weapon_laws": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["M72 LAW 拾取物。", "检查长模型是否伸进后墙以及玩家能否接近。"],
+      "en": ["M72 LAW.", "Keep the long model clear of the rear wall and accessible."]
+    },
+    "weapon_m249": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的M249机枪。", "将 weapon_m249 放在方便接近的补给架上，另放 ammo_556natobox 作为配套弹药。"],
+      "en": ["m249 pickup.", "Place weapon_m249 on a reachable supply shelf and add ammo_556natobox for a refill."]
+    },
+    "weapon_m3": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["M3 霰弹枪拾取物。", "在物资架放置 M3，检查与自动版本 weapon_xm1014 的区别。"],
+      "en": ["M3.", "Set the M3 on a shelf and compare with weapon_xm1014."]
+    },
+    "weapon_m4a1": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的M4A1步枪。", "将 weapon_m4a1 放在方便接近的补给架上，另放 ammo_556nato 作为配套弹药。"],
+      "en": ["M4A1 Colt pickup.", "Place weapon_m4a1 on a reachable supply shelf and add ammo_556nato for a refill."]
+    },
+    "weapon_m60": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的M60机枪。", "将 weapon_m60 放在方便接近的补给架上，另放 ammo_762natobox 作为配套弹药。"],
+      "en": ["M60 pickup.", "Place weapon_m60 on a reachable supply shelf and add ammo_762natobox for a refill."]
+    },
+    "weapon_mac10": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的MAC10冲锋枪。", "将 weapon_mac10 放在方便接近的补给架上，另放 ammo_45acp 作为配套弹药。"],
+      "en": ["MAC10 pickup.", "Place weapon_mac10 on a reachable supply shelf and add ammo_45acp for a refill."]
+    },
+    "weapon_mp5navy": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的MP5冲锋枪。", "将 weapon_mp5navy 放在方便接近的补给架上，另放 ammo_9mm 作为配套弹药。"],
+      "en": ["MP5 pickup.", "Place weapon_mp5navy on a reachable supply shelf and add ammo_9mm for a refill."]
+    },
+    "weapon_p228": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的P228手枪。", "将 weapon_p228 放在方便接近的补给架上，另放 ammo_357sig 作为配套弹药。"],
+      "en": ["P-228 pickup.", "Place weapon_p228 on a reachable supply shelf and add ammo_357sig for a refill."]
+    },
+    "weapon_p90": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的P90冲锋枪。", "将 weapon_p90 放在方便接近的补给架上，另放 ammo_57mm 作为配套弹药。"],
+      "en": ["P90 pickup.", "Place weapon_p90 on a reachable supply shelf and add ammo_57mm for a refill."]
+    },
+    "weapon_radio": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["任务无线电。", "在通讯任务前放置，配套交互区的 toolname 选 weapon_radio。"],
+      "en": ["Radio.", "Place before the communication objective and choose weapon_radio in toolname."]
+    },
+    "weapon_radiocontrolledbomb": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["任务用遥控装置拾取物。", "核对剧情需要的道具类名，并检查交互区的 rcbombtarget 引用。"],
+      "en": ["RC Bomb.", "Check the mission item class and the interaction area's rcbombtarget."]
+    },
+    "weapon_scout": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的Scout步枪。", "将 weapon_scout 放在方便接近的补给架上，另放 ammo_762nato 作为配套弹药。"],
+      "en": ["Scout pickup.", "Place weapon_scout on a reachable supply shelf and add ammo_762nato for a refill."]
+    },
+    "weapon_sg550": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的SG550步枪。", "将 weapon_sg550 放在方便接近的补给架上，另放 ammo_556nato 作为配套弹药。"],
+      "en": ["G550 pickup.", "Place weapon_sg550 on a reachable supply shelf and add ammo_556nato for a refill."]
+    },
+    "weapon_sg552": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的SG552步枪。", "将 weapon_sg552 放在方便接近的补给架上，另放 ammo_556nato 作为配套弹药。"],
+      "en": ["G552 pickup.", "Place weapon_sg552 on a reachable supply shelf and add ammo_556nato for a refill."]
+    },
+    "weapon_shieldgun": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["防护盾拾取物。", "为较高的盾牌留出展示空间，检查拾取点是否被挡住。"],
+      "en": ["Shield.", "Leave room for the tall shield and check pickup access."]
+    },
+    "weapon_smokegrenade": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["烟雾弹拾取物。", "在补给点与 weapon_flashbang 分开，核对两种物品的模型。"],
+      "en": ["Smoke Grenade.", "Separate from weapon_flashbang and compare both models."]
+    },
+    "weapon_tmp": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的TMP冲锋枪。", "将 weapon_tmp 放在方便接近的补给架上，另放 ammo_9mm 作为配套弹药。"],
+      "en": ["TMP pickup.", "Place weapon_tmp on a reachable supply shelf and add ammo_9mm for a refill."]
+    },
+    "weapon_ump45": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的UMP45冲锋枪。", "将 weapon_ump45 放在方便接近的补给架上，另放 ammo_45acp 作为配套弹药。"],
+      "en": ["UMP45 pickup.", "Place weapon_ump45 on a reachable supply shelf and add ammo_45acp for a refill."]
+    },
+    "weapon_usp": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles", "target"],
+      "zh-CN": ["可拾取的USP手枪。", "将 weapon_usp 放在方便接近的补给架上，另放 ammo_45acp 作为配套弹药。"],
+      "en": ["USP pickup.", "Place weapon_usp on a reachable supply shelf and add ammo_45acp for a refill."]
+    },
+    "weapon_xm1014": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["Angles"],
+      "zh-CN": ["自动霰弹枪拾取物。", "在补给箱旁放置，核对 XM1014 的模型与朝向。"],
+      "en": ["XM1014.", "Check the XM1014 model and orientation beside a supply crate."]
+    }
+  },
+  "Day of Defeat": {
+    "ammo_30cal": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": [".30机枪弹药补给。", "在拿到 weapon_30cal 后的路线上放置 ammo_30cal，确认能单独拾取。"],
+      "en": ["30 cal ammunition.", "Place ammo_30cal along the route after weapon_30cal. Leave room to collect it separately."]
+    },
+    "ammo_bar": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["BAR自动步枪弹药补给。", "在拿到 weapon_bar 后的路线上放置 ammo_bar，确认能单独拾取。"],
+      "en": ["BAR ammunition.", "Place ammo_bar along the route after weapon_bar. Leave room to collect it separately."]
+    },
+    "ammo_bazooka": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["巴祖卡弹药补给。", "在拿到 weapon_bazooka 后的路线上放置 ammo_bazooka，确认能单独拾取。"],
+      "en": ["Bazooka ammunition.", "Place ammo_bazooka along the route after weapon_bazooka. Leave room to collect it separately."]
+    },
+    "ammo_bren": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["布伦轻机枪弹药补给。", "在拿到 weapon_bren 后的路线上放置 ammo_bren，确认能单独拾取。"],
+      "en": ["Bren ammunition.", "Place ammo_bren along the route after weapon_bren. Leave room to collect it separately."]
+    },
+    "ammo_colt": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["柯尔特手枪弹药补给。", "在拿到 weapon_colt 后的路线上放置 ammo_colt，确认能单独拾取。"],
+      "en": ["Colt ammunition.", "Place ammo_colt along the route after weapon_colt. Leave room to collect it separately."]
+    },
+    "ammo_enfield": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["恩菲尔德步枪弹药补给。", "在拿到 weapon_enfield 后的路线上放置 ammo_enfield，确认能单独拾取。"],
+      "en": ["Enfield ammunition.", "Place ammo_enfield along the route after weapon_enfield. Leave room to collect it separately."]
+    },
+    "ammo_garand": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["加兰德步枪弹药补给。", "在拿到 weapon_garand 后的路线上放置 ammo_garand，确认能单独拾取。"],
+      "en": ["Garand ammunition.", "Place ammo_garand along the route after weapon_garand. Leave room to collect it separately."]
+    },
+    "ammo_gewehr": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["K98狙击步枪弹药补给。", "在拿到 weapon_gewehr 后的路线上放置 ammo_gewehr，确认能单独拾取。"],
+      "en": ["K98 Sniper ammunition.", "Place ammo_gewehr along the route after weapon_gewehr. Leave room to collect it separately."]
+    },
+    "ammo_kar": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["KAR步枪弹药补给。", "在拿到 weapon_kar 后的路线上放置 ammo_kar，确认能单独拾取。"],
+      "en": ["KAR ammunition.", "Place ammo_kar along the route after weapon_kar. Leave room to collect it separately."]
+    },
+    "ammo_luger": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["鲁格手枪弹药补给。", "在拿到 weapon_luger 后的路线上放置 ammo_luger，确认能单独拾取。"],
+      "en": ["Luger ammunition.", "Place ammo_luger along the route after weapon_luger. Leave room to collect it separately."]
+    },
+    "ammo_m1carbine": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["M1卡宾枪弹药补给。", "在拿到 weapon_m1carbine 后的路线上放置 ammo_m1carbine，确认能单独拾取。"],
+      "en": ["M1 Carbine ammunition.", "Place ammo_m1carbine along the route after weapon_m1carbine. Leave room to collect it separately."]
+    },
+    "ammo_mg34": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["MG34机枪弹药补给。", "在拿到 weapon_mg34 后的路线上放置 ammo_mg34，确认能单独拾取。"],
+      "en": ["MG34 ammunition.", "Place ammo_mg34 along the route after weapon_mg34. Leave room to collect it separately."]
+    },
+    "ammo_mg42": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["MG42机枪弹药补给。", "在拿到 weapon_mg42 后的路线上放置 ammo_mg42，确认能单独拾取。"],
+      "en": ["MG42 ammunition.", "Place ammo_mg42 along the route after weapon_mg42. Leave room to collect it separately."]
+    },
+    "ammo_mp40": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["MP40冲锋枪弹药补给。", "在拿到 weapon_mp40 后的路线上放置 ammo_mp40，确认能单独拾取。"],
+      "en": ["MP40 ammunition.", "Place ammo_mp40 along the route after weapon_mp40. Leave room to collect it separately."]
+    },
+    "ammo_mp44": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["MP44步枪弹药补给。", "在拿到 weapon_mp44 后的路线上放置 ammo_mp44，确认能单独拾取。"],
+      "en": ["MP44 ammunition.", "Place ammo_mp44 along the route after weapon_mp44. Leave room to collect it separately."]
+    },
+    "ammo_piat": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["PIAT弹药补给。", "在拿到 weapon_piat 后的路线上放置 ammo_piat，确认能单独拾取。"],
+      "en": ["PIAT ammunition.", "Place ammo_piat along the route after weapon_piat. Leave room to collect it separately."]
+    },
+    "ammo_pschreck": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["坦克杀手弹药补给。", "在拿到 weapon_pschreck 后的路线上放置 ammo_pschreck，确认能单独拾取。"],
+      "en": ["Panzerschreck ammunition.", "Place ammo_pschreck along the route after weapon_pschreck. Leave room to collect it separately."]
+    },
+    "ammo_spring": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["春田狙击步枪弹药补给。", "在拿到 weapon_spring 后的路线上放置 ammo_spring，确认能单独拾取。"],
+      "en": ["Springfield ammunition.", "Place ammo_spring along the route after weapon_spring. Leave room to collect it separately."]
+    },
+    "ammo_sten": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["斯登冲锋枪弹药补给。", "在拿到 weapon_sten 后的路线上放置 ammo_sten，确认能单独拾取。"],
+      "en": ["Sten ammunition.", "Place ammo_sten along the route after weapon_sten. Leave room to collect it separately."]
+    },
+    "ammo_thompson": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["汤普森冲锋枪弹药补给。", "在拿到 weapon_thompson 后的路线上放置 ammo_thompson，确认能单独拾取。"],
+      "en": ["Thompson ammunition.", "Place ammo_thompson along the route after weapon_thompson. Leave room to collect it separately."]
+    },
+    "dod_camera": {
+      "kind": "pointclass",
+      "group": "镜头",
+      "fields": ["wait", "moveto", "triggerstart", "triggerend"],
+      "zh-CN": ["播放据点或任务镜头。", "wait 控制停留，moveto 指定路径节点，给 triggerstart 和 triggerend 接开始与结束事件。"],
+      "en": ["Objective camera.", "Set wait for the hold, moveto for a waypoint and triggerstart and triggerend for scene events."]
+    },
+    "dod_capture_area": {
+      "kind": "solidclass",
+      "group": "游戏规则",
+      "fields": ["area_time_to_cap", "area_allies_numcap", "area_axis_numcap", "target"],
+      "zh-CN": ["玩家需要站在里面才能占点的区域。", "框住旗帜周围的地面。双方人数门槛分别看 area_allies_numcap 与 area_axis_numcap，area_time_to_cap 可先试 5 秒。"],
+      "en": ["Capture area around a flag.", "Enclose the flag approach. Check area_allies_numcap and area_axis_numcap separately and try 5 seconds in area_time_to_cap."]
+    },
+    "dod_control_point": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["point_name", "point_default_owner", "point_pointvalue"],
+      "zh-CN": ["一面可占领的据点旗帜。", "在 point_name 填站名，例如仓库，设 point_default_owner，再核对持续计分值 point_pointvalue。"],
+      "en": ["Capturable flag.", "Enter a location such as Warehouse in point_name, set point_default_owner and check point_pointvalue."]
+    },
+    "dod_control_point_master": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["cpm_group", "allies_capture_target", "axis_capture_target"],
+      "zh-CN": ["管理一组据点及双方占领结果。", "核对 cpm_group，给盟军和轴心方的完成事件分别填写 allies_capture_target 与 axis_capture_target。"],
+      "en": ["Control point group manager.", "Check cpm_group and route each result through allies_capture_target and axis_capture_target."]
+    },
+    "dod_location": {
+      "kind": "pointclass",
+      "group": "目标点",
+      "fields": ["location_name"],
+      "zh-CN": ["给地图中的位置命名。", "在地标附近放一点，location_name 填便于队友识别的名称，例如钟楼。"],
+      "en": ["Location label.", "Place near a landmark and enter a short callout such as Clock Tower in location_name."]
+    },
+    "dod_object": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["object_name", "object_group", "object_owner", "model"],
+      "zh-CN": ["可携带或交付的任务物品。", "给物品取名并设 object_group 为 supplies，把交付区的 capobj_group 也填 supplies。"],
+      "en": ["Carryable objective item.", "Name the item, set object_group to supplies and enter supplies in capobj_group at the destination."]
+    },
+    "dod_object_goal": {
+      "kind": "solidclass",
+      "group": "游戏规则",
+      "fields": ["capobj_group", "capobj_donetarget", "master"],
+      "zh-CN": ["接收任务物品的交付区。", "覆盖交付点，用 capobj_group 匹配物品组，把完成事件填入 capobj_donetarget。"],
+      "en": ["Item delivery zone.", "Enclose the destination, match capobj_group to the item group and set capobj_donetarget for completion."]
+    },
+    "dod_point_relay": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["dod_relay_team", "target"],
+      "zh-CN": ["按队伍转发占领信号。", "用 dod_relay_team 指定队伍，target 接占领成功时的提示。"],
+      "en": ["Team-based capture relay.", "Select dod_relay_team and send target to a capture message."]
+    },
+    "dod_preround": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["allieswin", "axiswin", "draw"],
+      "zh-CN": ["回合开始前按上一轮结果分派事件。", "给 allieswin、axiswin 和 draw 分别连接不同提示，检查平局分支。"],
+      "en": ["Pre-round result switch.", "Set separate messages for allieswin, axiswin and draw and check the tie branch."]
+    },
+    "dod_round_timer": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["round_timer_length", "target", "master"],
+      "zh-CN": ["控制回合倒计时。", "在 round_timer_length 填 60 做一分钟示例，target 接到时事件。"],
+      "en": ["Round countdown.", "Try 60 in round_timer_length for a minute and set target to the timeout event."]
+    },
+    "dod_score_ent": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["team", "score_points", "score_resetitemtime"],
+      "zh-CN": ["任务结算时分配队伍得分。", "先选获分 team，填 score_points，再核对物品重置时间 score_resetitemtime。"],
+      "en": ["Objective scoring event.", "Select the receiving team, set score_points and check score_resetitemtime."]
+    },
+    "dod_trigger_sandbag": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["sandbag_range"],
+      "zh-CN": ["沙袋附近的交互范围。", "沿沙袋布置区域，用 sandbag_range 调整有效距离，检查相邻通道边缘。"],
+      "en": ["Sandbag interaction volume.", "Align with the sandbags and adjust sandbag_range near adjacent passages."]
+    },
+    "env_rain": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["m_dripSpeed", "m_dripSize", "rendercolor"],
+      "zh-CN": ["用固体指定降雨范围。", "框住露天庭院，边界停在屋檐外。再按当前属性调整雨滴外观。"],
+      "en": ["Brush-defined rainfall.", "Enclose the courtyard and stop at the eaves. Use the available appearance settings for the drops."]
+    },
+    "env_state": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["noise1", "noise2", "turnontime", "turnofftime"],
+      "zh-CN": ["记录本地开关并在变化时发送信号。", "noise1 填开启时的目标，noise2 填关闭时的目标，用 turnontime 设置开启耗时。"],
+      "en": ["Local on/off state.", "Set noise1 to the On event and noise2 to the Off event. Set turnontime for the transition."]
+    },
+    "info_alias": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname", "target", "netname"],
+      "zh-CN": ["用一个别名在两个目标间切换。", "给别名命名为 route，target 填开启时的目标，netname 填关闭时的目标。"],
+      "en": ["Switchable alias.", "Name the alias route, put the On destination in target and the Off destination in netname."]
+    },
+    "info_doddetect": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["detect_allies_country", "detect_allies_paras", "detect_axis_paras"],
+      "zh-CN": ["控制双方阵营与兵种规则。", "在 detect_allies_country 选盟军阵营，再核对两队各自的伞兵设置。"],
+      "en": ["Team and class rules.", "Choose detect_allies_country and compare both paratrooper options."]
+    },
+    "info_group": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "targetname"],
+      "zh-CN": ["给一组实体提供统一引用。", "先配置可切换的 info_alias，把其名字填入 target，检查组内成员的命名。"],
+      "en": ["Named entity group.", "Prepare an info_alias, put its name in target and check the member names."]
+    },
+    "info_player_allies": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["master"],
+      "zh-CN": ["盟军出生点。", "放在盟军基地，与 info_player_axis 分开，检查 master 条件是否允许使用。"],
+      "en": ["Allied spawn.", "Place at Allied base away from info_player_axis and check the master condition."]
+    },
+    "info_player_axis": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["master"],
+      "zh-CN": ["轴心方出生点。", "在轴心方基地为每位玩家留出站位，检查到第一个据点的出口。"],
+      "en": ["Axis spawn.", "Allow a separate position per player at Axis base and check the exit to the first flag."]
+    },
+    "info_player_observer": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["master"],
+      "zh-CN": ["观察者起始位置。", "放在能俯瞰据点的位置，避免卡在建筑或旗杆里。"],
+      "en": ["Observer spawn.", "Place above the capture area clear of buildings and flagpoles."]
+    },
+    "monster_allied_barney": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["body"],
+      "zh-CN": ["盟军阵营的保安角色。", "用 body 选人物外观，给跟随路线留出空间。"],
+      "en": ["Allied guard actor.", "Select body and allow room along the follow route."]
+    },
+    "monster_allied_grunt": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["weapons", "netname"],
+      "zh-CN": ["盟军剧情士兵。", "通过 netname 给同行角色分组，再用 weapons 核对各自外观。"],
+      "en": ["Allied soldier actor.", "Group companions with netname and check each actor's weapons."]
+    },
+    "monster_axis_grunt": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["weapons", "netname"],
+      "zh-CN": ["轴心方剧情士兵。", "核对 weapons 的角色装备，用 netname 区分小队，避免和盟军小队重名。"],
+      "en": ["Axis soldier actor.", "Choose weapons and give the squad a netname distinct from the Allied squad."]
+    },
+    "multi_alias": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname"],
+      "zh-CN": ["让一个别名对应多个目标。", "先给别名取名，再按当前模组的多目标规则列出成员。检查每个成员名字是否唯一。"],
+      "en": ["Multi-target alias.", "Name the alias and list members according to the mod's alias rules. Verify each member name."]
+    },
+    "multi_watcher": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["m_fLogic", "target", "spawnflags"],
+      "zh-CN": ["按组合条件监视多个实体的状态。", "在 m_fLogic 选择组合方式，target 接满足条件时的信号，逐个核对被监视对象。"],
+      "en": ["Combined state watcher.", "Choose m_fLogic for the combination, link target to the result and check each monitored entity."]
+    },
+    "particle_shooter": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["num_particles", "fire_delay", "particle_life", "particle_speed"],
+      "zh-CN": ["按批次喷出粒子。", "先用较少的 num_particles，调整 fire_delay 与 particle_life，观察两批粒子是否重叠。"],
+      "en": ["Particle burst emitter.", "Start with few particles in num_particles and compare fire_delay with particle_life for overlap."]
+    },
+    "scripted_action": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["m_iszEntity", "m_fMoveTo", "m_fTurnType"],
+      "zh-CN": ["安排剧情角色移动和转向。", "用 m_iszEntity 选角色，检查 m_fMoveTo 的到位方式与 m_fTurnType 的转身设置。"],
+      "en": ["Scripted actor action.", "Choose an actor in m_iszEntity and review movement in m_fMoveTo and turning in m_fTurnType."]
+    },
+    "trigger_changealias": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "netname"],
+      "zh-CN": ["更改已有别名的指向。", "在 target 填别名 route，netname 填新目标名。改变后检查下一次通过 route 的调用。"],
+      "en": ["Redirects an alias.", "Put route in target and the new destination in netname. Check the next call through route."]
+    },
+    "trigger_lightstyle": {
+      "kind": "pointclass",
+      "group": "灯光",
+      "fields": ["target", "style", "pattern", "m_iWait"],
+      "zh-CN": ["收到信号后切换灯光样式。", "把 target 指向命名的灯，用 style 选预设效果，m_iWait 控制保留时间。"],
+      "en": ["Switches a light style.", "Target a named light and select style. Adjust m_iWait to control the hold."]
+    },
+    "trigger_sound": {
+      "kind": "solidclass",
+      "group": "声音",
+      "fields": ["roomtype", "target", "spawnflags"],
+      "zh-CN": ["进入指定空间时改变环境音效。", "用固体覆盖走廊，用 roomtype 选混响效果，检查相邻区域的音效切换。"],
+      "en": ["Room sound trigger.", "Cover a corridor and select roomtype for reverberation. Check the transition at the next room."]
+    },
+    "watcher": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["m_iszWatch", "target", "m_fLogic"],
+      "zh-CN": ["监视单个实体的状态变化。", "在 m_iszWatch 填开关名，target 接提示，核对找不到开关时的 m_fLogic 选项。"],
+      "en": ["Single state watcher.", "Set m_iszWatch to a switch and target to a message. Review m_fLogic for a missing switch."]
+    },
+    "weapon_30cal": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的.30机枪。", "将 weapon_30cal 放在方便接近的补给架上，另放 ammo_30cal 作为配套弹药。"],
+      "en": ["30 cal MG pickup.", "Place weapon_30cal on a reachable supply shelf and add ammo_30cal for a refill."]
+    },
+    "weapon_amerknife": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["美军短刀拾取物。", "放在盟军补给架，检查类名与 weapon_gerknife 的区别。"],
+      "en": ["American knife.", "Place on the Allied shelf and compare with weapon_gerknife."]
+    },
+    "weapon_bar": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的BAR自动步枪。", "将 weapon_bar 放在方便接近的补给架上，另放 ammo_bar 作为配套弹药。"],
+      "en": ["BAR pickup.", "Place weapon_bar on a reachable supply shelf and add ammo_bar for a refill."]
+    },
+    "weapon_bazooka": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的巴祖卡。", "将 weapon_bazooka 放在方便接近的补给架上，另放 ammo_bazooka 作为配套弹药。"],
+      "en": ["Bazooka pickup.", "Place weapon_bazooka on a reachable supply shelf and add ammo_bazooka for a refill."]
+    },
+    "weapon_bren": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的布伦轻机枪。", "将 weapon_bren 放在方便接近的补给架上，另放 ammo_bren 作为配套弹药。"],
+      "en": ["British Bren pickup.", "Place weapon_bren on a reachable supply shelf and add ammo_bren for a refill."]
+    },
+    "weapon_colt": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的柯尔特手枪。", "将 weapon_colt 放在方便接近的补给架上，另放 ammo_colt 作为配套弹药。"],
+      "en": ["Colt Pistol pickup.", "Place weapon_colt on a reachable supply shelf and add ammo_colt for a refill."]
+    },
+    "weapon_enfield": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的恩菲尔德步枪。", "将 weapon_enfield 放在方便接近的补给架上，另放 ammo_enfield 作为配套弹药。"],
+      "en": ["British Enfield pickup.", "Place weapon_enfield on a reachable supply shelf and add ammo_enfield for a refill."]
+    },
+    "weapon_garand": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的加兰德步枪。", "将 weapon_garand 放在方便接近的补给架上，另放 ammo_garand 作为配套弹药。"],
+      "en": ["Garand Rifle pickup.", "Place weapon_garand on a reachable supply shelf and add ammo_garand for a refill."]
+    },
+    "weapon_gerknife": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["德军短刀拾取物。", "在轴心方物资区摆放，避免和 weapon_amerknife 重叠。"],
+      "en": ["German knife.", "Place in Axis supplies apart from weapon_amerknife."]
+    },
+    "weapon_gewehr": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的K98狙击步枪。", "将 weapon_gewehr 放在方便接近的补给架上，另放 ammo_gewehr 作为配套弹药。"],
+      "en": ["KAR Sniper Rifle pickup.", "Place weapon_gewehr on a reachable supply shelf and add ammo_gewehr for a refill."]
+    },
+    "weapon_greasegun": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["M3 冲锋枪拾取物。", "给装备柜里的模型留出空间，当前定义没有同名 ammo_greasegun。"],
+      "en": ["Grease gun pickup.", "Check locker clearance. This FGD has no matching ammo_greasegun."]
+    },
+    "weapon_kar": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的KAR步枪。", "将 weapon_kar 放在方便接近的补给架上，另放 ammo_kar 作为配套弹药。"],
+      "en": ["KAR Rifle pickup.", "Place weapon_kar on a reachable supply shelf and add ammo_kar for a refill."]
+    },
+    "weapon_luger": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的鲁格手枪。", "将 weapon_luger 放在方便接近的补给架上，另放 ammo_luger 作为配套弹药。"],
+      "en": ["Luger Pistol pickup.", "Place weapon_luger on a reachable supply shelf and add ammo_luger for a refill."]
+    },
+    "weapon_m1carbine": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的M1卡宾枪。", "将 weapon_m1carbine 放在方便接近的补给架上，另放 ammo_m1carbine 作为配套弹药。"],
+      "en": ["M1 Carbine pickup.", "Place weapon_m1carbine on a reachable supply shelf and add ammo_m1carbine for a refill."]
+    },
+    "weapon_mg34": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的MG34机枪。", "将 weapon_mg34 放在方便接近的补给架上，另放 ammo_mg34 作为配套弹药。"],
+      "en": ["MG34 pickup.", "Place weapon_mg34 on a reachable supply shelf and add ammo_mg34 for a refill."]
+    },
+    "weapon_mg42": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的MG42机枪。", "将 weapon_mg42 放在方便接近的补给架上，另放 ammo_mg42 作为配套弹药。"],
+      "en": ["MG42 pickup.", "Place weapon_mg42 on a reachable supply shelf and add ammo_mg42 for a refill."]
+    },
+    "weapon_mp40": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的MP40冲锋枪。", "将 weapon_mp40 放在方便接近的补给架上，另放 ammo_mp40 作为配套弹药。"],
+      "en": ["MP40 pickup.", "Place weapon_mp40 on a reachable supply shelf and add ammo_mp40 for a refill."]
+    },
+    "weapon_mp44": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的MP44步枪。", "将 weapon_mp44 放在方便接近的补给架上，另放 ammo_mp44 作为配套弹药。"],
+      "en": ["MP44 pickup.", "Place weapon_mp44 on a reachable supply shelf and add ammo_mp44 for a refill."]
+    },
+    "weapon_piat": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的PIAT。", "将 weapon_piat 放在方便接近的补给架上，另放 ammo_piat 作为配套弹药。"],
+      "en": ["PIAT pickup.", "Place weapon_piat on a reachable supply shelf and add ammo_piat for a refill."]
+    },
+    "weapon_pschreck": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的坦克杀手。", "将 weapon_pschreck 放在方便接近的补给架上，另放 ammo_pschreck 作为配套弹药。"],
+      "en": ["Panzerschreck pickup.", "Place weapon_pschreck on a reachable supply shelf and add ammo_pschreck for a refill."]
+    },
+    "weapon_spade": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["工兵铲拾取物。", "放在沙袋旁可接近的位置，避免埋入沙袋。"],
+      "en": ["Spade pickup.", "Place beside sandbags and keep the pickup accessible."]
+    },
+    "weapon_spring": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的春田狙击步枪。", "将 weapon_spring 放在方便接近的补给架上，另放 ammo_spring 作为配套弹药。"],
+      "en": ["Springfield Sniper Rifle pickup.", "Place weapon_spring on a reachable supply shelf and add ammo_spring for a refill."]
+    },
+    "weapon_sten": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的斯登冲锋枪。", "将 weapon_sten 放在方便接近的补给架上，另放 ammo_sten 作为配套弹药。"],
+      "en": ["British Sten pickup.", "Place weapon_sten on a reachable supply shelf and add ammo_sten for a refill."]
+    },
+    "weapon_thompson": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的汤普森冲锋枪。", "将 weapon_thompson 放在方便接近的补给架上，另放 ammo_thompson 作为配套弹药。"],
+      "en": ["Thompson pickup.", "Place weapon_thompson on a reachable supply shelf and add ammo_thompson for a refill."]
+    }
+  },
+  "Deathmatch Classic": {
+    "env_fog": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["startdist", "enddist", "rendercolor"],
+      "zh-CN": ["按距离覆盖场景的雾。", "把 startdist 设得比 enddist 小，用 rendercolor 调雾色，检查远近两端。"],
+      "en": ["Distance-based scene fog.", "Keep startdist below enddist and set rendercolor. Inspect the near and far limits."]
+    },
+    "item_armor1": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["绿色护甲，定义标注 100%。", "把绿色护甲放在基础补给区，更高一档可查 item_armor2。"],
+      "en": ["Green armor rated at 100%.", "Place in a starter supply area. See item_armor2 for the next tier."]
+    },
+    "item_armor2": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["黄色护甲，定义标注 150%。", "把黄色护甲和绿色 item_armor1 分开，比较两条取甲路线。"],
+      "en": ["Yellow armor rated at 150%.", "Separate from item_armor1 and compare the two pickup routes."]
+    },
+    "item_armorinv": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["红色护甲，定义标注 200%。", "把红甲放在需要绕行的平台上，与黄色 item_armor2 保持间距。"],
+      "en": ["Red armor rated at 200%.", "Place on a side platform away from the yellow item_armor2."]
+    },
+    "item_artifact_envirosuit": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["暂时提供环境防护的防护服。", "放在危险环境的入口前，检查到下一个安全落脚点的距离。"],
+      "en": ["Environmental protection suit.", "Place before the hazard and check the distance to the next safe spot."]
+    },
+    "item_artifact_invisibility": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["暂时隐身的暗影戒指。", "把戒指放在光线清楚的凹槽前，检查小模型有没有陷进地面。"],
+      "en": ["Ring of Shadows.", "Place at a lit alcove and check that the ring stays above the floor."]
+    },
+    "item_artifact_invulnerability": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["暂时提供无敌效果的五角星。", "留出能看清道具的位置，检查玩家离开拾取点的路径。"],
+      "en": ["Pentagram of Protection.", "Keep the pickup visible and check the path away from the pedestal."]
+    },
+    "item_artifact_super_damage": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["暂时增强伤害的四倍伤害道具。", "布置在双方都能到达的平台，比较各条路线的到达时间。"],
+      "en": ["Quad damage power-up.", "Place on a shared platform and compare approach times."]
+    },
+    "item_cells": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["spawnflags"],
+      "zh-CN": ["闪电枪的能量补给。", "与 weapon_lightning 分开放置。将 spawnflags 设为 1，选用 Big 大补给包。"],
+      "en": ["Cells for the Thunderbolt.", "Place separately from weapon_lightning. Set spawnflags to 1 for the Big pack."]
+    },
+    "item_health": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["spawnflags", "target"],
+      "zh-CN": ["恢复生命的补给包。", "用 spawnflags 选类型，0 为普通，1 为 Rotten，2 为 Megahealth。"],
+      "en": ["Health pack.", "Use spawnflags 0 for normal, 1 for Rotten or 2 for Megahealth."]
+    },
+    "item_rockets": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["spawnflags"],
+      "zh-CN": ["火箭和榴弹发射器的弹药。", "在两条武器拾取路线交会处放一包。将 spawnflags 设为 1，选用 Big 大补给包。"],
+      "en": ["Launcher ammunition.", "Place where the two launcher routes meet. Set spawnflags to 1 for the Big pack."]
+    },
+    "item_shells": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["spawnflags"],
+      "zh-CN": ["霰弹枪的弹药包。", "在 weapon_supershotgun 附近放一份。将 spawnflags 设为 1，选用 Big 大补给包。"],
+      "en": ["Shotgun shells.", "Place near weapon_supershotgun. Set spawnflags to 1 for the Big pack."]
+    },
+    "item_spikes": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["spawnflags"],
+      "zh-CN": ["钉枪系列使用的钉弹。", "给 weapon_nailgun 和 weapon_supernailgun 共用的补给点放一盒钉弹。将 spawnflags 设为 1，选用 Big 大补给包。"],
+      "en": ["Nail ammunition.", "Place between weapon_nailgun and weapon_supernailgun for a shared refill. Set spawnflags to 1 for the Big pack."]
+    },
+    "weapon_grenadelauncher": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["可拾取的榴弹发射器。", "将 weapon_grenadelauncher 放在方便接近的补给架上，另放 item_rockets 作为配套弹药。"],
+      "en": ["Grenade launcher pickup.", "Place weapon_grenadelauncher on a reachable supply shelf and add item_rockets for a refill."]
+    },
+    "weapon_lightning": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["可拾取的闪电枪。", "将 weapon_lightning 放在方便接近的补给架上，另放 item_cells 作为配套弹药。"],
+      "en": ["Thunderbolt pickup.", "Place weapon_lightning on a reachable supply shelf and add item_cells for a refill."]
+    },
+    "weapon_nailgun": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["可拾取的钉枪。", "将 weapon_nailgun 放在方便接近的补给架上，另放 item_spikes 作为配套弹药。"],
+      "en": ["Nailgun pickup.", "Place weapon_nailgun on a reachable supply shelf and add item_spikes for a refill."]
+    },
+    "weapon_rocketlauncher": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["可拾取的火箭发射器。", "将 weapon_rocketlauncher 放在方便接近的补给架上，另放 item_rockets 作为配套弹药。"],
+      "en": ["Rocket launcher pickup.", "Place weapon_rocketlauncher on a reachable supply shelf and add item_rockets for a refill."]
+    },
+    "weapon_supernailgun": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["可拾取的超级钉枪。", "将 weapon_supernailgun 放在方便接近的补给架上，另放 item_spikes 作为配套弹药。"],
+      "en": ["Perforator pickup.", "Place weapon_supernailgun on a reachable supply shelf and add item_spikes for a refill."]
+    },
+    "weapon_supershotgun": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["可拾取的双管霰弹枪。", "将 weapon_supershotgun 放在方便接近的补给架上，另放 item_shells 作为配套弹药。"],
+      "en": ["Super shotgun pickup.", "Place weapon_supershotgun on a reachable supply shelf and add item_shells for a refill."]
+    }
+  },
+  "Firearms": {
+    "ammobox": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["delay", "respawntime", "damage"],
+      "zh-CN": ["可以重复使用的弹药补给箱。", "用 delay 设两次补给间隔，用 respawntime 设箱子重生等待。damage 是箱子损坏阈值。"],
+      "en": ["Reusable ammo box.", "Set delay between refills and respawntime for the box. Check damage for the destruction threshold."]
+    },
+    "fa_parachute": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["targetname", "target"],
+      "zh-CN": ["降落伞道具。", "放在离开高台之前可到达的位置，检查玩家是否有空间先拿到降落伞。"],
+      "en": ["Parachute item.", "Place where players can reach it before leaving the elevated platform."]
+    },
+    "fa_push_flag": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["targetname", "target"],
+      "zh-CN": ["标记推进模式中一个据点的旗帜。", "给旗帜取名 flag_b，在对应 fa_push_point 的 noise 填 flag_b。"],
+      "en": ["Flag for a push objective.", "Name the flag flag_b and put flag_b in noise on the matching fa_push_point."]
+    },
+    "fa_push_point": {
+      "kind": "solidclass",
+      "group": "游戏规则",
+      "fields": ["noise", "noise1", "noise2", "noise3"],
+      "zh-CN": ["按顺序推进的占领区域。", "中间据点用 noise 填本旗名，noise1 填下一旗，noise2 填上一旗。终点再核对 noise3 的胜利目标。"],
+      "en": ["Sequential capture volume.", "Enter the current flag in noise, the next in noise1 and the previous in noise2. Check the win target in noise3."]
+    },
+    "fa_team_goal": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["team", "frags", "impulse", "message"],
+      "zh-CN": ["队伍目标达成后的计分事件。", "先选适用的 team，用 impulse 指定得分方，frags 填队分变化量，message 填提示。"],
+      "en": ["Team scoring event.", "Choose team and the scoring side in impulse. Set frags for the score change and message for feedback."]
+    },
+    "fa_team_item": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["team", "model", "message", "impulse"],
+      "zh-CN": ["带有归属队伍的任务物品。", "用 team 指定归属方，model 选模型，message 填物品名，再检查携带者死亡时的放置选项。"],
+      "en": ["Team-owned objective item.", "Choose the owner in team, set model and message, then check placement on carrier death."]
+    },
+    "info_firearms_detect": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["title", "impulse", "dmg"],
+      "zh-CN": ["Firearms 地图标题和双方增援设置。", "在 title 填地图标题。红方增援系数用 impulse，蓝方用 dmg，先对照两边的值。"],
+      "en": ["Firearms map title and reinforcement settings.", "Set title. Compare impulse for red with dmg for blue reinforcements."]
+    },
+    "info_playerstart_blue": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["spawnflags"],
+      "zh-CN": ["蓝方队员的出生位置。", "放在蓝方基地出口附近，核对出生标志，与红方的 info_playerstart_red 分开。"],
+      "en": ["Blue team spawn.", "Place near the blue exit and review spawn flags. Keep clear of info_playerstart_red."]
+    },
+    "info_playerstart_red": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": [],
+      "zh-CN": ["红方队员的出生位置。", "在红方基地为每个玩家留出站位，检查朝向和到第一个推进点的路线。"],
+      "en": ["Red team spawn.", "Allow separate standing positions and check the route to the first push point."]
+    },
+    "item_bandage": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["可供拾取的绷带。", "放在医疗补给架前，检查伤员接近时能否碰到绷带。"],
+      "en": ["Bandage pickup.", "Place in front of a supply shelf within reach of an injured player."]
+    }
+  },
+  "Opposing Force": {
+    "ammo_556": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["M249机枪弹药补给。", "在拿到 weapon_m249 后的路线上放置 ammo_556，确认能单独拾取。"],
+      "en": ["M249 ammunition.", "Place ammo_556 along the route after weapon_m249. Leave room to collect it separately."]
+    },
+    "ammo_762": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["狙击步枪弹药补给。", "在拿到 weapon_sniperrifle 后的路线上放置 ammo_762，确认能单独拾取。"],
+      "en": ["Sniper ammunition.", "Place ammo_762 along the route after weapon_sniperrifle. Leave room to collect it separately."]
+    },
+    "ammo_spore": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["孢子发射器弹药补给。", "在拿到 weapon_sporelauncher 后的路线上放置 ammo_spore，确认能单独拾取。"],
+      "en": ["Spore refill.", "Place ammo_spore along the route after weapon_sporelauncher. Leave room to collect it separately."]
+    },
+    "env_blowercannon": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["weaptype", "firetype", "target", "delay"],
+      "zh-CN": ["定时或按条件发射场景效果。", "先核对 weaptype 和 firetype 的组合，再用 delay 设间隔，target 指定目标。"],
+      "en": ["Blower Cannon.", "Check the weaptype and firetype combination, interval in delay and destination in target."]
+    },
+    "env_electrified_wire": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["segments", "sparkfrequency", "lightningfrequency"],
+      "zh-CN": ["带电弧和火花的电线。", "用 segments 设置节数，分别调整 sparkfrequency 与 lightningfrequency，观察火花和闪电。"],
+      "en": ["Electrified Wire.", "Set segments and adjust sparkfrequency and lightningfrequency independently."]
+    },
+    "env_rope": {
+      "kind": "pointclass",
+      "group": "移动机构",
+      "fields": ["segments", "disable", "endingmodel", "bodymodel"],
+      "zh-CN": ["由多节组成的悬绳。", "把原点放在悬挂处，检查 segments 和下方净空。disable 决定是否禁止使用。"],
+      "en": ["Rope.", "Set the top anchor, choose segments and check clearance below. Review disable for interaction."]
+    },
+    "env_spritetrain": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["target", "model", "speed", "scale"],
+      "zh-CN": ["沿路径移动的精灵。", "在 model 填 .spr 路径，target 指向第一个 path_corner，speed 控制移动速度。"],
+      "en": ["Sprite Train.", "Set model to a .spr, target the first path_corner and choose speed."]
+    },
+    "func_op4mortarcontroller": {
+      "kind": "solidclass",
+      "group": "移动机构",
+      "fields": ["target", "mortar_axis"],
+      "zh-CN": ["控制迫击炮转动的操作区。", "把 target 指向命名的 op4mortar，用 mortar_axis 选控制轴。"],
+      "en": ["Op4 Mortar Controller.", "Target a named op4mortar and choose the control axis in mortar_axis."]
+    },
+    "func_tank_of": {
+      "kind": "solidclass",
+      "group": "移动机构",
+      "fields": ["bullet", "yawrange", "spawnflags"],
+      "zh-CN": ["扩展版旋转炮塔笔刷。", "把轴心与炮塔一起绑定，检查 bullet 选项和 yawrange 水平旋转范围。"],
+      "en": ["Brush Gun Turret.", "Bind the pivot and turret together, then inspect bullet and yawrange."]
+    },
+    "func_tankcontrols_of": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["target"],
+      "zh-CN": ["指定可以操作扩展炮塔的范围。", "围住站立操作位置，target 填炮塔实体名，检查玩家能否进入。"],
+      "en": ["Tank controls.", "Cover the operator position, set target to the turret name and check access."]
+    },
+    "func_tanklaser_of": {
+      "kind": "solidclass",
+      "group": "移动机构",
+      "fields": ["laserentity", "yawrange"],
+      "zh-CN": ["与激光特效联动的炮塔。", "给 env_laser 命名，在 laserentity 填同名，再核对水平转动范围。"],
+      "en": ["Brush Laser Turret.", "Name an env_laser, use that name in laserentity and review yawrange."]
+    },
+    "func_tankmortar_of": {
+      "kind": "solidclass",
+      "group": "移动机构",
+      "fields": ["iMagnitude", "yawrange"],
+      "zh-CN": ["带爆炸效果的旋转炮塔。", "绑定转轴，核对 iMagnitude 效果强度与 yawrange 的方向限制。"],
+      "en": ["Brush Mortar Turret.", "Bind the pivot, review the effect magnitude in iMagnitude and check yawrange limits."]
+    },
+    "func_tankrocket_of": {
+      "kind": "solidclass",
+      "group": "移动机构",
+      "fields": ["yawrange", "pitchrange", "targetname"],
+      "zh-CN": ["火箭效果的旋转炮塔。", "核对 yawrange 与 pitchrange 的转动范围，并留出模型旋转空间。"],
+      "en": ["Brush Rocket Turret.", "Review yawrange and pitchrange and leave room for rotation."]
+    },
+    "info_ctfdetect": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["flagreturntime", "basedefenddist", "captureassisttime"],
+      "zh-CN": ["设置夺旗模式的旗帜回归和助攻规则。", "用 flagreturntime 控制回旗时间，basedefenddist 控制守家距离，captureassisttime 控制助攻窗口。"],
+      "en": ["CTF Detect.", "Set flagreturntime for returns, basedefenddist for defense range and captureassisttime for assists."]
+    },
+    "info_ctfspawn": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["team_no", "angles"],
+      "zh-CN": ["夺旗队员的出生位置。", "用 team_no 选归属方，把各队起点分别放在对应基地，调整面朝方向。"],
+      "en": ["Player CTF Start.", "Choose team_no, position each team at its own base and check facing."]
+    },
+    "info_ctfspawn_powerup": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["team_no"],
+      "zh-CN": ["夺旗模式强化道具出现的位置。", "放在能到达的平台上，用 team_no 检查阵营限制，与玩家出生点分开。"],
+      "en": ["CTF Powerup Spawn Spot.", "Choose a reachable platform and review team_no restrictions. Keep clear of player starts."]
+    },
+    "info_displacer_earth_target": {
+      "kind": "pointclass",
+      "group": "目标点",
+      "fields": ["targetname"],
+      "zh-CN": ["位移装置在地球一端的返回位置。", "放在返回后的安全地面上方，避开 trigger_xen_return 的范围。"],
+      "en": ["Displacer EARTH Target.", "Place above clear ground and outside the trigger_xen_return volume."]
+    },
+    "info_displacer_xen_target": {
+      "kind": "pointclass",
+      "group": "目标点",
+      "fields": ["targetname"],
+      "zh-CN": ["位移装置在异星一端的落点。", "在异星区域留出落地空间，检查与地球端 info_displacer_earth_target 的区别。"],
+      "en": ["Displacer XEN Target.", "Leave a clear landing in Xen and compare with the Earth-side info_displacer_earth_target."]
+    },
+    "info_pitworm_steam_lock": {
+      "kind": "pointclass",
+      "group": "目标点",
+      "fields": ["targetname", "target"],
+      "zh-CN": ["深坑蠕虫剧情的蒸汽联锁点。", "核对上游阀门引用的 targetname，再让 target 接入下一段剧情。"],
+      "en": ["Pitworm Steam Lock.", "Check the targetname referenced by the valve and connect target to the next scene event."]
+    },
+    "item_ctfaccelerator": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["team_no", "spawnflags"],
+      "zh-CN": ["夺旗模式的双倍伤害强化。", "核对两队到达该强化点的路线长度，检查 team_no 是否限制一方。"],
+      "en": ["Double Weapon Damage for CTF.", "Compare access routes and check whether team_no restricts this power-up."]
+    },
+    "item_ctfbackpack": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["team_no", "spawnflags"],
+      "zh-CN": ["夺旗模式的背包补给。", "选能单独捡到背包的位置，再核对 team_no 和重生相关标志。"],
+      "en": ["Backpack Powerup for CTF.", "Allow room to collect the backpack and review team_no and pickup flags."]
+    },
+    "item_ctfbase": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["goal_no", "goal_min", "goal_max", "model"],
+      "zh-CN": ["夺旗模式交旗的基地。", "核对基地编号 goal_no，并检查 goal_min 和 goal_max 界定的交付空间。"],
+      "en": ["CTF Goal.", "Check the base goal_no and the delivery space between goal_min and goal_max."]
+    },
+    "item_ctfflag": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["goal_no", "model", "skin"],
+      "zh-CN": ["夺旗模式中的可携带队旗。", "把旗放在基地上方，检查 goal_no、队旗模型与皮肤，再核对 item_ctfbase。"],
+      "en": ["CTF Flag.", "Place over the base, check goal_no, model and skin and compare with item_ctfbase."]
+    },
+    "item_ctflongjump": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["team_no", "spawnflags"],
+      "zh-CN": ["夺旗模式的远跳强化。", "核对 team_no，给拾取点之后的长跳留出起跳空间。"],
+      "en": ["Longjump Module for CTF.", "Review team_no and allow a run-up before the long jump."]
+    },
+    "item_ctfportablehev": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["team_no", "spawnflags"],
+      "zh-CN": ["夺旗模式的便携防护服充电器。", "在补给线上放置，检查队伍限制，区别于墙上的 func_recharge。"],
+      "en": ["Portable HEV charger for CTF.", "Set team access on a supply route. Compare with the fixed func_recharge."]
+    },
+    "item_ctfregeneration": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["team_no", "spawnflags"],
+      "zh-CN": ["夺旗模式的生命恢复强化。", "在中途补给点核对 team_no，避免与便携护甲充电器重叠。"],
+      "en": ["Health regeneration for CTF.", "Check team_no at a mid-route pickup and separate it from the portable suit charger."]
+    },
+    "item_generic": {
+      "kind": "pointclass",
+      "group": "模型",
+      "fields": ["model", "sequencename", "skin", "body"],
+      "zh-CN": ["使用模型布置场景道具。", "在 model 填实际文件名，用 sequencename 选模型动作，再核对 skin 和 body。"],
+      "en": [".", "Choose an existing model and set sequencename, skin and body for the desired appearance."]
+    },
+    "item_nuclearbomb": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["initialstate", "wait"],
+      "zh-CN": ["任务中的核装置道具。", "用 initialstate 核对初始状态，wait 设置等待，检查与剧情事件的连接。"],
+      "en": ["Nuclear Bomb.", "Check initialstate, the wait interval and links to mission events."]
+    },
+    "monster_alien_babyvoltigore": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["netname"],
+      "zh-CN": ["幼年伏特怪。", "给幼体单独的 netname，检查与成体的站位间距。"],
+      "en": ["Baby Voltigore.", "Give the young creature a distinct netname and separate it from adults."]
+    },
+    "monster_alien_slave_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["pose"],
+      "zh-CN": ["倒地的弗地冈人。", "用 pose 选姿势，检查手臂与墙面是否重叠。"],
+      "en": ["Dead Vortigaunt.", "Choose pose and check arm clearance against walls."]
+    },
+    "monster_alien_voltigore": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["netname"],
+      "zh-CN": ["大型伏特怪。", "为宽大的模型留出转弯空间，核对编队 netname。"],
+      "en": ["Voltigore.", "Check clearance on tight turns and verify the squad netname."]
+    },
+    "monster_assassin_repel": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["angles", "targetname"],
+      "zh-CN": ["绳降的刺客角色。", "放在落点正上方，留出下降通道，检查落地朝向。"],
+      "en": ["Male Assassin (Repel).", "Keep the descent clear and check facing at the landing."]
+    },
+    "monster_blkop_apache": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["黑衣部队直升机。", "检查旋翼与屋顶间距及初始飞行标志。"],
+      "en": ["Black Ops Apache.", "Check rotor clearance above roofs and starting flags."]
+    },
+    "monster_blkop_osprey": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["黑衣部队运输机。", "检查两翼经过航线时的空间以及下方落点。"],
+      "en": ["Black Ops Osprey.", "Check wing clearance along the route and landing positions below."]
+    },
+    "monster_cleansuit_scientist": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["body"],
+      "zh-CN": ["穿防护服的科学家。", "用 body 选外观，给跟随玩家的走廊留出通行宽度。"],
+      "en": ["Cleansuit Scientist.", "Choose body and check corridor width for following players."]
+    },
+    "monster_cleansuit_scientist_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["body", "pose"],
+      "zh-CN": ["倒地的防护服科学家。", "先选 body，再用 pose 调整倒地姿势，使身体贴合地面。"],
+      "en": ["Dead Cleansuit Scientist.", "Select body and align the selected pose with the floor."]
+    },
+    "monster_drillsergeant": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname", "angles"],
+      "zh-CN": ["训练场的教官角色。", "面朝集合点放置，给教官命名并检查台词引用。"],
+      "en": ["Drill Sergeant.", "Face the assembly area, name the instructor and check dialogue links."]
+    },
+    "monster_geneworm": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname"],
+      "zh-CN": ["基因蠕虫剧情角色。", "预留整个模型的活动空间，核对 trigger_geneworm_hit 的位置。"],
+      "en": ["Gene Worm.", "Allow animation space and align trigger_geneworm_hit."]
+    },
+    "monster_gonome": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["angles", "targetname"],
+      "zh-CN": ["变异僵尸角色。", "沿路线检查较低的门洞和狭窄拐角是否能通过。"],
+      "en": ["Gonome.", "Check low doors and narrow turns along the route."]
+    },
+    "monster_gonome_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["pose"],
+      "zh-CN": ["倒地的变异僵尸。", "按场景选 pose，检查模型末端是否穿进台阶。"],
+      "en": ["Dead Gonome.", "Choose pose and check intersections at steps."]
+    },
+    "monster_grunt_ally_repel": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["netname", "weapons"],
+      "zh-CN": ["从上方绳降的友军士兵。", "在绳降入口设置编队名 netname，检查下方空间和装备。"],
+      "en": ["Human Grunt Ally (Repel).", "Set netname at the descent point and check clearance and gear."]
+    },
+    "monster_houndeye_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["pose"],
+      "zh-CN": ["倒地的猎犬眼。", "用 pose 选择落地姿态，检查脚部是否悬空。"],
+      "en": ["Dead Houndeye.", "Choose a resting pose and check for floating feet."]
+    },
+    "monster_human_grunt_ally": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["weapons", "netname"],
+      "zh-CN": ["跟随队伍的友军士兵。", "用 netname 编组，在 weapons 选装备，给队伍留出穿门空间。"],
+      "en": ["Human Grunt Ally (camo).", "Group via netname, choose weapons and allow room to pass doors."]
+    },
+    "monster_human_grunt_ally_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["pose", "head", "weapons"],
+      "zh-CN": ["倒地的友军士兵。", "先核对 head 和 weapons 外观，再选适合地形的 pose。"],
+      "en": ["Dead Human Grunt Ally.", "Check head and weapons before matching pose to the slope."]
+    },
+    "monster_human_medic_ally": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["netname", "head"],
+      "zh-CN": ["友军医疗兵。", "让队员能走到医疗兵旁边，核对 head 和 netname。"],
+      "en": ["Medic.", "Keep the medic reachable and review head and netname."]
+    },
+    "monster_human_torch_ally": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["netname", "weapons"],
+      "zh-CN": ["携带焊具的友军角色。", "在剧情作业面前留出转身空间，检查 netname 小组。"],
+      "en": ["Torch.", "Leave room to turn at the work surface and check netname."]
+    },
+    "monster_male_assassin": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["head", "netname"],
+      "zh-CN": ["男性刺客角色。", "用 head 区分人物，核对编队名，绳降版另查 monster_assassin_repel。"],
+      "en": ["Male Assassin.", "Set head and squad name. See monster_assassin_repel for a descending actor."]
+    },
+    "monster_op4loader": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["搬运机械角色。", "把机身放在平整地面，核对启动标志和运动间隙。"],
+      "en": ["Loader machine.", "Place on level ground and check startup flags and moving parts."]
+    },
+    "monster_otis": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["bodystate", "head"],
+      "zh-CN": ["保安奥蒂斯。", "用 bodystate 与 head 调外观，检查与门口的间距。"],
+      "en": ["Otis.", "Choose bodystate and head and keep the doorway clear."]
+    },
+    "monster_otis_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["pose"],
+      "zh-CN": ["倒地的奥蒂斯。", "调整 pose，让角色自然靠近预定的墙面或地板。"],
+      "en": ["Dead Otis.", "Adjust pose for contact with the intended wall or floor."]
+    },
+    "monster_pitdrone": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["initammo"],
+      "zh-CN": ["深坑工蜂角色。", "核对 initammo 初始数值，检查模型通过窄路时的空间。"],
+      "en": ["PitDrone.", "Check initammo and allow room along narrow paths."]
+    },
+    "monster_pitworm": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname"],
+      "zh-CN": ["深坑蠕虫剧情角色。", "把原点与坑底对齐，检查与蒸汽联锁事件的关联。"],
+      "en": ["Pit Worm.", "Align with the pit and check steam lock event links."]
+    },
+    "monster_pitworm_up": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname"],
+      "zh-CN": ["直立版本的深坑蠕虫。", "按直立模型检查顶部净空，区别于 monster_pitworm。"],
+      "en": ["Pit Worm Upright.", "Check overhead space for the upright variant against monster_pitworm."]
+    },
+    "monster_recruit": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname", "angles"],
+      "zh-CN": ["训练场新兵角色。", "给新兵分别命名，面向 monster_drillsergeant 排列。"],
+      "en": ["Recruit.", "Name recruits separately and face them toward monster_drillsergeant."]
+    },
+    "monster_shockroach": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["活动的电击虫。", "靠近地面放置，检查小型模型是否被台阶遮挡。"],
+      "en": ["Shock Roach.", "Place near the ground and check visibility around steps."]
+    },
+    "monster_shocktrooper": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["netname", "weapons"],
+      "zh-CN": ["电击士兵角色。", "用 netname 区分小队，检查 weapons 和角色出现时的朝向。"],
+      "en": ["Shock Trooper.", "Separate squads with netname and check weapons and initial facing."]
+    },
+    "monster_sitting_cleansuit_scientist": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["body"],
+      "zh-CN": ["坐姿防护服科学家。", "按椅面高度调整原点，检查膝盖和桌面的距离。"],
+      "en": ["Sitting Cleansuit Scientist.", "Match the seat height and leave knee room under the desk."]
+    },
+    "monster_skeleton_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["pose"],
+      "zh-CN": ["骨骸装饰。", "选择适合角落的 pose，检查骨架与地面接触。"],
+      "en": ["Dead Skeleton.", "Choose a corner pose and check floor contact."]
+    },
+    "monster_zombie_barney": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["保安外观的僵尸。", "调整初始朝向，从门口检查角色是否和周围物件重叠。"],
+      "en": ["Barney Zombie.", "Set facing and check the guard silhouette from the doorway."]
+    },
+    "monster_zombie_soldier": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["angles"],
+      "zh-CN": ["士兵外观的僵尸。", "给活动模型预留行走路线，静态版本查 monster_zombie_soldier_dead 是否可用。"],
+      "en": ["Soldier Zombie.", "Allow a walking route and check availability of monster_zombie_soldier_dead for a static scene."]
+    },
+    "monster_zombie_soldier_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["pose"],
+      "zh-CN": ["倒地的士兵僵尸。", "用 pose 调姿态，检查与活动角色路线的交叠。"],
+      "en": ["Dead Soldier Zombie.", "Choose pose and check overlap with actor routes."]
+    },
+    "op4mortar": {
+      "kind": "pointclass",
+      "group": "移动机构",
+      "fields": ["targetname", "h_min", "h_max", "spawnflags"],
+      "zh-CN": ["可与独立控制区关联的迫击炮实体。", "给它命名 mortar_a，用 h_min 和 h_max 检查旋转范围，再让 func_op4mortarcontroller 引用它。"],
+      "en": ["Op4 Mortar.", "Name it mortar_a, check h_min and h_max and reference it from func_op4mortarcontroller."]
+    },
+    "pitworm_gibshooter": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["m_iGibs", "m_flGibLife"],
+      "zh-CN": ["深坑蠕虫场景的碎片效果。", "先检查碎片数量 m_iGibs 和存在时间 m_flGibLife，避免相邻效果重叠。"],
+      "en": ["Pitworm Gib Shooter.", "Check the count in m_iGibs and lifetime in m_flGibLife for overlapping bursts."]
+    },
+    "trigger_ctfgeneric": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["team_no", "trigger_delay", "score", "team_score"],
+      "zh-CN": ["夺旗模式的队伍触发区。", "用 team_no 限定队伍，score 设个人分，team_score 设队分，trigger_delay 管重复间隔。"],
+      "en": ["Trigger CTF Generic.", "Choose team_no, separate personal score from team_score and set trigger_delay between activations."]
+    },
+    "trigger_geneworm_hit": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["master", "delay", "target"],
+      "zh-CN": ["基因蠕虫场景的命中触发区。", "对齐对应的模型区域，检查 master 限制和 delay 延迟，target 接后续事件。"],
+      "en": ["Trigger GeneWorm Hit.", "Align with the relevant model area and check master, delay and the follow-up target."]
+    },
+    "trigger_playerfreeze": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname", "target"],
+      "zh-CN": ["剧情中暂时限制玩家移动的开关。", "命名为 pause_actor，让剧情事件触发它。预先安排恢复控制的信号，避免玩家一直停在原地。"],
+      "en": ["Player movement lock for a scripted scene.", "Name it pause_actor, trigger it at scene start and plan a release signal at the end."]
+    },
+    "trigger_xen_return": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["target"],
+      "zh-CN": ["玩家从异星返回地球的传送区。", "用固体圈出返回点，并核对地球端 info_displacer_earth_target 是否有站立空间。"],
+      "en": ["Return To Earth (self-tele).", "Outline the return zone and verify standing space at info_displacer_earth_target."]
+    },
+    "weapon_displacer": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["位移装置拾取物。", "布置后核对 info_displacer_xen_target 与 info_displacer_earth_target 两端的空间。"],
+      "en": ["Displacer.", "Check clearance at both info_displacer_xen_target and info_displacer_earth_target."]
+    },
+    "weapon_eagle": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["沙漠之鹰拾取物。", "把 weapon_eagle 放在补给架前，先确认模组对应的弹药类名。"],
+      "en": ["Desert Eagle.", "Place weapon_eagle near the shelf and verify the ammo class for this mod."]
+    },
+    "weapon_grapple": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["藤壶抓钩拾取物。", "在需要抓钩的路线前设置拾取点，检查目标表面是否支持抓取。"],
+      "en": ["Barnacle Grapple.", "Place before the grapple route and check that the intended surface supports it."]
+    },
+    "weapon_knife": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["小刀拾取物。", "把小刀放在较浅的台面上，从玩家经过的方向确认能看见模型。"],
+      "en": ["Knife pickup.", "Place on a shallow shelf and check visibility from the approach."]
+    },
+    "weapon_m249": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的M249机枪。", "将 weapon_m249 放在方便接近的补给架上，另放 ammo_556 作为配套弹药。"],
+      "en": ["M249 SAW pickup.", "Place weapon_m249 on a reachable supply shelf and add ammo_556 for a refill."]
+    },
+    "weapon_penguin": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["企鹅道具拾取物。", "检查模型是否埋在台面里，并确认当前游戏模式支持企鹅道具。"],
+      "en": ["Killer Penguin.", "Check shelf clearance and whether the current game mode supports this pickup."]
+    },
+    "weapon_pipewrench": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["管钳拾取物。", "放在工具台边缘，与其他工具分开，让玩家能看清管钳。"],
+      "en": ["Pipe Wrench.", "Place on a workbench edge apart from other tools."]
+    },
+    "weapon_shockrifle": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles"],
+      "zh-CN": ["电击武器的拾取版本。", "需要拾取物时核对 weapon_shockrifle，活动生物另查 monster_shockroach。"],
+      "en": ["Shock Roach.", "Use weapon_shockrifle for a pickup and monster_shockroach for the creature."]
+    },
+    "weapon_sniperrifle": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的狙击步枪。", "将 weapon_sniperrifle 放在方便接近的补给架上，另放 ammo_762 作为配套弹药。"],
+      "en": ["Sniper Rifle pickup.", "Place weapon_sniperrifle on a reachable supply shelf and add ammo_762 for a refill."]
+    },
+    "weapon_sporelauncher": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的孢子发射器。", "将 weapon_sporelauncher 放在方便接近的补给架上，另放 ammo_spore 作为配套弹药。"],
+      "en": ["Spore Launcher pickup.", "Place weapon_sporelauncher on a reachable supply shelf and add ammo_spore for a refill."]
+    }
+  },
+  "Ricochet": {
+    "info_player_spectator": {
+      "kind": "pointclass",
+      "group": "镜头",
+      "fields": ["angles", "pitch"],
+      "zh-CN": ["旁观者观看比赛的位置。", "放在能看到几块平台的高处，用 pitch 调整俯视角，避免镜头落进墙里。"],
+      "en": ["Spectator viewpoint.", "Place above the platforms, adjust pitch for a clear view and keep the camera outside walls."]
+    },
+    "info_ricochet": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["targetname"],
+      "zh-CN": ["Ricochet 模式的标记点。", "在图内放置，检查当前定义只列出的名称字段。玩家起跳路线另用 trigger_jump 设置。"],
+      "en": ["Ricochet mode marker.", "Place inside the map and check its name field. Use trigger_jump to define jumps."]
+    },
+    "item_powerup": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["Ricochet 强化道具的拾取位置。", "放在平台中央，确认跳跃落点不会直接把玩家送出平台边缘。"],
+      "en": ["Ricochet power-up pickup.", "Place near a platform center and ensure a landing player has room to collect it."]
+    },
+    "trigger_discreturn": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["targetname"],
+      "zh-CN": ["让进入指定区域的飞盘返回。", "在场地外缘划出回收范围，检查正常飞行路线有没有过早穿过它。"],
+      "en": ["Disc return volume.", "Cover the outer boundary and check that normal disc paths stay clear."]
+    },
+    "trigger_fall": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["targetname"],
+      "zh-CN": ["玩家掉落时触发坠落镜头的区域。", "把区域放在平台下方，覆盖平台之间的缺口，避开正常跳跃弧线。"],
+      "en": ["Fall camera trigger.", "Cover gaps beneath platforms while keeping normal jump arcs clear."]
+    },
+    "trigger_jump": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["target", "height", "angles"],
+      "zh-CN": ["把玩家从跳台送往目标点。", "在落台上放名为 land_a 的 info_target，target 填 land_a，用 height 调整跳跃高度。"],
+      "en": ["Launch pad aimed at a destination.", "Name an info_target on the landing platform land_a. Set target to land_a and tune height."]
+    },
+    "weapon_disc": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["Ricochet 飞盘的拾取点。", "用它标出飞盘补给位置，回收飞盘的区域另用 trigger_discreturn。"],
+      "en": ["Ricochet disc pickup.", "Place at a supply position. Use trigger_discreturn for the return volume."]
+    }
+  },
+  "Spirit of Half-Life": {
+    "ambient_fmodstream": {
+      "kind": "pointclass",
+      "group": "声音",
+      "fields": ["message", "spawnflags"],
+      "zh-CN": ["使用 FMOD 播放音乐文件。", "在 message 填相对于 spirit 目录的音频路径，核对版本是否支持对应格式。"],
+      "en": ["FMOD Audio player (MP3/OGG/WMA).", "Enter a sound path relative to the spirit folder in message and verify format support."]
+    },
+    "calc_angles": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["netname", "message", "noise"],
+      "zh-CN": ["从基础角度算出新朝向。", "netname 提供基础角，message 填旋转量。例如只改水平角可试 0 90 0。"],
+      "en": ["Calculate Angles.", "Set the base angle in netname and try 0 90 0 in message for yaw alone."]
+    },
+    "calc_fallback": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "netname", "message"],
+      "zh-CN": ["计算失败时使用备用结果。", "target 填主计算，netname 填后备计算，message 可连接备用提示。"],
+      "en": ["Handle calculation failures.", "Use target for the primary expression, netname for the fallback and message for a fallback notice."]
+    },
+    "calc_numfromcvar": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "targetname"],
+      "zh-CN": ["读取游戏变量的数值。", "在 target 指定现有变量名，给计算点命名供其他计算引用。"],
+      "en": ["Calculate a value from a console variable.", "Set target to a known variable and name this calculator for reuse."]
+    },
+    "calc_numfroment": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "skin"],
+      "zh-CN": ["从一个实体取出数值。", "target 选数据来源，skin 选择要读取的量，这里的 skin 不是外观编号。"],
+      "en": ["Calculate number based on entity properties.", "Choose the source in target and the quantity in skin."]
+    },
+    "calc_numfromnum": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "impulse", "netname", "message"],
+      "zh-CN": ["对已有数值做缩放或偏移。", "target 填输入，impulse 选算法，先保持 message 倍率为 1 再调整 netname 偏移。"],
+      "en": ["Number adjustment.", "Set target and impulse, keep message at unit scale while testing the offset in netname."]
+    },
+    "calc_numfromvec": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "noise", "netname"],
+      "zh-CN": ["从向量提取数值。", "target 指定向量，检查 noise 的分量顺序，需要第二个向量时用 netname。"],
+      "en": ["Calculate number based on vector.", "Use target for the vector, check component order in noise and provide vector B in netname if needed."]
+    },
+    "calc_posfroment": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["netname", "impulse", "message"],
+      "zh-CN": ["从实体计算空间位置。", "在 netname 指定参照实体，impulse 选位置类型，message 填相对偏移。"],
+      "en": ["Calculate position.", "Choose the reference in netname, position type in impulse and offset in message."]
+    },
+    "calc_subratio": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname"],
+      "zh-CN": ["旧版数值计算节点。", "先查哪个表达式引用它的 targetname。当前定义没有列出计算参数，另查 calc_numfroment。"],
+      "en": ["Calculate number based on entity properties.", "Trace references to its targetname. The definition lacks operands, so compare calc_numfroment."]
+    },
+    "calc_vecfroment": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["netname", "impulse", "noise"],
+      "zh-CN": ["把实体属性换算为速度向量。", "先用 netname 选实体，再用 impulse 选来源，noise 控制倍率。"],
+      "en": ["Calculate velocity based on entity properties.", "Set netname to the actor, impulse to the property and noise to the scale."]
+    },
+    "calc_vecfrompos": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "netname", "health"],
+      "zh-CN": ["由起点和终点计算运动向量。", "在 target 与 netname 分别指定起终点，health 选择向量长度的算法。"],
+      "en": ["Calculate velocity for travelling.", "Use target for start and netname for destination. Check length calculation in health."]
+    },
+    "calc_vecfromvec": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["netname", "noise1", "noise", "message"],
+      "zh-CN": ["对现有速度向量旋转或缩放。", "在 netname 输入原向量，noise1 填旋转角，noise 调长度。"],
+      "en": ["Modify velocity.", "Enter the original vector in netname, the rotation in noise1 and the scale in noise."]
+    },
+    "env_beamtrail": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["target", "netname", "renderamt"],
+      "zh-CN": ["让移动目标拖出光尾。", "target 指向移动平台，netname 填精灵名，renderamt 调亮度。"],
+      "en": ["Beam trail effect.", "Target a moving platform, choose a sprite in netname and adjust renderamt."]
+    },
+    "env_customize": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "m_flRadius", "body"],
+      "zh-CN": ["按目标与距离修改外观。", "在 target 填命名对象，m_flRadius 限制查找范围，body 选外观组。"],
+      "en": ["Change entity properties.", "Select target, limit m_flRadius and choose the body group."]
+    },
+    "env_decal": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["target", "netname", "message", "impulse"],
+      "zh-CN": ["按方向喷涂贴花。", "impulse 选贴花组，netname 留空时按本身角度喷射，message 限制距离。"],
+      "en": ["Decal sprayer.", "Select a decal group in impulse, leave netname blank for local angles and limit distance in message."]
+    },
+    "env_dlight": {
+      "kind": "pointclass",
+      "group": "灯光",
+      "fields": ["rendercolor", "renderamt", "health"],
+      "zh-CN": ["在指定位置产生动态光。", "用 rendercolor 设颜色，renderamt 控制半径，health 填持续时间。"],
+      "en": ["Dynamic light effect.", "Choose rendercolor, radius in renderamt and duration in health."]
+    },
+    "env_elight": {
+      "kind": "pointclass",
+      "group": "灯光",
+      "fields": ["target", "impulse", "renderamt"],
+      "zh-CN": ["跟随实体或附件位置的光效。", "target 填跟随对象，impulse 选模型附件点，renderamt 调范围。"],
+      "en": ["Entity light effect.", "Set target to the moving entity, impulse to its attachment and renderamt to the radius."]
+    },
+    "env_fog": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["startdist", "enddist", "rendercolor"],
+      "zh-CN": ["按距离覆盖场景的雾。", "把 startdist 设得比 enddist 小，用 rendercolor 调雾色，检查远近两端。"],
+      "en": ["Distance-based scene fog.", "Keep startdist below enddist and set rendercolor. Inspect the near and far limits."]
+    },
+    "env_footsteps": {
+      "kind": "pointclass",
+      "group": "声音",
+      "fields": ["frags", "noise", "noise1", "noise2"],
+      "zh-CN": ["切换脚步、爬梯或涉水声音。", "frags 选择预设，单改爬梯声时查 noise1，涉水声用 noise2。"],
+      "en": ["Change Movement Sounds.", "Select a preset in frags. Use noise1 for ladders and noise2 for wading."]
+    },
+    "env_mirror": {
+      "kind": "solidclass",
+      "group": "视觉效果",
+      "fields": ["radius", "frags"],
+      "zh-CN": ["在笔刷上定义镜面效果。", "先单独绑定镜面，用 radius 检查影响范围，核对当前客户端的支持情况。"],
+      "en": ["Mirror.", "Bind the mirror separately, inspect radius and verify client support."]
+    },
+    "env_particle": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["message", "netname"],
+      "zh-CN": ["加载粒子定义文件。", "message 填粒子文件，netname 填文件中需要的子粒子名称。"],
+      "en": ["Particle Effect.", "Specify the particle file in message and the child particle name in netname."]
+    },
+    "env_quakefx": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["impulse", "frags", "armortype"],
+      "zh-CN": ["生成雷神之锤风格的粒子。", "impulse 选特效，粒子爆发模式下 frags 选颜色编号，armortype 调半径。"],
+      "en": ["Quake 1 particle effects.", "Choose impulse. For particle bursts set the color index in frags and radius in armortype."]
+    },
+    "env_rain": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["m_dripSpeed", "m_dripSize", "rendercolor"],
+      "zh-CN": ["用固体指定降雨范围。", "框住露天庭院，边界停在屋檐外。再按当前属性调整雨滴外观。"],
+      "en": ["Brush-defined rainfall.", "Enclose the courtyard and stop at the eaves. Use the available appearance settings for the drops."]
+    },
+    "env_shockwave": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["netname", "rendercolor", "m_iszPosition"],
+      "zh-CN": ["绘制扩散冲击波。", "netname 填精灵名，rendercolor 设颜色，在原点播放时让 m_iszPosition 留空。"],
+      "en": ["Shockwave Effect.", "Choose a sprite in netname and rendercolor. Leave m_iszPosition blank for a local effect."]
+    },
+    "env_sky": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["targetname"],
+      "zh-CN": ["为立体天空场景提供观察位置。", "把观察点放在天空场景内，核对视线和边界，检查模组是否启用这种天空效果。"],
+      "en": ["Unreal-Tournament style sky view.", "Place inside the sky scene and check the view, boundaries and mod support."]
+    },
+    "env_state": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["noise1", "noise2", "turnontime", "turnofftime"],
+      "zh-CN": ["记录本地开关并在变化时发送信号。", "noise1 填开启时的目标，noise2 填关闭时的目标，用 turnontime 设置开启耗时。"],
+      "en": ["Local on/off state.", "Set noise1 to the On event and noise2 to the Off event. Set turnontime for the transition."]
+    },
+    "env_warpball": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["target", "health", "frags"],
+      "zh-CN": ["模拟传送到达时的闪光和光束。", "target 留空时在原点播放，health 限制电弧长度，frags 设置闪电条数。"],
+      "en": ["Teleport arrival effect.", "Leave target blank for a local effect. Set maximum arc length in health and bolt count in frags."]
+    },
+    "func_shine": {
+      "kind": "solidclass",
+      "group": "视觉效果",
+      "fields": ["message", "scale", "renderamt"],
+      "zh-CN": ["让指定表面出现反光高光。", "绑定反光面，在 message 填高光精灵，scale 管大小，renderamt 管亮度。"],
+      "en": ["Shiny Surface.", "Bind the surface, choose a shine sprite in message and adjust scale and renderamt."]
+    },
+    "hud_sprite": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["message", "rendercolor", "spawnflags"],
+      "zh-CN": ["在玩家屏幕上显示精灵图。", "message 填 HUD 精灵名，用 rendercolor 调颜色，检查显示标志。"],
+      "en": ["Hud Sprite Display.", "Enter the HUD sprite name in message, choose rendercolor and check display flags."]
+    },
+    "info_alias": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname", "target", "netname"],
+      "zh-CN": ["用一个别名在两个目标间切换。", "给别名命名为 route，target 填开启时的目标，netname 填关闭时的目标。"],
+      "en": ["Switchable alias.", "Name the alias route, put the On destination in target and the Off destination in netname."]
+    },
+    "info_group": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "targetname"],
+      "zh-CN": ["给一组实体提供统一引用。", "先配置可切换的 info_alias，把其名字填入 target，检查组内成员的命名。"],
+      "en": ["Named entity group.", "Prepare an info_alias, put its name in target and check the member names."]
+    },
+    "info_movewith": {
+      "kind": "pointclass",
+      "group": "移动机构",
+      "fields": ["target", "netname"],
+      "zh-CN": ["在两个跟随对象之间切换。", "target 填启用时跟随的平台，netname 填关闭时跟随的对象。"],
+      "en": ["Movewith relay.", "Set target to the active parent and netname to the inactive parent."]
+    },
+    "item_camera": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["health", "noise"],
+      "zh-CN": ["可携带的相机。", "每台相机使用独立名字，health 设耐久，noise 指定拾取音效。"],
+      "en": ["Inventory Camera.", "Give each camera a unique name, set health and choose a pickup sound in noise."]
+    },
+    "item_flare": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["ltime", "noise", "rendercolor"],
+      "zh-CN": ["可携带的照明棒。", "用 ltime 调发光时长，noise 可换拾取声。把 rendercolor 设为 255 120 40，发出橙色光。"],
+      "en": ["Inventory Flare.", "Set lifetime with ltime and pickup sound with noise. Set rendercolor to 255 120 40 for orange light."]
+    },
+    "item_flashlight": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["手电筒拾取物。", "在进入暗区之前放置，检查到拾取位置的路径是否可见。"],
+      "en": ["FlashLight.", "Place before a dark area and keep the approach visible."]
+    },
+    "item_medicalkit": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["health"],
+      "zh-CN": ["可携带的医疗物品。", "用 health 指定治疗量，区别于直接接触恢复的 item_healthkit。"],
+      "en": ["Inventory Medkit.", "Set the healing charge in health and compare with the contact pickup item_healthkit."]
+    },
+    "light_glow": {
+      "kind": "pointclass",
+      "group": "灯光",
+      "fields": ["frags", "spawnflags"],
+      "zh-CN": ["动态辉光效果。", "放在灯罩前，用 frags 选择辉光类型，检查初始状态标志。"],
+      "en": ["Dynamic Glow.", "Place in front of a lamp, select the glow type with frags and review startup flags."]
+    },
+    "locus_alias": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname", "netname"],
+      "zh-CN": ["保存一个可被表达式引用的实体。", "给变量命名，用 netname 指定初始引用，例如已命名的平台。"],
+      "en": ["Locus System - Entity variable.", "Name the variable and set netname to an initial reference such as a named lift."]
+    },
+    "locus_beam": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["m_iszStart", "m_iszEnd", "m_iszSprite"],
+      "zh-CN": ["用表达式确定光束两端。", "在 m_iszStart 和 m_iszEnd 指定两端，用 m_iszSprite 选择光束精灵。"],
+      "en": ["Locus System - Beam effect.", "Specify both endpoints in m_iszStart and m_iszEnd and set m_iszSprite."]
+    },
+    "locus_variable": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["m_iszPosition", "m_iszVelocity", "m_iszRatio"],
+      "zh-CN": ["记录位置、速度或数值供后续使用。", "只保存位置时先填 m_iszPosition，记录速度时再填 m_iszVelocity。"],
+      "en": ["Locus System - Variable for storing data.", "Start with m_iszPosition for a position snapshot. Add m_iszVelocity for motion."]
+    },
+    "monster_generic_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["netname", "frags", "body"],
+      "zh-CN": ["可自定倒地姿势的人物。", "netname 填姿势序列名，frags 选倒地类型，再核对 body。"],
+      "en": ["Generic Dead Body.", "Set the sequence name in netname, choose death type in frags and verify body."]
+    },
+    "monster_satchelcharge": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname"],
+      "zh-CN": ["已经放下的遥控炸药实体。", "检查原点是否贴近支撑面。需要玩家拾取的版本时查 weapon_satchel。"],
+      "en": ["Deployed satchel charge.", "Check its position against the supporting surface. Use weapon_satchel for a pickup."]
+    },
+    "monster_target": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["frags", "spawnflags"],
+      "zh-CN": ["供怪物识别的虚拟目标。", "给目标命名，在 frags 核对启用时的分类，检查初始标志。"],
+      "en": ["Target for monsters to attack.", "Name the target, choose its active classification in frags and review the flags."]
+    },
+    "motion_manager": {
+      "kind": "pointclass",
+      "group": "移动机构",
+      "fields": ["target", "m_iszPosition", "m_iPosAxis"],
+      "zh-CN": ["控制目标的位置和运动方向。", "指定 target，在 m_iPosAxis 选要改变的轴，再设置 m_iszPosition。"],
+      "en": ["Control the movement and direction of an entity.", "Choose target, limit motion with m_iPosAxis and supply m_iszPosition."]
+    },
+    "multi_alias": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targetname"],
+      "zh-CN": ["让一个别名对应多个目标。", "先给别名取名，再按当前模组的多目标规则列出成员。检查每个成员名字是否唯一。"],
+      "en": ["Multi-target alias.", "Name the alias and list members according to the mod's alias rules. Verify each member name."]
+    },
+    "multi_watcher": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["m_fLogic", "target", "spawnflags"],
+      "zh-CN": ["按组合条件监视多个实体的状态。", "在 m_fLogic 选择组合方式，target 接满足条件时的信号，逐个核对被监视对象。"],
+      "en": ["Combined state watcher.", "Choose m_fLogic for the combination, link target to the result and check each monitored entity."]
+    },
+    "player_freeze": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["delay", "netname", "noise"],
+      "zh-CN": ["暂停玩家移动并限制视角。", "delay 先试 2 秒。若填 0，需要再次触发才能恢复。noise 限定水平视角。"],
+      "en": ["Stop player from moving.", "Try 2 seconds in delay. A value of 0 needs another activation to release. Use noise for yaw limits."]
+    },
+    "rain_modify": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["m_flTime", "m_iDripsPerSecond", "m_flWindX"],
+      "zh-CN": ["在游戏中渐变雨量和风向。", "m_flTime 填过渡时间，m_iDripsPerSecond 调雨量，再设置风向分量。"],
+      "en": ["Modify rain settings.", "Set fade time in m_flTime and rainfall in m_iDripsPerSecond before adjusting wind."]
+    },
+    "rain_settings": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["m_iMode", "m_flDistance"],
+      "zh-CN": ["设置整张地图的基础天气。", "m_iMode 选择天气类型，m_flDistance 控制可见距离。动态变化另查 rain_modify。"],
+      "en": ["Constant map settings.", "Choose weather in m_iMode and distance in m_flDistance. Use rain_modify for changes."]
+    },
+    "scripted_action": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["m_iszEntity", "m_fMoveTo", "m_fTurnType"],
+      "zh-CN": ["安排剧情角色移动和转向。", "用 m_iszEntity 选角色，检查 m_fMoveTo 的到位方式与 m_fTurnType 的转身设置。"],
+      "en": ["Scripted actor action.", "Choose an actor in m_iszEntity and review movement in m_fMoveTo and turning in m_fTurnType."]
+    },
+    "scripted_tanksequence": {
+      "kind": "pointclass",
+      "group": "移动机构",
+      "fields": ["m_iszEntity", "m_iTurn", "m_iszEnemy"],
+      "zh-CN": ["安排炮塔的剧情转向。", "m_iszEntity 填炮塔名，m_iTurn 选转向方式，m_iszEnemy 填朝向目标。"],
+      "en": ["Scripted Tank Sequence.", "Name the turret in m_iszEntity, choose m_iTurn and set the facing target in m_iszEnemy."]
+    },
+    "scripted_trainsequence": {
+      "kind": "pointclass",
+      "group": "移动机构",
+      "fields": ["m_iszEntity", "m_iszDestination", "target"],
+      "zh-CN": ["安排平台驶往指定站点。", "m_iszEntity 指向 func_train，m_iszDestination 填目的地，target 接到站事件。"],
+      "en": ["Scripted Train Sequence.", "Choose a func_train in m_iszEntity, a stop in m_iszDestination and an arrival event in target."]
+    },
+    "trigger_bounce": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["frags", "armorvalue"],
+      "zh-CN": ["使进入区域的对象反弹。", "frags 填 1 表示完全反弹，0 表示停下，armorvalue 控制最低速度。"],
+      "en": ["Bouncey area.", "Set frags to 1 for a full bounce or 0 to stop. Use armorvalue for minimum speed."]
+    },
+    "trigger_changealias": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "netname"],
+      "zh-CN": ["更改已有别名的指向。", "在 target 填别名 route，netname 填新目标名。改变后检查下一次通过 route 的调用。"],
+      "en": ["Redirects an alias.", "Put route in target and the new destination in netname. Check the next call through route."]
+    },
+    "trigger_changecvar": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["netname", "message", "armorvalue"],
+      "zh-CN": ["临时改变游戏变量。", "核对 netname 的变量名、message 的值和 armorvalue 的持续时间，确认何时恢复。"],
+      "en": ["Change Console Variable.", "Review the variable in netname, value in message and duration in armorvalue."]
+    },
+    "trigger_changevalue": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "netname", "m_iszNewValue"],
+      "zh-CN": ["按键名改写目标实体的值。", "target 指定对象，netname 填要改的属性键，m_iszNewValue 填新值。"],
+      "en": ["Change any entity's values.", "Set target to the object, netname to the key and m_iszNewValue to the replacement."]
+    },
+    "trigger_command": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["netname", "targetname"],
+      "zh-CN": ["调用控制台命令的触发点。", "审阅旧图时检查 netname 中的命令文字和谁会触发它，百科只显示文字。"],
+      "en": ["Console Command.", "Review the command text in netname and trace its activator. The guide displays text only."]
+    },
+    "trigger_hevcharge": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["frags", "delay"],
+      "zh-CN": ["给防护服补充能量的触发区。", "让区域包住充能平台，frags 填充能量，delay 设置触发延迟。"],
+      "en": ["Trigger charge hev.", "Cover the charging pad, set the charge in frags and the delay in delay."]
+    },
+    "trigger_inout": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["target", "m_iszAltTarget", "m_iszBothTarget"],
+      "zh-CN": ["区分进入与离开的感应区。", "进入时开灯的事件填 target，离开时关灯的事件填 m_iszAltTarget。"],
+      "en": ["Trigger: Activate on entering or leaving.", "Use target to switch a lamp on at entry and m_iszAltTarget to turn it off at exit."]
+    },
+    "trigger_lightstyle": {
+      "kind": "pointclass",
+      "group": "灯光",
+      "fields": ["target", "style", "pattern", "m_iWait"],
+      "zh-CN": ["收到信号后切换灯光样式。", "把 target 指向命名的灯，用 style 选预设效果，m_iWait 控制保留时间。"],
+      "en": ["Switches a light style.", "Target a named light and select style. Adjust m_iWait to control the hold."]
+    },
+    "trigger_motion": {
+      "kind": "pointclass",
+      "group": "移动机构",
+      "fields": ["target", "m_iszPosition", "m_iszAngles"],
+      "zh-CN": ["收到信号后改变位置或朝向。", "指定 target，只改方向时填 m_iszAngles 并让 m_iszPosition 留空。"],
+      "en": ["Set the position and movement of an entity.", "Set target and m_iszAngles. Leave m_iszPosition empty to preserve position."]
+    },
+    "trigger_onsight": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["netname", "message", "target", "noise"],
+      "zh-CN": ["看见或看不见某个对象时发送信号。", "由玩家观察时 netname 留空，message 填观察目标，target 和 noise 分别接看见与失去视线事件。"],
+      "en": ["Trigger when A sees B.", "Leave netname empty for the player, set message to the subject and use target and noise for sight gained and lost."]
+    },
+    "trigger_rottest": {
+      "kind": "pointclass",
+      "group": "移动机构",
+      "fields": ["target", "netname", "message", "health"],
+      "zh-CN": ["用标记点和铰链测试旋转关系。", "分别在 target、netname、message 填标记、参照物和铰链实体名，health 填距离。"],
+      "en": ["Trigger RotTest.", "Enter marker, reference and hinge names in target, netname and message. Set distance in health."]
+    },
+    "trigger_sound": {
+      "kind": "solidclass",
+      "group": "声音",
+      "fields": ["roomtype", "target"],
+      "zh-CN": ["进入指定空间时改变环境音效。", "用固体覆盖走廊，用 roomtype 选混响效果，检查相邻区域的音效切换。"],
+      "en": ["Room sound trigger.", "Cover a corridor and select roomtype for reverberation. Check the transition at the next room."]
+    },
+    "trigger_startpatrol": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["target", "m_iszPath"],
+      "zh-CN": ["让角色开始巡逻。", "在 target 填角色名，m_iszPath 填巡逻路径第一个节点的名字。"],
+      "en": ["Trigger Start Patrol.", "Set target to the actor and m_iszPath to the first waypoint."]
+    },
+    "watcher": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["m_iszWatch", "target", "m_fLogic"],
+      "zh-CN": ["监视单个实体的状态变化。", "在 m_iszWatch 填开关名，target 接提示，核对找不到开关时的 m_fLogic 选项。"],
+      "en": ["Single state watcher.", "Set m_iszWatch to a switch and target to a message. Review m_fLogic for a missing switch."]
+    },
+    "watcher_count": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["noise", "impulse", "m_iMode", "target"],
+      "zh-CN": ["当符合条件的实体数量变化时触发。", "noise 填要统计的名字，impulse 填比较值，m_iMode 选比较方法。"],
+      "en": ["Watcher, entity count.", "Use noise for the name to count, impulse for the threshold and m_iMode for comparison."]
+    },
+    "watcher_number": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["netname", "noise", "noise1", "impulse"],
+      "zh-CN": ["比较两个数值。", "netname 填数值 A，noise 填 B。比较是否相等时用 noise1 设容差。"],
+      "en": ["Watcher, compare numbers.", "Enter A in netname and B in noise. Set equality tolerance with noise1."]
+    },
+    "weapon_debug": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["调试用拾取工具。", "仅在测试副本放置，检查交付图是否遗留 weapon_debug。"],
+      "en": ["Debugger.", "Use in a test copy and check for leftover weapon_debug pickups before delivery."]
+    },
+    "weapon_eagle": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": [],
+      "zh-CN": ["沙漠之鹰拾取物。", "把 weapon_eagle 放在补给架前，先确认模组对应的弹药类名。"],
+      "en": ["Desert Eagle.", "Place weapon_eagle near the shelf and verify the ammo class for this mod."]
+    },
+    "weapon_glock": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的格洛克手枪。", "将 weapon_glock 放在方便接近的补给架上，另放 ammo_9mmclip 作为配套弹药。"],
+      "en": ["9mm Handgun pickup.", "Place weapon_glock on a reachable supply shelf and add ammo_9mmclip for a refill."]
+    },
+    "weapon_mp5": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["angles", "target"],
+      "zh-CN": ["可拾取的MP5冲锋枪。", "将 weapon_mp5 放在方便接近的补给架上，另放 ammo_9mmar 作为配套弹药。"],
+      "en": ["9mm Assault Rifle pickup.", "Place weapon_mp5 on a reachable supply shelf and add ammo_9mmar for a refill."]
+    }
+  },
+  "Team Fortress Classic": {
+    "_halflife_entities_below_": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": [],
+      "zh-CN": ["这是 FGD 中半条命实体区的分隔标记。", "不要放进地图。查找实际类名，例如 info_player_teamspawn。"],
+      "en": ["Section divider in the FGD.", "Do not place this marker. Look up an actual class such as info_player_teamspawn."],
+      "separator": true
+    },
+    "func_nobuild": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["targetname"],
+      "zh-CN": ["工程师禁止建造区域。", "在出生门口画出不能放建筑的范围，检查边缘是否侵入允许建造的位置。"],
+      "en": ["Engineer no-build zone.", "Cover the spawn doorway and check the border with the buildable area."]
+    },
+    "func_nogrenades": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["targetname"],
+      "zh-CN": ["手雷保护区域。", "让区域覆盖需要保护的补给房，检查门口与外侧的边界。"],
+      "en": ["Grenade-protected zone.", "Enclose the supply room and check the boundary at its entrance."]
+    },
+    "i_p_t": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["team_no", "goal_no", "angles"],
+      "zh-CN": ["队伍出生点的短类名。", "按 info_player_teamspawn 的方式选 team_no。复制旧站位时同时核对 goal_no 和朝向。"],
+      "en": ["Short name for a team spawn.", "Choose team_no as for info_player_teamspawn. Check goal_no and facing when copying old spawns."]
+    },
+    "i_t_g": {
+      "kind": "solidclass",
+      "group": "游戏规则",
+      "fields": ["goal_no", "g_a", "g_e", "goal_result"],
+      "zh-CN": ["TFC 的固体目标区，可自定触发范围。", "用固体覆盖交付区域，给 goal_no 分配编号，再核对 g_a 的接触条件与 goal_result。"],
+      "en": ["Brush-based TFC objective.", "Cover the delivery area, assign goal_no and check contact conditions in g_a and the goal_result."]
+    },
+    "i_t_t": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["search_time"],
+      "zh-CN": ["目标计时器的短类名。", "旧图里看到 i_t_t 时，按 info_tfgoal_timer 的定义检查 search_time 和启动状态。"],
+      "en": ["Short name for the goal timer.", "For an old i_t_t check search_time and initial state against info_tfgoal_timer."]
+    },
+    "info_areadef": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["areaname", "mins", "maxs"],
+      "zh-CN": ["给一片矩形空间命名。", "在 areaname 填区域名，mins、maxs 分别填两个对角的三维坐标，逐轴检查大小。"],
+      "en": ["Named area defined by bounds.", "Fill areaname and enter opposite corners in mins and maxs. Check each axis."]
+    },
+    "info_player_start": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": [],
+      "zh-CN": ["通用起点，队伍站位另有专用类。", "要指定出生队伍时使用 info_player_teamspawn 或短名 i_p_t，在 team_no 选队。"],
+      "en": ["General player start.", "For team-specific placement use info_player_teamspawn or i_p_t and select team_no."]
+    },
+    "info_player_teamspawn": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["team_no", "goal_no", "goal_state", "angles"],
+      "zh-CN": ["TFC 指定队伍的出生点。", "用 team_no 选队，goal_no 作为站位编号，确认 goal_state 初始可用。为其他玩家另留位置。"],
+      "en": ["Team-specific spawn.", "Choose team_no, give the spawn a goal_no and check that goal_state is ready. Leave room for more players."]
+    },
+    "info_tf_teamcheck": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["targetname", "team_no"],
+      "zh-CN": ["保存供其他目标检查的队伍编号。", "命名为 owner_a，用 team_no 选初始归属。后续可用 info_tf_teamset 更换队伍。"],
+      "en": ["Stored team number for checks.", "Name it owner_a and select the starting team_no. Use info_tf_teamset for later changes."]
+    },
+    "info_tf_teamset": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["target", "team_no", "targetname"],
+      "zh-CN": ["收到信号后改写队伍检查器。", "在 target 填检查器 owner_a，再用 team_no 选择要写入的队伍。"],
+      "en": ["Updates a team check on activation.", "Set target to owner_a and choose the new team_no."]
+    },
+    "info_tfdetect": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["number_of_teams", "team1_name", "team2_name", "impulse"],
+      "zh-CN": ["TFC 的队伍和规则设置。", "给 team1_name、team2_name 填菜单名称。number_of_teams 用于队伍检查，各队出生点另设。"],
+      "en": ["Team and rule settings.", "Set menu names in team1_name and team2_name. Use number_of_teams for team checks and add separate team spawns."]
+    },
+    "info_tfgoal": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["goal_no", "team_no", "g_a", "g_e"],
+      "zh-CN": ["按条件激活的点式任务目标。", "分配独立的 goal_no，用 team_no 限定队伍。先选 g_a 激活条件，再选 g_e 效果。"],
+      "en": ["Point objective with activation criteria.", "Assign a unique goal_no. Choose team_no, activation bits in g_a and effects in g_e."]
+    },
+    "info_tfgoal_timer": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["search_time", "g_e"],
+      "zh-CN": ["按间隔检查和激活目标的计时器。", "在 search_time 填检查间隔，再设置 g_e 指定到时效果。"],
+      "en": ["Timed goal.", "Set the interval in search_time and choose the timed effects in g_e."]
+    },
+    "item_armor1": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["respawn_delay", "team_no"],
+      "zh-CN": ["TFC 绿色护甲。", "给绿色补给点设 respawn_delay，检查允许拾取的队伍。"],
+      "en": ["TFC green armor.", "Set respawn_delay at the green pickup and check the allowed team."]
+    },
+    "item_armor2": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["respawn_delay", "team_no"],
+      "zh-CN": ["TFC 黄色护甲。", "把黄色护甲分配给对应的补给区，核对重生间隔与队伍条件。"],
+      "en": ["TFC yellow armor.", "Assign the yellow pickup to a supply area and verify respawn and team criteria."]
+    },
+    "item_armor3": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["respawn_delay", "team_no"],
+      "zh-CN": ["TFC 红色护甲。", "在红甲点检查 respawn_delay 和拾取条件，避免和其他护甲叠放。"],
+      "en": ["TFC red armor.", "Check respawn_delay and eligibility. Keep the red pickup separate from other armor."]
+    },
+    "item_artifact_envirosuit": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["targetname", "team_no"],
+      "zh-CN": ["旧版环境防护服道具，TFC 定义已标为弃用。", "读旧图时先核对环境防护服的队伍条件和触发关系。新图先确认版本支持。"],
+      "en": ["Deprecated environment suit item in TFC.", "Check team criteria and links on old environment suit pickups. Verify support before reuse."]
+    },
+    "item_artifact_invisibility": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["targetname", "team_no"],
+      "zh-CN": ["旧版隐身道具，TFC 定义已标为弃用。", "读旧图时先核对隐身的队伍条件和触发关系。新图先确认版本支持。"],
+      "en": ["Deprecated invisibility item in TFC.", "Check team criteria and links on old invisibility pickups. Verify support before reuse."]
+    },
+    "item_artifact_invulnerability": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["targetname", "team_no"],
+      "zh-CN": ["旧版无敌道具，TFC 定义已标为弃用。", "读旧图时先核对无敌的队伍条件和触发关系。新图先确认版本支持。"],
+      "en": ["Deprecated invulnerability item in TFC.", "Check team criteria and links on old invulnerability pickups. Verify support before reuse."]
+    },
+    "item_artifact_super_damage": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["targetname", "team_no"],
+      "zh-CN": ["旧版四倍伤害道具，TFC 定义已标为弃用。", "读旧图时先核对四倍伤害的队伍条件和触发关系。新图先确认版本支持。"],
+      "en": ["Deprecated quad damage item in TFC.", "Check team criteria and links on old quad damage pickups. Verify support before reuse."]
+    },
+    "item_tfgoal": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["goal_no", "team_no", "speed_reduction", "pausetime"],
+      "zh-CN": ["玩家可携带的任务物品，例如队旗。", "先分配物品编号 goal_no，再选允许携带的队伍，检查 speed_reduction 与掉落停留时间 pausetime。"],
+      "en": ["Carryable objective such as a flag.", "Assign the item goal_no and allowed team. Check speed_reduction and the drop time in pausetime."]
+    }
+  },
+  "The Specialists": {
+    "env_fade": {
+      "kind": "solidclass",
+      "group": "视觉效果",
+      "fields": ["duration", "holdtime", "rendercolor"],
+      "zh-CN": ["TS 用固体界定的屏幕淡变效果。", "框住过渡位置，先把 duration 设为 1 秒，holdtime 设为 2 秒，再选覆盖色。"],
+      "en": ["Brush-based screen fade.", "Cover the transition space, try a one-second duration and a two-second holdtime, then choose rendercolor."]
+    },
+    "info_player_team1": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["angles"],
+      "zh-CN": ["TS 第 1 队出生位置。", "在第 1 队基地给每位队员留出独立空间，核对相应任务指针的第 1 队提示。"],
+      "en": ["TS team 1 spawn.", "Leave separate standing spaces at team 1 base and check the matching team 1 objective message."]
+    },
+    "info_player_team2": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["angles"],
+      "zh-CN": ["TS 第 2 队出生位置。", "在第 2 队基地给每位队员留出独立空间，核对相应任务指针的第 2 队提示。"],
+      "en": ["TS team 2 spawn.", "Leave separate standing spaces at team 2 base and check the matching team 2 objective message."]
+    },
+    "info_player_team3": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["angles"],
+      "zh-CN": ["TS 第 3 队出生位置。", "在第 3 队基地给每位队员留出独立空间，核对相应任务指针的第 3 队提示。"],
+      "en": ["TS team 3 spawn.", "Leave separate standing spaces at team 3 base and check the matching team 3 objective message."]
+    },
+    "info_player_team4": {
+      "kind": "pointclass",
+      "group": "出生点",
+      "fields": ["angles"],
+      "zh-CN": ["TS 第 4 队出生位置。", "在第 4 队基地给每位队员留出独立空间，核对相应任务指针的第 4 队提示。"],
+      "en": ["TS team 4 spawn.", "Leave separate standing spaces at team 4 base and check the matching team 4 objective message."]
+    },
+    "ts_bomb": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["defusetime", "cutwires", "target", "message"],
+      "zh-CN": ["任务中可以拆除的目标区域。", "设置互动时间 defusetime，target 填完成后触发的名字，在 message 写成功提示。"],
+      "en": ["Defusal objective volume.", "Set interaction time in defusetime, point target at the completion event and fill in message."]
+    },
+    "ts_briefcase": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["contents", "ownerteam", "message"],
+      "zh-CN": ["以公文包为目标的夺取任务。", "在 contents 选内容，用 ownerteam 指定归属，message 填夺取时的提示。"],
+      "en": ["Briefcase capture objective.", "Choose contents and ownerteam and set the capture message."]
+    },
+    "ts_customtarget": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["targets", "accumulate", "triggermethod"],
+      "zh-CN": ["把多次调用分派给一组目标。", "在 targets 填 door_a;lamp_a，accumulate 填调用次数，再用 triggermethod 选分派方式。"],
+      "en": ["Routes accumulated calls to multiple targets.", "Enter door_a;lamp_a in targets, set accumulate and choose triggermethod."]
+    },
+    "ts_dmhill": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["nextcheck", "fragamt", "fragamtteam"],
+      "zh-CN": ["占据高地时定期记分。", "用 nextcheck 设记分间隔，个人模式看 fragamt，组队模式看 fragamtteam。"],
+      "en": ["Hill scoring zone.", "Set nextcheck for the scoring interval. Use fragamt in deathmatch and fragamtteam in team play."]
+    },
+    "ts_emitter": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["particle", "epslow", "epshigh", "ppelow"],
+      "zh-CN": ["控制粒子从哪里、以多快的频率出现。", "让 particle 指向命名的 ts_particle，先把 epslow 和 epshigh 设成相同值观察均匀发射。"],
+      "en": ["Particle emitter.", "Point particle at a named ts_particle. Match epslow and epshigh for a steady rate."]
+    },
+    "ts_fog": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["near", "far", "color"],
+      "zh-CN": ["设置远近雾化距离和雾色。", "让 near 小于 far，在 color 设置雾色，分别从走廊两端检查过渡。"],
+      "en": ["Distance fog.", "Keep near below far, set color and compare the view from both ends of a corridor."]
+    },
+    "ts_groundammo": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["mags1", "mags2", "mags3", "wduration"],
+      "zh-CN": ["把几种弹药集中在一个补给点。", "先只在 mags1 填入 9 毫米弹匣数量。其他口径按属性标签选择，wduration 管重生时间。"],
+      "en": ["Mixed ammo pickup.", "Try a 9 mm magazine count in mags1. Check the other caliber labels and use wduration for respawn."]
+    },
+    "ts_groundweapon": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["tsweaponid", "wduration", "wextraclip", "buyable"],
+      "zh-CN": ["指定地面武器和附带弹匣。", "在 tsweaponid 选装备，wextraclip 填额外弹匣数量，再设置 wduration 重生间隔。"],
+      "en": ["Ground weapon with extra magazines.", "Choose tsweaponid, set extra magazines in wextraclip and set the respawn time in wduration."]
+    },
+    "ts_hack": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["hackingtime", "target", "message"],
+      "zh-CN": ["玩家与终端交互的任务区。", "用固体罩住终端前的操作位置，hackingtime 设等待时间，target 接完成事件。"],
+      "en": ["Terminal interaction objective.", "Cover the space in front of the terminal, set hackingtime and link target to the completion event."]
+    },
+    "ts_mapglobals": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["spawnflags"],
+      "zh-CN": ["TS 整张地图的规则开关。", "检查 spawnflags 里的装备限制。如果地面武器不出现，核对对应种类是否被禁用。"],
+      "en": ["Map-wide restrictions.", "Check equipment restrictions in spawnflags if a ground weapon is missing."]
+    },
+    "ts_model": {
+      "kind": "pointclass",
+      "group": "模型",
+      "fields": ["model", "angles", "rendermode", "renderamt"],
+      "zh-CN": ["展示带渲染设置的模型。", "model 填实际的 .mdl 路径，调整 angles，透明显示时再核对 rendermode 和 renderamt。"],
+      "en": ["Display model with rendering controls.", "Choose an existing .mdl for model and set angles. For transparency check rendermode and renderamt."]
+    },
+    "ts_objective_manager": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["messagea", "objptargeta", "messageb", "objptargetb"],
+      "zh-CN": ["管理多组任务文字与目标指针。", "把第一段说明填在 messagea，objptargeta 指向命名的 ts_objective_ptr，第二段使用 b 组。"],
+      "en": ["Objective text and pointer manager.", "Pair messagea with a named ts_objective_ptr in objptargeta. Use the b pair for the next objective."]
+    },
+    "ts_objective_ptr": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["targetname", "objmsgspec", "objmsgmerc", "objmsgall"],
+      "zh-CN": ["为不同队伍提供对应的目标提示。", "给指针命名，给前两队分别填写 objmsgspec 与 objmsgmerc，个人模式再查 objmsgall。"],
+      "en": ["Team-specific objective pointer.", "Name the pointer and set objmsgspec and objmsgmerc for the first two teams. Check objmsgall for deathmatch."]
+    },
+    "ts_particle": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["targetname", "sprite_name", "collide", "oncollide"],
+      "zh-CN": ["定义每个粒子的外观和碰撞表现。", "取名 dust_a，用 sprite_name 选精灵，再让 ts_emitter 的 particle 指向 dust_a。"],
+      "en": ["Particle appearance and collision definition.", "Name it dust_a, choose sprite_name and enter dust_a in the emitter's particle field."]
+    },
+    "ts_playeramount": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["clients", "connecttarget", "disconnecttarget"],
+      "zh-CN": ["按在线人数触发加入或离开事件。", "clients 填人数门槛，给 connecttarget 和 disconnecttarget 接不同提示，检查跨越门槛时的结果。"],
+      "en": ["Player count switch.", "Set the clients threshold and link separate messages to connecttarget and disconnecttarget."]
+    },
+    "ts_powerup": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["pwupduration", "pwupmult", "message"],
+      "zh-CN": ["设置可重生的强化道具。", "pwupduration 控制重生时间，pwupmult 调效果时长倍率，message 填拾取提示。"],
+      "en": ["Respawning power-up.", "Use pwupduration for respawn time, pwupmult for the effect duration multiplier and message for pickup text."]
+    },
+    "ts_scoregiver": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["callsnumber", "message", "spawnflags"],
+      "zh-CN": ["任务事件的计分奖励。", "把计分目标与按钮相连，先让 callsnumber 为 1，用 message 确认何时生效。"],
+      "en": ["Scoring award.", "Link to a button, try callsnumber = 1 and use message to confirm when the award fires."]
+    },
+    "ts_sellzone": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": [],
+      "zh-CN": ["供指定阵营出售物品的区域。", "用固体围住交易位置，核对任务阵营限制，避免把门外走廊算进去。"],
+      "en": ["Selling zone.", "Cover the trading space, review team criteria and keep the corridor outside."]
+    },
+    "ts_slowmotion": {
+      "kind": "solidclass",
+      "group": "视觉效果",
+      "fields": ["duration", "slowamt", "message"],
+      "zh-CN": ["触发短时间慢动作。", "让区域覆盖演出位置，先设置短 duration，用 slowamt 调整减速程度，message 填提示。"],
+      "en": ["Temporary slow motion.", "Cover the staging area. Try a short duration, adjust slowamt and enter a message."]
+    },
+    "ts_teamescape": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["escapepercentage", "target", "message"],
+      "zh-CN": ["按撤离队员比例判断目标是否完成。", "框住出口，设 escapepercentage，再连接成功时的 target。检查出口边缘是否漏人。"],
+      "en": ["Team escape zone.", "Cover the exit, set escapepercentage and link the success target. Check the edges for missed players."]
+    },
+    "ts_timer": {
+      "kind": "pointclass",
+      "group": "触发逻辑",
+      "fields": ["duration", "target", "message"],
+      "zh-CN": ["计时并触发目标。", "duration 填秒数，让 target 接计时结束事件，用 message 检查计时提示。"],
+      "en": ["Objective timer.", "Set duration in seconds, link target to the timed event and check tick text in message."]
+    },
+    "ts_trigger": {
+      "kind": "solidclass",
+      "group": "区域",
+      "fields": ["nextcheck"],
+      "zh-CN": ["按任务条件检查玩家的触发区。", "在通道放置，调整 nextcheck 控制检查间隔，核对阵营和触发标志。"],
+      "en": ["Objective trigger volume.", "Span a passage, set nextcheck between checks and review team conditions and flags."]
+    },
+    "ts_wind": {
+      "kind": "pointclass",
+      "group": "视觉效果",
+      "fields": ["base", "variance", "frequency"],
+      "zh-CN": ["控制风力和变化节奏。", "先设置 base 并把 variance 降到零，确认基础效果后再调整 frequency。"],
+      "en": ["Wind strength and variation.", "Set base with zero variance first. Adjust frequency once the steady effect is clear."]
+    },
+    "ts_wingiver": {
+      "kind": "pointclass",
+      "group": "游戏规则",
+      "fields": ["callsnumber", "victorycash", "defeatcash"],
+      "zh-CN": ["满足触发次数后判定胜利。", "设 callsnumber 为所需完成次数，再核对胜负两方的金额 victorycash 和 defeatcash。"],
+      "en": ["Victory award after a required number of calls.", "Set callsnumber and compare victorycash and defeatcash before linking the final event."]
+    }
+  },
+  "They Hunger": {
+    "ammo_egonclip": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["火焰喷射器的燃料补给。", "在这个模组中与 weapon_egon 搭配，注意它和原版半条命的同名武器不同。"],
+      "en": ["Flamethrower fuel.", "Pair with the They Hunger version of weapon_egon."]
+    },
+    "ammo_gaussclip": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["高斯枪能量补给。", "在 weapon_gauss 附近布置。火焰喷射器的补给另用 ammo_egonclip。"],
+      "en": ["Gauss energy pickup.", "Place near weapon_gauss. Use ammo_egonclip for the flamethrower."]
+    },
+    "ammo_th_ap9": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["AP9手枪弹药补给。", "在拿到 weapon_th_ap9 后的路线上放置 ammo_th_ap9，确认能单独拾取。"],
+      "en": ["They Hunger AP9 ammunition.", "Place ammo_th_ap9 along the route after weapon_th_ap9. Leave room to collect it separately."]
+    },
+    "ammo_th_sniper": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["狙击步枪弹药补给。", "在拿到 weapon_th_sniper 后的路线上放置 ammo_th_sniper，确认能单独拾取。"],
+      "en": ["They Hunger sniper ammunition.", "Place ammo_th_sniper along the route after weapon_th_sniper. Leave room to collect it separately."]
+    },
+    "ammo_th_taurus": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["金牛座手枪弹药补给。", "在拿到 weapon_th_taurus 后的路线上放置 ammo_th_taurus，确认能单独拾取。"],
+      "en": ["They Hunger Taurus ammunition.", "Place ammo_th_taurus along the route after weapon_th_taurus. Leave room to collect it separately."]
+    },
+    "einar_civ": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["body", "skin", "health"],
+      "zh-CN": ["普通平民角色。", "用 body 选外观，skin 选服装，核对 health。"],
+      "en": ["Civilian.", "Choose body and clothing in skin and review health."]
+    },
+    "einar_civ_dead": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["body", "pose", "skin"],
+      "zh-CN": ["倒地平民。", "调整 pose 与服装，检查身体是否穿入地板。"],
+      "en": ["Fallen civilian.", "Set pose and clothing and check floor intersections."]
+    },
+    "einar_civ_sit": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["body", "skin"],
+      "zh-CN": ["坐姿平民。", "调整原点对齐座位，用 skin 区分同排角色。"],
+      "en": ["Seated civilian.", "Match seat height and use skin to distinguish neighbors."]
+    },
+    "einar_hand": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["独立的手部怪物。", "将原点靠近地板，避免手部模型被台阶遮住。"],
+      "en": ["Hand creature.", "Place near the floor clear of step edges."]
+    },
+    "monster_satchelcharge": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname"],
+      "zh-CN": ["已经放下的遥控炸药实体。", "检查原点是否贴近支撑面。需要玩家拾取的版本时查 weapon_satchel。"],
+      "en": ["Deployed satchel charge.", "Check its position against the supporting surface. Use weapon_satchel for a pickup."]
+    },
+    "monster_th_babykelly": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["model", "netname"],
+      "zh-CN": ["Baby Kelly 剧情角色。", "核对 model 文件和 netname 分组，检查模型高度。"],
+      "en": ["Baby Kelly actor.", "Check the model path, netname and actor height."]
+    },
+    "monster_th_boss": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["health"],
+      "zh-CN": ["关卡首领角色。", "先核对 health 和初始标志，再检查与场景事件的连接。"],
+      "en": ["Boss actor.", "Review health and startup flags and trace the scene events."]
+    },
+    "monster_th_chicken": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["鸡形角色。", "在庭院地面布置，检查较小模型和植被的重叠。"],
+      "en": ["Chicken.", "Check overlap with vegetation in the yard."]
+    },
+    "monster_th_cyberfranklin": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": ["targetname"],
+      "zh-CN": ["机械版 Franklin 角色。", "给角色独立命名，避免与另一段剧情中同名演员混用。"],
+      "en": ["Cyber Franklin actor.", "Assign a unique name for scene references."]
+    },
+    "monster_th_megasquid": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["巨型鱿鱼怪。", "在宽阔区域放置，检查门框能否容纳完整模型。"],
+      "en": ["Mega squid.", "Use an open space and check clearance at door frames."]
+    },
+    "monster_th_zombiebull": {
+      "kind": "pointclass",
+      "group": "场景物件",
+      "fields": [],
+      "zh-CN": ["僵尸公牛。", "按公牛模型长度给走廊转角留出空间。"],
+      "en": ["Zombie bull.", "Allow turning space for the length of the bull."]
+    },
+    "weapon_egon": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["They Hunger 的火焰喷射器。", "用 ammo_egonclip 布置燃料补给。原版半条命中同名道具的用法不同。"],
+      "en": ["They Hunger flamethrower.", "Use ammo_egonclip for fuel. Check the mod before reusing a Half-Life pickup."]
+    },
+    "weapon_th_ap9": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["可拾取的AP9手枪。", "将 weapon_th_ap9 放在方便接近的补给架上，另放 ammo_th_ap9 作为配套弹药。"],
+      "en": ["They Hunger AP9 pickup.", "Place weapon_th_ap9 on a reachable supply shelf and add ammo_th_ap9 for a refill."]
+    },
+    "weapon_th_chaingun": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["链枪拾取物。", "预留完整模型空间，核对当前模组的配套补给。"],
+      "en": ["Chaingun pickup.", "Allow room for the model and check supplies for this mod."]
+    },
+    "weapon_th_medkit": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["可携带的医疗箱。", "放在医务室入口，与即时恢复用的 item_healthkit 分开。"],
+      "en": ["Carryable medkit.", "Place at the infirmary separately from item_healthkit."]
+    },
+    "weapon_th_shovel": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["铁锹拾取物。", "把铁锹放在工具架前，检查长柄有没有穿过地面。"],
+      "en": ["Shovel pickup.", "Check the long handle for clipping near the tool rack."]
+    },
+    "weapon_th_sniper": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["可拾取的狙击步枪。", "将 weapon_th_sniper 放在方便接近的补给架上，另放 ammo_th_sniper 作为配套弹药。"],
+      "en": ["They Hunger sniper rifle pickup.", "Place weapon_th_sniper on a reachable supply shelf and add ammo_th_sniper for a refill."]
+    },
+    "weapon_th_spanner": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["扳手拾取物。", "在工作台单独放置，检查扳手与台面的高度差。"],
+      "en": ["Spanner pickup.", "Set on a workbench and check the height above the surface."]
+    },
+    "weapon_th_taurus": {
+      "kind": "pointclass",
+      "group": "物品",
+      "fields": ["target"],
+      "zh-CN": ["可拾取的金牛座手枪。", "将 weapon_th_taurus 放在方便接近的补给架上，另放 ammo_th_taurus 作为配套弹药。"],
+      "en": ["They Hunger Taurus pickup.", "Place weapon_th_taurus on a reachable supply shelf and add ammo_th_taurus for a refill."]
+    }
+  }
+}

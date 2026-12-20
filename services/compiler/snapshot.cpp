@@ -158,8 +158,10 @@ QStringList resourceRoots(const Project& project, const BuildSnapshot& snapshot)
     roots.removeDuplicates();
     return roots;
 }
-Result<BuildSnapshot> publishSnapshot(const BuildSnapshot& snapshot, QTemporaryDir& temp,
-                                      const QDir& workspace) {
+Result<CapturedInputs> publishSnapshot(const BuildSnapshot& snapshot, const MapDocument& map,
+                                       QTemporaryDir& temp, const QDir& workspace) {
+    if (snapshot.identity["map_sha256"] != map.sha256())
+        return error("MAP changed during capture", workspace.path());
     if (snapshot.resources && !QDir(temp.path()).mkpath("resources"))
         return error("无法创建快照资源目录", temp.path());
     const auto encoded = QJsonDocument(snapshot.record()).toJson();
@@ -171,7 +173,7 @@ Result<BuildSnapshot> publishSnapshot(const BuildSnapshot& snapshot, QTemporaryD
     auto published = detail::publishSnapshotDirectory(workspace, QFileInfo(temp.path()).fileName());
     if (!published) return published.error();
     temp.setAutoRemove(false);
-    return snapshot;
+    return CapturedInputs{snapshot, map};
 }
 } // namespace
 BuildMapRevision BuildMapRevision::capture(const MapDraft& draft) {
@@ -253,7 +255,7 @@ QJsonArray BuildSnapshot::legacyInputs() const {
     }
     return result;
 }
-Result<BuildSnapshot> freezeInputs(const Project& p, const std::optional<BuildMapRevision>& draft,
+Result<CapturedInputs> freezeInputs(const Project& p, const std::optional<BuildMapRevision>& draft,
                                    const QDir& workspace, const FgdCatalog& fgd, QList<Error>& problems,
                                    const QString& hullFile, const SeedResourceReferences* seedInputs,
                                    const QString& pendingModelDirectory, const QString& compilerWad) {
@@ -264,14 +266,14 @@ Result<BuildSnapshot> freezeInputs(const Project& p, const std::optional<BuildMa
     const auto mapPath = QFileInfo(p.map).absoluteFilePath();
     if (draft && QFileInfo(draft->sourcePath) != QFileInfo(mapPath))
         return error("The selected draft belongs to a different project MAP", draft->sourcePath);
-    Result<QByteArray> mapBytes =
-        draft ? Result<QByteArray>(draft->map.originalBytes()) : readMapBytes(mapPath);
-    if (!mapBytes)
-        return mapBytes.error();
-    auto wrote = writeFile(staging.filePath("level.map"), mapBytes.value());
+    const auto map = draft ? Result<MapDocument>(draft->map) : MapDocument::read(mapPath);
+    if (!map)
+        return map.error();
+    const auto mapBytes = map.value().originalBytes();
+    auto wrote = writeFile(staging.filePath("level.map"), mapBytes);
     if (!wrote)
         return wrote.error();
-    const auto mapHash = draft ? draft->map.sha256() : digest(mapBytes.value());
+    const auto& mapHash = map.value().sha256();
     const auto diskId = digest(QFileInfo(mapPath).canonicalFilePath().toUtf8() + '\0' + mapHash.toLatin1());
     BuildSnapshot snapshot;
     snapshot.identity = draft ? draft->identity()
@@ -285,7 +287,7 @@ Result<BuildSnapshot> freezeInputs(const Project& p, const std::optional<BuildMa
     auto fileEntry = [](QString role, QString name, QString path, qint64 size, QString hash) {
         return QJsonObject{{"role", role}, {"name", name}, {"source", path}, {"bytes", size}, {"sha256", hash}};
     };
-    snapshot.files.append(fileEntry("map", "level.map", mapPath, mapBytes.value().size(), mapHash));
+    snapshot.files.append(fileEntry("map", "level.map", mapPath, mapBytes.size(), mapHash));
     QSet<QString> names;
     auto collect = [&](const QString& path, const QString& name, const QString& role) -> Result<bool> {
         QFileInfo file(path);
@@ -315,7 +317,7 @@ Result<BuildSnapshot> freezeInputs(const Project& p, const std::optional<BuildMa
             const auto result = collect(compilerWad, name, "wad");
             if (!result) return result.error();
         }
-        const auto field = worldWads(mapBytes.value());
+        const auto field = worldWads(mapBytes);
         if (field && (!field.value() || std::none_of(field.value()->refs.cbegin(), field.value()->refs.cend(),
                 [&](QString ref) {
                     return QFileInfo(ref.trimmed().replace('\\', '/')).fileName().compare(name, Qt::CaseInsensitive) == 0;
@@ -343,13 +345,11 @@ Result<BuildSnapshot> freezeInputs(const Project& p, const std::optional<BuildMa
         if (!hash || hash.value() != e["sha256"].toString())
             return error("Input changed during capture", e["source"].toString());
     }
-    const auto map = MapDocument::parse(mapBytes.value());
-    if (!map) return map.error();
     auto captured = captureResources(snapshot, staging, map.value(), resourceRoots(p, snapshot), fgd, problems,
                                      knownSeedReferences(snapshot, seedInputs), pendingModelDirectory);
     if (!captured) return captured.error();
     snapshot.id = snapshotId(snapshot);
-    return publishSnapshot(snapshot, temp, workspace);
+    return publishSnapshot(snapshot, map.value(), temp, workspace);
 }
 Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expectedId) {
     const QDir folder(workspace.filePath("snapshot"));
@@ -394,7 +394,7 @@ Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expec
     }
     return snapshot;
 }
-Result<BuildSnapshot> reuseSnapshot(const Project& project, const QString& previousBuild,
+Result<CapturedInputs> reuseSnapshot(const Project& project, const QString& previousBuild,
                                     const QDir& workspace, const QString& expectedId,
                                     const FgdCatalog& fgd, QList<Error>& problems, const SeedResourceReferences* seedInputs,
                                     const QString& pendingModelDirectory) {
@@ -431,6 +431,8 @@ Result<BuildSnapshot> reuseSnapshot(const Project& project, const QString& previ
         if (!ok)
             return ok.error();
     }
+    const auto map = MapDocument::read(dest.filePath("level.map"));
+    if (!map) return map.error();
     if (snapshot.resources) {
         for (const auto value : *snapshot.resources) {
             const auto entry = value.toObject();
@@ -454,8 +456,6 @@ Result<BuildSnapshot> reuseSnapshot(const Project& project, const QString& previ
             snapshot.resources->append(entry);
         }
     } else {
-        const auto map = MapDocument::read(dest.filePath("level.map"));
-        if (!map) return map.error();
         const auto roots = expectedId.isEmpty() ? resourceRoots(project, snapshot) : QStringList{};
         auto captured = captureResources(snapshot, dest, map.value(), roots, fgd, problems, priorReferences, pendingModelDirectory);
         if (!captured) return captured.error();
@@ -464,8 +464,6 @@ Result<BuildSnapshot> reuseSnapshot(const Project& project, const QString& previ
     }
     if (snapshot.resources && problems.isEmpty()) {
         // Check the MAP against the restored files; an intact legacy package can still be incomplete.
-        const auto map = MapDocument::read(dest.filePath("level.map"));
-        if (!map) return map.error();
         QList<assets::PackageResource> required;
         const FgdCatalog intrinsicFields;
         const auto& fields = checked.value().resources ? intrinsicFields : fgd;
@@ -479,7 +477,7 @@ Result<BuildSnapshot> reuseSnapshot(const Project& project, const QString& previ
                 problems.append({"build.snapshot", "历史资源包缺少 " + resource.gamePath, previousBuild});
     }
     snapshot.id = snapshotId(snapshot);
-    return publishSnapshot(snapshot, temp, workspace);
+    return publishSnapshot(snapshot, map.value(), temp, workspace);
 }
 Result<bool> materializeSnapshot(const BuildSnapshot& expected, const QDir& workspace) {
     auto verified = verifySnapshot(workspace, expected.id);

@@ -11,6 +11,7 @@
 #include "editor_paths.h"
 #include "view_renderer.h"
 #include "walk_controls.h"
+#include "target_links.h"
 #include "core/map_core/entity_link.h"
 #include <QHash>
 #include <QElapsedTimer>
@@ -22,6 +23,7 @@
 #include <functional>
 
 class QMenu;
+class QMimeData;
 class QToolBar;
 class QActionGroup;
 class QSettings;
@@ -79,6 +81,7 @@ class MapEditor final : public QWidget {
     unsigned currentRoomPlan() const;
     void populateCommandBar(QToolBar*, QMenu* windows, QAction* build);
     void addBrushActions(QMenu*);
+    void beginPaste(const QMimeData* mime);
     bool hasPendingEdit() const { return bool(pendingSelection); }
     void saveSelectionSnapshot(std::function<void(std::shared_ptr<MapDraft>)>);
     QAction* distanceAction() const;
@@ -159,6 +162,7 @@ class MapEditor final : public QWidget {
     struct SelectionRefresh;
     SelectionRefresh* selectionRefresh{};
     BrushScene* preparedBrushScene{};
+    int movedPoint{-1};
     bool preparingSelection{};
     QPointer<QFutureWatcherBase> pendingSelection;
     QVector3D queuedNudge;
@@ -188,6 +192,7 @@ class MapEditor final : public QWidget {
     EditorLayers layers;
     QString isolatedGroup;
     QSet<int> regionPoints; // Point members of the current region, alongside the brush selection.
+    BrushKeys regionRenderKeys; // Combined brush and point keys shared by all four panes.
     BrushKeys regionMembers() const;
     void selectRegion(BrushKeys members, bool additive = false);
     void storeNumberedGroup(int number);
@@ -213,7 +218,8 @@ class MapEditor final : public QWidget {
     bool cordonEnabled{}, cordonViews{true}, dynamicSky{}, entityOpacity{};
     bool transparentToolTextures{};
     QVector3D cordonLow{-256,-256,-256}, cordonHigh{256,256,256};
-    QList<QPair<QVector3D,QVector3D>> entityLinks;
+    TargetLinks entityLinks;
+    void rebuildTargetLinks(bool pointEdit = false);
     void configureViewTimers();
     void rebuildVisibility();
     void hideSelection(bool others);
@@ -243,7 +249,7 @@ class MapEditor final : public QWidget {
     BrushKeys expandGroups(BrushKeys keys) const;
     void selectHit(int owner, int index, bool toggle, bool keepMembers);
     void groupSelection(bool ungroup);
-    void finishSelectionEdit(const Result<bool>& result);
+    void finishSelectionEdit(const Result<bool>& result, QSet<int> points = {});
     void transformSelection(QVector3D delta, int quarterTurns, bool dragged = false);
     QVector3D center;
     QPointer<QWidget> lastCameraView;
@@ -256,6 +262,7 @@ class MapEditor final : public QWidget {
     void renewPrimitiveSeed();
     QPushButton *toWorld, *toEntity;
     bool showGrid{true}, showEntityNames{true};
+    int entityNameZoom{10};
     bool dashedGrid{}, hideSmallGrid{true}, drawDimensions{true}, invertMouseY{};
     int highlightEvery{};
     float mouseTurn{0.35f};
@@ -472,7 +479,6 @@ class MapEditor final : public QWidget {
     QAction *bindAction{}, *detachAction{}, *componentAction{};
     void transformComponents();
     void editTriggerSetting();
-    void beginPaste();
     void openShapeLibrary();
     void focusPlacementGrid();
     QPushButton* libraryButton{};

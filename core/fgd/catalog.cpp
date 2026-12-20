@@ -1,4 +1,5 @@
 #include "catalog.h"
+#include "bundled_fields.h"
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -163,6 +164,7 @@ class FgdReader {
             }
             FgdClass cls;
             cls.kind = kind;
+            if (!root.isEmpty()) cls.sourceFile = path;
             while (!c.done() && !c.take(u"=")) {
                 if (!c.scalar())
                     return fail("Invalid class header");
@@ -266,6 +268,7 @@ class FgdReader {
                     }
                 }
                 if (cls.fields.contains(key)) {
+                    if (reconcileBundledField(cls, cls.fields[key], f)) continue;
                     f.ambiguous = true;
                     catalog.diagnostics_ << "Duplicate field " + cls.name + "." + f.key;
                 }
@@ -336,6 +339,9 @@ class FgdReader {
                 if (!fields.contains(it.key()))
                     fields.insert(it.key(), it.value());
                 else if (cls.fields.contains(it.key()) || fields[it.key()].origin != it->origin || it->ambiguous) {
+                    if (cls.sourceFile == parent->sourceFile &&
+                        reconcileBundledField(cls, fields[it.key()], it.value()))
+                        continue;
                     fields[it.key()].ambiguous = true;
                     catalog.diagnostics_ << "Duplicate inherited field " + name + "." + it.key();
                 }

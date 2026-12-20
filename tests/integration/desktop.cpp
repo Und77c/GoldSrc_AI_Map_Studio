@@ -283,7 +283,8 @@ TEST(Desktop, BundledGameDefinitionsLoadOnStartupAndSwitch) {
         auto* files = d->findChild<QListWidget*>("configurationFgdFiles");
         auto* buttons = d->findChild<QDialogButtonBox*>();
         ASSERT_TRUE(games && files && buttons);
-        ASSERT_EQ(games->count(), 14);
+        ASSERT_EQ(games->count(), 13);
+        EXPECT_EQ(games->findText("Sven Co-op 4.8"), -1);
         for (int i = 0; i < games->count(); ++i) {
             games->setCurrentIndex(i);
             SCOPED_TRACE(games->currentText().toStdString());
@@ -304,6 +305,36 @@ TEST(Desktop, BundledGameDefinitionsLoadOnStartupAndSwitch) {
     const auto gameFgds = bundledGameFgds("Half-Life");
     EXPECT_EQ(restored->gameFgdPaths(), gameFgds);
     EXPECT_EQ(restored->fgdPaths(), gameFgds + compilerResources(Family::ZHLT, {}).fgds);
+}
+
+TEST(Desktop, RetiredBuiltInProfileDoesNotHideLocalFilesOrReturnAfterSeeding) {
+    const QString name = "Sven Co-op 4.8";
+    const QString old = ":/fgd/Sven Co-op 4.8/sven-coop4.8.fgd";
+    EXPECT_TRUE(bundledGameFgds(name).isEmpty());
+    EXPECT_FALSE(QFile::exists(old));
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    QSettings settings(temp.filePath("profiles.ini"), QSettings::IniFormat);
+    settings.setValue("editor/game/twhlProfilesAdded", true);
+    settings.setValue("editor/game/profile", name);
+    settings.setValue("editor/game/fgds", QStringList{old});
+    QVariantMap saved{{name, QVariantMap{{"fgds", QStringList{old}}, {"point", "light"}}},
+                      {"Local", QVariantMap{{"fgds", QStringList{old, "custom.fgd"}}}}};
+    settings.setValue("editor/game/profiles", saved);
+    EXPECT_FALSE(gameProfiles(settings).contains(name));
+    EXPECT_EQ(activeGameProfile(settings), "Counter-Strike");
+    EXPECT_EQ(activeGameFgds(settings), QStringList{csFgdOriginal});
+    EXPECT_EQ(gameProfiles(settings).value("Local").toMap().value("fgds").toStringList(),
+              QStringList{"custom.fgd"});
+    EXPECT_EQ(settings.value("editor/game/profiles").toMap(), saved);
+    settings.setValue("editor/game/fgds", QStringList{old, "custom.fgd"});
+    EXPECT_EQ(activeGameProfile(settings), name);
+    EXPECT_EQ(activeGameFgds(settings), QStringList{"custom.fgd"});
+    saved.insert(name, QVariantMap{{"fgd", "local.fgd"}});
+    settings.setValue("editor/game/profiles", saved);
+    settings.remove("editor/game/fgds");
+    EXPECT_EQ(activeGameProfile(settings), name);
+    EXPECT_EQ(activeGameFgds(settings), QStringList{"local.fgd"});
 }
 
 TEST(Desktop, ClearedOrLegacyFgdSettingsTakePriorityAndBundledFileCanBeRestored) {
@@ -2303,6 +2334,146 @@ TEST(Desktop, EntityWarningDoubleClickPropertiesAndSnapshotIdentity) {
     EXPECT_FALSE(props->isVisible());
 }
 
+TEST(Desktop, ReportPagesKeepAllIssuesAndExportFullArchive) {
+    QTemporaryDir root;
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("test.map");
+    ASSERT_TRUE(writeFile(p.map, "{}"));
+    Window w;
+    ASSERT_TRUE(w.createProject(p));
+    const auto archive = newWorkspace(p, false);
+    ASSERT_TRUE(archive);
+    ASSERT_TRUE(writeFile(archive.value() + "/manifest.json", R"({"status":"succeeded"})"));
+    Report report;
+    for (int i = 1; i <= 65; ++i)
+        report.items.append({"compiler.warning", "WARNING", QString("warning-%1!").arg(i),
+                             QString("build.log:%1").arg(i), "check"});
+    ASSERT_TRUE(report.save(archive.value()));
+    ASSERT_TRUE(w.openProject(root.filePath("project.gams")));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* body = w.findChild<QTextBrowser*>("qaReportBody");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    ASSERT_TRUE(history && body && issues);
+    ASSERT_EQ(history->count(), 1);
+    history->setCurrentRow(0);
+    history->itemActivated(history->currentItem());
+    EXPECT_EQ(body->toPlainText().count("warning-"), 32);
+    EXPECT_TRUE(body->toPlainText().contains("warning-1!"));
+    EXPECT_FALSE(body->toPlainText().contains("warning-33!"));
+    auto* page = w.findChild<QSpinBox*>("qaPage");
+    auto* next = w.findChild<QPushButton*>("qaNext");
+    auto* prev = w.findChild<QPushButton*>("qaPrevious");
+    ASSERT_TRUE(page && next && prev);
+    EXPECT_EQ(page->maximum(), 3);
+    EXPECT_FALSE(prev->isEnabled());
+    next->click();
+    EXPECT_TRUE(body->toPlainText().contains("warning-33!"));
+    EXPECT_TRUE(body->toPlainText().contains("warning-64!"));
+    page->setValue(3);
+    EXPECT_FALSE(next->isEnabled());
+    EXPECT_EQ(body->toPlainText().count("warning-"), 1);
+    EXPECT_TRUE(body->toPlainText().contains("warning-65!"));
+    ASSERT_EQ(issues->count(), 65);
+    EXPECT_EQ(issues->item(64)->data(Qt::UserRole).toInt(), 65);
+    auto* save = w.findChild<QPushButton*>("exportQa");
+    ASSERT_TRUE(save && save->isEnabled());
+    save->click();
+    QDirIterator files(root.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
+    int exports = 0;
+    while (files.hasNext()) {
+        QFile json(files.next());
+        if (files.fileInfo().absolutePath() == archive.value()) continue;
+        ASSERT_TRUE(json.open(QIODevice::ReadOnly));
+        EXPECT_EQ(QJsonDocument::fromJson(json.readAll()).object()["items"].toArray().size(), 65);
+        QFile html(files.fileInfo().absolutePath() + "/qa.html");
+        ASSERT_TRUE(html.open(QIODevice::ReadOnly));
+        EXPECT_EQ(html.readAll().count("warning-"), 65);
+        ++exports;
+    }
+    EXPECT_EQ(exports, 1);
+    prev->click();
+    EXPECT_EQ(page->value(), 2);
+    report.items.resize(1);
+    ASSERT_TRUE(report.save(archive.value()));
+    history->itemActivated(history->currentItem());
+    EXPECT_TRUE(page->isHidden());
+    EXPECT_EQ(page->value(), 1);
+    EXPECT_TRUE(body->toPlainText().contains("warning-1!"));
+    EXPECT_EQ(issues->count(), 1);
+}
+TEST(Desktop, HistoryRefreshReusesRowsAndDetectsExternalChanges) {
+    QTemporaryDir root;
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("test.map");
+    ASSERT_TRUE(writeFile(p.map, "{\"classname\" \"worldspawn\"}\n"));
+    Window w;
+    ASSERT_TRUE(w.createProject(p));
+    auto add = [&](const QString& name) {
+        const auto dir = root.filePath("build_qa/" + name);
+        return QDir().mkpath(dir) && writeFile(dir + "/manifest.json", R"({"status":"succeeded"})");
+    };
+    ASSERT_TRUE(add("unchanged"));
+    ASSERT_TRUE(add("edited"));
+    ASSERT_TRUE(add("removed"));
+    ASSERT_TRUE(w.openProject(root.filePath("project.gams")));
+    auto* history = w.findChild<QListWidget*>("history");
+    ASSERT_TRUE(history);
+    ASSERT_EQ(history->count(), 3);
+    w.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
+    w.findChild<QLineEdit*>("toolDir")->setText(MOCK_DIR);
+    w.findChild<QComboBox*>("buildOutputMode")->setCurrentIndex(0);
+    w.findChild<QComboBox*>("stage")->setCurrentIndex(1);
+    ASSERT_TRUE(add("external"));
+    ASSERT_TRUE(writeFile(root.filePath("build_qa/edited/manifest.json"),
+                          R"({"status":"failed","editor_profile":"changed-profile"})"));
+    ASSERT_TRUE(QFile::remove(root.filePath("build_qa/removed/manifest.json")));
+    w.compile();
+    ASSERT_TRUE(wait(w));
+    ASSERT_EQ(history->count(), 4);
+    EXPECT_EQ(history->findItems("external", Qt::MatchContains).size(), 1);
+    EXPECT_EQ(history->findItems("changed-profile", Qt::MatchContains).size(), 1);
+    EXPECT_TRUE(history->findItems("removed", Qt::MatchContains).isEmpty());
+    int inserted = 0, resets = 0;
+    QObject::connect(history->model(), &QAbstractItemModel::rowsInserted, history,
+                     [&](const QModelIndex&, int first, int last) { inserted += last - first + 1; });
+    QObject::connect(history->model(), &QAbstractItemModel::modelReset, history, [&] { ++resets; });
+    w.compile();
+    ASSERT_TRUE(wait(w));
+    EXPECT_EQ(history->count(), 5);
+    EXPECT_EQ(resets, 0);
+    EXPECT_EQ(inserted, 1);
+}
+TEST(Desktop, HistoryLargeProjectLoadsBothGroupsWithoutCrossingProjects) {
+    QTemporaryDir first, second;
+    Project p;
+    p.root = first.path();
+    p.map = first.filePath("test.map");
+    ASSERT_TRUE(writeFile(p.map, "{}"));
+    Window w;
+    ASSERT_TRUE(w.createProject(p));
+    for (int i = 0; i < 40; ++i) {
+        const auto dir = first.filePath(QString(i < 38 ? "build_qa/%1" : "build_release/%1").arg(i));
+        ASSERT_TRUE(QDir().mkpath(dir));
+        ASSERT_TRUE(writeFile(dir + "/manifest.json", i == 0 ? "{" : R"({"status":"succeeded"})"));
+    }
+    auto* history = w.findChild<QListWidget*>("history");
+    ASSERT_TRUE(history);
+    ASSERT_TRUE(w.openProject(first.filePath("project.gams")));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return history->count() == 39; }, 5000));
+    for (int i = 0; i < 39; ++i) {
+        const auto dir = history->item(i)->data(Qt::UserRole).toString();
+        EXPECT_TRUE(dir.startsWith(first.filePath(i < 37 ? "build_qa/" : "build_release/")));
+    }
+    ASSERT_TRUE(w.openProject(first.filePath("project.gams")));
+    p.root = second.path();
+    p.map = second.filePath("second.map");
+    ASSERT_TRUE(writeFile(p.map, "{}"));
+    ASSERT_TRUE(w.createProject(p));
+    QTest::qWait(200);
+    EXPECT_EQ(history->count(), 0);
+}
 TEST(Desktop, OpensArchivedV1ReportAndNewEntityHistory) {
     QTemporaryDir root;
     Project project;

@@ -14,6 +14,7 @@
 #endif
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <memory>
@@ -256,6 +257,7 @@ void WalkLighting::setPreviewBounces(int count) {
     previewTask = {};
     previewStarted = false;
     cache.clear();
+    ambientBrushes.clear();
     ++generation;
 }
 
@@ -646,6 +648,25 @@ WalkLighting::Surface* WalkLighting::cachedSurface(const SceneBrush& brush, int 
     return tile && tile->anchor == face.vertices.first() && tile->normal == face.inward ? tile : nullptr;
 }
 
+bool WalkLighting::knownAmbient(const SceneBrush& brush, int face, int axis) const {
+    if (ambientBrushes.empty() || unsigned(face)>=128) return false;
+    const auto& entry = ambientBrushes[size_t(brush.index) & (ambientBrushes.size()-1)];
+    return entry.faces.isSharedWith(brush.faces) && entry.unlit[axis][face];
+}
+
+void WalkLighting::rememberAmbient(const SceneBrush& brush, int face, int axis) {
+    if (unsigned(face)>=128 || !staticEntities.contains(brush.entity)) return;
+    if (ambientBrushes.empty()) {
+        constexpr size_t limit = sizeof(void*)==8 ? 65536 : 8192;
+        ambientBrushes.resize(std::bit_ceil(std::clamp<size_t>(occluders.size(),64,limit)));
+    }
+    // The index just selects a slot. Collisions replace the previous proof,
+    // and a geometry edit detaches the shared Qt face list.
+    auto& entry = ambientBrushes[size_t(brush.index) & (ambientBrushes.size()-1)];
+    if (!entry.faces.isSharedWith(brush.faces)) entry = {brush.faces,{}};
+    entry.unlit[axis].set(face);
+}
+
 static constexpr int maxTileSide = 48;
 static WalkLightmap lightmapLayout(const BrushSurface& face, int axis) {
     WalkLightmap m;
@@ -911,6 +932,7 @@ void WalkLighting::prepareAhead(std::span<const SurfaceRequest> candidates, cons
                    staticEntities.contains(brush.entity) && !brush.hasAnimatedOpacity();
         };
         auto queue = [&](const SceneBrush& brush, int face, int axis) {
+            if (knownAmbient(brush,face,axis)) return;
             if (cache.contains(qMakePair(qMakePair(brush.entity,brush.index),face))) return;
             const auto layout = lightmapLayout(brush.faces[face],axis);
             batch.push_back({brush,face,axis});
@@ -995,6 +1017,11 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
         QVector3D center, half;
         bool unobstructed{};
         void add(int channel, qsizetype pixel, QVector3D gain) {
+            if (tile->layers.isEmpty()) tile->layers.append({0,tile->map.colors});
+            if (channel==0) {
+                tile->layers[0].samples[pixel] += gain;
+                return;
+            }
             auto layer = layerFor.constFind(channel);
             if (layer == layerFor.cend()) {
                 layer = layerFor.insert(channel, int(tile->layers.size()));
@@ -1008,6 +1035,13 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
     // Equal-size dark faces start from one immutable array. The first
     // nonzero contribution detaches only the affected layer.
     QHash<int, QVector<QVector3D>> ambient;
+    const bool compact = shareAmbient && !staticEntities.isEmpty() &&
+        emission.isEmpty() && emissionChannels.isEmpty() && panels.isEmpty();
+    auto ambientSamples = [&](int pixels) -> const QVector<QVector3D>& {
+        auto& base = ambient[pixels];
+        if (base.isEmpty()) base.fill({.18f,.18f,.18f},pixels);
+        return base;
+    };
     std::vector<ShadowRay> rays;
     std::vector<Sample> samples;
     size_t pendingPixels = 0;
@@ -1295,6 +1329,14 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
             const auto& brush = *request.brush;
             const auto key = qMakePair(qMakePair(brush.entity, brush.index), request.faceIndex);
             auto* tile = item.tile.get();
+            // Contributions are recorded before switch and flicker gains.
+            // Only a grid with no contribution at all can skip future rays.
+            if (tile->layers.isEmpty()) {
+                rememberAmbient(brush,request.faceIndex,request.axis);
+                request.result = tile->map;
+                request.result.ambientOnly = true;
+                continue;
+            }
             const auto cost = tile->costBytes();
             if (cache.insert(key, item.tile.release(), cost))
                 request.result = resolve(*tile);
@@ -1314,6 +1356,13 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
     for (auto& request : requests) {
         request.result = {};
         if (!request.brush || !hasSurfaceLighting() || hardwareFailed()) continue;
+        if (compact && knownAmbient(*request.brush,request.faceIndex,request.axis)) {
+            auto& map = request.result;
+            map = lightmapLayout(request.brush->faces[request.faceIndex],request.axis);
+            map.colors = ambientSamples(map.width*map.height);
+            map.ambientOnly = true;
+            continue;
+        }
         if (const auto* map = cachedLightmap(*request.brush, request.faceIndex)) {
             request.result = *map;
             continue;
@@ -1351,33 +1400,31 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
                 return !(height<cutoff*std::sqrt(squared));
             };
             if (std::none_of(sources.cbegin(),sources.cend(),mayReach)) {
-                const int pixels = layout.width*layout.height;
-                auto& base = ambient[pixels];
-                if (base.isEmpty()) base.fill({.18f,.18f,.18f},pixels);
+                if (compact) rememberAmbient(*request.brush,request.faceIndex,axis);
                 request.result = layout;
-                request.result.colors = base;
+                request.result.colors = ambientSamples(layout.width*layout.height);
                 request.result.ambientOnly = true;
                 continue;
             }
         }
-        auto& item = pending.emplace_back(PendingTile{&request, std::make_unique<Surface>(), {{0, 0}}, {}});
+        auto& item = pending.emplace_back(PendingTile{&request, std::make_unique<Surface>(), {}, {}});
         auto& tile = *item.tile;
         tile.anchor = face.vertices.first();
         tile.normal = face.inward;
         tile.map = layout;
         const int pixels = tile.map.width * tile.map.height;
         const auto& m = tile.map;
-        const auto name = face.texture.toUpper();
+        const auto name = emission.isEmpty() && emissionChannels.isEmpty() ? QString{} : face.texture.toUpper();
         const int emitter = emissionChannels.value(name, 0);
         const auto emitted = emitter ? QVector3D{} : emission.value(name);
         if (emitted.isNull()) {
-            auto& base = ambient[pixels];
-            if (base.isEmpty()) base.fill({.18f,.18f,.18f},pixels);
-            tile.layers.append({0,base});
+            tile.map.colors = ambientSamples(pixels);
+            if (!compact || !staticEntities.contains(request.brush->entity))
+                tile.layers.append({0,tile.map.colors});
         } else {
             tile.layers.append({0,QVector<QVector3D>(pixels,QVector3D(.18f,.18f,.18f)+emitted)});
+            tile.map.colors = tile.layers.constFirst().samples;
         }
-        tile.map.colors = tile.layers.constFirst().samples;
         if (emitter) {
             item.layerFor.insert(emitter, int(tile.layers.size()));
             tile.layers.append({emitter, QVector<QVector3D>(m.colors.size(), QVector3D(1, 1, 1))});
