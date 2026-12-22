@@ -1,4 +1,5 @@
 #include "brush_backend.h"
+#include "qa_trace.h"
 #include "diagnostics.h"
 #include "vulkan_presenter.h"
 #include <QVulkanFunctions>
@@ -150,10 +151,12 @@ class BrushVulkan final : public BrushBackend {
         vk->vkCmdWriteTimestamp(h->commandBuffer,VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,pool,2*query);
         return h->commandBuffer;
     }
-    Resource<QRhiBuffer> walls, selectionWalls, terrain, actors, wallIndices, actorIndices, instanceBuffer;
+    Resource<QRhiBuffer> walls, selectionWalls, terrain, actors, wallIndices, actorIndices, instanceBuffer, spriteStream;
     // Fingerprints cover final, material-packed bytes, including offsets
     // affected by insertions. Keep no second copy of the resident vertices.
     std::vector<QByteArray> wallPages;
+    Resource<QRhiBuffer> otherWalls, otherIndices;
+    std::vector<QByteArray> otherPages;
     std::vector<Instance> instances;
     std::vector<quint32> runLengths;
     std::vector<QRhiShaderResourceBindings*> modelBindings;
@@ -716,11 +719,33 @@ class BrushVulkan final : public BrushBackend {
         if (!walls || walls->type()!=QRhiBuffer::Static || bytes > walls->size()) wallPages.clear();
         return vertexBuffer(walls,bytes,QRhiBuffer::Static);
     }
+    bool exchangeWorld(bool outgoingWire) override {
+        if (!largeHeap() || !walls || walls->type()!=QRhiBuffer::Static) return false;
+        if (outgoingWire && (!wallIndices || wallIndices->type()!=QRhiBuffer::Static)) return false;
+        const qint64 bytes = qint64(walls->size()) + (wallIndices ? wallIndices->size() : 0);
+        if (bytes > (outgoingWire ? qint64(retainedWireLimit) : (256ll<<20))) return false;
+        walls.swap(otherWalls);
+        wallIndices.swap(otherIndices);
+        wallPages.swap(otherPages);
+        return true;
+    }
+    void dropOtherWorld() override {
+        otherWalls.reset();
+        otherIndices.reset();
+        otherPages.clear();
+    }
     void discardGeometry() override {
+        dropOtherWorld();
+        // The entire document is leaving. Drop bindings once before releasing
+        // individual textures, instead of searching every material for each ID.
+        modelBindings.clear();
+        spriteMaterials.clear();
+        for (auto& page : pages) page.materials.clear();
         wallPages.clear();
         walls.reset();
         terrain.reset();
         actors.reset();
+        spriteStream.reset();
         selectionWalls.reset();
         wallIndices.reset();
         actorIndices.reset();
@@ -914,14 +939,34 @@ class BrushVulkan final : public BrushBackend {
             (models.wire || (models.displayBlending && !models.overlays.empty())) && ensureDisplayTarget();
         if ((!image.isNull() && !fits(image)) || (readDepth && invDepth.size() != pixels) || (pointIds && !fits(*pointIds)))
             return false;
-        for (const auto& layer : models.overlays) {
+        // A dense run of sprite instances can be written directly to the
+        // current frame slot. Prove it is the entire transient tail first:
+        // mixed tool faces and resident pose updates still need actors.
+        const size_t overlays = models.overlays.size();
+        size_t spriteBase = models.vertices.size();
+        bool streamSprites = overlays>=2048 && overlays<=65536 && overlays<=spriteBase &&
+                             models.uploadedVertices<=spriteBase-overlays;
+        for (size_t i=0; i<overlays; ++i) {
+            const auto& layer = models.overlays[i];
             if (layer.bounds.isEmpty() || !QRect(QPoint(),size).contains(layer.bounds)) return false;
+            if (streamSprites && (!layer.batch.sprite || layer.batch.count!=1 ||
+                                  size_t(layer.batch.first)!=spriteBase-overlays+i))
+                streamSprites = false;
         }
+        if (streamSprites && vertexBuffer(spriteStream,overlays*sizeof(BrushGpuVertex),QRhiBuffer::Dynamic,64*1024))
+            spriteBase -= overlays;
+        const auto spriteBytes = quint32((models.vertices.size()-spriteBase)*sizeof(BrushGpuVertex));
         if (models.wallIndices.size() > std::numeric_limits<int>::max()/sizeof(quint32)) return false;
         const auto wallBytes = quint32(models.wallIndices.size()*sizeof(quint32));
         // A walk streams triangles. The wire view keeps static line indices
         // in the same slot, so capacity alone cannot establish compatibility.
         const bool walkFans = !models.wire && wallBytes;
+        const bool reserveWire = models.wire && models.reserveWire && mode==WalkGpu::BrushPass::Upload;
+        const auto indexCapacity = wallBytes + (reserveWire ? quint32(ModelGpuFrame::wireSpareIndices*sizeof(quint32)) : 0u);
+        if (models.indexPatchFirst>=0 && (mode!=WalkGpu::BrushPass::Reuse || !models.wire ||
+            !wallIndices || !walls || models.worldPatchFirst<0 ||
+            size_t(models.indexPatchFirst)*sizeof(quint32)+wallBytes>size_t(wallIndices->size()) ||
+            size_t(models.worldPatchFirst)*sizeof(BrushGpuVertex)+geometry.size_bytes()>size_t(walls->size()))) return false;
         const auto terrainBytes = quint32(models.terrainUpload.size()*sizeof(BrushGpuVertex));
         if (models.liveTerrain && (!vertexBuffer(terrain,terrainBytes,QRhiBuffer::Static) || !terrain))
             return false;
@@ -939,7 +984,7 @@ class BrushVulkan final : public BrushBackend {
                 buffer = std::move(next);
                 return true;
             };
-            if (!elements(wallIndices,wallBytes,walkFans ? QRhiBuffer::Dynamic : QRhiBuffer::Static) ||
+            if (!elements(wallIndices,indexCapacity,walkFans ? QRhiBuffer::Dynamic : QRhiBuffer::Static) ||
                 !elements(actorIndices,actorBytes,QRhiBuffer::Dynamic)) return false;
         }
         if (models.wire) {
@@ -977,7 +1022,7 @@ class BrushVulkan final : public BrushBackend {
                 useInstances = true;
             }
         }
-        const size_t modelBytes = models.vertices.size() * sizeof(BrushGpuVertex);
+        const size_t modelBytes = spriteBase * sizeof(BrushGpuVertex);
         const size_t retained = actors && modelBytes <= size_t(actors->size()) ? models.uploadedVertices : 0;
         auto& brushBuffer = mode == WalkGpu::BrushPass::StreamSelection ? selectionWalls : walls;
         const bool stationary = mode == WalkGpu::BrushPass::Upload || mode == WalkGpu::BrushPass::Reuse;
@@ -989,7 +1034,8 @@ class BrushVulkan final : public BrushBackend {
         // headroom for streamed walls only. Upload just the visible vertices.
         const size_t wallSpace = mode == WalkGpu::BrushPass::Stream
             ? std::min<size_t>(geometry.size_bytes()/4,1024*1024) : 0;
-        if (!vertexBuffer(brushBuffer, geometry.size_bytes(), stationary ? QRhiBuffer::Static : QRhiBuffer::Dynamic, wallSpace) ||
+        const auto wallCapacity = geometry.size_bytes()+(reserveWire ? ModelGpuFrame::wireSpareVertices*sizeof(BrushGpuVertex) : 0);
+        if (!vertexBuffer(brushBuffer, wallCapacity, stationary ? QRhiBuffer::Static : QRhiBuffer::Dynamic, wallSpace) ||
             !vertexBuffer(actors, modelBytes, QRhiBuffer::Dynamic, markerSpace))
             return false;
         const auto modelSlots = useInstances ? markers+1 : models.draws.size();
@@ -1018,12 +1064,17 @@ class BrushVulkan final : public BrushBackend {
             cb->endExternal();
         }
         frame.geometryBytes = mode == WalkGpu::BrushPass::Reuse ? 0 : geometry.size_bytes();
-        frame.modelBytes = modelBytes - retained * sizeof(BrushGpuVertex);
+        frame.modelBytes = modelBytes + spriteBytes - retained * sizeof(BrushGpuVertex);
         frame.bufferBytes = (brushBuffer ? brushBuffer->size() : 0) + (actors ? actors->size() : 0);
+        if (spriteStream) frame.bufferBytes += spriteStream->size();
         static const bool traceUploads = qEnvironmentVariableIsSet("GAMS_LOAD_TRACE");
         const bool trace = traceUploads && (!pendingTextureUploads.empty() || frame.geometryBytes);
         if (stagingFence && vk->vkGetFenceStatus(device,stagingFence)==VK_SUCCESS) releaseStaging();
-        const auto prepared = trace ? clock.nsecsElapsed() : 0;
+        bool measureTransfers = trace;
+#ifdef GAMS_QA_TRACE
+        measureTransfers |= QaPaint::current!=nullptr;
+#endif
+        const auto prepared = measureTransfers ? clock.nsecsElapsed() : 0;
         const bool staged = stageImages(cb,!present);
         auto* upload = rhi->nextResourceUpdateBatch();
         for (auto* tex : pendingTextureUploads) {
@@ -1072,7 +1123,7 @@ class BrushVulkan final : public BrushBackend {
             tex->pendingIndex = Texture::submitted;
         }
         pendingTextureUploads.clear();
-        const auto imagesQueued = trace ? clock.nsecsElapsed() : 0;
+        const auto imagesQueued = measureTransfers ? clock.nsecsElapsed() : 0;
         if (models.liveTerrain) {
             frame.bufferBytes += terrain->size();
             if (terrainBytes) {
@@ -1093,6 +1144,8 @@ class BrushVulkan final : public BrushBackend {
             frame.geometryBytes += wallBytes;
             frame.bufferBytes += wallIndices->size();
         } else if (models.wire) {
+            if (models.indexPatchFirst>=0 && wallBytes)
+                upload->uploadStaticBuffer(wallIndices.get(),quint32(models.indexPatchFirst*sizeof(quint32)),wallBytes,models.wallIndices.data());
             if (mode != WalkGpu::BrushPass::Reuse && wallBytes) {
                 upload->uploadStaticBuffer(wallIndices.get(),0,wallBytes,models.wallIndices.data());
                 frame.geometryBytes += wallBytes;
@@ -1111,7 +1164,7 @@ class BrushVulkan final : public BrushBackend {
             const auto start = quint32(models.worldPatchFirst*sizeof(BrushGpuVertex));
             const auto bytes = quint32(geometry.size_bytes());
             upload->uploadStaticBuffer(brushBuffer.get(),start,bytes,geometry.data());
-            frame.geometryBytes = bytes;
+            frame.geometryBytes = bytes+(models.indexPatchFirst>=0 ? wallBytes : 0);
             // The next full upload must not compare against a pre-edit digest.
             for (auto i=start/pageBytes; i<wallPages.size() && i<=(start+bytes-1)/pageBytes; ++i)
                 wallPages[i].clear();
@@ -1170,7 +1223,8 @@ class BrushVulkan final : public BrushBackend {
             upload->updateDynamicBuffer(actors.get(),offset,bytes,models.vertices.data()+patch.first);
             frame.modelBytes += bytes;
         }
-        if (retained < models.vertices.size()) {
+        if (spriteBytes) stream(spriteStream.get(),spriteBytes,models.vertices.data()+spriteBase);
+        if (retained < spriteBase) {
             const auto offset = quint32(retained * sizeof(BrushGpuVertex));
             upload->updateDynamicBuffer(actors.get(), offset, quint32(modelBytes) - offset, models.vertices.data() + retained);
         }
@@ -1245,7 +1299,13 @@ class BrushVulkan final : public BrushBackend {
             skyCamera.tint.setX(2.f/3.f);
             uploadBlock(selectedSky,skyCamera);
         }
-        const auto buffersQueued = trace ? clock.nsecsElapsed() : 0;
+        const auto buffersQueued = measureTransfers ? clock.nsecsElapsed() : 0;
+#ifdef GAMS_QA_TRACE
+        if (auto* qa = QaPaint::current) {
+            qa->imagesMs = (imagesQueued-prepared)/1.e6;
+            qa->buffersMs = (buffersQueued-imagesQueued)/1.e6;
+        }
+#endif
         // QRhi uses the same clear color on all attachments. Auxiliary planes need zero
         // for empty pixels, but a color-only transfer can clear to the final background.
         const QColor background(28, 34, 41);
@@ -1284,7 +1344,7 @@ class BrushVulkan final : public BrushBackend {
             frame.modelDraws += slot >= firstModelSlot;
             frame.overlayDraws += slot == overlaySlot;
             if (indexed) cb->drawIndexed(batch.count,count,batch.first,0,firstInstance);
-            else if (batch.sprite) cb->draw(6,batch.count,0,batch.first);
+            else if (batch.sprite) cb->draw(6,batch.count,0,batch.first-(spriteBytes ? quint32(spriteBase) : 0));
             else cb->draw(batch.count, count, batch.first, firstInstance);
         };
         auto* lines = single ? display.wire.get() : wire.get();
@@ -1340,7 +1400,7 @@ class BrushVulkan final : public BrushBackend {
             auto* pipe = single ? (group.sprite ? display.sprites.get() : display.blend.get())
                                 : (group.sprite ? overlaySprites.get() : overlayPipeline.get());
             if (pipe != overlayBound) {
-                bind(actors.get(),pipe);
+                bind(spriteBytes ? spriteStream.get() : actors.get(),pipe);
                 overlayBound = pipe;
             }
             drawBatch(group,overlaySlot);

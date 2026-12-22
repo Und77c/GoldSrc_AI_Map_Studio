@@ -325,9 +325,11 @@ TEST(SnapshotDesktop, BuildSelectedDraftThenCompareViewAndReplayHistory) {
     bool sawOldMap = false;
     QTimer::singleShot(0, &w, [&] {
         if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
-            if (auto* text = dialog->findChild<QPlainTextEdit*>())
+            if (auto* text = dialog->findChild<QPlainTextEdit*>()) {
+                EXPECT_TRUE(QTest::qWaitFor([&] { return !text->toPlainText().isEmpty(); }, 5000));
                 sawOldMap = text->isReadOnly() && text->toPlainText().contains("first draft") &&
                             !text->toPlainText().contains("second draft");
+            }
             dialog->accept();
         }
     });

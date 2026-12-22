@@ -46,8 +46,12 @@ void dialogChoice(bool accept, int action = 0) {
             return;
         }
         choices->setCurrentIndex(action);
-        if (!action)
-            d->findChild<QComboBox*>("assetClass")->setEditText("env_sprite");
+        if (!action) {
+            auto* classes = d->findChild<QComboBox*>("assetClass");
+            EXPECT_EQ(classes->maxVisibleItems(), 10);
+            classes->setEditText("env_sprite");
+            EXPECT_TRUE(classes->currentData(Qt::ToolTipRole).toString().isEmpty());
+        }
         d->findChild<QLineEdit*>("assetOrigin")->setText(action ? "20 30 40" : "10 20 30");
         d->findChild<QDialogButtonBox*>()
             ->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)

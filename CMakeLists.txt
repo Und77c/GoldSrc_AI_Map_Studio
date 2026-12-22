@@ -21,7 +21,9 @@ add_library(gams_map core/map_core/source.cpp core/map_core/document.cpp core/ma
   core/map_core/entity_index.cpp core/map_core/entity_link.cpp core/map_core/brush_edit.cpp core/map_core/brush_mesh.cpp core/map_core/primitive_profile.cpp core/map_core/freehand.cpp core/map_core/map_copy.cpp core/map_core/autosave.cpp
   core/fgd/catalog.cpp core/fgd/bundled_fields.cpp)
 add_library(gams_bsp core/bsp_core/visibility.cpp core/bsp_core/bsp.cpp core/bsp_core/scene.cpp)
-add_library(gams_wad core/wad_core/archive.cpp core/wad_core/image_texture.cpp)
+add_library(gams_wad core/wad_core/archive.cpp core/wad_core/image_texture.cpp core/wad_core/image_pack.cpp)
+target_sources(gams_map PRIVATE core/map_core/map_textures.cpp)
+target_link_libraries(gams_map PRIVATE gams_wad)
 target_link_libraries(gams_wad PUBLIC gams_settings Qt6::Gui)
 add_library(gams_mdl core/mdl_core/model.cpp)
 add_library(gams_spr core/spr_core/sprite.cpp)
@@ -58,7 +60,8 @@ target_sources(gams_compiler PRIVATE services/compiler/player_clearance.cpp)
 add_library(gams_ui apps/desktop/problem_location.cpp apps/desktop/map_workspace.cpp apps/desktop/window.cpp apps/desktop/editor_window.cpp apps/desktop/compile_options.cpp apps/desktop/compiler_parameters.cpp apps/desktop/compile_profiles.cpp apps/desktop/compile_file_copies.cpp apps/desktop/map_editor.cpp apps/desktop/pattern_dialog.cpp apps/desktop/surface_mapping.cpp apps/desktop/surface_dialog.cpp apps/desktop/brush_stamp.cpp apps/desktop/brush_selection.cpp apps/desktop/brush_clipboard.cpp apps/desktop/brush_rotation.cpp apps/desktop/entity_rotation.cpp apps/desktop/brush_reshape.cpp apps/desktop/selection_curve.cpp apps/desktop/stroke_extension.cpp apps/desktop/selection_curve_panel.cpp apps/desktop/preview_walk.cpp apps/desktop/walk_entities.cpp apps/desktop/walk_lighting.cpp
   apps/desktop/editor_sky.cpp apps/desktop/editor_command_bar.cpp apps/desktop/map_models.cpp apps/desktop/map_reports.cpp apps/desktop/object_properties.cpp apps/desktop/resource_file_dialog.cpp apps/desktop/configuration.cpp apps/desktop/game_textures.cpp apps/desktop/viewport_layout.cpp apps/desktop/map_import.cpp apps/desktop/brush_scene.cpp apps/desktop/editor_materials.cpp apps/desktop/material_browser.cpp apps/desktop/editor_render.cpp apps/desktop/model_browser.cpp apps/desktop/wad_browser.cpp apps/desktop/entity_browser.cpp apps/desktop/entity_studio.cpp
   apps/desktop/map_review.cpp apps/desktop/sprite_browser.cpp apps/desktop/asset_manager.cpp apps/desktop/inspector_view.cpp apps/desktop/explanation_view.cpp apps/desktop/repair_view.cpp apps/desktop/repair_history_view.cpp apps/desktop/point_plan_view.cpp)
-target_sources(gams_ui PRIVATE apps/desktop/history_visibility.cpp apps/desktop/manual_search.cpp apps/desktop/ui_language.cpp)
+target_sources(gams_ui PRIVATE apps/desktop/history_visibility.cpp apps/desktop/manual_search.cpp apps/desktop/ui_language.cpp
+  apps/desktop/backup_retention.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/brush_preserving_merge.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/bsp_transfer.cpp apps/desktop/bsp_view.cpp apps/desktop/bsp_textures.cpp apps/desktop/bsp_assets.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/walk_navigation.cpp)
@@ -66,6 +69,7 @@ target_sources(gams_ui PRIVATE apps/desktop/road_seam.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/editor_layers.cpp apps/desktop/editor_paths.cpp apps/desktop/editor_layer_tools.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/texture_replace_dialog.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/zhlt_texture_help.cpp)
+target_sources(gams_ui PRIVATE apps/desktop/history_log.cpp)
 target_link_libraries(gams_ui PRIVATE Qt6::CorePrivate)
 target_sources(gams_ui PRIVATE apps/desktop/mcp_service_dialog.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/walk_gpu.cpp apps/desktop/brush_mdl.cpp apps/desktop/convert_mdl.cpp)
@@ -124,7 +128,8 @@ if(WIN32 AND GAMS_VIEWPORT_LAB)
   target_link_libraries(gams_ui PRIVATE d3d11)
 endif()
 qt_add_resources(gams_ui gams_languages PREFIX "/i18n" BASE "resources/i18n" FILES resources/i18n/en.json resources/i18n/ru.json resources/i18n/ja.json resources/i18n/ko.json)
-qt_add_resources(gams_ui gams_app_update PREFIX "/updates" BASE "services/updates" FILES services/updates/install_app.ps1)
+qt_add_resources(gams_ui gams_app_update PREFIX "/updates" BASE "services/updates"
+  FILES services/updates/install_app.ps1 services/updates/compilers.json)
 qt_add_resources(gams_ui gams_feedback PREFIX "/feedback" BASE "services/feedback" FILES services/feedback/ca.pem)
 target_link_libraries(gams_ui PUBLIC gams_compiler gams_preview gams_assets gams_review Qt6::Widgets Qt6::Concurrent)
 if(MSVC AND CMAKE_SIZEOF_VOID_P EQUAL 4)
@@ -152,12 +157,18 @@ qt_add_resources(gams gams_icon PREFIX "/icons" BASE "resources/icons" FILES res
 if(WIN32)
   target_sources(gams PRIVATE resources/icons/gams.rc)
 endif()
-set(GAMS_RELEASE_REVISION 23)
+set(GAMS_RELEASE_REVISION 24)
 set(GAMS_RELEASE_VERSION "${PROJECT_VERSION}-beta.${GAMS_RELEASE_REVISION}")
-target_sources(gams_compiler PRIVATE services/updates/compiler_install.cpp)
+target_sources(gams_compiler PRIVATE services/updates/compiler_install.cpp services/updates/feed.cpp)
 target_link_libraries(gams_compiler PRIVATE Qt6::Network)
-target_sources(gams_ui PRIVATE apps/desktop/release_updates.cpp services/updates/feed.cpp
+if(WIN32)
+  target_link_libraries(gams_compiler PRIVATE bcrypt)
+endif()
+target_sources(gams_ui PRIVATE apps/desktop/release_updates.cpp
   apps/desktop/shape_library.cpp apps/desktop/shape_library_dialog.cpp apps/desktop/terrain_variation.cpp
+  apps/desktop/passage_editor.cpp
+  apps/desktop/road_editor.cpp
+  apps/desktop/custom_terrain.cpp
   apps/desktop/entity_library.cpp apps/desktop/entity_kit_assets.cpp apps/desktop/entity_library_dialog.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/texture_light_file.cpp apps/desktop/texture_light_dialog.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/sound_browser.cpp apps/desktop/sound_output.cpp apps/desktop/sound_range.cpp)
@@ -165,7 +176,9 @@ target_sources(gams_ui PRIVATE apps/desktop/sky_browser.cpp apps/desktop/resourc
 target_sources(gams_ui PRIVATE apps/desktop/object_distance.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/player_clearance_dialog.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/diagnostics.cpp apps/desktop/diagnostic_session.cpp)
-target_sources(gams_ui PRIVATE apps/desktop/entity_guide.cpp apps/desktop/entity_field_help.cpp)
+target_sources(gams_ui PRIVATE apps/desktop/imported_texture.cpp
+                               apps/desktop/entity_guide.cpp apps/desktop/entity_field_help.cpp
+                               apps/desktop/fgd_class_field.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/door_lesson.cpp apps/desktop/workshop_lessons.cpp apps/desktop/first_map.cpp apps/desktop/door_guidance.cpp apps/desktop/lesson_focus.cpp)
 qt_add_resources(gams_ui gams_courses PREFIX "/guidance" BASE "resources/guidance"
   FILES resources/guidance/courses.json)
@@ -173,6 +186,7 @@ target_sources(gams_ui PRIVATE apps/desktop/assistant_questions.cpp apps/desktop
   apps/desktop/map_overview.cpp apps/desktop/trigger_chain.cpp apps/desktop/assistant_diagnosis.cpp apps/desktop/assistant_repair.cpp
   apps/desktop/assistant_structure.cpp
   apps/desktop/assistant_dialogue.cpp apps/desktop/assistant_coach.cpp apps/desktop/basic_operations.cpp
+  apps/desktop/lesson_examples.cpp apps/desktop/tutorial_lessons.cpp
   apps/desktop/mountain_join.cpp
   apps/desktop/assistant_stroke.cpp
   apps/desktop/carve_review.cpp
@@ -181,6 +195,11 @@ target_sources(gams_ui PRIVATE apps/desktop/assistant_questions.cpp apps/desktop
 target_sources(gams_ui PRIVATE apps/desktop/tutor_panel.cpp apps/desktop/tutor_checks.cpp)
 option(GAMS_LOCAL_TUTOR_MODEL "Enable one-time, user-approved requests to a loopback tutor model" OFF)
 option(GAMS_GEMINI_ASSISTANT "Enable opt-in Google Gemini assistant in QA builds" OFF)
+option(GAMS_QA_TRACE "Enable the local F3 diagnostic timeline in QA builds" OFF)
+if(GAMS_QA_TRACE)
+  target_sources(gams_ui PRIVATE apps/desktop/qa_trace.cpp)
+  target_compile_definitions(gams_ui PUBLIC GAMS_QA_TRACE GAMS_TRACE_BUILD="${GAMS_RELEASE_VERSION}")
+endif()
 if(GAMS_LOCAL_TUTOR_MODEL OR GAMS_GEMINI_ASSISTANT)
   target_sources(gams_ui PRIVATE apps/desktop/tutor_model.cpp)
   set_property(SOURCE apps/desktop/assistant_questions.cpp apps/desktop/tutor_preview.cpp
@@ -200,9 +219,10 @@ if(GAMS_GEMINI_ASSISTANT)
 endif()
 qt_add_resources(gams_ui gams_entity_guide PREFIX "/tutorials" BASE "resources/tutorials"
   FILES resources/tutorials/entity_guide.json resources/tutorials/mod_entities.json
-        resources/tutorials/entity_fields.zh-CN.json)
+        resources/tutorials/entity_fields.zh-CN.json resources/tutorials/lessons.zh-CN.json)
 qt_add_resources(gams_ui gams_lessons PREFIX "/lessons" BASE "resources/tutorials"
-  FILES resources/tutorials/button-door.map resources/tutorials/door-walk.map resources/tutorials/first-map.map resources/tutorials/tool-practice.map)
+  FILES resources/tutorials/button-door.map resources/tutorials/door-walk.map resources/tutorials/first-map.map
+        resources/tutorials/tool-practice.map resources/tutorials/point-link.map)
 qt_add_resources(gams_ui gams_practice_textures PREFIX "/lessons" BASE "tests/fixtures/wad"
   FILES tests/fixtures/wad/workshop.wad)
 target_link_libraries(gams_ui PRIVATE gams_reading gams_guidance)
@@ -231,30 +251,38 @@ if(WIN32 AND (GAMS_BUNDLED_SDHLT_DIR OR GAMS_BUNDLED_HLTOOLS_DIR))
     endif()
     set(commands)
     foreach(file IN LISTS files)
+      string(TOLOWER "${file}" lower_file)
+      if(lower_file MATCHES "(^|/)sdhlt[.]wad$")
+        # SDHLT is visited first. Both families use a single shared WAD.
+        if(NOT gams_shared_tool_wad)
+          set(gams_shared_tool_wad "${package}/${file}" PARENT_SCOPE)
+        endif()
+        continue()
+      endif()
       get_filename_component(folder "${file}" DIRECTORY)
       set(destination "compiler-toolsets/${name}/${folder}")
       list(APPEND commands
         COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:gams>/${destination}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${package}/${file}" "$<TARGET_FILE_DIR:gams>/${destination}/")
       install(FILES "${package}/${file}" DESTINATION "bin/${destination}" COMPONENT CompilerToolsets)
-      if(name STREQUAL "sdhlt" AND file MATCHES "(^|/)sdhlt[.]wad$")
-        set(tool_wad "${package}/${file}")
-      endif()
     endforeach()
-    if(tool_wad)
-      list(APPEND commands
-        COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:gams>/compiler-toolsets/shared"
-        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${tool_wad}" "$<TARGET_FILE_DIR:gams>/compiler-toolsets/shared/sdhlt.wad")
-      install(FILES "${tool_wad}" DESTINATION bin/compiler-toolsets/shared COMPONENT CompilerToolsets)
-    endif()
     add_custom_target(gams_bundle_${name} ALL ${commands} VERBATIM)
     add_dependencies(gams gams_bundle_${name})
   endfunction()
+  set(gams_shared_tool_wad "")
   if(GAMS_BUNDLED_SDHLT_DIR)
     gams_bundle_compiler(sdhlt "${GAMS_BUNDLED_SDHLT_DIR}")
   endif()
   if(GAMS_BUNDLED_HLTOOLS_DIR)
     gams_bundle_compiler(hltools "${GAMS_BUNDLED_HLTOOLS_DIR}")
+  endif()
+  if(gams_shared_tool_wad)
+    add_custom_target(gams_bundle_tool_wad ALL
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:gams>/compiler-toolsets/shared"
+      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${gams_shared_tool_wad}" "$<TARGET_FILE_DIR:gams>/compiler-toolsets/shared/sdhlt.wad"
+      VERBATIM)
+    add_dependencies(gams gams_bundle_tool_wad)
+    install(FILES "${gams_shared_tool_wad}" DESTINATION bin/compiler-toolsets/shared RENAME sdhlt.wad COMPONENT CompilerToolsets)
   endif()
 endif()
 find_program(DOTNET_EXECUTABLE dotnet REQUIRED)
@@ -334,7 +362,7 @@ if(BUILD_TESTING)
   endif()
   add_executable(gams_mock_csg tests/fixtures/mock.cpp)
   if(WIN32)
-    add_executable(gams_update_tests tests/unit/release_feed.cpp tests/unit/compiler_install.cpp services/updates/feed.cpp)
+    add_executable(gams_update_tests tests/unit/release_feed.cpp tests/unit/compiler_install.cpp)
     target_sources(gams_update_tests PRIVATE tests/unit/app_install.cpp)
     target_compile_definitions(gams_update_tests PRIVATE APP_INSTALL_SCRIPT="${CMAKE_CURRENT_SOURCE_DIR}/services/updates/install_app.ps1")
     add_dependencies(gams_update_tests gams_mock_csg)
@@ -372,6 +400,9 @@ if(BUILD_TESTING)
   add_dependencies(gams_ui_tests gams_mcp gams_mcp_host)
   target_sources(gams_ui_tests PRIVATE tests/integration/mcp_service_dialog.cpp)
   target_sources(gams_ui_tests PRIVATE tests/integration/diagnostics.cpp)
+  if(GAMS_QA_TRACE)
+    target_sources(gams_ui_tests PRIVATE tests/integration/qa_trace.cpp)
+  endif()
   target_sources(gams_ui_tests PRIVATE tests/integration/entity_guide.cpp)
   target_sources(gams_ui_tests PRIVATE tests/integration/door_lesson.cpp tests/integration/workshop_lessons.cpp tests/integration/first_map.cpp tests/integration/door_guidance.cpp)
   target_sources(gams_ui_tests PRIVATE tests/integration/lesson_focus.cpp)

@@ -6,7 +6,7 @@
 #include <cmath>
 
 namespace gams {
-// Restricted to independent, opaque, aliased strokes on a private ARGB layer.
+// Restricted to opaque, aliased strokes on a private ARGB layer.
 // Inputs are in device pixels. Return false for cases needing Qt's clipper or
 // rounding rules. No painter may be active on the layer while writing to it.
 class WireRaster {
@@ -47,6 +47,22 @@ class WireRaster {
         } else {
             for (int i=u/64;i<=last;++i,minor+=step) pixels[(minor>>16)*pitch+i] = ink;
         }
+        return true;
+    }
+
+    // A 7-unit square with a one-pixel outline occupies 8x8 device pixels.
+    // Leave clipped squares to Qt so it can round each clipped edge.
+    bool handle(QPointF center, QRgb fill) const {
+        const auto origin = center-QPointF(3.5,3.5);
+        if (!(origin.x()>=1 && origin.y()>=1 && origin.x()<width-8 && origin.y()<height-8)) return false;
+        auto* row = pixels + int(origin.y())*pitch + int(origin.x());
+        std::fill_n(row,8,ink);
+        for (int y=1;y<7;++y) {
+            row += pitch;
+            row[0] = row[7] = ink;
+            std::fill_n(row+1,6,fill);
+        }
+        std::fill_n(row+pitch,8,ink);
         return true;
     }
 

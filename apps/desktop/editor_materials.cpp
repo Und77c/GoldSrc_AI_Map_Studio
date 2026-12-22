@@ -48,7 +48,7 @@ QStringList EditorMaterials::load(const QStringList& paths, bool reuseArchives) 
         }
         const auto& archive = loaded.value();
         const int source = int(sources.size());
-        sources.append({archive.path(), archive.sha256(), archive.byteSize(), modified});
+        sources.append({archive.path(), archive.sha256(), archive.byteSize(), modified, archive.isImagePack()});
         for (int i = 0; i < archive.entries().size(); ++i) {
             const auto& e = archive.entries()[i];
             const auto key = e.name.toUpper();

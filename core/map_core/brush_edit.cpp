@@ -4,6 +4,7 @@
 #include "visibility_members.h"
 #include "freehand.h"
 #include "pattern.h"
+#include "terrain_section.h"
 #include "entity_link.h"
 #include <QRegularExpression>
 #include <QJsonArray>
@@ -209,7 +210,27 @@ QList<QByteArray> ridgeMemberships(const MapDocument& doc, const QList<MapBrush>
     }
     return lines;
 }
+Result<QByteArray> terrainMap(const Result<QList<PrimitiveSolid>>& geometry) {
+    if (!geometry) return geometry.error();
+    QByteArray block = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n";
+    const auto count = appendSolids(block, geometry.value(), "terrain-section", "GRID", true, false, 1.);
+    if (!count) return count.error();
+    return block + "}\n";
+}
 } // namespace
+Result<QByteArray> curvedRoadMap(const CurvedRoad& road) {
+    return terrainMap(curvedRoadGeometry(road));
+}
+Result<QByteArray> riverBedMap(bool bend, int length, int width, int height, const RiverProfile& profile) {
+    return terrainMap(riverBedGeometry(bend,length,width,height,profile));
+}
+Result<QByteArray> terrainSectionMap(TerrainSection section) {
+    return terrainSectionMap(section, {});
+}
+Result<QByteArray> terrainSectionMap(TerrainSection section, const PassageProfile& profile) {
+    return terrainMap(terrainSectionGeometry(section, profile));
+}
+
 Result<bool> MapDraft::addBox(const Point& low, const Point& high, const QString& texture) {
     return addPrimitive(BrushPrimitive::Block, low, high, 2, 4, texture);
 }

@@ -6,11 +6,15 @@
 #include "apps/desktop/mountain_join.h"
 #include "apps/desktop/window.h"
 #include "apps/desktop/viewport_layout.h"
+#include "services/tutorials/reading.h"
 #include <QAction>
 #include <QDoubleSpinBox>
 #include <QEnterEvent>
 #include <QMenu>
 #include <QListView>
+#include <QListWidget>
+#include <QCheckBox>
+#include <QDialog>
 #include <QTableWidget>
 #include <QMdiSubWindow>
 #include <QToolBar>
@@ -140,6 +144,394 @@ TEST(BeginnerGuide, CompactChatKeepsActionsAndPreviewsAllToolsWithoutEditing) {
     EXPECT_TRUE(skip->isVisible());
     skip->click();
     EXPECT_EQ(input->text(), "origin");
+}
+
+TEST(BeginnerGuide, OperationGuideFindsEveryTopicAndSeparatesStepsFromPlayback) {
+    MapWorkspace host;
+    host.show();
+    host.offerBeginnerGuide();
+    QApplication::processEvents();
+    auto* w = host.activeDocument();
+    auto* chat = static_cast<AssistantQuestions*>(w->findChild<QDockWidget*>("assistantQuestions"));
+    const auto* draft = static_cast<EntityStudio*>(w->findChild<QWidget*>("mapStudio"))->activeDraft();
+    const auto before = draft->revision();
+    auto* welcome = chat->findChild<QPushButton*>("beginnerOperations");
+    ASSERT_TRUE(welcome && welcome->isVisible());
+    w->findChild<QAction*>("blockTool")->setShortcut(QKeySequence("Ctrl+Alt+B"));
+    welcome->click();
+    auto* guide = chat->findChild<QDialog*>("operationGuide");
+    ASSERT_TRUE(guide && guide->isVisible());
+    auto* search = guide->findChild<QLineEdit*>("operationSearch");
+    auto* list = guide->findChild<QListWidget*>();
+    auto* preview = guide->findChild<QTextBrowser*>();
+    auto* live = guide->findChild<QPushButton*>("operationPlay");
+    auto* steps = guide->findChild<QPushButton*>("operationSteps");
+    auto* demos = guide->findChild<QCheckBox*>();
+    auto* group = guide->findChild<QComboBox*>();
+    ASSERT_TRUE(search && list && preview && live && steps && demos && group);
+    EXPECT_EQ(group->count(), 7);
+    ASSERT_GE(list->count(), 88);
+    const auto folder = qEnvironmentVariable("GAMS_BEGINNER_QA");
+    ASSERT_TRUE(list->currentItem());
+    EXPECT_EQ(list->currentItem()->text(), "画方块");
+    int playable = 0;
+    for (int i = 0; i < list->count(); ++i) {
+        list->setCurrentRow(i);
+        const auto text = preview->toPlainText();
+        EXPECT_TRUE(text.contains(list->item(i)->text()) && text.contains("1. ") && !text.contains("%1"));
+        EXPECT_TRUE(steps->isEnabled());
+        EXPECT_EQ(text.contains("播放时看什么"), live->isVisible());
+        if (live->isVisible()) ++playable;
+    }
+    EXPECT_EQ(playable, 12);
+    search->setText("放出生点");
+    EXPECT_TRUE(preview->toPlainText().contains("玩家进入地图"));
+    EXPECT_FALSE(live->isVisible());
+    search->setText("放灯");
+    EXPECT_TRUE(live->isVisible() && preview->toPlainText().contains("一盏灯"));
+    search->setText("怎么画墙？");
+    ASSERT_TRUE(list->currentItem());
+    EXPECT_EQ(list->currentItem()->text(), "画方块");
+    EXPECT_TRUE(live->isVisible() && preview->toPlainText().contains("Ctrl+Alt+B"));
+    auto* reading = guide->findChild<QPushButton*>("relatedLesson");
+    ASSERT_TRUE(reading && reading->isVisible());
+    reading->click();
+    auto* library = guide->findChild<QDialog*>("sourceLessons");
+    ASSERT_TRUE(library && library->isVisible());
+    EXPECT_TRUE(library->findChild<QTextBrowser*>()->toPlainText().contains("凸固体"));
+    library->reject();
+    EXPECT_EQ(list->currentItem()->text(), "画方块");
+    if (!folder.isEmpty()) {
+        QApplication::processEvents();
+        EXPECT_TRUE(guide->grab().save(QDir(folder).filePath("operation-guide.png")));
+    }
+    search->setText("Ctrl + C");
+    EXPECT_FALSE(reading->isVisible());
+    EXPECT_TRUE(preview->toPlainText().contains("复制物体"));
+    EXPECT_FALSE(live->isVisible());
+    demos->click();
+    EXPECT_FALSE(steps->isEnabled() || live->isVisible());
+    EXPECT_TRUE(preview->toPlainText().contains("没有找到"));
+    demos->click();
+    group->setCurrentIndex(6);
+    EXPECT_FALSE(steps->isEnabled());
+    search->setText("F9");
+    EXPECT_TRUE(preview->toPlainText().contains("编译地图"));
+    steps->click();
+    EXPECT_TRUE(chat->findChild<QTextBrowser*>("questionHistory")->toPlainText().contains("第 1/"));
+    EXPECT_EQ(host.activeDocument(), w);
+    EXPECT_EQ(draft->revision(), before);
+}
+
+TEST(BeginnerGuide, PointLinkPracticeUsesRealControlsOnAnIndependentMap) {
+    MapWorkspace host;
+    host.resize(1440,900);
+    host.show();
+    QApplication::processEvents();
+    auto* w = host.activeDocument();
+    const auto* draft = static_cast<EntityStudio*>(w->findChild<QWidget*>("mapStudio"))->activeDraft();
+    const auto before = draft->revision();
+    auto* chat = static_cast<AssistantQuestions*>(w->findChild<QDockWidget*>("assistantQuestions"));
+    chat->ask("如何对齐两个物体？");
+    auto* history = chat->findChild<QTextBrowser*>("questionHistory");
+    ASSERT_TRUE(history && history->toPlainText().contains("在新图练习对齐两个方块"));
+    chat->findChild<QPushButton*>("mapOperations")->click();
+    auto* guide = chat->findChild<QDialog*>("operationGuide");
+    ASSERT_TRUE(guide);
+    guide->findChild<QLineEdit*>("operationSearch")->setText("点对点连接");
+    auto* exercise = guide->findChild<QPushButton*>("operationPointLinkPractice");
+    ASSERT_TRUE(exercise && exercise->isVisible());
+    EXPECT_TRUE(guide->findChild<QTextBrowser*>()->toPlainText().contains("蓝色圆点"));
+    const auto out = qEnvironmentVariable("GAMS_ALIGN_SHOTS");
+    if (!out.isEmpty()) EXPECT_TRUE(guide->grab().save(out+"/guide.png"));
+    exercise->click();
+    auto* page = host.activeDocument();
+    ASSERT_NE(page,w);
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(page->centralWidget());
+    auto* top = editor->viewportLayout()->mapWindow()->findChild<QWidget*>("topView");
+    auto* link = editor->findChild<QPushButton*>("pointLinkButton");
+    auto* help = editor->findChild<QLabel*>("pointLinkHelp");
+    ASSERT_TRUE(top && top->isVisible() && link && link->isChecked() && help && help->isVisible());
+    ASSERT_EQ(editor->brushScene().brushes.size(),2);
+    if (!out.isEmpty()) EXPECT_TRUE(host.grab().save(out+"/practice.png"));
+    const float scale = std::min(2.f,.82f*std::min(top->width()/256.f,top->height()/128.f));
+    auto at = [&](int x,int y) { return QPoint(qRound(top->width()*.5+x*scale),qRound(top->height()*.5-y*scale)); };
+    QTest::mouseClick(top,Qt::LeftButton,{},at(-48,16));
+    ASSERT_TRUE(help->text().contains("2/2")) << help->text().toStdString() << " " << top->width() << "x" << top->height();
+    const auto target = at(48,48);
+    QMouseEvent move(QEvent::MouseMove,QPointF(target),QPointF(top->mapToGlobal(target)),
+                     Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(top,&move);
+    EXPECT_TRUE(help->text().contains("96 32 0"));
+    if (!out.isEmpty()) EXPECT_TRUE(host.grab().save(out+"/practice-preview.png"));
+    QTest::mouseClick(top,Qt::LeftButton,{},at(48,48));
+    EXPECT_FALSE(link->isChecked());
+    EXPECT_EQ(editor->brushScene().brushes[0].high,QVector3D(48,48,32));
+    EXPECT_EQ(editor->brushScene().brushes[1].low,QVector3D(48,-16,0));
+    bool completed = false;
+    for (auto* label : editor->findChildren<QLabel*>())
+        if (label->isVisible() && label->text().contains("练习完成")) completed = true;
+    EXPECT_TRUE(completed);
+    EXPECT_EQ(draft->revision(),before);
+}
+
+TEST(BeginnerGuide, OperationGuideFromAssistantOpensSingleDemoInSeparatePracticeMap) {
+    MapWorkspace host;
+    host.show();
+    QApplication::processEvents();
+    auto* w = host.activeDocument();
+    const auto* draft = static_cast<EntityStudio*>(w->findChild<QWidget*>("mapStudio"))->activeDraft();
+    const auto before = draft->revision();
+    auto* chat = static_cast<AssistantQuestions*>(w->findChild<QDockWidget*>("assistantQuestions"));
+    auto* open = chat->findChild<QPushButton*>("mapOperations");
+    ASSERT_TRUE(open && open->isVisible());
+    open->click();
+    auto* guide = chat->findChild<QDialog*>("operationGuide");
+    ASSERT_TRUE(guide);
+    const auto folder = qEnvironmentVariable("GAMS_BEGINNER_QA");
+    if (!folder.isEmpty()) {
+        QApplication::processEvents();
+        EXPECT_TRUE(guide->grab().save(QDir(folder).filePath("operation-home.png")));
+    }
+    guide->findChild<QLineEdit*>("operationSearch")->setText("画墙");
+    guide->findChild<QPushButton*>("operationPlay")->click();
+    auto* practice = host.activeDocument();
+    ASSERT_NE(practice, w);
+    // The practice window restores its layout before the queued demonstration starts.
+    QApplication::processEvents();
+    auto* progress = practice->findChild<QProgressBar*>("demoProgress");
+    ASSERT_TRUE(progress);
+    EXPECT_EQ(progress->maximum(), 1);
+    practice->findChild<QPushButton*>("practiceEnd")->click();
+    EXPECT_EQ(draft->revision(), before);
+}
+
+TEST(BeginnerGuide, SourceLessonsCoverBothCatalogsAndExplainEveryQuizOffline) {
+    MapWorkspace host;
+    host.show();
+    QApplication::processEvents();
+    auto* w = host.activeDocument();
+    auto* chat = w->findChild<QDockWidget*>("assistantQuestions");
+    const auto* draft = static_cast<EntityStudio*>(w->findChild<QWidget*>("mapStudio"))->activeDraft();
+    const auto revision = draft->revision();
+    chat->findChild<QTabBar*>("mapSections")->setCurrentIndex(2);
+    auto* open = chat->findChild<QPushButton*>("mapSourceLessons");
+    ASSERT_TRUE(open && open->isVisible());
+    open->click();
+    auto* dialog = chat->findChild<QDialog*>("sourceLessons");
+    ASSERT_TRUE(dialog && dialog->isVisible());
+    auto* source = dialog->findChild<QComboBox*>();
+    auto* topics = dialog->findChild<QListWidget*>();
+    auto* page = dialog->findChild<QTextBrowser*>();
+    auto* search = dialog->findChild<QLineEdit*>();
+    auto* a = dialog->findChild<QPushButton*>("quizA");
+    auto* b = dialog->findChild<QPushButton*>("quizB");
+    auto* result = dialog->findChild<QLabel*>("lessonFeedback");
+    auto* link = dialog->findChild<QPushButton*>("lessonOriginal");
+    ASSERT_TRUE(source && topics && page && search && a && b && result && link);
+    QHash<QString,QJsonObject> articles;
+    for (const auto& value : tutorials::catalog()["articles"].toArray()) {
+        const auto article = value.toObject();
+        const auto site = article["site"].toString();
+        if (site == "THE303" || site == "TWHL") articles.insert(article["url"].toString(), article);
+    }
+    ASSERT_EQ(articles.size(), 23);
+    int illustrated = 0;
+    for (int site : {1, 2}) {
+        source->setCurrentIndex(site);
+        EXPECT_EQ(topics->count(), site == 1 ? 12 : 11);
+        for (int i = 0; i < topics->count(); ++i) {
+            topics->setCurrentRow(i);
+            const auto url = link->toolTip();
+            SCOPED_TRACE(url.toStdString());
+            ASSERT_TRUE(articles.contains(url));
+            const auto article = articles.take(url);
+            EXPECT_EQ(article["site"].toString(), site == 1 ? "THE303" : "TWHL");
+            EXPECT_TRUE(page->toPlainText().contains(article["title"].toString()));
+            EXPECT_TRUE(page->toPlainText().contains(tutorials::sourceDigest(url).left(12)));
+            EXPECT_TRUE(page->toPlainText().contains("动手试试"));
+            const auto diagram = QUrl("diagram:" + article["id"].toString());
+            if (page->toHtml().contains(diagram.toString())) {
+                const auto image = page->document()->resource(QTextDocument::ImageResource, diagram).value<QImage>();
+                EXPECT_FALSE(image.isNull());
+                ++illustrated;
+            }
+            EXPECT_TRUE(result->text().isEmpty());
+            ASSERT_TRUE(a->isVisible() && b->isVisible() && a->text() != b->text());
+            a->click();
+            const auto first = result->text();
+            b->click();
+            EXPECT_NE(first.startsWith("答对了"), result->text().startsWith("答对了"));
+            EXPECT_GT(first.size(), 10);
+            EXPECT_GT(result->text().size(), 10);
+        }
+    }
+    EXPECT_TRUE(articles.isEmpty());
+    EXPECT_EQ(illustrated, 8);
+    search->setText("铁丝网");
+    EXPECT_EQ(topics->count(), 0);
+    EXPECT_FALSE(link->isEnabled() || a->isVisible() || b->isVisible());
+    EXPECT_TRUE(result->text().isEmpty());
+    source->setCurrentIndex(0);
+    ASSERT_EQ(topics->count(), 1);
+    EXPECT_TRUE(page->toPlainText().contains("{FENCE"));
+    const auto folder = qEnvironmentVariable("GAMS_BEGINNER_QA");
+    if (!folder.isEmpty()) {
+        search->clear();
+        source->setCurrentIndex(1);
+        a->click();
+        QApplication::processEvents();
+        EXPECT_TRUE(dialog->grab().save(QDir(folder).filePath("the303.png")));
+        source->setCurrentIndex(2);
+        QApplication::processEvents();
+        EXPECT_TRUE(dialog->grab().save(QDir(folder).filePath("twhl.png")));
+        topics->setCurrentRow(2);
+        QApplication::processEvents();
+        EXPECT_TRUE(dialog->grab().save(QDir(folder).filePath("door.png")));
+    }
+    dialog->reject();
+    EXPECT_EQ(host.activeDocument(), w);
+    EXPECT_EQ(draft->revision(), revision);
+}
+
+TEST(BeginnerGuide, CaseLessonsPreviewDoesNotAwardProgressAndLaunchesEachFreshMap) {
+    for (int choice : {0, 1, 2}) {
+        SCOPED_TRACE(choice);
+        MapWorkspace host;
+        host.show();
+        if (!choice) host.offerBeginnerGuide();
+        QApplication::processEvents();
+        auto* w = host.activeDocument();
+        const auto* original = static_cast<EntityStudio*>(w->findChild<QWidget*>("mapStudio"))->activeDraft();
+        const auto before = original->revision();
+        auto* cases = w->findChild<QPushButton*>(choice ? "mapExamples" : "beginnerExamples");
+        ASSERT_TRUE(cases && cases->isVisible());
+        cases->click();
+        auto* guide = w->findChild<QDialog*>("lessonExamples");
+        ASSERT_TRUE(guide && guide->isVisible());
+        auto* course = guide->findChild<QComboBox*>();
+        auto* list = guide->findChild<QListWidget*>();
+        auto* read = guide->findChild<QTextBrowser*>();
+        auto* watch = guide->findChild<QPushButton*>("exampleWatch");
+        auto* launch = guide->findChild<QPushButton*>("exampleStart");
+        ASSERT_TRUE(course && list && read && watch && launch);
+        ASSERT_EQ(course->count(), 3);
+        course->setCurrentIndex(choice);
+        ASSERT_EQ(list->count(), choice == 0 ? 2 : choice == 1 ? 6 : 3);
+        for (int row = 0; row < list->count(); ++row) {
+            list->setCurrentRow(row);
+            const auto text = read->toPlainText();
+            EXPECT_TRUE(text.contains("做对了") && text.contains("卡住了"));
+            EXPECT_EQ(watch->isVisible(), choice != 2 && (row == 0 || (choice == 1 && (row == 1 || row == 3))));
+        }
+        if (choice == 0) EXPECT_TRUE(read->toPlainText().contains("出生点"));
+        if (choice == 1) EXPECT_TRUE(read->toPlainText().contains("F9"));
+        if (choice == 2) EXPECT_TRUE(read->toPlainText().contains("F5"));
+        const int selected = choice == 1 ? 1 : 0;
+        list->setCurrentRow(selected);
+        auto* related = guide->findChild<QPushButton*>("relatedLesson");
+        ASSERT_TRUE(related && related->isVisible());
+        related->click();
+        auto* library = guide->findChild<QDialog*>("sourceLessons");
+        ASSERT_TRUE(library);
+        const auto title = library->findChild<QTextBrowser*>()->toPlainText();
+        EXPECT_TRUE(title.contains(choice == 0 ? "沿点文件找漏点" : choice == 1 ? "把自己的图片贴上墙" : "让按钮打开滑动门"));
+        library->reject();
+        EXPECT_EQ(list->currentRow(), selected);
+        list->setCurrentRow(list->count() - 1);
+        const auto folder = qEnvironmentVariable("GAMS_BEGINNER_QA");
+        if (!folder.isEmpty()) {
+            if (choice == 1) list->setCurrentRow(1);
+            QApplication::processEvents();
+            EXPECT_TRUE(guide->grab().save(QDir(folder).filePath(QString("lesson-%1.png").arg(choice))));
+        }
+        EXPECT_EQ(w, host.activeDocument());
+        launch->click();
+        QApplication::processEvents();
+        auto* practice = host.activeDocument();
+        ASSERT_NE(practice, w);
+        auto* lesson = static_cast<DoorLesson*>(practice->findChild<QDialog*>("doorLesson"));
+        ASSERT_TRUE(lesson);
+        EXPECT_EQ(lesson->course(), choice == 2 ? LessonCourse::Door : LessonCourse::FirstMap);
+        EXPECT_EQ(lesson->totalSteps(), choice == 0 ? 2 : choice == 1 ? 6 : 4);
+        if (choice != 2) {
+            ASSERT_TRUE(lesson->guidingBeginner() && lesson->roomProgress());
+            EXPECT_TRUE(lesson->roomProgress()->wants(FirstMapProgress::Spawn));
+            EXPECT_EQ(lesson->roomProgress()->wants(FirstMapProgress::Texture), choice == 1);
+            EXPECT_EQ(lesson->completedSteps(), 0);
+        }
+        auto* explain = practice->findChild<QPushButton*>("lessonExplain");
+        ASSERT_TRUE(explain && explain->isVisible());
+        const int done = lesson->completedSteps();
+        explain->click();
+        auto* detail = practice->findChild<QDialog*>("lessonExamples");
+        ASSERT_TRUE(detail && detail->isVisible());
+        EXPECT_EQ(detail->findChild<QListWidget*>()->currentRow(), 0);
+        EXPECT_FALSE(detail->findChild<QPushButton*>("exampleStart")->isVisible());
+        detail->reject();
+        EXPECT_EQ(lesson->completedSteps(), done);
+        EXPECT_EQ(original->revision(), before);
+    }
+}
+
+TEST(BeginnerGuide, CaseLessonsStarterCanFinishWithoutTextureOrBuildAndUndoReturnsToSpawn) {
+    MapWorkspace host;
+    host.show();
+    QApplication::processEvents();
+    auto* original = host.activeDocument();
+    auto* cases = original->findChild<QPushButton*>("mapExamples");
+    ASSERT_TRUE(cases);
+    cases->click();
+    auto* start = original->findChild<QPushButton*>("exampleStart");
+    ASSERT_TRUE(start);
+    start->click();
+    QApplication::processEvents();
+    auto* w = host.activeDocument();
+    ASSERT_NE(original, w);
+    auto* editor = static_cast<MapEditor*>(w->centralWidget());
+    auto* lesson = static_cast<DoorLesson*>(w->findChild<QDialog*>("doorLesson"));
+    ASSERT_TRUE(lesson && lesson->guidingBeginner());
+    auto* top = editor->viewportLayout()->mapWindow()->findChild<QWidget*>("topView");
+    ASSERT_TRUE(top);
+    w->findChild<QAction*>("blockTool")->trigger();
+    w->findChild<QDoubleSpinBox*>("primitiveThickness")->setValue(160);
+    auto* tiles = w->findChild<QListView*>("dockMaterialTiles");
+    const auto brick = tiles->model()->index(0, 0);
+    QTest::mouseClick(tiles->viewport(), Qt::LeftButton, {}, tiles->visualRect(brick).center());
+    const auto center = top->rect().center();
+    const auto delta = QPoint(top->width()/3, top->height()/3);
+    QTest::mousePress(top, Qt::LeftButton, {}, center - delta);
+    QTest::mouseMove(top, center + delta);
+    QTest::mouseRelease(top, Qt::LeftButton, {}, center + delta);
+    QTest::keyClick(top, Qt::Key_Return);
+    QTimer::singleShot(0, w, [] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    w->findChild<QPushButton*>("hollowBrushButton")->click();
+    ASSERT_EQ(lesson->completedSteps(), 1) << lesson->currentHint().toStdString();
+    ASSERT_EQ(lesson->roomProgress()->displayed(), FirstMapProgress::Spawn);
+    ASSERT_EQ(lesson->beginnerTarget(), "lessonFitMap");
+    w->findChild<QPushButton*>("lessonFitMap")->click();
+    ASSERT_EQ(lesson->beginnerTarget(), "pointTool");
+    w->findChild<QAction*>("pointTool")->trigger();
+    auto* type = w->findChild<QComboBox*>("editorPointClass");
+    type->setCurrentIndex(type->findText(type->findText("info_player_start") >= 0 ?
+                                        "info_player_start" : "info_player_deathmatch"));
+    QTest::mouseClick(top, Qt::LeftButton, {}, top->rect().center());
+    ASSERT_EQ(lesson->completedSteps(), 2) << lesson->currentHint().toStdString();
+    EXPECT_TRUE(lesson->currentHint().contains("F5"));
+    EXPECT_FALSE(lesson->roomProgress()->done[FirstMapProgress::Texture]);
+    EXPECT_FALSE(w->findChild<QToolButton*>("beginnerBuild")->isVisible());
+    editor->undo(false);
+    ASSERT_EQ(lesson->completedSteps(), 1);
+    w->findChild<QPushButton*>("lessonExplain")->click();
+    auto* guide = w->findChild<QDialog*>("lessonExamples");
+    ASSERT_TRUE(guide);
+    EXPECT_EQ(guide->findChild<QListWidget*>()->currentRow(), 1);
+    EXPECT_TRUE(guide->findChild<QTextBrowser*>()->toPlainText().contains("出生点"));
 }
 
 TEST(BeginnerGuide, BasicMenuWalksEveryOperationAndHighlightsEachLiveToolWithoutSwitchingIt) {
@@ -1061,6 +1453,14 @@ TEST(BeginnerGuide, RealControlsAdvanceFromTheWelcomeCardToBuildSettings) {
     QTest::mouseClick(camera, Qt::RightButton, {}, camera->rect().center());
     snapshot("spawn");
     ASSERT_EQ(lesson->completedSteps(), 2) << lesson->currentHint().toStdString();
+    auto* explain = w->findChild<QPushButton*>("lessonExplain");
+    ASSERT_TRUE(explain && explain->isVisible());
+    explain->click();
+    auto* detail = w->findChild<QDialog*>("lessonExamples");
+    ASSERT_TRUE(detail);
+    EXPECT_EQ(detail->findChild<QListWidget*>()->currentRow(), 2);
+    EXPECT_TRUE(detail->findChild<QTextBrowser*>()->toPlainText().contains("出生点"));
+    detail->reject();
     auto* point = rail->widgetForAction(w->findChild<QAction*>("pointTool"));
     ASSERT_TRUE(marked(point)) << lesson->currentHint().toStdString();
     QTest::mouseClick(point, Qt::LeftButton);

@@ -1,4 +1,6 @@
 #include "apps/desktop/editor_materials.h"
+#include "core/map_core/autosave.h"
+#include "core/map_core/map_copy.h"
 #include "apps/desktop/texture_light_file.h"
 #include "apps/desktop/texture_light_dialog.h"
 #include "apps/desktop/zhlt_texture_help.h"
@@ -12,6 +14,7 @@
 #include <QColorDialog>
 #include <QTabBar>
 #include <QInputDialog>
+#include <QMessageBox>
 #include <QPainter>
 #include <QtEndian>
 #include <QDockWidget>
@@ -587,6 +590,434 @@ TEST(EditorMaterials, SelectedZhltHelpFollowsTheEntryAcrossTextureViews) {
     ASSERT_TRUE(browser.openWads({other}));
     EXPECT_FALSE(details->text().contains(help));
 }
+TEST(EditorMaterials, MapWadFollowsMapAndSurvivesRecoveryAndRemoval) {
+    QTemporaryDir dir;
+    QImage image(32,32,QImage::Format_RGB32);
+    image.fill(Qt::yellow);
+    const auto png = dir.filePath("tile.png");
+    const auto map = dir.filePath("123.map");
+    const auto pack = dir.filePath("123.wad");
+    ASSERT_TRUE(image.save(png));
+    QString temp, recovery;
+    {
+        Window window;
+        auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+        auto* draft = studio->activeDraft();
+        const auto first = window.importTextureImage(png,"ONE",dir.path());
+        ASSERT_TRUE(first);
+        temp = first.value();
+        ASSERT_TRUE(window.importTextureImage(png,"TWO",dir.path()));
+        EXPECT_TRUE(draft->ownsTemporaryWad(temp));
+        EXPECT_FALSE(QFileInfo::exists(pack));
+        const auto old = saveRecoveryMap(*draft,dir.path(),1);
+        ASSERT_TRUE(old) << old.error().message.toStdString();
+        auto previousWad = old.value().chopped(4)+".wad";
+        ASSERT_TRUE(QFileInfo::exists(previousWad));
+        const auto latest = saveRecoveryMap(*draft,dir.path(),1);
+        ASSERT_TRUE(latest);
+        recovery = latest.value();
+        EXPECT_FALSE(QFileInfo::exists(previousWad));
+        EXPECT_FALSE(QFileInfo::exists(old.value()));
+        const auto staged = PendingMapCopy::prepare(*draft,draft->revision(),map);
+        ASSERT_TRUE(staged) << staged.error().message.toStdString();
+        ASSERT_TRUE(staged.value()->publish(*draft));
+        EXPECT_FALSE(draft->dirty());
+        EXPECT_TRUE(draft->undo());
+        EXPECT_TRUE(draft->dirty());
+        EXPECT_TRUE(draft->redo());
+        EXPECT_FALSE(draft->dirty());
+    }
+    EXPECT_FALSE(QFileInfo::exists(temp));
+    EXPECT_TRUE(QFileInfo::exists(png));
+    const auto archive = wad::Archive::open(pack);
+    ASSERT_TRUE(archive && archive.value().isImagePack());
+    ASSERT_EQ(archive.value().entries().size(),2);
+    EXPECT_EQ(archive.value().entries().first().name,"ONE");
+    EXPECT_EQ(archive.value().entries().last().name,"TWO");
+    const auto saved = MapDocument::read(map);
+    ASSERT_TRUE(saved);
+    EXPECT_EQ(MapDraft(saved.value()).firstValue(0,"wad"),"123.wad");
+    ASSERT_TRUE(QDir(dir.path()).mkdir("moved"));
+    const auto moved = dir.filePath("moved/123.map");
+    const auto movedPack = dir.filePath("moved/123.wad");
+    ASSERT_TRUE(QFile::rename(map,moved));
+    ASSERT_TRUE(QFile::rename(pack,movedPack));
+    Window window;
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->openMap(recovery));
+    EXPECT_TRUE(editor->hasMaterial("ONE") && editor->hasMaterial("TWO"));
+    ASSERT_TRUE(studio->openMap(moved));
+    EXPECT_TRUE(editor->hasMaterial("ONE") && editor->hasMaterial("TWO"));
+    ASSERT_TRUE(editor->removeImportedTexture(movedPack,"ONE"));
+    EXPECT_FALSE(editor->hasMaterial("ONE"));
+    EXPECT_TRUE(editor->hasMaterial("TWO"));
+    auto* draft = studio->activeDraft();
+    EXPECT_FALSE(PendingMapCopy::prepare(*draft,draft->revision(),moved));
+    const auto detached = PendingMapCopy::prepare(*draft,draft->revision(),moved,{},MapSaveMode::Current);
+    ASSERT_FALSE(detached);
+    EXPECT_EQ(detached.error().code,"copy.wad_exists");
+    EXPECT_TRUE(draft->dirty());
+    const auto next = PendingMapCopy::prepare(*draft,draft->revision(),dir.filePath("456.map"));
+    ASSERT_TRUE(next);
+    ASSERT_TRUE(next.value()->publish(*draft));
+    const auto reduced = wad::Archive::open(dir.filePath("456.wad"));
+    ASSERT_TRUE(reduced);
+    ASSERT_EQ(reduced.value().entries().size(),1);
+    EXPECT_EQ(reduced.value().entryHash(0),archive.value().entryHash(1));
+    EXPECT_EQ(wad::Archive::open(movedPack).value().sha256(),archive.value().sha256());
+    ASSERT_TRUE(draft->undo());
+    studio->refreshDraft();
+    EXPECT_TRUE(editor->hasMaterial("ONE"));
+    ASSERT_TRUE(window.importTextureImage(png,"THREE",dir.path()));
+    const auto combined = PendingMapCopy::prepare(*draft,draft->revision(),dir.filePath("789.map"));
+    ASSERT_TRUE(combined);
+    ASSERT_TRUE(combined.value()->publish(*draft));
+    const auto merged = wad::Archive::open(dir.filePath("789.wad"));
+    ASSERT_TRUE(merged);
+    ASSERT_EQ(merged.value().entries().size(),3);
+    EXPECT_EQ(merged.value().entries().last().name,"THREE");
+    EXPECT_EQ(wad::Archive::open(movedPack).value().sha256(),archive.value().sha256());
+}
+
+TEST(EditorMaterials, MapWadMergeReopensAndExtendsBackupWithoutRewritingSource) {
+    QTemporaryDir dir;
+    const auto source = dir.filePath("123.map");
+    const auto wadPath = dir.filePath("123.wad");
+    const auto png = dir.filePath("tile.png");
+    QImage tile(32,32,QImage::Format_RGB32);
+    tile.fill(Qt::red);
+    ASSERT_TRUE(tile.save(png));
+    {
+        Window window;
+        ASSERT_TRUE(window.importTextureImage(png,"FIRST",dir.path()));
+        auto& draft = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
+        auto initial = PendingMapCopy::prepare(draft,draft.revision(),source);
+        ASSERT_TRUE(initial && initial.value()->publish(draft));
+    }
+    const auto initialMap = MapDocument::read(source).value().originalBytes();
+    const auto initialPack = wad::Archive::open(wadPath).value().contents();
+    Window window;
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio->openMap(source));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(window.importTextureImage(png,"SECOND",dir.path()));
+    const auto recovery = saveRecoveryMap(draft,dir.path(),1);
+    ASSERT_TRUE(recovery);
+    EXPECT_FALSE(QFileInfo::exists(wadPath+".bak"));
+    EXPECT_EQ(wad::Archive::open(wadPath).value().contents(),initialPack);
+    EXPECT_EQ(wad::Archive::open(recovery.value().chopped(4)+".wad").value().entries().size(),2);
+    auto update = PendingMapCopy::prepare(draft,draft.revision(),source);
+    ASSERT_TRUE(update) << update.error().message.toStdString();
+    ASSERT_FALSE(QFileInfo::exists(wadPath+".bak"));
+    auto result = update.value()->publish(draft);
+    ASSERT_TRUE(result) << result.error().message.toStdString();
+    EXPECT_EQ(update.value()->wadBackup(),wadPath+".bak");
+    ASSERT_TRUE(wad::Archive::open(wadPath+".bak"));
+    EXPECT_EQ(wad::Archive::open(wadPath+".bak").value().contents(),initialPack);
+    EXPECT_EQ(MapDocument::read(source).value().originalBytes(),initialMap);
+    EXPECT_EQ(draft.firstValue(0,"wad"),"123.wad");
+    EXPECT_FALSE(draft.dirty());
+    studio->refreshDraft();
+    const auto second = wad::Archive::open(wadPath);
+    ASSERT_TRUE(second && second.value().isImagePack());
+    ASSERT_EQ(second.value().entries().size(),2);
+    EXPECT_EQ(second.value().entries().last().name,"SECOND");
+    auto noop = PendingMapCopy::prepare(draft,draft.revision(),source);
+    ASSERT_TRUE(noop && noop.value()->publish(draft));
+    EXPECT_TRUE(noop.value()->wadBackup().isEmpty());
+    ASSERT_TRUE(window.importTextureImage(png,"THIRD",dir.path()));
+    ASSERT_TRUE(draft.addBox({0,0,0},{64,64,64},"THIRD"));
+    EXPECT_FALSE(PendingMapCopy::prepare(draft,draft.revision(),source));
+    auto copy = studio->prepareMapCopy(draft,draft.revision(),dir.filePath("copy.map"));
+    ASSERT_TRUE(copy);
+    ASSERT_TRUE(copy.value()->publish(draft));
+    EXPECT_EQ(copy.value()->wadBackup(),wadPath+".1.bak");
+    EXPECT_EQ(wad::Archive::open(wadPath+".bak").value().contents(),initialPack);
+    EXPECT_EQ(wad::Archive::open(wadPath+".1.bak").value().contents(),second.value().contents());
+    EXPECT_EQ(wad::Archive::open(wadPath).value().entries().size(),3);
+    EXPECT_EQ(MapDocument::read(source).value().originalBytes(),initialMap);
+    EXPECT_EQ(MapDraft(MapDocument::read(dir.filePath("copy.map")).value()).firstValue(0,"wad"),"123.wad");
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("copy.wad")));
+    EXPECT_FALSE(draft.dirty());
+}
+
+TEST(EditorMaterials, MapWadConflictAsksForNameAndPreservesExistingFile) {
+    QTemporaryDir dir;
+    const auto map = dir.filePath("123.map");
+    const auto original = dir.filePath("123.wad");
+    QImage image(32,32,QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    const auto png = dir.filePath("blue.png");
+    ASSERT_TRUE(image.save(png));
+    const auto thirdParty = wad::fromImage(image,"BASE");
+    ASSERT_TRUE(thirdParty && writeFile(original,thirdParty.value()));
+    Window window;
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    const auto source = dir.filePath("source.map");
+    ASSERT_TRUE(writeFile(source,"{\n\"classname\" \"worldspawn\"\n\"wad\" \"123.wad\"\n}\n"));
+    ASSERT_TRUE(studio->openMap(source));
+    ASSERT_TRUE(window.importTextureImage(png,"BLUE",dir.path()));
+    auto& draft = *studio->activeDraft();
+    for (const auto& invalid : {"../escape","D:/escape","CON.wad","a;b"}) {
+        auto bad = PendingMapCopy::prepare(draft,draft.revision(),map,invalid);
+        ASSERT_FALSE(bad);
+        EXPECT_EQ(bad.error().code,"copy.wad_name");
+    }
+    QTimer::singleShot(0,studio,[] {
+        auto* input = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(input);
+        input->reject();
+    });
+    const auto cancelled = studio->prepareMapCopy(draft,draft.revision(),map);
+    ASSERT_FALSE(cancelled);
+    EXPECT_EQ(cancelled.error().code,"copy.cancelled");
+    EXPECT_FALSE(QFileInfo::exists(map));
+    EXPECT_TRUE(draft.dirty());
+    QTimer::singleShot(0,studio,[] {
+        auto* input = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(input);
+        input->setTextValue("my_tiles");
+        input->accept();
+    });
+    const auto staged = studio->prepareMapCopy(draft,draft.revision(),map);
+    ASSERT_TRUE(staged);
+    ASSERT_TRUE(staged.value()->publish(draft));
+    const auto saved = MapDocument::read(map);
+    ASSERT_TRUE(saved);
+    const auto refs = MapDraft(saved.value()).firstValue(0,"wad").split(';');
+    EXPECT_EQ(refs,QStringList({"123.wad","my_tiles.wad"}));
+    EXPECT_EQ(wad::Archive::open(original).value().contents(),thirdParty.value());
+    const auto custom = wad::Archive::open(dir.filePath("my_tiles.wad"));
+    ASSERT_TRUE(custom && custom.value().isImagePack());
+    {
+        Window reopened;
+        auto* session = static_cast<EntityStudio*>(reopened.findChild<QWidget*>("mapStudio"));
+        ASSERT_TRUE(session->openMap(map));
+        auto* editor = static_cast<MapEditor*>(reopened.findChild<QWidget*>("mapEditor"));
+        EXPECT_TRUE(editor->hasMaterial("BASE") && editor->hasMaterial("BLUE"));
+        EXPECT_FALSE(editor->removeImportedTexture(original,"BASE"));
+    }
+    auto late = PendingMapCopy::prepare(draft,draft.revision(),dir.filePath("late.map"));
+    ASSERT_TRUE(late);
+    ASSERT_TRUE(writeFile(dir.filePath("late.wad"),thirdParty.value()));
+    EXPECT_FALSE(late.value()->publish(draft));
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("late.map")));
+    EXPECT_EQ(wad::Archive::open(dir.filePath("late.wad")).value().contents(),thirdParty.value());
+}
+
+TEST(EditorMaterials, MapWadDiscardAndTamperProtection) {
+    QTemporaryDir dir;
+    QImage image(32,32,QImage::Format_RGB32);
+    image.fill(Qt::red);
+    const auto png = dir.filePath("red.png");
+    ASSERT_TRUE(image.save(png));
+    QString path;
+    {
+        Window window;
+        const auto staged = window.importTextureImage(png,"TILE",dir.path());
+        ASSERT_TRUE(staged);
+        path = staged.value();
+        const auto archive = wad::Archive::open(path);
+        ASSERT_TRUE(archive);
+        auto bytes = archive.value().contents();
+        bytes[30] ^= 1;
+        EXPECT_FALSE(wad::ImagePack::verified(bytes));
+        ASSERT_TRUE(writeFile(path,bytes));
+        auto& draft = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
+        EXPECT_FALSE(PendingMapCopy::prepare(draft,draft.revision(),dir.filePath("bad.map")));
+        EXPECT_FALSE(saveRecoveryMap(draft,dir.path(),1));
+        ASSERT_TRUE(QFile::remove(path));
+        EXPECT_FALSE(PendingMapCopy::prepare(draft,draft.revision(),dir.filePath("missing.map")));
+    }
+    EXPECT_FALSE(QFileInfo::exists(QFileInfo(path).absolutePath()));
+    EXPECT_TRUE(QFileInfo::exists(png));
+}
+TEST(EditorMaterials, RemoveImportedTextureChecksUsageConfirmationAndUndo) {
+    QTemporaryDir dir;
+    QImage image(64,32,QImage::Format_RGB32);
+    image.fill(Qt::yellow);
+    const auto png = dir.filePath("tile.png");
+    ASSERT_TRUE(image.save(png));
+    Window window;
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* browse = editor->findChild<QPushButton*>("browseMaterial");
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(browse && draft);
+    const auto tile = window.importTextureImage(png,"MY_TILE",dir.path());
+    ASSERT_TRUE(tile);
+    const auto other = window.importTextureImage(png,"KEEP",dir.path());
+    ASSERT_TRUE(other);
+    const auto before = draft->document().originalBytes();
+    const auto open = [&](bool used, bool confirm) {
+        editor->selectMaterial("MY_TILE");
+        bool visited = false, asked = false;
+        QTimer::singleShot(0,&window,[&] {
+            auto* picker = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            if (!picker) return;
+            const auto close = qScopeGuard([&] {picker->reject();});
+            visited = true;
+            picker->findChild<QTabBar*>("materialPack")->setCurrentIndex(0);
+            picker->findChild<QCheckBox*>("usedMaterialsOnly")->setChecked(false);
+            picker->findChild<QLineEdit*>("materialSearch")->setText("MY_TILE");
+            auto* remove = picker->findChild<QPushButton*>("removeTextureImage");
+            ASSERT_TRUE(remove && remove->isVisible());
+            const auto shot = qEnvironmentVariable("GAMS_REMOVE_SHOT");
+            if (!shot.isEmpty()) EXPECT_TRUE(picker->grab().save(shot + (used ? "-used.png" : "-free.png")));
+            if (used) {
+                EXPECT_FALSE(remove->isEnabled());
+                EXPECT_TRUE(picker->findChild<QLabel*>("materialDetails")->text().contains("使用"));
+                return;
+            }
+            ASSERT_TRUE(remove->isEnabled());
+            QTimer::singleShot(0,picker,[&] {
+                auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+                if (!box) return;
+                asked = true;
+                EXPECT_TRUE(box->text().contains("MY_TILE"));
+                EXPECT_EQ(box->defaultButton(),box->button(QMessageBox::Cancel));
+                if (!shot.isEmpty()) EXPECT_TRUE(box->grab().save(shot + "-confirm.png"));
+                box->button(confirm ? QMessageBox::Yes : QMessageBox::Cancel)->click();
+            });
+            remove->click();
+            EXPECT_EQ(editor->hasMaterial("MY_TILE"),!confirm);
+            EXPECT_TRUE(editor->hasMaterial("KEEP"));
+        });
+        browse->click();
+        EXPECT_TRUE(visited);
+        EXPECT_EQ(asked,!used);
+    };
+    open(false,false);
+    EXPECT_EQ(draft->document().originalBytes(),before);
+    ASSERT_TRUE(draft->addBox({0,0,0},{128,128,128},"my_tile"));
+    studio->refreshDraft();
+    const auto painted = draft->document().originalBytes();
+    open(true,false);
+    EXPECT_EQ(draft->document().originalBytes(),painted);
+    ASSERT_TRUE(draft->undo());
+    studio->refreshDraft();
+    open(false,true);
+    EXPECT_FALSE(draft->firstValue(0,"wad").contains("MY_TILE"));
+    EXPECT_TRUE(draft->firstValue(0,"wad").contains("KEEP"));
+    EXPECT_TRUE(QFileInfo::exists(tile.value()));
+    EXPECT_EQ(QImage(png),image);
+    ASSERT_TRUE(draft->undo());
+    studio->refreshDraft();
+    EXPECT_EQ(draft->document().originalBytes(),before);
+    EXPECT_TRUE(editor->hasMaterial("MY_TILE"));
+}
+TEST(EditorMaterials, RemoveImportedTextureProtectsOrdinaryAndChangedWads) {
+    QTemporaryDir dir;
+    Window window;
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    ASSERT_TRUE(editor->setWads({sample("workshop.wad")}).isEmpty());
+    editor->selectMaterial("GAMS_RELAY");
+    QTimer::singleShot(0,&window,[&] {
+        auto* picker = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(picker);
+        const auto close = qScopeGuard([&]{picker->reject();});
+        picker->findChild<QTabBar*>("materialPack")->setCurrentIndex(0);
+        picker->findChild<QCheckBox*>("usedMaterialsOnly")->setChecked(false);
+        picker->findChild<QLineEdit*>("materialSearch")->setText("GAMS_RELAY");
+        EXPECT_TRUE(picker->findChild<QListView*>("materialTiles")->currentIndex().isValid());
+        EXPECT_FALSE(picker->findChild<QPushButton*>("removeTextureImage")->isEnabled());
+    });
+    editor->findChild<QPushButton*>("browseMaterial")->click();
+    QImage image(16,16,QImage::Format_RGB32);
+    image.fill(Qt::yellow);
+    const auto png = dir.filePath("mine.png");
+    ASSERT_TRUE(image.save(png));
+    const auto imported = window.importTextureImage(png,"MINE",dir.path());
+    ASSERT_TRUE(imported);
+    const auto path = imported.value();
+    const auto original = wad::Archive::open(path);
+    ASSERT_TRUE(original);
+    ASSERT_TRUE(editor->removeImportedTexture(path,"MINE"));
+    EXPECT_TRUE(draft->firstValue(0,"wad").isEmpty());
+    EXPECT_FALSE(editor->hasMaterial("MINE"));
+    const auto again = window.importTextureImage(png,"MINE",dir.path());
+    ASSERT_TRUE(again);
+    EXPECT_EQ(again.value(),path);
+    ASSERT_TRUE(editor->removeImportedTexture(path,"MINE"));
+    image.fill(Qt::red);
+    ASSERT_TRUE(image.save(png));
+    const auto changed = window.importTextureImage(png,"MINE",dir.path());
+    ASSERT_TRUE(changed);
+    EXPECT_NE(changed.value(),path);
+    EXPECT_EQ(wad::Archive::open(path).value().sha256(),original.value().sha256());
+    ASSERT_TRUE(draft->undo());
+    ASSERT_TRUE(draft->undo());
+    studio->refreshDraft();
+    const auto snapshot = draft->document().originalBytes();
+    EXPECT_EQ(draft->firstValue(0,"wad"),path);
+    ASSERT_TRUE(writeFile(path,wad::fromImage(image,"MINE").value()));
+    EXPECT_FALSE(editor->removeImportedTexture(path,"MINE"));
+    EXPECT_EQ(draft->document().originalBytes(),snapshot);
+}
+TEST(EditorMaterials, RemoveImportedTextureRespectsPendingPreviewsAndRelativePaths) {
+    QTemporaryDir dir;
+    const auto map = dir.filePath("preview.map");
+    ASSERT_TRUE(writeFile(map,"{\n\"classname\" \"worldspawn\"\n}\n"));
+    Window window;
+    window.show();
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio->openMap(map));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-48,-48,0},{48,48,8},"GRID"));
+    studio->refreshDraft();
+    QImage image(64,64,QImage::Format_RGB32);
+    image.fill(Qt::cyan);
+    const auto png = dir.filePath("blue.png");
+    ASSERT_TRUE(image.save(png));
+    const auto blue = window.importTextureImage(png,"BLUE",dir.path());
+    ASSERT_TRUE(blue);
+    const auto extra = window.importTextureImage(png,"EXTRA",dir.path());
+    ASSERT_TRUE(extra);
+    EXPECT_FALSE(draft.firstValue(0,"wad").contains(dir.path()));
+    editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(5);
+    QApplication::processEvents();
+    editor->frame();
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    QTest::mouseClick(camera,Qt::LeftButton,{},camera->rect().center());
+    auto* texture = editor->findChild<QLineEdit*>("faceMaterialName");
+    ASSERT_EQ(texture->text(),"GRID");
+    texture->setText("BLUE");
+    const auto revision = draft.revision();
+    EXPECT_FALSE(editor->removeImportedTexture(blue.value(),"BLUE"));
+    EXPECT_EQ(draft.revision(),revision);
+    bool checked = false;
+    QTimer::singleShot(0,&window,[&] {
+        auto* picker = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!picker) return;
+        const auto close = qScopeGuard([&]{picker->reject();});
+        picker->findChild<QTabBar*>("materialPack")->setCurrentIndex(0);
+        picker->findChild<QCheckBox*>("usedMaterialsOnly")->setChecked(false);
+        auto* filter = picker->findChild<QLineEdit*>("materialSearch");
+        auto* remove = picker->findChild<QPushButton*>("removeTextureImage");
+        filter->setText("BLUE");
+        EXPECT_FALSE(remove->isEnabled());
+        filter->setText("EXTRA");
+        ASSERT_TRUE(remove->isEnabled());
+        QTimer::singleShot(0,picker,[] {
+            auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            if (box) box->button(QMessageBox::Yes)->click();
+        });
+        remove->click();
+        checked = true;
+    });
+    editor->findChild<QPushButton*>("surfaceBrowseMaterial")->click();
+    EXPECT_TRUE(checked);
+    EXPECT_EQ(draft.revision(),revision+1);
+    EXPECT_TRUE(editor->hasMaterial("BLUE"));
+    EXPECT_FALSE(editor->hasMaterial("EXTRA"));
+    EXPECT_EQ(texture->text(),"BLUE");
+    EXPECT_TRUE(draft.firstValue(0,"wad").contains(QFileInfo(blue.value()).fileName()));
+    EXPECT_FALSE(draft.firstValue(0,"wad").contains(QFileInfo(extra.value()).fileName()));
+}
 TEST(EditorMaterials, BrowserConvertsImageToSelectedWadWithoutCreatingBrushes) {
     QTemporaryDir dir;
     QImage source(803,300,QImage::Format_ARGB32);
@@ -744,7 +1175,8 @@ TEST(EditorMaterials, ImageImportChecksTypeAndRoundTripsWaterAndBlueKey) {
         });
         action->trigger();
         const QString label = water ? "!LAKE" : "{LAKE";
-        const auto output = dir.filePath("gams_textures/gams_" + label + ".wad");
+        auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+        const auto output = studio->activeDraft()->firstValue(0,"wad").split(';').last();
         const auto archive = wad::Archive::open(output);
         ASSERT_TRUE(archive) << output.toStdString();
         EXPECT_EQ(archive.value().entries().first().name, label);

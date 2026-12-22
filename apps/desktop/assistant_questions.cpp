@@ -81,12 +81,6 @@ MountainRequest mountainRequest(QString text) {
         (m.captured(1).isEmpty() && m.captured(4).isEmpty())) return MountainRequest::None;
     return question ? MountainRequest::Explain : MountainRequest::Connect;
 }
-// Several help topics share a toolbar button but need a different gesture.
-bool hasLiveDemo(const TutorialAnswer& answer) {
-    static const QStringList supported{"缩放视图", "移动物体", "顶点编辑", "裁切固体", "吸取纹理", "贴图",
-                                       "放置贴花", "画方块", "放置实体", "放灯", "绘制路径", "转动视角"};
-    return answer.toolIndex >= 0 && supported.contains(answer.operation);
-}
 
 // A floating dock has its own backing store. During rapid picks, keep the
 // evidence and controls synchronous but merge redundant paints of that window.
@@ -382,6 +376,8 @@ AssistantQuestions::AssistantQuestions(QWidget* parent, std::function<QuestionCo
     header->addWidget(context, 1);
     openGuide = button(header, "questionBeginner", "新手引导");
     openGuide->setEnabled(false);
+    auto* explain = button(header, "lessonExplain", "本步详解");
+    connect(explain, &QPushButton::clicked, this, [this] { showLessonExamples(); });
     optionsToggle = button(header, "questionOptions", "更多");
     optionsToggle->setCheckable(true);
     layout->addLayout(header);
@@ -525,6 +521,10 @@ AssistantQuestions::AssistantQuestions(QWidget* parent, std::function<QuestionCo
             return;
         }
         if (turns.isEmpty() || turns.constLast().answer.operation.isEmpty()) return;
+        if (url == QUrl("steps:align") && openPointLinkPractice && turns.constLast().answer.operation == "顶点对齐移动") {
+            openPointLinkPractice();
+            return;
+        }
         if (url == QUrl("steps:live") && openToolDemo && hasLiveDemo(turns.constLast().answer)) {
             openToolDemo(turns.constLast().answer.toolIndex);
             return;
@@ -758,6 +758,13 @@ void AssistantQuestions::setToolPractice(ToolPractice* practice, QWidget* card) 
     }
 }
 
+TutorialAnswer AssistantQuestions::operationPreview(const QString& title) const {
+    TutorialAnswer answer;
+    // Full steps use the current key bindings without highlighting or switching tools.
+    if (basicOperation(title, answer)) toolGuide->showOperation(answer);
+    return answer;
+}
+
 void AssistantQuestions::offerBeginnerGuide(std::function<bool(bool)> start) {
     if (practiceSession) {
         practiceSession->resume();
@@ -769,9 +776,9 @@ void AssistantQuestions::offerBeginnerGuide(std::function<bool(bool)> start) {
         welcome->setStyleSheet(
             "QFrame#beginnerWelcome { background:#12314a; border:1px solid #3985a4; border-radius:8px; }"
             "QFrame#beginnerWelcome QLabel { color:#f2faff; background:transparent; }"
-            "QPushButton#beginnerTools { color:#072635; background:#62dafa; font-weight:bold;"
+            "QPushButton[recommended=true] { color:#072635; background:#62dafa; font-weight:bold;"
             " border:2px solid #b8f1ff; border-radius:5px; padding:6px; }"
-            "QPushButton#beginnerTools:hover { background:#a2edff; }"
+            "QPushButton[recommended=true]:hover { background:#a2edff; }"
             "QPushButton#beginnerSkip { color:#d5ebf8; background:transparent; border:0; padding:4px; }"
             "QPushButton#beginnerSkip:hover { text-decoration:underline; }");
         auto* box = new QVBoxLayout(welcome);
@@ -791,14 +798,31 @@ void AssistantQuestions::offerBeginnerGuide(std::function<bool(bool)> start) {
         title->setWordWrap(true);
         title->setAlignment(Qt::AlignCenter);
         box->addWidget(title);
-        auto* detail = new QLabel(uiText("跟着蓝框练习，每次学一个工具。做对了再继续，做错了会告诉你怎么改。"));
+        auto* examples = findChild<QPushButton*>("mapExamples");
+        const bool hasExamples = uiLanguage() == "zh-CN" && examples->isEnabled();
+        auto* detail = new QLabel(hasExamples ? "第一次做图？先搭一个房间，再放一个出生点，两步就能进去试走。" :
+                                  uiText("跟着蓝框练习，每次学一个工具。做对了再继续，做错了会告诉你怎么改。"));
         detail->setWordWrap(true);
         box->addWidget(detail);
         auto* hover = new QLabel(uiText("练习会在新图中打开，原图保留。"));
         hover->setWordWrap(true);
         box->addWidget(hover);
+        if (uiLanguage() == "zh-CN") {
+            if (hasExamples) {
+                auto* practice = new QPushButton("案例跟练 · 从两步入门开始");
+                practice->setProperty("recommended", true);
+                practice->setObjectName("beginnerExamples");
+                box->addWidget(practice);
+                connect(practice, &QPushButton::clicked, examples, &QPushButton::click);
+            }
+            auto* guide = new QPushButton("功能说明与演示");
+            guide->setObjectName("beginnerOperations");
+            box->addWidget(guide);
+            connect(guide, &QPushButton::clicked, this, &AssistantQuestions::showOperationGuide);
+        }
         auto* tools = new QPushButton(uiText("跟练 11 个工具"));
         tools->setObjectName("beginnerTools");
+        tools->setProperty("recommended", !hasExamples);
         box->addWidget(tools);
         connect(tools, &QPushButton::clicked, this, [this, start] {
             if (start(true)) dismissWelcome();
@@ -828,7 +852,9 @@ void AssistantQuestions::offerBeginnerGuide(std::function<bool(bool)> start) {
     optionsToggle->setChecked(false);
     conversation->hide();
     welcome->show();
-    welcome->findChild<QPushButton*>("beginnerTools")->setFocus(Qt::OtherFocusReason);
+    auto* first = welcome->findChild<QPushButton*>("beginnerExamples");
+    if (!first) first = welcome->findChild<QPushButton*>("beginnerTools");
+    first->setFocus(Qt::OtherFocusReason);
 }
 
 void AssistantQuestions::dismissWelcome() {
@@ -1128,6 +1154,8 @@ void AssistantQuestions::render() {
     reviewChoices->setVisible(answering);
     reviewAgain->setVisible(offering);
     openGuide->setVisible(openGuide->isEnabled() && !learning && !proposal);
+    findChild<QPushButton*>("lessonExplain")->setVisible(language == "zh-CN" && learning && !walking &&
+        !paused && !proposal && (course == int(LessonCourse::Door) || course == int(LessonCourse::FirstMap)));
     findChild<QPushButton*>("questionEnd")->setVisible(learning);
     controls->setVisible(learning);
     pause->setText(paused ? uiText("继续跟练") : uiText("暂停跟练"));
@@ -1197,7 +1225,8 @@ void AssistantQuestions::render() {
             };
             QStringList links;
             if (openToolDemo && hasLiveDemo(a)) links << link("live", "在练习图演示");
-            if (a.operationStep < 0) links << link("start", "分步演示");
+            if (openPointLinkPractice && a.operation == "顶点对齐移动") links << link("align", "在新图练习对齐两个方块");
+            if (a.operationStep < 0) links << link("start", "分步演示（文字）");
             else {
                 if (a.operationStep > 0) links << link("back", "上一步");
                 if (a.operationStep + 1 < a.operationCount) links << link("next", "下一步");

@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QJsonArray>
 #include <QtCore/private/qzipreader_p.h>
 #include <gtest/gtest.h>
 
@@ -89,4 +90,40 @@ TEST(UpdateNotifications, OnlyNewRevisionsAreAnnounced) {
     EXPECT_FALSE(shouldNotify(2, 2, 0));
     EXPECT_FALSE(shouldNotify(1, 2, 0));
     EXPECT_TRUE(shouldNotify(4, 0, 3));
+}
+
+TEST(GitHubRelease, CompilerAssetsRequireStableTagsExactRepositoryAndDigest) {
+    EXPECT_EQ(compilerApi("SDHLT"), QUrl("https://api.github.com/repos/seedee/SDHLT/releases/latest"));
+    EXPECT_EQ(compilerApi("HLTools"), QUrl("https://api.github.com/repos/speedrun-16/hltools/releases/latest"));
+    EXPECT_TRUE(compilerApi("Other").isEmpty());
+    EXPECT_GT(compilerVersion("v1.10.0"), compilerVersion("v1.9.9"));
+    EXPECT_EQ(compilerVersion("v1.10.0"), compilerVersion("v1.10"));
+    EXPECT_TRUE(compilerVersion("v1.10-beta").isNull());
+    for (const auto& name : QStringList{"SDHLT", "HLTools"}) {
+        const auto repo = name == "SDHLT" ? "seedee/SDHLT" : "speedrun-16/hltools";
+        const QString file = name == "SDHLT" ? "sdhlt-v1.10.0.zip" : "hltools-windows-x64.zip";
+        const auto base = QString("https://github.com/%1/releases/").arg(repo);
+        const auto url = base + "download/v1.10.0/" + file;
+        QJsonObject asset{{"name", file}, {"browser_download_url", url}, {"size", 123}, {"state", "uploaded"},
+                          {"digest", "sha256:" + QString(64, 'a')}};
+        QJsonObject obj{{"tag_name", "v1.10.0"}, {"draft", false}, {"prerelease", false}};
+        const auto read = [&] {
+            obj["assets"] = QJsonArray{QJsonObject{}, asset};
+            return githubCompiler(name, QJsonDocument(obj).toJson());
+        };
+        EXPECT_EQ(read().url, QUrl(base + "tag/v1.10.0"));
+        EXPECT_EQ(read().packageUrl, QUrl(url));
+        EXPECT_EQ(read().sha256, QByteArray(64, 'a'));
+        obj["prerelease"] = true;
+        EXPECT_TRUE(read().packageUrl.isEmpty());
+        obj["prerelease"] = false;
+        asset["browser_download_url"] = url + "?wrong";
+        EXPECT_TRUE(read().packageUrl.isEmpty());
+        asset["browser_download_url"] = url;
+        asset["size"] = 67108865;
+        EXPECT_TRUE(read().packageUrl.isEmpty());
+        asset["size"] = 123;
+        asset.remove("digest");
+        EXPECT_TRUE(read().packageUrl.isEmpty());
+    }
 }

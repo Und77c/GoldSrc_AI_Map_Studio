@@ -59,7 +59,7 @@ F9에서 텍스처 포함 및 리소스 패키징을 켭니다. BSP 빌드에 �
 
 Ctrl+F로 검색하세요. 각 열에는 F9 목록에 해당 옵션이 표시되는 단계가 나옵니다. ALL은 네 단계 모두를 뜻하며, 대시는 해당 항목이 없음을 뜻합니다. `-scale`은 CSG에서 지형의 크기를, RAD에서 밝기를 조절합니다.
 
-두 항목은 설명만 제공합니다. `-lights`는 프로젝트의 RAD 파일을 사용합니다. HLTools 1.26.0에서는 `-maxdistance` 거리 제한이 아직 구현되지 않았습니다. 실제 지원 여부는 컴파일러 검색 결과와 빌드 로그에서 확인하세요.
+두 항목은 설명만 제공합니다. `-lights`는 프로젝트의 RAD 파일을 사용합니다. HLTools 1.27.0에서는 `-maxdistance` 거리 제한이 아직 구현되지 않았습니다. 실제 지원 여부는 컴파일러 검색 결과와 빌드 로그에서 확인하세요.
 
 ### 공통 설정
 
@@ -98,7 +98,7 @@ Ctrl+F로 검색하세요. 각 열에는 F9 목록에 해당 옵션이 표시되
 | `-nowadautodetect` | CSG | CSG | 사용하지 않는 WAD 항목을 유지합니다. 동작은 도구와 텍스처 모드에 따라 달라집니다. |
 | `-nowadtextures` | CSG | — | 사용한 텍스처를 BSP에 포함합니다. |
 | `-nullfile` | CSG | CSG | NULL로 변환할 항목 목록을 읽습니다. |
-| `-nullifytrigger` | — | CSG | 트리거 면의 AAATRIGGER를 NULL로 바꿉니다. |
+| `-nullifytrigger` | — | CSG | GAMS가 기본적으로 이 옵션을 한 번 추가하여 AAATRIGGER 면을 NULL로 바꿉니다. |
 | `-onlyents` | CSG | CSG | CSG를 엔티티만 업데이트하도록 설정합니다. |
 | `-scale` | CSG | CSG | 맵 지오메트리의 크기를 균일하게 조절합니다. |
 | `-skyclip` | CSG | — | 하늘 브러시에 추가 충돌 지오메트리를 생성합니다. |
@@ -140,7 +140,7 @@ Ctrl+F로 검색하세요. 각 열에는 F9 목록에 해당 옵션이 표시되
 | `-connect` | VIS | — | NetVIS 호스트에 연결합니다. 지원 버전에서만 사용하세요. |
 | `-fast` | VIS | VIS | VIS를 빠른 모드로 설정합니다. |
 | `-full` | VIS | — | VIS를 전체 모드로 설정합니다. |
-| `-maxdistance` | — | VIS | HLTools 1.26.0은 이 옵션을 인식하지만 거리 제한은 아직 구현되지 않았습니다. |
+| `-maxdistance` | — | VIS | HLTools 1.27.0은 이 옵션을 인식하지만 거리 제한은 아직 구현되지 않았습니다. |
 | `-maxdistance` | VIS | — | 가시성 계산 거리를 제한합니다. |
 | `-nofixprt` | VIS | VIS | J.A.C.K.용 포털 파일 재작성을 건너뜁니다. |
 | `-nofull` | — | VIS | 일반 가시성 계산을 사용합니다. VIS도 일반으로 설정하세요. |

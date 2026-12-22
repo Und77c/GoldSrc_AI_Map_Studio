@@ -5,6 +5,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <utility>
 
 namespace gams {
 void BrushSurface::setTextureMapping(const MapFace& face) {
@@ -292,7 +293,18 @@ bool hasUnboundedBrushInterior(const MapBrush& brush) {
     return false;
 }
 
-std::optional<double> convexBrushVolume(const MapBrush& brush) {
+namespace {
+struct ConvexCell {
+    QList<BrushPlane> planes;
+    QList<MeshPoint> vertices;
+};
+
+struct LocalMesh {
+    QList<BrushPlane> planes;
+    QList<Polygon> faces;
+};
+
+std::optional<double> measureBrush(const MapBrush& brush, ConvexCell* cell, LocalMesh* mesh = nullptr) {
     if (brush.faces.size() < 4) return {};
     double extent = 1;
     const auto planes = localBrushPlanes(brush, PlaneScale::UnitLength, &extent);
@@ -300,11 +312,13 @@ std::optional<double> convexBrushVolume(const MapBrush& brush) {
     // Plane definition points need not be corners. Expand until no seed edge can contribute.
     const double maxRadius = std::max(524288., 4 * extent);
     for (double radius = std::min(4 * extent, maxRadius); ; radius = std::min(2 * radius, maxRadius)) {
+        if (cell) cell->vertices.clear();
+        if (mesh) mesh->faces.clear();
         std::optional<MeshPoint> corner;
         double sixVolume = 0;
         bool clippedBySeed = false;
         for (const auto& plane : std::as_const(planes)) {
-            const auto polygon = faceVertices(plane, planes, radius, 0.);
+            auto polygon = faceVertices(plane, planes, radius, 0.);
             if (polygon.size() < 3) {
                 clippedBySeed = true;
                 break;
@@ -314,6 +328,11 @@ std::optional<double> convexBrushVolume(const MapBrush& brush) {
                 if (std::hypot(p[0], p[1], p[2]) >= radius * 0.99) clippedBySeed = true;
             }
             if (clippedBySeed) break;
+            if (cell) {
+                const auto& origin = brush.faces.front().points[0];
+                for (const auto& p : polygon)
+                    cell->vertices.append(MeshPoint{p[0]+origin[0], p[1]+origin[1], p[2]+origin[2]});
+            }
             if (!corner) corner = polygon.first();
             const auto a = difference(polygon.first(), *corner);
             for (qsizetype j = 1; j + 1 < polygon.size(); ++j) {
@@ -321,13 +340,229 @@ std::optional<double> convexBrushVolume(const MapBrush& brush) {
                                         difference(polygon[j + 1], polygon.first()));
                 sixVolume += std::inner_product(a.begin(), a.end(), area.begin(), 0.0);
             }
+            if (mesh) mesh->faces.append(std::move(polygon));
         }
         if (!clippedBySeed) {
+            if (mesh) mesh->planes = planes;
+            if (cell) {
+                const auto& origin = brush.faces.front().points[0];
+                cell->planes = planes;
+                for (auto& plane : cell->planes)
+                    plane.distance += std::inner_product(origin.begin(), origin.end(), plane.inward.begin(), 0.);
+            }
             const double volume = std::abs(sixVolume) / 6;
             if (volume > 0 && std::isfinite(volume)) return volume;
             return {};
         }
         if (radius == maxRadius) return {};
     }
+}
+
+constexpr double shellEpsilon = 1e-6;
+double clearance(const BrushPlane& plane, const MeshPoint& p) {
+    return std::inner_product(p.begin(), p.end(), plane.inward.begin(), 0.) - plane.distance;
+}
+
+std::optional<double> shellCell(const MapBrush& brush, ConvexCell& cell) {
+    const auto volume = measureBrush(brush, &cell);
+    if (!volume) return {};
+    // A repeated face contributes twice to the volume integral.
+    for (int i = 0; i < cell.planes.size(); ++i) {
+        const auto& a = cell.planes[i];
+        for (int j = 0; j < i; ++j) {
+            const auto& b = cell.planes[j];
+            const auto delta = difference(a.inward, b.inward);
+            if (std::abs(a.distance-b.distance) <= shellEpsilon &&
+                std::hypot(delta[0], delta[1], delta[2]) < 1e-10) return {};
+        }
+    }
+    return volume;
+}
+
+// Each earlier wall must have a cut plane separating it from every later
+// cell. Touching the plane is legal, crossing into the wall is not.
+bool separated(const ConvexCell& wall, const ConvexCell& later) {
+    return std::any_of(wall.planes.cbegin(), wall.planes.cend(), [&](const auto& plane) {
+        return std::all_of(later.vertices.cbegin(), later.vertices.cend(), [&](const auto& p) {
+            return clearance(plane, p) <= shellEpsilon;
+        });
+    });
+}
+
+bool matchesSide(const ConvexCell& a, const BrushPlane& side, const ConvexCell& b) {
+    for (const auto& p : a.vertices) {
+        if (std::abs(clearance(side,p)) > shellEpsilon) continue;
+        if (std::none_of(b.vertices.cbegin(), b.vertices.cend(), [&](const auto& q) {
+            const auto d = difference(p,q);
+            return std::hypot(d[0],d[1],d[2]) <= shellEpsilon;
+        })) return false;
+    }
+    return true;
+}
+} // namespace
+
+std::optional<double> convexBrushVolume(const MapBrush& brush) {
+    return measureBrush(brush, nullptr);
+}
+
+namespace {
+// Compare original MAP planes in the subject's local coordinates. The float
+// display mesh can round both sides of a narrow opening to the same point.
+constexpr double contactEpsilon = 1e-8;
+bool coveredByNeighbors(const Polygon& face, const BrushPlane& side,
+                        const QList<QList<BrushPlane>>& neighbors) {
+    QList<Polygon> remaining{face};
+    // Bound actual clipping work, not the number of tiles on a wall.
+    int budget = 2'000'000;
+    for (const auto& planes : neighbors) {
+        auto back = std::find_if(planes.cbegin(), planes.cend(), [&](const BrushPlane& p) {
+            for (int k=0; k<3; ++k)
+                if (std::abs(p.inward[k]+side.inward[k]) > 1e-10) return false;
+            return std::all_of(face.begin(), face.end(), [&](const MeshPoint& v) {
+                return std::abs(clearance(p,v)) <= contactEpsilon;
+            });
+        });
+        if (back == planes.cend()) continue;
+
+        // Peel off the part outside each half-space. These strips are
+        // disjoint, so overlapping tiles cannot hide a hole elsewhere.
+        QList<Polygon> next;
+        for (auto inside : std::as_const(remaining)) {
+            for (const auto& plane : planes) {
+                if (&plane == &*back) continue;
+                budget -= int(inside.size());
+                if (budget < 0) return false;
+                if (std::all_of(inside.cbegin(), inside.cend(), [&](const MeshPoint& p) {
+                    return clearance(plane,p) >= -contactEpsilon;
+                })) continue;
+                if (next.size() >= 4096) return false;
+                if (std::none_of(inside.cbegin(), inside.cend(), [&](const MeshPoint& p) {
+                    return clearance(plane,p) > contactEpsilon;
+                })) {
+                    next.append(std::move(inside));
+                    break;
+                }
+                BrushPlane reverse = plane;
+                for (double& v : reverse.inward) v = -v;
+                reverse.distance = -reverse.distance;
+                Polygon outside, keep;
+                clip(inside, reverse, 0., outside);
+                clip(inside, plane, 0., keep);
+                if (outside.size()<3 || keep.size()<3) return false;
+                next.append(std::move(outside));
+                inside = std::move(keep);
+            }
+        }
+        if (next.isEmpty()) return true;
+        remaining = std::move(next);
+    }
+    return false;
+}
+} // namespace
+
+QList<int> fullyCoveredBrushFaces(const MapBrush& brush, QList<const MapBrush*> neighbors) {
+    neighbors.removeIf([&](const MapBrush* other) {
+        return !other || other == &brush || other->faces.size()<4 || other->region!=MapRegion::Known;
+    });
+    if (neighbors.isEmpty()) return {};
+    LocalMesh mesh;
+    if (!measureBrush(brush, nullptr, &mesh)) return {};
+    const auto origin = brush.faces.front().points[0];
+    // Process nearby tiles together so shuffled strips do not split the
+    // wall into hundreds of isolated patches. The key only affects order.
+    std::sort(neighbors.begin(), neighbors.end(), [](const MapBrush* a, const MapBrush* b) {
+        return a->faces.front().points[0] < b->faces.front().points[0];
+    });
+    QList<QList<BrushPlane>> candidates;
+    for (const auto* other : std::as_const(neighbors)) {
+        auto planes = localBrushPlanes(*other, PlaneScale::UnitLength);
+        if (planes.isEmpty()) continue;
+        const auto offset = difference(other->faces.front().points[0], origin);
+        for (auto& plane : planes)
+            plane.distance += std::inner_product(offset.begin(), offset.end(), plane.inward.begin(), 0.);
+        candidates.append(std::move(planes));
+    }
+    QList<int> covered;
+    for (int i=0; i<mesh.faces.size(); ++i)
+        if (coveredByNeighbors(mesh.faces[i], mesh.planes[i], candidates)) covered.append(i);
+    return covered;
+}
+
+bool validHollowTerrain(const QMap<int,MapBrush>& columns, QList<QPair<int,int>> perimeter) {
+    struct Column {
+        int id;
+        ConvexCell cell;
+        double minX, maxX, minY, maxY;
+        QList<int> exposed;
+    };
+    QList<Column> checked;
+    for (auto it = columns.cbegin(); it != columns.cend(); ++it) {
+        Column next{it.key(), {}, INFINITY, -INFINITY, INFINITY, -INFINITY, {}};
+        if (!shellCell(it.value(),next.cell)) return false;
+        for (const auto& p : std::as_const(next.cell.vertices)) {
+            next.minX = std::min(next.minX,p[0]);
+            next.maxX = std::max(next.maxX,p[0]);
+            next.minY = std::min(next.minY,p[1]);
+            next.maxY = std::max(next.maxY,p[1]);
+        }
+        for (int i = 0; i < next.cell.planes.size(); ++i)
+            if (std::abs(next.cell.planes[i].inward[2]) < 1e-5) next.exposed.append(i);
+        if (next.exposed.size() != 3) return false;
+        for (auto& prev : checked) {
+            if (prev.maxX < next.minX-shellEpsilon || next.maxX < prev.minX-shellEpsilon ||
+                prev.maxY < next.minY-shellEpsilon || next.maxY < prev.minY-shellEpsilon) continue;
+            if (!separated(prev.cell,next.cell) && !separated(next.cell,prev.cell)) return false;
+            for (int a : std::as_const(prev.exposed)) {
+                const auto& side = prev.cell.planes[a];
+                if (!matchesSide(prev.cell,side,next.cell)) continue;
+                for (int b : std::as_const(next.exposed)) {
+                    const auto& back = next.cell.planes[b];
+                    if (std::abs(side.distance+back.distance) > shellEpsilon ||
+                        std::inner_product(side.inward.begin(),side.inward.end(),back.inward.begin(),0.) > -1+1e-10 ||
+                        !matchesSide(next.cell,back,prev.cell)) continue;
+                    prev.exposed.removeOne(a);
+                    next.exposed.removeOne(b);
+                    break;
+                }
+                break;
+            }
+        }
+        checked.append(std::move(next));
+    }
+    for (const auto& column : std::as_const(checked))
+        for (int face : column.exposed)
+            if (!perimeter.removeOne({column.id,face})) return false;
+    return perimeter.isEmpty();
+}
+
+HollowIssue HollowBoundary::check(const QList<MapBrush>& walls) const {
+    ConvexCell envelope;
+    const auto volume = shellCell(outer, envelope);
+    if (!volume) return HollowIssue::InvalidSolid;
+    QList<ConvexCell> checked;
+    double filled = 0;
+    for (qsizetype k = 0; k < walls.size() + (cavity ? 1 : 0); ++k) {
+        const bool inner = k == walls.size();
+        ConvexCell cell;
+        const auto part = shellCell(inner ? *cavity : walls[k], cell);
+        if (!part) return HollowIssue::InvalidSolid;
+        for (int i = 0; i < envelope.planes.size(); ++i) {
+            const bool exposed = inner && !sharedFaces.contains(i);
+            for (const auto& p : std::as_const(cell.vertices)) {
+                const double d = clearance(envelope.planes[i], p);
+                if (d < -shellEpsilon) return HollowIssue::Outside;
+                if (exposed && d <= shellEpsilon) return HollowIssue::Opening;
+            }
+        }
+        for (const auto& wall : std::as_const(checked))
+            if (!separated(wall, cell)) return HollowIssue::Overlap;
+        filled += *part;
+        checked.append(std::move(cell));
+    }
+    // Containment and separation prevent a protrusion or overlap from
+    // cancelling a missing piece in this final conservation check.
+    if (std::abs(filled-*volume) > std::max(1e-7, *volume * 1e-10))
+        return filled < *volume ? HollowIssue::Opening : HollowIssue::Overlap;
+    return HollowIssue::None;
 }
 }

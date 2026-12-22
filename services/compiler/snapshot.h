@@ -43,8 +43,10 @@ struct CapturedInputs {
 Result<CapturedInputs> freezeInputs(const Project&, const std::optional<BuildMapRevision>&,
                                    const QDir& workspace, const FgdCatalog& fgd, QList<Error>& problems,
                                    const QString& hullFile = {}, const SeedResourceReferences* seedInputs = nullptr,
-                                   const QString& pendingModelDirectory = {}, const QString& compilerWad = {});
-Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expectedId);
+                                   const QString& pendingModelDirectory = {}, const QString& compilerWad = {},
+                                   const std::optional<QStringList>& diskWadCandidates = {});
+Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expectedId,
+                                     QByteArray* verifiedMapPreview = nullptr);
 Result<CapturedInputs> reuseSnapshot(const Project&, const QString& previousBuild, const QDir& workspace,
                                     const QString& expectedId, const FgdCatalog& fgd, QList<Error>& problems,
                                     const SeedResourceReferences* seedInputs = nullptr, const QString& pendingModelDirectory = {});

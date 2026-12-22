@@ -1,4 +1,5 @@
 #include "build.h"
+#include "bundled.h"
 #include "deferred_mdl.h"
 #include "carve_seams.h"
 #include "bsp_precision.h"
@@ -469,7 +470,7 @@ bool validStageOutputPath(const QString& path) {
                               QDir::cleanPath(name) != "." && !name.split('/').contains(".."));
 }
 
-BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSink& sink) {
+BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSink& sink, const LogSink& logOpened) {
     QElapsedTimer buildTimer;
     buildTimer.start();
     BuildResult result;
@@ -490,11 +491,12 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         fail({"build.log", log.errorString(), log.fileName()});
         return result;
     }
+    if (logOpened) logOpened(log.fileName());
     qint64 lines = 0;
     bool logError = false;
-    auto line = [&](QString text) {
+    auto line = [&](QString text, bool flush = true) {
         const auto bytes = text.toUtf8() + '\n';
-        if (log.write(bytes) != bytes.size() || !log.flush())
+        if (log.write(bytes) != bytes.size() || (flush && !log.flush()))
             logError = true;
         ++lines;
         if (sink)
@@ -601,13 +603,14 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             if (usesSdhltToolWad(csg.family())) {
                 const auto directory = alternate ? alternate->directory : req.toolDirectory;
                 const auto program = csg.resolveProgram(Stage::CSG, directory, req.programs.value(Stage::CSG));
-                compilerWad = findCompilerResource(compilerResourceDirectories(directory, program), {"sdhlt.wad"});
+                compilerWad = findSdhltToolWad(directory, program);
             }
         }
         std::optional<MapDocument> inputMap;
         {
             const auto captured = req.snapshotBuild.isEmpty()
-                ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, {}, compilerWad)
+                ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, {}, compilerWad,
+                               req.diskWadCandidates)
                 : reuseSnapshot(req.project, req.snapshotBuild, dir, req.expectedSnapshotId, req.fgd, problems, previousInputs);
             if (!captured)
                 return captured.error();
@@ -780,6 +783,16 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             auto cmd = backend.buildCommand(probe.value(), req.options, hasRad, effective);
             if (!cmd)
                 return cmd.error();
+            // A pinned rerun may predate the automatic switch. Keep the old argv only
+            // when dropping this one implicit default reproduces it exactly.
+            if (!req.snapshotBuild.isEmpty() && commands.size() < req.expectedStages.size() &&
+                family == Family::UnifiedHLTools && s == Stage::CSG &&
+                !effective.contains("-nullifytrigger", Qt::CaseInsensitive)) {
+                auto legacy = cmd.value().args;
+                legacy.removeOne("-nullifytrigger");
+                if (req.expectedStages.at(commands.size()).toObject()["argv"].toArray() == QJsonArray::fromStringList(legacy))
+                    cmd = Command{cmd.value().program, std::move(legacy)};
+            }
             // Reuse only this stage's exact argument vector. A different value or
             // combination of supported switches still needs its own sentinel run.
             auto verify = [&](const Command& command) -> Result<bool> {
@@ -868,7 +881,7 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             auto emitLine = [&](int stream, QByteArray bytes) {
                 const QString msg = QString::fromLocal8Bit(bytes);
                 if (plan[i] == Stage::BSP && isLeafConflict(msg)) leafConflict = true;
-                line(stage + (stream ? " stderr | " : " stdout | ") + msg);
+                line(stage + (stream ? " stderr | " : " stdout | ") + msg, false);
                 const auto at = QString("build.log:%1").arg(lines);
                 auto& leak = leakFinding[stream];
                 if (leak >= 0) {
@@ -931,6 +944,9 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
                                                 emitLine(err, buf.left(65536));
                                                 buf.remove(0, 65536);
                                             }
+                                            // Publish a whole process read at once. The stage summary
+                                            // also flushes any unterminated final line.
+                                            if (!log.flush()) logError = true;
                                         });
             const auto elapsed = stageTimer.elapsed();
             row["elapsed_ms"] = elapsed;

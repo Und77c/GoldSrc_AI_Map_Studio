@@ -240,7 +240,8 @@ Result<StrokeExtension> buildExtension(const MapDraft& draft, const BrushScene& 
                                        const QString& activeTexture, StrokeDragMesh* drag,
                                        StrokeDragCache* cache = nullptr, const std::function<bool()>& cancelled = {},
                                        int activePoint = -1) {
-    if (keys.isEmpty() || path.size()<2) return invalid("请选择固体，再从外侧边缘向外画线。");
+    if (keys.isEmpty()) return invalid("请选择固体，再从外侧边缘向外画线。");
+    if (path.size()<2) return invalid("笔画太短，请从边缘向外拖远一点。");
     if (path.size()>512) return invalid("路径拐点过多，请分几笔续建。");
     StrokeExtension result;
     result.owner=keys.begin()->first;
@@ -259,14 +260,17 @@ Result<StrokeExtension> buildExtension(const MapDraft& draft, const BrushScene& 
         terrain &= isGeneratedTerrainBrush(doc.view(originals[brush.index].span));
     }
     if (sources.size()!=keys.size()) return invalid("选区中有无法读取的固体。");
+    if (path[0]==path[1]) return invalid("路径中有重合的点。");
     const QVector3D pen(path.first()), initial=QVector3D(path[1]-path[0]).normalized();
     QVector3D normal, origin;
     double best=std::numeric_limits<double>::infinity();
+    bool wrongDirection=false;
     for (const auto* brush : sources) for (const auto& face : brush->faces) {
         if (std::abs(face.inward.z())>.0001f) continue;
         const auto outward=horizontal(-face.inward).normalized(), across=left(outward);
         const float alignment=dot(initial,outward);
-        if (alignment<=.05f) continue;
+        // A nearby exposed face facing the wrong way can explain a miss, but cannot win.
+        if (alignment<=.05f && (wrongDirection || std::isfinite(best))) continue;
         const auto anchor=horizontal(face.vertices.first());
         float lo=0,hi=0;
         for (auto v : face.vertices) {
@@ -284,8 +288,14 @@ Result<StrokeExtension> buildExtension(const MapDraft& draft, const BrushScene& 
                 if (dot(v-anchor,outward)>epsilon) exposed=false;
             if (!exposed) break;
         }
-        if (exposed) { best=score; normal=outward; origin=anchor; }
+        if (!exposed) continue;
+        if (alignment<=.05f) { wrongDirection=true; continue; }
+        best=score;
+        normal=outward;
+        origin=anchor;
     }
+    if (!std::isfinite(best) && wrongDirection)
+        return invalid("第一段没有向外。把第二个点拖到选区外，别沿着边画。");
     if (!std::isfinite(best)) return invalid("请从选区的竖直外侧端面附近起笔，向外拖动。");
     const auto across=left(normal);
     QList<CapFace> caps;

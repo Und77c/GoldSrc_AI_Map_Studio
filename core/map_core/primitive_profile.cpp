@@ -1,5 +1,6 @@
 #include "primitive_profile.h"
 #include "terrain_seam.h"
+#include "terrain_section.h"
 #include "draft.h"
 #include <algorithm>
 #include <cmath>
@@ -417,6 +418,134 @@ PrimitiveSolid terrainColumn(const TerrainVertex& first, const TerrainVertex& se
     return {{a,b,c}, {x,y,z}, {a,b,y,x}, {b,c,z,y}, {c,a,x,z}};
 }
 
+// The two surfaces use the same grid perpendicular to the column axis.
+// Triangulate both with the same diagonal so neither face can twist.
+void appendPanel(QList<PrimitiveSolid>& solids, const TerrainVertex& a, const TerrainVertex& b,
+                 const TerrainVertex& c, const TerrainVertex& d, bool flip) {
+    if (flip) {
+        solids.append(terrainColumn(a,b,d));
+        solids.append(terrainColumn(b,c,d));
+    } else {
+        solids.append(terrainColumn(a,b,c));
+        solids.append(terrainColumn(a,c,d));
+    }
+}
+
+constexpr int tunnelCuts[]{0, 24, 68, 112, 160, 208, 252, 296, 320};
+struct CaveSection {
+    int center, left, right, lip, peak, ridge;
+};
+constexpr CaveSection caveSections[]{
+    {0, -96, 96, 0, 176, 12}, {20, -72, 108, -12, 152, -20},
+    {36, -88, 80, 12, 192, 16}, {12, -116, 96, -8, 168, 24},
+    {-28, -80, 76, 16, 148, -8}, {-16, -108, 92, 8, 184, -24},
+    {0, -96, 96, 0, 176, 12}
+};
+
+PassageAdjustment adjustment(const PassageProfile& profile, int station) {
+    return station >= 1 && station <= int(profile.size()) ? profile[station-1] : PassageAdjustment{};
+}
+
+// At a given station all touching faces must receive exactly the same transform.
+// Tunnel rings scale uniformly in XZ to keep their connecting quads planar.
+// Cave walls and vaults already use triangles, so only scale their width.
+void adjustSpan(QList<PrimitiveSolid>& solids, qsizetype first, int startY,
+                int station, const PassageProfile& profile, bool tunnel) {
+    for (qsizetype i = first; i < solids.size(); ++i)
+        for (auto& face : solids[i])
+            for (auto& p : face) {
+                const int at = station + (p[1] != startY);
+                const auto change = adjustment(profile, at);
+                const double center = tunnel ? 0 : caveSections[at].center;
+                p[0] = center + change.offset + std::round((p[0] - center) * change.widthPercent / 100.);
+                if (tunnel) p[2] = 16 + (p[2] - 16) * change.widthPercent / 100.;
+                p[2] += change.rise;
+            }
+}
+
+QList<PrimitiveSolid> tunnelGeometry(const PassageProfile& profileEdits) {
+    // XZ profiles. Thicker portal rings frame the ends without narrowing the bore.
+    struct ArchPoint { double x, z, outerX, outerZ; };
+    constexpr ArchPoint profile[]{
+        {-96,16,-120,16}, {-96,96,-120,96}, {-88,132,-112,140}, {-64,160,-80,180},
+        {-36,176,-44,200}, {0,184,0,208}, {36,176,44,200}, {64,160,80,180},
+        {88,132,112,140}, {96,96,120,96}, {96,16,120,16}
+    };
+    QList<PrimitiveSolid> solids;
+    const bool split = profileEdits != PassageProfile{};
+    for (int i = 0; i < 8;) {
+        const int next = !split && i == 1 ? 7 : i + 1;
+        const double y = tunnelCuts[i], end = tunnelCuts[next], extra = i == 0 || i == 7 ? 8 : 0;
+        const auto first = solids.size();
+        const double half = 120 + extra;
+        solids.append(prism({{-half,y,0}, {half,y,0}, {half,y,16}, {-half,y,16}}, 1, end));
+        auto outer = [=](ArchPoint p) -> Point {
+            const double dx = p.outerX == 0 ? 0 : std::copysign(extra, p.outerX);
+            return {p.outerX + dx, y, p.outerZ + (p.outerZ > 96 ? extra : 0)};
+        };
+        for (size_t j = 1; j < std::size(profile); ++j) {
+            const auto a = profile[j-1], b = profile[j];
+            solids.append(prism({{a.x,y,a.z}, {b.x,y,b.z}, outer(b), outer(a)}, 1, end));
+        }
+        if (split) adjustSpan(solids, first, tunnelCuts[i], i - 1, profileEdits, true);
+        i = next;
+    }
+    return solids;
+}
+
+QList<PrimitiveSolid> caveGeometry(const PassageProfile& profile) {
+    // At each Y station the wall tips meet the roof at Z=112.
+    // Matching end stations allow consecutive sections to share a portal.
+    struct Station {
+        std::array<TerrainVertex,3> left, right;
+        std::array<TerrainVertex,7> roof;
+    };
+    auto station = [&](int index, double y) {
+        const auto [center, left, right, lip, peak, ridge] = caveSections[index];
+        auto wall = [&](double edge, double sign) {
+            const double x = center + edge;
+            return std::array<TerrainVertex,3>{{
+                {{x,y,16}, {x + sign*40,y,16}},
+                {{x + sign*12 - lip,y,64}, {x + sign*56 - lip,y,64}},
+                {{x - sign*12 + lip,y,112}, {x + sign*32 + lip,y,112}}
+            }};
+        };
+        Station s{wall(left,-1), wall(right,1)};
+        auto roof = [=](double x, double ceiling, double thickness) -> TerrainVertex {
+            return {{x,y,ceiling + thickness}, {x,y,ceiling}};
+        };
+        s.roof = {roof(s.left[2].bottom[0],112,24), roof(s.left[2].top[0],112,52 - lip),
+                  roof(center + left*.5,peak - 28 + lip,36), roof(center + ridge,peak,44 - lip),
+                  roof(center + right*.5,peak - 24 - lip,32), roof(s.right[2].top[0],112,44 + lip),
+                  roof(s.right[2].bottom[0],112,20)};
+        return s;
+    };
+    QList<PrimitiveSolid> solids;
+    auto appendSpan = [&](int i, int next, int y, int end) {
+        const auto a = station(i, y), b = station(next, end);
+        const auto first = solids.size();
+        solids.append(prism({a.left[0].bottom, a.right[0].bottom, b.right[0].bottom, b.left[0].bottom}, 2, 0));
+        auto join = [&](const auto& first, const auto& second) {
+            for (size_t j = 1; j < first.size(); ++j)
+                appendPanel(solids, first[j-1], second[j-1], second[j], first[j], (next+j)%2);
+        };
+        join(a.left, b.left);
+        join(a.right, b.right);
+        join(a.roof, b.roof);
+        if (i != next) adjustSpan(solids, first, y, i, profile, false);
+    };
+    // A standing hull extends 16 units past its origin. Keep a level landing
+    // before a slope so a player at the portal is clear of the first ramp.
+    const int start = profile.front().rise ? 24 : 0;
+    const int end = profile.back().rise ? 360 : 384;
+    if (start) appendSpan(0, 0, 0, start);
+    for (int i = 0; i < 6; ++i) {
+        appendSpan(i, i+1, i == 0 ? start : i*64, i == 5 ? end : (i+1)*64);
+    }
+    if (end < 384) appendSpan(6, 6, end, 384);
+    return solids;
+}
+
 QList<PrimitiveSolid> terrainGeometry(BrushPrimitive shape, const Point& size, int segments, quint32 seed) {
     const bool cliff = shape == BrushPrimitive::Cliff;
     const int along = size[0] >= size[1] ? 0 : 1;
@@ -456,13 +585,7 @@ QList<PrimitiveSolid> terrainGeometry(BrushPrimitive shape, const Point& size, i
     for (int i = 0; i < segments; ++i) for (int j = 0; j < bands; ++j) {
         const auto &a = stations[i][j], &b = stations[i+1][j];
         const auto &c = stations[i+1][j+1], &d = stations[i][j+1];
-        if ((i+j)%2 == 0) {
-            solids.append(terrainColumn(a,b,c));
-            solids.append(terrainColumn(a,c,d));
-        } else {
-            solids.append(terrainColumn(a,b,d));
-            solids.append(terrainColumn(b,c,d));
-        }
+        appendPanel(solids, a, b, c, d, (i+j)%2);
     }
     return solids;
 }
@@ -542,8 +665,224 @@ bool orientConvexFaces(PrimitiveSolid& solid) {
 }
 } // namespace
 
-bool terrainStripJoined(const QList<PrimitiveSolid>& solids, qsizetype spans, bool closed) {
-    if (spans <= 0 || solids.size() % 8 || solids.size() / 8 != spans)
+namespace {
+// Use the same stations for the control diagram and the MAP. A local extremum
+// has zero tangent, so interpolation cannot overshoot a chosen width or height.
+template<typename Adjustment>
+double profileSample(const std::array<Adjustment,5>& points, const std::array<int,7>& knots, int i,
+                     int Adjustment::*field) {
+    auto value = [&](int k) -> double {
+        return k == 0 || k == 6 ? Adjustment{}.*field : points[k-1].*field;
+    };
+    auto slope = [&](int k) { return (value(k+1)-value(k)) / (knots[k+1]-knots[k]); };
+    auto tangent = [&](int k) {
+        if (k == 0 || k == 6) return 0.;
+        const double a = slope(k-1), b = slope(k);
+        return a*b > 0 ? 2*a*b / (a+b) : 0.;
+    };
+    int k = 0;
+    while (i > knots[k+1]) ++k;
+    const double span = knots[k+1] - knots[k];
+    const double t = (i-knots[k]) / span;
+    return std::lerp(value(k),value(k+1),t*t*(3-2*t)) +
+           span*t*(1-t)*((1-t)*tangent(k)-t*tangent(k+1));
+}
+} // namespace
+
+Result<QList<RiverStation>> riverStations(bool bend, int length, int width, int height, const RiverProfile& profile) {
+    if (length < 128 || width < 96 || height < 24 || length > 4096 || width > 2048 || height > 1024)
+        return Error{"brush.edit", "河床尺寸超出范围。", "MAP"};
+    for (const auto& point : profile.points)
+        if (point.offset < -256 || point.offset > 256 || point.widthPercent < 50 || point.widthPercent > 150 ||
+            point.depthPercent < 25 || point.depthPercent > 200)
+            return Error{"brush.edit", "河床控制点超出范围。", "MAP"};
+
+    // Preserve the original meander and slight bank asymmetry on the natural template.
+    constexpr int natural[]{0,0,24,72,96,64,0,-64,-96,-72,-24,0,0};
+    constexpr std::array<int,7> knots{0,2,4,6,8,10,12};
+    const int spans = bend ? 12 : 4;
+    QList<RiverStation> stations;
+    for (int i = 0; i <= spans; ++i) {
+        // Smooth the centerline. Width and depth have a single midpoint between
+        // controls, and must not change beyond their two immediate neighbours.
+        auto percentage = [&](int RiverAdjustment::*field) -> double {
+            auto value = [&](int k) {
+                return k == 0 || k == 6 ? 100 : profile.points[k-1].*field;
+            };
+            if (!bend) return 100;
+            return (value(i/2)+value((i+1)/2))*.5;
+        };
+        const double x = std::round(double(i)*length/spans);
+        const double offset = bend ? profileSample(profile.points,knots,i,&RiverAdjustment::offset) : 0.;
+        const double y = (bend && profile.natural ? natural[i]*width/288. : 0.) - offset;
+        const double horizontal = width/288. * (percentage(&RiverAdjustment::widthPercent)/100.);
+        const double depth = percentage(&RiverAdjustment::depthPercent)/100.;
+        const double shift = i == 0 || i == spans || (bend && !profile.natural) ? 0. : ((i%3)-1)*8.;
+        // Scale only the three submerged vertices about the bank crest.
+        auto vertex = [&](double across, double z) -> PrimitivePoint {
+            return {x,std::round(y+across*horizontal),std::round(z*height/96.)};
+        };
+        RiverStation row;
+        row.top = {vertex(-144,96),vertex(-112+shift,88),vertex(-56-shift,96-64*depth),
+                   vertex(shift,96-72*depth),vertex(56-shift,96-64*depth),
+                   vertex(112+shift,88),vertex(144,96)};
+        if (bend && i > 0 && i < spans && i%2 == 0) row.control = i/2;
+        stations.append(row);
+    }
+    return stations;
+}
+
+Result<QList<PrimitiveSolid>> riverBedGeometry(bool bend, int length, int width, int height,
+                                              const RiverProfile& profile) {
+    const auto stations = riverStations(bend,length,width,height,profile);
+    if (!stations) return stations.error();
+    // A deeper pool may extend below Z=0. Keep one common base below all floor vertices.
+    double bottom = 0;
+    for (const auto& row : stations.value())
+        bottom = std::min(bottom,row.top[3][2]-4);
+    auto section = [&](const RiverStation& row) {
+        std::array<TerrainVertex,7> vertices;
+        for (int j = 0; j < 7; ++j) {
+            const auto& p = row.top[j];
+            vertices[j] = {p,{p[0],p[1],bottom}};
+        }
+        return vertices;
+    };
+    QList<PrimitiveSolid> solids;
+    const auto& rows = stations.value();
+    auto a = section(rows.first());
+    for (int i = 0; i+1 < rows.size(); ++i) {
+        const auto b = section(rows[i+1]);
+        for (int j = 0; j < 6; ++j)
+            appendPanel(solids,a[j],b[j],b[j+1],a[j+1],(i+j)%2);
+        a = b;
+    }
+    for (auto& solid : solids)
+        if (!orientConvexFaces(solid))
+            return Error{"brush.edit", "地形分块无法构成凸体。", "MAP"};
+    if (!terrainStripJoined(solids,rows.size()-1,false,6))
+        return Error{"brush.edit", "地形分块缺失或接缝未闭合。", "MAP"};
+    return solids;
+}
+
+Result<QList<RoadStation>> roadStations(const CurvedRoad& road) {
+    const auto& [radius, width, thickness, segments, turn, incline, length, points] = road;
+    if (radius < 128 || radius > 1024 || width < 32 || width > 256 || (!length && width > radius) ||
+        thickness < 8 || thickness > 256 || segments < 4 || segments > 32 ||
+        turn < -180 || turn > 180 || (turn > -15 && turn < 15) || incline < -35 || incline > 35 ||
+        (length && (length < 128 || length > 4096)))
+        return Error{"brush.edit", "请检查弯道参数，路宽不能超过半径。", "MAP"};
+    for (const auto& p : points)
+        if (p.offset < -128 || p.offset > 128 || p.widthPercent < 50 || p.widthPercent > 150 ||
+            p.rise < -128 || p.rise > 128)
+            return Error{"brush.edit", "道路控制点超出范围。", "MAP"};
+    const bool edited = points != PassageProfile{};
+    if (edited && segments < 6) return Error{"brush.edit", "编辑控制点至少需要 6 段。", "MAP"};
+    std::array<int,7> knots{};
+    for (int k = 0; k <= 6; ++k) knots[k] = qRound(segments*k / 6.);
+    const double step = std::abs(turn) * std::numbers::pi / (180. * segments);
+    const double run = length ? double(length)/segments : 2 * radius * std::sin(step / 2);
+    const double rise = run * std::tan(incline * std::numbers::pi / 180.);
+    const int sign = turn > 0 ? 1 : -1;
+    QList<RoadStation> result;
+    for (int i = 0; i <= segments; ++i) {
+        RoadStation station;
+        if (segments >= 6)
+            for (int k = 1; k <= 5; ++k)
+                if (i == knots[k]) station.control = k;
+        const auto sample = [&](int PassageAdjustment::*field) {
+            return edited ? profileSample(points,knots,i,field) : double(PassageAdjustment{}.*field);
+        };
+        const double offset = sample(&PassageAdjustment::offset);
+        const double breadth = width * sample(&PassageAdjustment::widthPercent) / 100.;
+        const double angle = i * step;
+        const double height = thickness + std::round((rise < 0 ? i-segments : i) * rise)
+                                        + std::round(sample(&PassageAdjustment::rise));
+        for (int j = 0; j <= 4; ++j) {
+            const double across = (j-2)*breadth*.25;
+            const double r = radius + across + sign*offset;
+            if (!length && r < 8)
+                return Error{"brush.edit", "内弯过紧，请减小偏移或路宽。", "MAP"};
+            const double x = length ? i*run : r*std::sin(angle);
+            const double y = length ? -offset-across : sign*(radius-r*std::cos(angle));
+            station.top[j] = {std::round(x),std::round(y),height};
+        }
+        result.append(station);
+    }
+    return result;
+}
+
+Result<QList<PrimitiveSolid>> curvedRoadGeometry(const CurvedRoad& road) {
+    const auto stations = roadStations(road);
+    if (!stations) return stations.error();
+    // Extend the common base downwards for dips without moving the two road ends.
+    double bottom = 0;
+    for (const auto& station : stations.value())
+        bottom = std::min(bottom, station.top[2][2]-road.thickness);
+    auto section = [&](int i) {
+        std::array<TerrainVertex,5> vertices;
+        for (int j = 0; j <= 4; ++j) {
+            const auto& p = stations.value()[i].top[j];
+            vertices[j] = {p,{p[0],p[1],bottom}};
+        }
+        return vertices;
+    };
+    QList<PrimitiveSolid> solids;
+    auto a = section(0);
+    for (int i = 0; i < road.segments; ++i) {
+        const auto b = section(i+1);
+        for (int j = 0; j < 4; ++j)
+            appendPanel(solids,a[j],b[j],b[j+1],a[j+1],(i+j)%2);
+        a = b;
+    }
+    for (auto& solid : solids)
+        if (!orientConvexFaces(solid))
+            return Error{"brush.edit", "分段过密，请减少分段或增大半径。", "MAP"};
+    if (!terrainStripJoined(solids,road.segments,false))
+        return Error{"brush.edit", "地形分块缺失或接缝未闭合。", "MAP"};
+    return solids;
+}
+
+PassagePlan passagePlan(TerrainSection section, const PassageProfile& profile) {
+    PassagePlan result{};
+    const bool tunnel = section == TerrainSection::Tunnel;
+    for (int i = 0; i < int(result.size()); ++i) {
+        const auto edit = adjustment(profile, i);
+        const auto& cave = caveSections[i];
+        const int x = (tunnel ? 0 : cave.center) + edit.offset;
+        const auto edge = [&](int width) { return x + qRound(width * edit.widthPercent / 100.); };
+        result[i] = {tunnel ? tunnelCuts[i+1] : i*64, edge(tunnel ? -96 : cave.left),
+                     edge(tunnel ? 96 : cave.right), 16 + edit.rise};
+    }
+    return result;
+}
+
+Result<QList<PrimitiveSolid>> terrainSectionGeometry(TerrainSection section) {
+    return terrainSectionGeometry(section, {});
+}
+
+Result<QList<PrimitiveSolid>> terrainSectionGeometry(TerrainSection section, const PassageProfile& profile) {
+    for (const auto& change : profile)
+        if (change.offset < -48 || change.offset > 48 || change.rise < -16 || change.rise > 16 ||
+            change.widthPercent < 75 || change.widthPercent > 150 || change.widthPercent % 25)
+            return Error{"brush.edit", "通道调整超出范围。", "MAP"};
+    QList<PrimitiveSolid> solids;
+    switch (section) {
+    case TerrainSection::Tunnel: solids = tunnelGeometry(profile); break;
+    case TerrainSection::Cave: solids = caveGeometry(profile); break;
+    case TerrainSection::RiverBend: return riverBedGeometry(true,768,288,96);
+    case TerrainSection::StraightRiver: return riverBedGeometry(false,256,288,96);
+    }
+    if (solids.isEmpty()) return Error{"brush.edit", "请选择形态。", "MAP"};
+    for (auto& solid : solids)
+        if (!orientConvexFaces(solid))
+            return Error{"brush.edit", "地形分块无法构成凸体。", "MAP"};
+    return solids;
+}
+
+bool terrainStripJoined(const QList<PrimitiveSolid>& solids, qsizetype spans, bool closed, int bands) {
+    const auto stride = 2 * qsizetype(bands);
+    if (bands < 1 || spans <= 0 || solids.size() % stride || solids.size() / stride != spans)
         return false;
     // The full side must coincide, including the crest. Its winding is opposite in the neighbour.
     auto shareSide = [](const PrimitiveSolid& a, const PrimitiveSolid& b) {
@@ -560,15 +899,15 @@ bool terrainStripJoined(const QList<PrimitiveSolid>& solids, qsizetype spans, bo
         return false;
     };
     for (qsizetype span = 0; span < spans; ++span) {
-        for (int band = 0; band < 4; ++band) {
-            const auto first = 8 * span + 2 * band;
+        for (int band = 0; band < bands; ++band) {
+            const auto first = stride * span + 2 * band;
             if (!shareSide(solids[first], solids[first + 1])) return false;
-            if (band < 3 && !shareSide(solids[first + 1], solids[first + 2])) return false;
+            if (band+1 < bands && !shareSide(solids[first + 1], solids[first + 2])) return false;
             if (span + 1 < spans || closed) {
                 // Alternating diagonals decide which triangle touches each cross section.
                 const auto next = (span + 1) % spans;
                 const auto endPiece = first + (span + band) % 2;
-                const auto startPiece = 8 * next + 2 * band + 1 - (next + band) % 2;
+                const auto startPiece = stride * next + 2 * band + 1 - (next + band) % 2;
                 if (!shareSide(solids[endPiece], solids[startPiece])) return false;
             }
         }

@@ -224,6 +224,7 @@ class FgdReader {
                     return fail("Expected field type for " + f.key);
                 f.type = c.pop().toLower();
                 f.origin = cls.name;
+                f.sourceFile = cls.sourceFile;
                 if (!c.take(u")"))
                     return fail("Unclosed field type");
                 int part = 0;

@@ -98,10 +98,11 @@ class Window final : public QMainWindow {
     Result<bool> addMapWad(const QString& path);
     Result<bool> addMapWads(const QStringList& paths, const QList<SurfaceEdit>& edits, bool fromPalette = false);
     QString chooseTextureImage(QWidget* parent);
-    Result<QString> storeTextureImage(const QByteArray& bytes, const QString& name, const QString& directory);
+    Result<QString> storeTextureImage(const QByteArray& bytes, const QString& name);
     void syncEditorWads(bool reload=false);
     QUuid wadDocument;
-    bool saveEditorCopy(bool repeat=false, bool shortcut=false);
+    bool saveEditorCopy(bool repeat=false, bool shortcut=false, bool saveAs=false);
+    void finishMapSave(const PendingMapCopy& saved, MapSaveMode saveMode, const QString& path, bool refresh);
     void buildEditor();
     void startBuild(BuildRequest req, std::optional<GamePlaytest> playtest = {});
     QMap<Stage, StageBackend> selectedStageBackends() const;
@@ -153,6 +154,10 @@ class Window final : public QMainWindow {
     void flushLog();
     QMutex logMutex;
     QStringList pendingLog;
+    QString pendingLogPath;
+    qsizetype pendingChars{};
+    bool droppedLog{};
+    quint64 reportGeneration{};
     QTimer logTimer;
     QSettings settings;
     PreviewSession preview;

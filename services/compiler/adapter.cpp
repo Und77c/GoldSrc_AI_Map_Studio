@@ -1,4 +1,7 @@
 #include "adapter.h"
+#include "bundled.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "core/map_core/source.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -174,19 +177,47 @@ ToolArchitecture windowsToolArchitecture(const QString& program) {
     default: return ToolArchitecture::Auto;
     }
 }
-QString bundledCompilerDirectory(Family family, ToolArchitecture architecture, const QString& applicationDirectory) {
+QString toolsetMarker(Family family, const QString& root) {
+    return QDir(root).filePath(family == Family::SDHLT ? "sdhlt.current" : "hltools.current");
+}
+
+BundledToolset activeToolset(Family family, const QString& root) {
+    QFile marker(toolsetMarker(family, root));
+    if (!marker.open(QIODevice::ReadOnly) || marker.size() > 2048) return {};
+    const auto obj = QJsonDocument::fromJson(marker.readAll()).object();
+    const auto relative = obj.value("directory").toString();
+    static const QRegularExpression path(R"(\Atoolset-[a-zA-Z0-9]{6}(?:/[a-zA-Z0-9_()+. -]+)*\z)");
+    if (!path.match(relative).hasMatch() || QDir::cleanPath(relative) != relative) return {};
+    const auto base = QFileInfo(root).canonicalFilePath();
+    const auto directory = QFileInfo(QDir(root).filePath(relative)).canonicalFilePath();
+    if (base.isEmpty() || directory.isEmpty() || QDir(base).relativeFilePath(directory) != relative) return {};
+    return {directory, obj.value("version").toString()};
+}
+
+static QString bundledDirectoryAtRoot(Family family, ToolArchitecture architecture, const QString& root) {
     const auto name = family == Family::SDHLT ? "sdhlt" : family == Family::UnifiedHLTools ? "hltools" : nullptr;
     if (!name) return {};
-    const QDir app(applicationDirectory.isEmpty() ? QCoreApplication::applicationDirPath() : applicationDirectory);
-    const auto directory = app.filePath(QStringLiteral("compiler-toolsets/") + QString::fromLatin1(name));
     auto adapter = adapterFor(family);
     adapter->architecture = architecture;
-    for (int i = 0; i < stageNames.size(); ++i)
-        if (adapter->resolveProgram(Stage(i), directory).isEmpty()) return {};
-    return QFileInfo(directory).canonicalFilePath();
+    const auto complete = [&](const QString& directory) {
+        if (directory.isEmpty()) return false;
+        for (int i = 0; i < stageNames.size(); ++i)
+            if (adapter->resolveProgram(Stage(i), directory).isEmpty()) return false;
+        return true;
+    };
+    const auto active = activeToolset(family, root);
+    if (complete(active.directory)) return active.directory;
+    const auto original = QDir(root).filePath(QString::fromLatin1(name));
+    return complete(original) ? QFileInfo(original).canonicalFilePath() : QString{};
+}
+
+QString bundledCompilerDirectory(Family family, ToolArchitecture architecture, const QString& applicationDirectory) {
+    const QDir app(applicationDirectory.isEmpty() ? QCoreApplication::applicationDirPath() : applicationDirectory);
+    return bundledDirectoryAtRoot(family, architecture, app.filePath("compiler-toolsets"));
 }
 
 QString sharedCompilerResourceDirectory() {
+    if (!QCoreApplication::instance()) return {};
     return QDir(QCoreApplication::applicationDirPath()).filePath("compiler-toolsets/shared");
 }
 
@@ -220,6 +251,22 @@ QString findCompilerResource(const QStringList& roots, const QStringList& names)
 
 bool usesSdhltToolWad(Family family) {
     return family == Family::SDHLT || family == Family::UnifiedHLTools;
+}
+
+QString findSdhltToolWad(const QString& directory, const QString& program, const QString& sharedDirectory) {
+    const QStringList names{"sdhlt.wad"};
+    if (!sharedDirectory.isEmpty()) {
+        const auto shared = findCompilerResource({sharedDirectory}, names);
+        if (!shared.isEmpty()) return shared;
+        // An update-only installation may have SDHLT's WAD but no shared folder yet.
+        const auto root = QFileInfo(sharedDirectory).absolutePath();
+        const auto sd = bundledDirectoryAtRoot(Family::SDHLT, ToolArchitecture::Auto, root);
+        if (!sd.isEmpty()) {
+            const auto installed = findCompilerResource(compilerResourceDirectories(sd, {}, {}), names);
+            if (!installed.isEmpty()) return installed;
+        }
+    }
+    return findCompilerResource(compilerResourceDirectories(directory, program, {}), names);
 }
 
 QString CompilerAdapter::resolveProgram(Stage stage, const QString& directory, const QString& explicitProgram) const {
@@ -494,7 +541,22 @@ Result<Command> CompilerAdapter::buildCommand(const Probe& p, const Options& o, 
         args << "-extra";
     if (p.stage == Stage::RAD && rad)
         args << "-lights" << "input.rad";
-    args << extraArguments;
+    if (family() == Family::UnifiedHLTools && p.stage == Stage::CSG) {
+        const QString flag = QStringLiteral("-nullifytrigger");
+        const auto insertAt = args.size();
+        bool hasFlag = false;
+        for (const auto& arg : extraArguments) {
+            if (arg.compare(flag, Qt::CaseInsensitive) != 0) {
+                args << arg;
+            } else if (!hasFlag) {
+                args << flag;
+                hasFlag = true;
+            }
+        }
+        if (!hasFlag) args.insert(insertAt, flag);
+    } else {
+        args << extraArguments;
+    }
     return Command{p.program, stageInvocation(family(), p.stage, std::move(args))};
 }
 std::optional<Finding> CompilerAdapter::parseOutput(const QString& line, const QString& at, std::optional<Stage> stage) const {

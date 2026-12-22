@@ -5,6 +5,10 @@
 #include "apps/desktop/map_workspace.h"
 #include "apps/desktop/window.h"
 #include <QAction>
+#include <QComboBox>
+#include <QLabel>
+#include <QTemporaryDir>
+#include <QToolBar>
 #include <QDirIterator>
 #include <QFile>
 #include <QFileInfo>
@@ -13,6 +17,7 @@
 #include <QJsonObject>
 #include <QListWidget>
 #include <QScopeGuard>
+#include <QScrollBar>
 #include <QTabWidget>
 #include <QTextBrowser>
 #include <QTest>
@@ -21,6 +26,160 @@
 
 namespace gams {
 namespace {
+TEST(EntityGuide, FgdSourceTracksIncludesCompanionsAndReloadWithoutChangingClassNames) {
+    QTemporaryDir dir;
+    auto write = [&](QString name, QByteArray bytes) {
+        QFile file(dir.filePath(name));
+        EXPECT_TRUE(file.open(QIODevice::WriteOnly));
+        EXPECT_EQ(file.write(bytes),bytes.size());
+        return file.fileName();
+    };
+    write("lights.fgd", "@PointClass = light : \"Lamp\" []\n");
+    const auto game = write("game.fgd","@include \"lights.fgd\"\n@SolidClass = func_door []\n");
+    const auto extra = write("extra.fgd","@PointClass = light : \"Other\" []\n@PointClass = info_target []\n");
+    Window w;
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* points = w.findChild<QComboBox*>("editorPointClass");
+    auto* brushes = w.findChild<QComboBox*>("editorBrushClass");
+    ASSERT_TRUE(studio && points && brushes);
+    ASSERT_TRUE(studio->importFgds({game},{extra}));
+    points->setCurrentText("light");
+    brushes->setCurrentText("func_door");
+    EXPECT_EQ(points->currentText(),"light");
+    EXPECT_EQ(brushes->currentText(),"func_door");
+    EXPECT_TRUE(points->currentData(Qt::ToolTipRole).toString().isEmpty());
+    EXPECT_TRUE(brushes->currentData(Qt::AccessibleDescriptionRole).toString().contains("game.fgd"));
+    auto* source = w.findChild<QLabel*>("editorPointClassSource");
+    ASSERT_TRUE(source);
+    EXPECT_TRUE(source->text().contains("lights.fgd"));
+    EXPECT_TRUE(source->toolTip().contains("lights.fgd"));
+    EXPECT_TRUE(source->toolTip().contains("Lamp"));
+    EXPECT_TRUE(source->toolTip().contains(QFileInfo(dir.filePath("lights.fgd")).canonicalFilePath()));
+    const auto output = qEnvironmentVariable("GAMS_FGD_SOURCE_SHOT");
+    if (!output.isEmpty()) {
+        w.show();
+        for (auto* action : w.findChild<QToolBar*>("mapToolsBar")->actions())
+            if (action->text() == "放置实体") action->trigger();
+        QApplication::processEvents();
+        EXPECT_TRUE(source->isVisible());
+        EXPECT_TRUE(source->parentWidget()->grab().save(output + "-selected.png"));
+        points->showPopup();
+        QApplication::processEvents();
+        EXPECT_TRUE(points->view()->window()->grab().save(output + "-list.png"));
+        points->hidePopup();
+    }
+    points->setCurrentText("info_target");
+    EXPECT_TRUE(source->text().contains("extra.fgd"));
+    points->setCurrentText("light");
+    EntityGuide guide(nullptr);
+    guide.present(studio->catalog(),nullptr,-1,false,true);
+    guide.findChild<QLineEdit*>("guideSearch")->setText("lights.fgd");
+    EXPECT_TRUE(guide.findChild<QTextBrowser*>("guideOverview")->toPlainText().contains("lights.fgd"));
+    ASSERT_TRUE(studio->importFgds({extra},{}));
+    points->setCurrentText("light");
+    EXPECT_TRUE(source->text().contains("extra.fgd"));
+    auto* brushSource = w.findChild<QLabel*>("editorBrushClassSource");
+    ASSERT_TRUE(brushSource);
+    EXPECT_TRUE(brushSource->text().isEmpty());
+    EXPECT_TRUE(brushSource->toolTip().isEmpty());
+    EXPECT_FALSE(brushes->currentData(Qt::ToolTipRole).toString().contains("game.fgd"));
+    ASSERT_TRUE(studio->importFgds({},{}));
+    EXPECT_TRUE(source->text().isEmpty());
+    EXPECT_GE(points->findText("light"),0);
+    ASSERT_TRUE(QDir().mkpath(dir.filePath("one")) && QDir().mkpath(dir.filePath("two")));
+    const auto first = write("one/shared.fgd","@PointClass = first []\n");
+    const auto second = write("two/shared.fgd","@PointClass = second []\n");
+    ASSERT_TRUE(studio->importFgds({first,second},{}));
+    points->setCurrentText("first");
+    EXPECT_TRUE(source->text().contains("one/shared.fgd"));
+    points->setCurrentText("second");
+    EXPECT_TRUE(source->text().contains("two/shared.fgd"));
+}
+TEST(EntityGuide, PointAndBrushClassMenusShowTenNamesAndSourceAfterSelection) {
+    Window w;
+    w.resize(1240, 800);
+    w.show();
+    ASSERT_TRUE(w.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/project.gams")));
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* rail = w.findChild<QToolBar*>("mapToolsBar");
+    ASSERT_TRUE(studio && rail && studio->activeDraft());
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}, {}));
+    const auto before = studio->activeDraft()->revision();
+    const auto shots = qEnvironmentVariable("GAMS_FGD_MENU_SHOTS");
+    auto check = [&](const QString& tool, const QString& id, const QString& name) {
+        for (auto* action : rail->actions())
+            if (action->text() == tool) action->trigger();
+        QApplication::processEvents();
+        auto* combo = w.findChild<QComboBox*>(id);
+        auto* source = w.findChild<QLabel*>(id + "Source");
+        ASSERT_TRUE(combo && source && combo->isVisible());
+        ASSERT_GE(combo->count(), 10);
+        EXPECT_EQ(combo->maxVisibleItems(), 10);
+        for (int i = 0; i < combo->count(); ++i) {
+            EXPECT_FALSE(combo->itemText(i).contains(".fgd", Qt::CaseInsensitive));
+            EXPECT_TRUE(combo->itemData(i, Qt::ToolTipRole).toString().isEmpty());
+        }
+        const auto row = combo->findText(name);
+        ASSERT_GE(row, 0);
+        combo->setCurrentIndex(-1);
+        EXPECT_TRUE(source->isHidden());
+        ASSERT_TRUE(combo->isEnabled());
+        QTest::mouseClick(combo, Qt::LeftButton, {}, QPoint(combo->width() - 9, combo->height() / 2));
+        const auto close = qScopeGuard([&] { combo->hidePopup(); });
+        auto* view = combo->view();
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(view->window()));
+        // Let the native popup finish opening and release its initial mouse guard.
+        QTest::qWait(QApplication::doubleClickInterval() + 50);
+        if (combo->count() > 10) {
+            ASSERT_TRUE(QTest::qWaitFor([&] { return view->verticalScrollBar()->isVisible(); }, 1500));
+            view->scrollToBottom();
+            EXPECT_GT(view->verticalScrollBar()->value(), 0);
+        } else {
+            QApplication::processEvents();
+            EXPECT_EQ(view->verticalScrollBar()->maximum(), 0);
+        }
+        EXPECT_LE(view->viewport()->height(), 10 * view->sizeHintForRow(0) + 2);
+        const auto index = combo->model()->index(row, 0);
+        view->scrollTo(index, QAbstractItemView::PositionAtCenter);
+        QApplication::processEvents();
+        const auto center = view->visualRect(index).center();
+        ASSERT_EQ(view->indexAt(center), index);
+        ASSERT_TRUE(index.data(Qt::AccessibleDescriptionRole).toString().contains("counter-strike.zh-CN.fgd"));
+        QTest::mouseMove(view->viewport(), center);
+        QApplication::processEvents();
+        EXPECT_TRUE(source->isHidden());
+        if (!shots.isEmpty())
+            EXPECT_TRUE(view->window()->grab().save(QDir(shots).filePath(id + "-menu.png")));
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, center);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->isVisible() && source->isVisible(); }, 1500))
+            << id.toStdString() << " popup=" << view->isVisible() << " current=" << combo->currentText().toStdString()
+            << " source=" << source->text().toStdString();
+        EXPECT_EQ(combo->currentText(), name);
+        EXPECT_EQ(source->text(), "FGD · counter-strike.zh-CN.fgd");
+        EXPECT_TRUE(source->toolTip().contains(csFgdChinese));
+        EXPECT_TRUE(QTest::qWaitFor([&] {
+            return combo->height() >= combo->minimumSizeHint().height() &&
+                   source->height() >= source->fontMetrics().height() &&
+                   source->geometry().top() > combo->geometry().bottom();
+        }, 1500));
+        if (!shots.isEmpty())
+            EXPECT_TRUE(source->parentWidget()->grab().save(QDir(shots).filePath(id + "-selected.png")));
+        if (combo->count() == 10) {
+            combo->addItem("fixture_overflow");
+            combo->showPopup();
+            ASSERT_TRUE(QTest::qWaitFor([&] { return view->verticalScrollBar()->isVisible(); }, 1500));
+            EXPECT_LE(view->viewport()->height(), 10 * view->sizeHintForRow(0) + 2);
+            view->scrollToBottom();
+            EXPECT_GT(view->verticalScrollBar()->value(), 0);
+            combo->hidePopup();
+            combo->removeItem(10);
+            EXPECT_EQ(combo->currentText(), name);
+        }
+    };
+    check("放置实体", "editorPointClass", "light");
+    check("绘制方块", "editorBrushClass", "func_door");
+    EXPECT_EQ(studio->activeDraft()->revision(), before);
+}
 TEST(EntityGuide, BundledInheritanceUsesTheGameDefinition) {
     const auto cs = FgdCatalog::read(csFgdOriginal);
     ASSERT_TRUE(cs);

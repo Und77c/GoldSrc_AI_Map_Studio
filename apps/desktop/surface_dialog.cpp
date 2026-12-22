@@ -1,6 +1,7 @@
 #include "ui_language.h"
 #include "user_preferences.h"
 #include "editor_materials.h"
+#include "imported_texture.h"
 #include "zhlt_texture_help.h"
 #include "editor_render.h"
 #include "entity_studio.h"
@@ -132,6 +133,7 @@ class SurfacePanel final : public QGroupBox {
     bool finishEdits();
     void updateHistory(const QUuid&, const QHash<QString, int>&);
     void recordTextureUses(const QStringList& oldestFirst);
+    Result<bool> detachTexture(const QString& path, const QString& texture);
     void clearEdits();
     bool modeKey(QEvent*);
     void clickFace(FaceKey, const BrushSurface&, const EditorCamera&);
@@ -317,6 +319,7 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
     auto& materialLayout = *new QGridLayout;
     layout.addLayout(&materialLayout);
     auto& browse = *new QPushButton(uiText("浏览…"));
+    browse.setObjectName("surfaceBrowseMaterial");
     preview.setMinimumHeight(174);
     preview.setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
     preview.setFrameShape(QFrame::StyledPanel);
@@ -385,7 +388,13 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
             followSelection(false);
             return added;
         };
-        if (auto choice = materials->pick(this, name.text(), false, packs.currentIndex() - 1,false,import)) {
+        auto removeImage = [&](const QString& path,const QString& texture) -> Result<bool> {
+            auto* draft = editor.studio.activeDraft();
+            if (!draft || draft->documentId()!=doc || draft->revision()!=expected)
+                return Error{"wad.detach",uiText("草稿已改变，请重新选择纹理。"),path};
+            return detachTexture(path,texture);
+        };
+        if (auto choice = materials->pick(this, name.text(), false, packs.currentIndex() - 1,false,import,removeImage)) {
             if (packs.currentIndex())
                 packs.setCurrentIndex(
                     materials->index(materials->find(choice->name)).data(EditorMaterials::SourceRole).toInt() +
@@ -557,6 +566,34 @@ void MapEditor::clickSurface(FaceKey key, const BrushSurface& surface, const Edi
     surfacePanel->clickFace(key, surface, camera);
 }
 
+Result<bool> SurfacePanel::detachTexture(const QString& path, const QString& texture) {
+    auto* draft = editor.studio.activeDraft();
+    if (!draft) return Error{"wad.detach",uiText("草稿已改变，请重新选择纹理。"),path};
+    for (const auto& [key,surface] : pending)
+        if (!surface.texture.compare(texture,Qt::CaseInsensitive))
+            return Error{"wad.in_use",uiText("地图正在使用此纹理，请先替换后再移除。"),texture};
+    const bool keepFaces = doc == draft->documentId() && expected == draft->revision();
+    auto result = importedTexture::detach(*draft,editor.studio.openedPath(),path,texture);
+    if (!result) return result;
+    {
+        // Only the worldspawn WAD field changed. Keep unrelated face previews.
+        QScopedValueRollback guard(committing,true);
+        lastUse.remove(texture.toUpper());
+        editor.studio.refreshDraft();
+        if (keepFaces) {
+            expected = draft->revision();
+            editor.textureFaces = keys;
+        }
+    }
+    if (!editor.material->text().compare(texture,Qt::CaseInsensitive))
+        editor.selectMaterial(materials->rowCount() ? materials->nameAt(0) : QStringLiteral("GRID"));
+    followSelection(false);
+    populate();
+    return result;
+}
+Result<bool> MapEditor::removeImportedTexture(const QString& path, const QString& name) {
+    return surfacePanel->detachTexture(path,name);
+}
 void SurfacePanel::updateHistory(const QUuid& document, const QHash<QString, int>& counts) {
     const bool fresh = historyDocument != document;
     if (fresh) {

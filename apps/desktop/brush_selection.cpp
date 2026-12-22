@@ -3,6 +3,7 @@
 #include "core/map_core/document_edit.h"
 #include "core/map_core/source.h"
 #include "brush_selection.h"
+#include "qa_trace.h"
 #include "brush_batch.h"
 #include "brush_stamp.h"
 #include <cmath>
@@ -94,11 +95,21 @@ Result<bool> BrushSelection::commitValidated(MapDraft& d, const Replacements& ch
                                              const QHash<qsizetype,MapDocument>& checked) {
     if (changes.isEmpty())
         return true;
+#ifdef GAMS_QA_TRACE
+    // These synchronous draft helpers have no widget. Only the UI thread
+    // has a session, and only the phase name and timing are recorded.
+    std::optional<QaOperation> phase;
+    if (reason=="reshape_selection") phase.emplace(nullptr,"rewrite_brush_spans");
+#endif
     auto out = rewriteMapSpans(d.document().originalBytes(), 0, changes);
     if (!out)
         return out.error();
-    auto parsed = checked.isEmpty() ? MapDocument::parse(out.value())
-                                    : parseMapWithBrushes(std::move(out.value()),checked);
+#ifdef GAMS_QA_TRACE
+    if (phase) phase.emplace(nullptr,"validate_brush_document");
+#endif
+    auto parsed = !checked.isEmpty() ? parseMapWithBrushes(std::move(out.value()),checked)
+                : reason=="reshape_selection" ? reparseMapBrushes(d.document(),std::move(out.value()),changes)
+                : MapDocument::parse(out.value());
     if (!parsed ||
         parsed.value().entities().size() !=
             d.document().entities().size() - removedOwners.size() + appendedOwners ||
@@ -124,6 +135,9 @@ Result<bool> BrushSelection::commitValidated(MapDraft& d, const Replacements& ch
         next.entityIds.append(nextEntity++);
     }
     d.nextEntityId_ = nextEntity;
+#ifdef GAMS_QA_TRACE
+    if (phase) phase.emplace(nullptr,"publish_undo_history");
+#endif
     d.publish(std::move(next), nextPair, std::move(reason));
     return true;
 }

@@ -4,6 +4,10 @@
 #include "map_workspace.h"
 #include "services/updates/compiler_install.h"
 #include "services/updates/feed.h"
+#include "services/compiler/bundled.h"
+#include <QFileDialog>
+#include <QStandardPaths>
+#include <QRegularExpression>
 #include <QAction>
 #include <QApplication>
 #include <QCryptographicHash>
@@ -155,6 +159,267 @@ void downloadZip(QDialog* dialog, QPushButton* button, QPushButton* restart, QLa
     });
 }
 
+struct UpdateSources {
+    updates::Feed feed;
+    QMap<QString, updates::Release> upstream;
+    QString appError;
+    int remaining{};
+};
+
+// A missing or invalid GAMS manifest must not block access to the two compiler projects.
+void fetchReleases(QObject* parent, QNetworkAccessManager& network, bool checkApp,
+                   std::function<void(const UpdateSources&)> done) {
+    auto sources = std::make_shared<UpdateSources>();
+    QStringList projects{"SDHLT"};
+    if constexpr (sizeof(void*) == 8) projects << "HLTools";
+    if (checkApp) projects << "GAMS";
+    sources->remaining = projects.size();
+    for (const auto& name : projects) {
+        const bool app = name == "GAMS";
+        const int limit = app ? 65536 : 512 * 1024;
+        auto query = request(app ? QUrl(updates::manifestUrl) : updates::compilerApi(name));
+        if (!app) {
+            query.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+            query.setRawHeader("Accept", "application/vnd.github+json");
+        }
+        auto* reply = network.get(query);
+        reply->setReadBufferSize(limit + 1);
+        QTimer::singleShot(15000, reply, [reply] { if (!reply->isFinished()) reply->abort(); });
+        QObject::connect(reply, &QIODevice::readyRead, reply, [reply, limit] {
+            if (reply->bytesAvailable() > limit) reply->abort();
+        });
+        QObject::connect(reply, &QNetworkReply::finished, parent, [=] {
+            reply->deleteLater();
+            const bool ok = reply->error() == QNetworkReply::NoError && reply->bytesAvailable() <= limit &&
+                            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() == 200;
+            if (app) {
+                if (!ok) sources->appError = uiText("无法连接更新服务器。");
+                else if (const auto feed = updates::readFeed(reply->readAll())) sources->feed = feed.value();
+                else sources->appError = uiText("发布清单验证失败。");
+            } else if (ok) {
+                auto release = updates::githubCompiler(name, reply->readAll());
+                if (!release.packageUrl.isEmpty()) sources->upstream.insert(name, release);
+            }
+            if (--sources->remaining) return;
+            QFile pins(":/updates/compilers.json");
+            QList<updates::Release> candidates;
+            if (pins.open(QIODevice::ReadOnly)) candidates = updates::pinnedCompilers(pins.readAll());
+            candidates += sources->feed.compilers;
+            sources->feed.compilers.clear();
+            for (const auto& project : projects) {
+                if (project == "GAMS") continue;
+                auto selected = sources->upstream.value(project);
+                // Prefer a signed or embedded digest for a pinned version, never roll back.
+                for (const auto& pin : candidates)
+                    if (pin.name == project && !pin.packageUrl.isEmpty() &&
+                        updates::compilerVersion(pin.version) >= updates::compilerVersion(selected.version))
+                        selected = pin;
+                if (!selected.packageUrl.isEmpty()) sources->feed.compilers.append(selected);
+            }
+            done(*sources);
+        });
+    }
+}
+
+Family compilerFamily(const updates::Release& release) {
+    return release.name == "SDHLT" ? Family::SDHLT : Family::UnifiedHLTools;
+}
+
+bool compilerBusy(QDialog* panel) {
+    if (QApplication::activeModalWidget() && QApplication::activeModalWidget() != panel) return true;
+    for (auto* widget : QApplication::allWidgets())
+        if (auto* doc = dynamic_cast<Window*>(widget); doc && doc->busy()) return true;
+    return false;
+}
+
+class CompilerRow final : public QWidget {
+    QDialog* panel;
+    QPointer<Window> owner;
+    updates::Release release;
+    Family family;
+    QString root, downloads;
+    QLabel* status = new QLabel;
+    QPushButton* online = new QPushButton;
+    QPushButton* browser = new QPushButton;
+    QPushButton* choose = new QPushButton;
+    QPushButton* activate = nullptr;
+    QTimer poll;
+    QMap<QString, QDateTime> previous;
+    std::shared_ptr<CompilerAdapter> job;
+    bool useAfterInstall{}, switchToBrowser{};
+    QVariantMap activationContext;
+    QVariantMap context;
+
+    QString downloadedFile() {
+        if (downloads.isEmpty()) return {};
+        const auto stem = QFileInfo(release.packageUrl.fileName()).completeBaseName();
+        const QRegularExpression match("^" + QRegularExpression::escape(stem) + R"((?: \(\d+\))?\.zip$)",
+                                       QRegularExpression::CaseInsensitiveOption);
+        const auto files = QDir(downloads).entryInfoList({stem + "*.zip"}, QDir::Files | QDir::NoSymLinks, QDir::Time);
+        QString candidate;
+        for (const auto& file : files) {
+            if (!match.match(file.fileName()).hasMatch() || file.size() != release.bytes) continue;
+            const auto path = file.absoluteFilePath();
+            if (previous.value(path) != file.lastModified() && candidate.isEmpty()) candidate = path;
+            previous.insert(path, file.lastModified());
+        }
+        return candidate;
+    }
+    void manual() {
+        if (job) {
+            switchToBrowser = true;
+            job->cancel();
+            return;
+        }
+        previous.clear();
+        downloadedFile();
+        poll.start(1250);
+        const auto opened = QDesktopServices::openUrl(release.url);
+        status->setText(uiText("请下载 %1，保留此窗口。保存到系统下载目录后会自动校验并更新，也可选择 ZIP。")
+                            .arg(release.packageUrl.fileName()) + "\n" +
+                        (opened ? QDir::toNativeSeparators(downloads) : release.url.toString()));
+    }
+    void activateBundled(const QVariantMap& before, bool preserve) {
+        if (!owner || !owner->activateCompilerUpdate(before, family, {}, preserve)) {
+            status->setText(uiText("请在编译或配置结束后重新检查更新。"));
+            return;
+        }
+        status->setText(uiText("已安装并启用 %1 %2").arg(release.name, release.version));
+        activate->hide();
+    }
+    void start(const QString& archive = {}) {
+        if (job || compilerBusy(panel)) {
+            status->setText(uiText("请在编译或配置结束后重新检查更新。"));
+            return;
+        }
+        poll.stop();
+        context = owner ? owner->compilerUpdateContext() : QVariantMap{};
+        if (useAfterInstall && activationContext != context) useAfterInstall = false;
+        online->setEnabled(false);
+        choose->setEnabled(false);
+        if (activate) activate->setEnabled(false);
+        browser->setEnabled(archive.isEmpty());
+        panel->setProperty("installingCompiler", panel->property("installingCompiler").toInt() + 1);
+        status->setText(archive.isEmpty() ? uiText("正在下载、校验并检测 %1…").arg(release.name)
+                                         : uiText("正在检测编译器…"));
+        job = adapterFor(family);
+        job->architecture = sizeof(void*) == 8 ? ToolArchitecture::X64 : ToolArchitecture::X86;
+        auto* watcher = new QFutureWatcher<Result<updates::PreparedToolset>>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+            const auto result = watcher->result();
+            watcher->deleteLater();
+            const auto adapter = std::exchange(job, {});
+            panel->setProperty("installingCompiler", panel->property("installingCompiler").toInt() - 1);
+            online->setEnabled(true);
+            choose->setEnabled(true);
+            browser->setEnabled(true);
+            if (activate) activate->setEnabled(true);
+            if (!panel->isVisible()) return;
+            if (std::exchange(switchToBrowser, false)) { manual(); return; }
+            if (adapter->isCancelled()) return;
+            if (!result) {
+                status->setText(uiText("安装失败：%1").arg(result.error().message) + "\n" +
+                                uiText("可打开 GitHub 手动下载 %1，再选择 ZIP。").arg(release.packageUrl.fileName()));
+                return;
+            }
+            if (compilerBusy(panel) || (owner && owner->compilerUpdateContext() != context)) {
+                status->setText(uiText("请在编译或配置结束后重新检查更新。"));
+                return;
+            }
+            const auto installed = updates::publishCompiler(result.value(), release, root, *adapter);
+            if (!installed) {
+                status->setText(uiText("安装失败：%1").arg(installed.error().message));
+                return;
+            }
+            installedState();
+            if (useAfterInstall && owner) activateBundled(context, context.value("family") == familyNames[int(family)]);
+        });
+        watcher->setFuture(archive.isEmpty() ? QtConcurrent::run(updates::downloadCompiler, release, root, job)
+                                            : QtConcurrent::run(updates::importCompiler, archive, release, root, job));
+    }
+    void installedState() {
+        online->hide();
+        choose->hide();
+        browser->hide();
+        status->setText(uiText("已安装 %1 %2").arg(release.name, release.version));
+    }
+  public:
+    CompilerRow(QDialog* dialog, Window* window, const updates::Release& r, const QString& destination,
+                const QString& downloadDir, bool automatic, bool migrate)
+        : QWidget(dialog), panel(dialog), owner(window), release(r), family(compilerFamily(r)),
+          root(destination), downloads(downloadDir), useAfterInstall(migrate),
+          activationContext(window ? window->compilerUpdateContext() : QVariantMap{}) {
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 4, 0, 4);
+        const auto current = activeToolset(family, root);
+        const auto installed = updates::compilerVersion(current.version);
+        const auto target = updates::compilerVersion(r.version);
+        const bool ready = installed >= target && updates::hasInstalledCompiler(*adapterFor(family), root, current.directory);
+        online->setText(uiText("更新内置 %1 到 %2").arg(r.name, r.version));
+        online->setObjectName("updateBundled" + r.name);
+        layout->addWidget(online);
+        if (owner) {
+            activate = new QPushButton(uiText("安装并使用 %1 %2").arg(r.name, ready ? current.version : r.version));
+            layout->addWidget(activate);
+            connect(activate, &QPushButton::clicked, this, [this] {
+                if (!owner || compilerBusy(panel)) return;
+                if (!online->isHidden()) {
+                    useAfterInstall = true;
+                    activationContext = owner->compilerUpdateContext();
+                    start();
+                } else {
+                    const auto before = owner->compilerUpdateContext();
+                    activateBundled(before, before.value("family") == familyNames[int(family)]);
+                }
+            });
+        }
+        auto* actions = new QHBoxLayout;
+        layout->addLayout(actions);
+        browser->setText(uiText("打开 %1 GitHub 手动下载").arg(r.name));
+        browser->setObjectName("github" + r.name);
+        choose->setText(uiText("选择已下载的 ZIP…"));
+        choose->setObjectName("import" + r.name);
+        actions->addWidget(browser);
+        actions->addWidget(choose);
+        status->setTextFormat(Qt::PlainText);
+        status->setObjectName("compilerStatus" + r.name);
+        status->setWordWrap(true);
+        status->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        layout->addWidget(status);
+        if (ready) {
+            release.version = current.version;
+            installedState();
+            if (automatic && migrate) activateBundled(owner->compilerUpdateContext(), true);
+            return;
+        }
+        if (installed > target) {
+            setEnabled(false);
+            status->setText(uiText("已安装 %1 %2").arg(r.name, current.version));
+            return;
+        }
+        connect(online, &QPushButton::clicked, this, [this, migrate] { useAfterInstall = migrate; start(); });
+        connect(browser, &QPushButton::clicked, this, &CompilerRow::manual);
+        connect(choose, &QPushButton::clicked, this, [this] {
+            const auto path = QFileDialog::getOpenFileName(this, release.packageUrl.fileName(), downloads, "ZIP (*.zip)");
+            if (!path.isEmpty()) start(path);
+        });
+        connect(&poll, &QTimer::timeout, this, [this] {
+            if (compilerBusy(panel)) return;
+            const auto path = downloadedFile();
+            if (!path.isEmpty()) start(path);
+        });
+        connect(panel, &QDialog::finished, this, [this] { poll.stop(); if (job) job->cancel(); });
+        if (automatic) QTimer::singleShot(0, this, [this] { start(); });
+    }
+    ~CompilerRow() override { if (job) job->cancel(); }
+};
+
+QLabel* fallbackLabel(const updates::Release& release) {
+    auto* label = new QLabel(uiText("未能确认 %1 最新版，使用已知版本 %2。").arg(release.name, release.version));
+    label->setWordWrap(true);
+    return label;
+}
+
 class UpdateChecks final : public QObject {
   public:
     explicit UpdateChecks(bool automatic) : QObject(qApp) {
@@ -193,49 +458,41 @@ class UpdateChecks final : public QObject {
         if (byUser) window->statusBar()->showMessage(uiText("正在检查更新…"), 30000);
         if (fetching) return;
         fetching = true;
-        auto* reply = network.get(request(QUrl(QString::fromLatin1(updates::manifestUrl))));
-        reply->setReadBufferSize(65537);
-        connect(reply, &QIODevice::readyRead, reply, [reply] {
-            if (reply->bytesAvailable() > 65536) reply->abort();
-        });
-        connect(reply, &QNetworkReply::finished, this, [this, reply] {
-            reply->deleteLater();
+        fetchReleases(this, network, true, [this](const UpdateSources& sources) {
             fetching = false;
             const bool requested = std::exchange(manual, false);
             if (!window) return;
-            if (reply->error() != QNetworkReply::NoError ||
-                reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) {
-                if (requested) window->statusBar()->showMessage(uiText("无法连接更新服务器。"), 12000);
-                return;
-            }
-            const auto feed = updates::readFeed(reply->readAll());
-            if (!feed) {
-                if (requested) window->statusBar()->showMessage(uiText("发布清单验证失败。"), 12000);
-                return;
-            }
             if (requested) window->statusBar()->clearMessage();
-            show(feed.value(), requested);
+            show(sources, requested);
         });
     }
 
-    void show(const updates::Feed& feed, bool requested) {
-        const auto seen = [&](const updates::Release& r) { return settings.value("updates/seen/" + r.name).toInt(); };
-        const bool newApp = updates::shouldNotify(feed.app.revision, GAMS_RELEASE_REVISION, seen(feed.app));
+    void show(const UpdateSources& sources, bool requested) {
+        const auto& feed = sources.feed;
+        const bool newApp = updates::shouldNotify(feed.app.revision, GAMS_RELEASE_REVISION,
+                                                   settings.value("updates/seen/GAMS").toInt());
         QPointer<Window> owner = dynamic_cast<Window*>(window.data());
         const auto context = owner ? owner->compilerUpdateContext() : QVariantMap{};
         const auto profile = context.value("profile").toString();
         const auto managed = settings.value("updates/managedToolsets").toMap().value(profile).toMap();
-        auto follows = [&](const updates::Release& r) {
-            return owner && !r.packageUrl.isEmpty() && managed.value("name").toString() == r.name &&
-                   context.value("tools") == managed.value("path") && context.value("family") == managed.value("family");
-        };
-        auto pending = [&](const updates::Release& r) {
-            return follows(r) && settings.value("updates/autoInstall", true).toBool() &&
-                   r.revision > managed.value("revision").toInt();
-        };
+        const auto root = updates::compilerInstallRoot(QCoreApplication::applicationDirPath());
+        const bool automatic = !requested && settings.value("updates/autoInstall", true).toBool();
         QList<updates::Release> compilers;
-        for (const auto& r : feed.compilers)
-            if (requested || pending(r) || updates::shouldNotify(r.revision, 0, seen(r))) compilers.append(r);
+        QSet<QString> migrate, pending;
+        for (const auto& r : feed.compilers) {
+            const bool legacy = owner && managed.value("name") == r.name &&
+                !managed.value("path").toString().isEmpty() && context.value("tools") == managed.value("path") &&
+                context.value("family") == managed.value("family");
+            const auto installed = activeToolset(compilerFamily(r), root);
+            const auto version = updates::compilerVersion(r.version);
+            const bool newer = version > updates::compilerVersion(installed.version);
+            if (legacy && version > updates::compilerVersion(managed.value("version").toString())) migrate.insert(r.name);
+            if (automatic && (migrate.contains(r.name) || (newer && !installed.directory.isEmpty())))
+                pending.insert(r.name);
+            const auto seen = settings.value("updates/seenVersion/" + r.name).toString();
+            if (requested || pending.contains(r.name) || (newer && version > updates::compilerVersion(seen)))
+                compilers.append(r);
+        }
         if (!requested && !newApp && compilers.isEmpty()) return;
         if (panel) {
             if (panel->property("downloadingApp").toBool() || panel->property("installingCompiler").toBool() ||
@@ -249,103 +506,55 @@ class UpdateChecks final : public QObject {
         if (feed.app.revision > GAMS_RELEASE_REVISION) {
             addAppUpdateControls(*panel, *layout, network, feed.app);
         } else if (requested) {
-            layout->addWidget(new QLabel(uiText("GAMS 已是当前发布版本。")));
+            layout->addWidget(new QLabel(sources.appError.isEmpty() ? uiText("GAMS 已是当前发布版本。") : sources.appError));
         }
-        auto* tools = new QWidget;
-        auto* rows = new QVBoxLayout(tools);
-        rows->setContentsMargins(0, 0, 0, 0);
-        layout->addWidget(tools);
-        auto* autoInstall = new QCheckBox(uiText("自动更新当前配置中由 GAMS 安装的工具组"));
+        auto* autoInstall = new QCheckBox(uiText("自动更新由 GAMS 安装的内置工具组"));
         autoInstall->setChecked(settings.value("updates/autoInstall", true).toBool());
-        autoInstall->setVisible(owner && !compilers.isEmpty());
-        rows->addWidget(autoInstall);
+        autoInstall->setVisible(!compilers.isEmpty());
+        layout->addWidget(autoInstall);
         connect(autoInstall, &QCheckBox::toggled, panel, [this](bool on) { settings.setValue("updates/autoInstall", on); });
-        auto* installStatus = new QLabel;
-        installStatus->setTextFormat(Qt::PlainText);
-        installStatus->setWordWrap(true);
-        layout->addWidget(installStatus);
-        const auto root = updates::compilerInstallRoot(QCoreApplication::applicationDirPath());
-        if (owner && std::any_of(compilers.cbegin(), compilers.cend(), [](const updates::Release& r) {
-                return !r.packageUrl.isEmpty();
-            })) {
-            auto* destination = new QLabel(uiText("编译器安装目录") + "\n" + QDir::toNativeSeparators(root));
-            destination->setTextFormat(Qt::PlainText);
-            destination->setWordWrap(true);
-            destination->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            rows->addWidget(destination);
-        }
         for (const auto& r : compilers) {
-            auto* link = new QPushButton(uiText("查看 %1 %2 的官方发布说明").arg(r.name, r.version));
-            rows->addWidget(link);
-            connect(link, &QPushButton::clicked, panel, [url = r.url] { QDesktopServices::openUrl(url); });
-            if (!owner || r.packageUrl.isEmpty()) continue;
-            const auto next = r.name == "SDHLT" ? Family::SDHLT : Family::UnifiedHLTools;
-            auto* install = new QPushButton(uiText("安装并使用 %1 %2").arg(r.name, r.version));
-            rows->addWidget(install);
-            const auto installedDirectory = managed.value("path").toString();
-            const bool tracked = follows(r);
-            const int installedRevision = managed.value("revision").toInt();
-            if (tracked && (installedRevision > r.revision ||
-                            (installedRevision == r.revision &&
-                             updates::hasInstalledCompiler(*adapterFor(next), root, installedDirectory)))) {
-                install->setText(uiText("已安装 %1 %2").arg(r.name, managed.value("version").toString()));
-                install->setEnabled(false);
-                continue;
-            }
-            auto start = [=, this](bool automatic) {
-                const auto atStart = owner ? owner->compilerUpdateContext() : QVariantMap{};
-                if (!owner || profile != atStart.value("profile").toString() || (automatic && atStart != context) ||
-                    owner->busy() || QApplication::activeModalWidget()) {
-                    installStatus->setText(uiText("请在编译或配置结束后重新检查更新。"));
-                    return;
-                }
-                tools->setEnabled(false);
-                panel->setProperty("installingCompiler", true);
-                installStatus->setText(uiText("正在下载、校验并检测 %1…").arg(r.name));
-                const auto adapter = adapterFor(next);
-                const bool preserveOverrides = automatic ||
-                    (tracked && atStart.value("tools").toString() == installedDirectory &&
-                     atStart.value("family").toString() == familyNames[int(next)]);
-                auto* watcher = new QFutureWatcher<Result<updates::PreparedToolset>>(panel);
-                connect(panel, &QDialog::finished, watcher, [adapter] { adapter->cancel(); });
-                connect(panel, &QObject::destroyed, watcher, [adapter] { adapter->cancel(); });
-                connect(watcher, &QFutureWatcherBase::finished, panel, [=, this] {
-                    const auto result = watcher->result();
-                    watcher->deleteLater();
-                    tools->setEnabled(true);
-                    panel->setProperty("installingCompiler", false);
-                    if (adapter->isCancelled()) return;
-                    if (!result) {
-                        installStatus->setText(uiText("安装失败：%1").arg(result.error().message));
-                        return;
-                    }
-                    if (!owner || !owner->activateCompilerUpdate(atStart, next, result.value().directory, preserveOverrides)) {
-                        installStatus->setText(uiText("请在编译或配置结束后重新检查更新。"));
-                        return;
-                    }
-                    result.value().storage->setAutoRemove(false);
-                    auto states = settings.value("updates/managedToolsets").toMap();
-                    states.insert(profile, QVariantMap{{"name", r.name}, {"version", r.version}, {"revision", r.revision},
-                                                       {"family", familyNames[int(next)]}, {"path", result.value().directory}});
-                    settings.setValue("updates/managedToolsets", states);
-                    installStatus->setText(uiText("已安装并启用 %1 %2").arg(r.name, r.version) + "\n" + result.value().directory);
-                    install->setEnabled(false);
-                });
-                watcher->setFuture(QtConcurrent::run(updates::downloadCompiler, r, root, adapter));
-            };
-            connect(install, &QPushButton::clicked, panel, [start] { start(false); });
-            if (!requested && pending(r)) QTimer::singleShot(0, panel, [start] { start(true); });
+            if (!sources.upstream.contains(r.name)) layout->addWidget(fallbackLabel(r));
+            layout->addWidget(new CompilerRow(panel, owner, r, root, QStandardPaths::writableLocation(QStandardPaths::DownloadLocation),
+                                              pending.contains(r.name), migrate.contains(r.name)));
+            const auto key = "updates/seenVersion/" + r.name;
+            if (updates::compilerVersion(r.version) > updates::compilerVersion(settings.value(key).toString()))
+                settings.setValue(key, r.version);
         }
         auto* close = new QPushButton(uiText("关闭"));
         layout->addWidget(close);
         connect(close, &QPushButton::clicked, panel, &QDialog::accept);
         panel->show();
         if (newApp) settings.setValue("updates/seen/GAMS", feed.app.revision);
-        for (const auto& r : compilers)
-            if (r.revision > seen(r)) settings.setValue("updates/seen/" + r.name, r.revision);
     }
 };
 }
+
+void addCompilerUpdateControls(QDialog& dialog, QVBoxLayout& layout, const updates::Release& release,
+                               const QString& root, const QString& downloads) {
+    layout.addWidget(new CompilerRow(&dialog, nullptr, release, root, downloads, false, false));
+}
+
+void showCompilerUpdates(QWidget* parent) {
+    QDialog dialog(parent);
+    dialog.setWindowTitle(uiText("更新内置编译器…"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* status = new QLabel(uiText("正在检查更新…"));
+    layout->addWidget(status);
+    QNetworkAccessManager network;
+    fetchReleases(&dialog, network, false, [&](const UpdateSources& sources) {
+        status->setText(uiText("编译器安装目录") + "\n" + QDir::toNativeSeparators(
+                            updates::compilerInstallRoot(QCoreApplication::applicationDirPath())));
+        for (const auto& r : sources.feed.compilers) {
+            if (!sources.upstream.contains(r.name)) layout->addWidget(fallbackLabel(r));
+            addCompilerUpdateControls(dialog, *layout, r, updates::compilerInstallRoot(QCoreApplication::applicationDirPath()),
+                                      QStandardPaths::writableLocation(QStandardPaths::DownloadLocation));
+        }
+        dialog.adjustSize();
+    });
+    dialog.exec();
+}
+
 void addAppUpdateControls(QDialog& dialog, QVBoxLayout& layout, QNetworkAccessManager& network,
                           const updates::Release& app) {
     layout.addWidget(new QLabel(uiText("GAMS 新版 %1").arg(app.version)));

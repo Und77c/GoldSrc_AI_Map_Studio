@@ -51,6 +51,8 @@ struct BuildRequest {
     QJsonArray expectedStages;
     std::optional<Map2CurveOptions> map2Curve;
     double smallBrushVolume = defaultSmallBrushVolume;
+    // Only disk builds from the workbench resolve missing WADs from the current profile.
+    std::optional<QStringList> diskWadCandidates;
 };
 struct BuildResult {
     QString directory, status;
@@ -60,5 +62,5 @@ struct BuildResult {
 bool validStageOutputPath(const QString& path);
 using LogSink = std::function<void(const QString&)>;
 // One adapter per job. cancel() is safe from the UI thread.
-BuildResult build(const BuildRequest&, CompilerAdapter&, const LogSink& sink = {});
+BuildResult build(const BuildRequest&, CompilerAdapter&, const LogSink& sink = {}, const LogSink& logOpened = {});
 } // namespace gams

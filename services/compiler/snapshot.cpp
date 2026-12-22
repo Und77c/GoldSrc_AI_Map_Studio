@@ -10,6 +10,7 @@
 #include <QSet>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <future>
 #ifdef Q_OS_WIN
 #include <QThread>
 #include <qt_windows.h>
@@ -73,7 +74,7 @@ bool nameForRole(const QString& role, const QString& name) {
     return (role == "map" && name == "level.map") || (role == "wad" && safeWad(name)) ||
            (role == "rad" && name == "input.rad") || (role == "hull" && name == "input.hull");
 }
-Result<bool> verifyFile(const QJsonObject& entry, const QDir& directory) {
+Result<bool> verifyFile(const QJsonObject& entry, const QDir& directory, QByteArray* preview = nullptr) {
     const auto name = entry["name"].toString();
     if (!nameForRole(entry["role"].toString(), name))
         return error("Invalid snapshot filename or role", name);
@@ -82,6 +83,18 @@ Result<bool> verifyFile(const QJsonObject& entry, const QDir& directory) {
     if (!file.isFile() || file.isSymLink() || file.canonicalPath() != directory.canonicalPath() ||
         file.size() != entry["bytes"].toInteger(-1))
         return error("Missing or changed snapshot file", path);
+    if (preview && entry["role"] == "map") {
+        // Hash the entire file, retaining only the bytes that the dialog can display.
+        QFile input(path);
+        if (!input.open(QIODevice::ReadOnly)) return error(input.errorString(), path);
+        QCryptographicHash sha(QCryptographicHash::Sha256);
+        *preview = input.read(1024 * 1024);
+        sha.addData(*preview);
+        if (input.error() != QFile::NoError || !sha.addData(&input) || input.error() != QFile::NoError ||
+            input.pos() != file.size() || sha.result().toHex() != entry["sha256"].toString().toLatin1())
+            return error("Snapshot SHA256 mismatch", path);
+        return true;
+    }
     auto hash = hashFile(path);
     if (!hash || hash.value() != entry["sha256"].toString())
         return error("Snapshot SHA256 mismatch", path);
@@ -255,10 +268,40 @@ QJsonArray BuildSnapshot::legacyInputs() const {
     }
     return result;
 }
+static QStringList resolveDiskWads(const Project& project, const QStringList& configured, const QByteArray& bytes) {
+    auto wads = project.wads;
+    const auto field = worldWads(bytes);
+    if (!field || !field.value()) return wads; // stageInputs reports malformed declarations.
+    QStringList roots{QFileInfo(project.map).absolutePath()};
+    roots.append(project.assetRoots);
+    for (const auto& ref : field.value()->refs) {
+        const auto relative = QDir::fromNativeSeparators(ref.trimmed());
+        const auto name = QFileInfo(relative).fileName();
+        auto matches = [&](const QString& path) {
+            return QFileInfo(path).fileName().compare(name, Qt::CaseInsensitive) == 0;
+        };
+        const auto existing = std::find_if(wads.begin(), wads.end(), matches);
+        if (existing != wads.end() && QFileInfo(*existing).isFile()) continue;
+        QStringList candidates;
+        for (const auto& root : roots)
+            candidates << QDir(root).absoluteFilePath(relative) << QDir(root).filePath(name);
+        for (const auto& path : configured)
+            if (matches(path)) candidates << path;
+        for (const auto& path : candidates) {
+            const QFileInfo candidate(path);
+            if (!candidate.isFile()) continue;
+            if (existing == wads.end()) wads.append(candidate.canonicalFilePath());
+            else *existing = candidate.canonicalFilePath();
+            break;
+        }
+    }
+    return wads;
+}
 Result<CapturedInputs> freezeInputs(const Project& p, const std::optional<BuildMapRevision>& draft,
                                    const QDir& workspace, const FgdCatalog& fgd, QList<Error>& problems,
                                    const QString& hullFile, const SeedResourceReferences* seedInputs,
-                                   const QString& pendingModelDirectory, const QString& compilerWad) {
+                                   const QString& pendingModelDirectory, const QString& compilerWad,
+                                   const std::optional<QStringList>& diskWadCandidates) {
     QTemporaryDir temp(workspace.filePath(".capture-XXXXXX"));
     if (!temp.isValid())
         return error("Cannot create private snapshot directory", workspace.path());
@@ -301,7 +344,8 @@ Result<CapturedInputs> freezeInputs(const Project& p, const std::optional<BuildM
         snapshot.files.append(fileEntry(role, name, file.absoluteFilePath(), file.size(), hash.value()));
         return true;
     };
-    for (const auto& wad : p.wads) {
+    const auto wads = !draft && diskWadCandidates ? resolveDiskWads(p, *diskWadCandidates, mapBytes) : p.wads;
+    for (const auto& wad : wads) {
         const auto name = QFileInfo(wad).fileName();
         if (!safeWad(name) || names.contains(name.toCaseFolded()))
             return Error{"build.wad", "Invalid or ambiguous WAD filename", wad};
@@ -336,12 +380,18 @@ Result<CapturedInputs> freezeInputs(const Project& p, const std::optional<BuildM
     }
     for (const auto& value : snapshot.files) {
         const auto e = value.toObject();
+        // Large WADs need two independent reads after copying. Overlap only
+        // this pair, keeping the memory and worker count bounded per build.
+        const bool parallel = e["role"] == "wad" && e["bytes"].toInteger() >= 8 * 1024 * 1024;
+        std::future<Result<QString>> sourceHash;
+        if (parallel)
+            sourceHash = std::async(hashFile, e["source"].toString());
         auto ok = verifyFile(e, staging);
         if (!ok)
             return ok.error();
         if (draft && e["role"] == "map")
             continue;
-        auto hash = hashFile(e["source"].toString());
+        const auto hash = parallel ? sourceHash.get() : hashFile(e["source"].toString());
         if (!hash || hash.value() != e["sha256"].toString())
             return error("Input changed during capture", e["source"].toString());
     }
@@ -351,7 +401,8 @@ Result<CapturedInputs> freezeInputs(const Project& p, const std::optional<BuildM
     snapshot.id = snapshotId(snapshot);
     return publishSnapshot(snapshot, map.value(), temp, workspace);
 }
-Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expectedId) {
+Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expectedId, QByteArray* verifiedMapPreview) {
+    QByteArray preview;
     const QDir folder(workspace.filePath("snapshot"));
     const QFileInfo folderInfo(folder.path());
     if (!folder.exists() || folderInfo.isSymLink() || folderInfo.isJunction() ||
@@ -377,7 +428,7 @@ Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expec
         if (names.contains(key))
             return error("Duplicate snapshot filename", key);
         names.insert(key);
-        auto verified = verifyFile(e, folder);
+        auto verified = verifyFile(e, folder, verifiedMapPreview ? &preview : nullptr);
         if (!verified)
             return verified.error();
     }
@@ -392,6 +443,7 @@ Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expec
             if (!verified) return verified.error();
         }
     }
+    if (verifiedMapPreview) *verifiedMapPreview = std::move(preview);
     return snapshot;
 }
 Result<CapturedInputs> reuseSnapshot(const Project& project, const QString& previousBuild,

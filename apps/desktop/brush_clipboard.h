@@ -1,5 +1,7 @@
 #pragma once
 #include "brush_stamp.h"
+#include <cmath>
+#include <functional>
 #include <stop_token>
 #include <future>
 
@@ -35,14 +37,26 @@ class BrushClipboard {
     Result<PastedSelection> pasteCut(MapDraft&, const PasteSeries&, const BrushKeys& originals, int originalPoint) const;
     QByteArray bytes() const { return source.originalBytes(); }
     QVector3D center() const { return anchor; }
+    // Keep adjoining passage portals aligned even when a bend moves the bounding box.
+    void setPlacementCenter(QVector3D center) {
+        for (int i = 0; i < 3; ++i) extent[i] += std::abs(anchor[i] - center[i]);
+        anchor = center;
+    }
     QVector3D halfSize() const { return extent; }
     void appendPreview(BrushScene&) const;
     const BrushKeys& previewKeys() const { return ghosts; }
     bool canVaryTerrain() const;
+    using TerrainTriangle = std::array<PrimitivePoint, 3>;
+    QList<TerrainTriangle> terrainSurface(std::stop_token stop = {}) const;
+    Result<BrushClipboard> moveTerrainPoint(PrimitivePoint point, int delta, std::stop_token stop = {}) const;
+    Result<BrushClipboard> levelTerrain() const;
     Result<BrushClipboard> terrainVariation(quint32 seed, std::stop_token stop = {}) const;
     Result<BrushKeys> paste(MapDraft&, QVector3D delta) const;
 
   private:
+    Result<BrushClipboard> rewriteTerrain(const QList<TerrainTriangle>& surface,
+                                         const std::function<double(const PrimitivePoint&)>& height,
+                                         std::stop_token stop) const;
     static Result<BrushClipboard> readFragment(const QByteArray&, std::stop_token, bool assembly);
     Result<PastedSelection> pasteCopies(MapDraft&, const PasteSeries&, bool movingFirst) const;
     Result<bool> appendCopy(const MapDraft&, int world, QVector3D delta, const BrushRotation&, const PasteSeries&,

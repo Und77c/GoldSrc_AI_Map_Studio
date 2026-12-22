@@ -2,8 +2,12 @@
 #include "editor_render.h"
 #include "view_bvh.h"
 #include "walk_coverage.h"
+#include <QtConcurrentMap>
+#include <QThreadPool>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <utility>
 
 namespace gams {
@@ -108,7 +112,13 @@ class CoplanarFaces {
         resolve(dirty);
         return true;
     }
-    void resolve(const std::vector<unsigned char>& dirty = {}) {
+    struct Cut {
+        int index;
+        // Identical neighbours inherit the preceding cut in document order.
+        std::optional<QList<BrushSurface>> faces;
+    };
+    using Cuts = std::vector<Cut>;
+    void resolveRange(int first, int end, const std::vector<unsigned char>& dirty, Cuts& cuts) const {
         constexpr int maxNeighbours = 256;
         const auto& brushes = std::as_const(source);
         QHash<qint64,bool> opaque;
@@ -116,20 +126,17 @@ class CoplanarFaces {
             return !b.renderMode && !(b.displayGroups & hidden) && b.faces.size()>=4 && b.faces.size()<=128;
         };
         auto drawable = [&](const QString& name) {
-            return name!="SKY" && !name.startsWith('+') && !(hidden & textureDisplayGroup(name));
+            return name!="SKY" && !name.startsWith('+') && !hiddenMapTexture(hidden,name);
         };
         std::vector<int> candidates;
-        for (int i=tools ? 0 : 1; i<brushes.size(); ++i) {
+        for (int i=first; i<end; ++i) {
             if (!dirty.empty() && !dirty[i]) continue;
             const auto& solid = brushes[i];
             if (!eligible(solid)) continue;
             // Identical instances already use identical triangles. Reuse any
             // cuts from earlier, different solids without repeating the search.
             if (i && eligible(brushes[i-1]) && solid.faces.isSharedWith(brushes[i-1].faces)) {
-                if (!result.at(i-1).faces.isSharedWith(solid.faces)) {
-                    result[i].faces = result.at(i-1).faces;
-                    result[i].axisAlignedBox = false;
-                }
+                cuts.push_back({i,std::nullopt});
                 continue;
             }
             // A shared outward-facing patch needs positive overlap in all
@@ -184,8 +191,12 @@ class CoplanarFaces {
                         if (pieces.isEmpty()) break;
                     }
                 }
-                if (!trimmed) replacement.append(face);
-                else {
+                if (!trimmed) {
+                    if (changed) replacement.append(face);
+                } else {
+                    // Most overlapping bounds have no common face. Copy the
+                    // untouched prefix only when the first cut is confirmed.
+                    if (!changed) replacement = solid.faces.first(&face-solid.faces.constData());
                     changed = true;
                     for (auto& p : pieces) {
                         replacement.append(face);
@@ -193,13 +204,42 @@ class CoplanarFaces {
                     }
                 }
             }
-            if (changed) {
-                result[i].faces = std::move(replacement);
-                result[i].axisAlignedBox = false;
+            if (changed) cuts.push_back({i,std::move(replacement)});
+        }
+    }
+    void resolve(const std::vector<unsigned char>& dirty = {}, QThreadPool* pool = nullptr) {
+        // Each worker reads the original solids and BVH. Only the caller
+        // writes the shared Qt list, so identical runs may cross boundaries.
+        const int count = int(source.size());
+        const int lanes = pool && count>=4096 && dirty.empty()
+            ? std::clamp(pool->maxThreadCount(),1,std::min(8,count/1024)) : 1;
+        std::array<Cuts,8> parts;
+        if (lanes==1) resolveRange(tools ? 0 : 1,count,dirty,parts[0]);
+        else {
+            constexpr std::array<int,8> indices{0,1,2,3,4,5,6,7};
+            QtConcurrent::blockingMap(pool,indices.begin(),indices.begin()+lanes,[&](int lane) {
+                resolveRange(lane==0 && !tools ? 1 : lane*count/lanes,
+                             (lane+1)*count/lanes,dirty,parts[lane]);
+            });
+        }
+        for (auto& part : parts) for (auto& cut : part) {
+            const int i = cut.index;
+            if (!cut.faces) {
+                const auto& previous = result.at(i-1).faces;
+                if (previous.isSharedWith(source.at(i).faces)) continue;
+                cut.faces = previous;
             }
+            result[i].faces = std::move(*cut.faces);
+            result[i].axisAlignedBox = false;
         }
     }
   public:
+    // The line mesh uses the input faces, while opaque triangles can use
+    // a trimmed copy. Never pair a previous document with the current one.
+    bool sameWorld(const QList<SceneBrush>& wire, const QList<SceneBrush>& textured) const {
+        return wire.isSharedWith(textured) ||
+            (wire.isSharedWith(source) && textured.isSharedWith(result));
+    }
     static bool samePlane(const BrushSurface& a, const BrushSurface& b) {
         if (a.inward!=b.inward) return false;
         if (a.distance==b.distance) return true;
@@ -212,7 +252,7 @@ class CoplanarFaces {
     // Qt shares unchanged arrays. Camera motion needs neither a spatial
     // query nor a new vertex upload. Keep point animation out of this key.
     BrushScene visible(const BrushScene& scene, const EditorCamera& camera,
-                       const QHash<QString,QImage>& textures, int groups) {
+                       const QHash<QString,QImage>& textures, int groups, QThreadPool* pool = nullptr) {
         const bool reset = !materials.isSharedWith(textures) || hidden!=groups ||
                            masked!=camera.masked || tools!=camera.transparentToolTextures;
         if (reset || (!source.isSharedWith(scene.brushes) && !update(scene.brushes))) {
@@ -227,7 +267,7 @@ class CoplanarFaces {
                 tree.build(int(source.size()),[&](int i) {
                     return ViewBounds{source.at(i).low,source.at(i).high};
                 });
-                resolve();
+                resolve({},pool);
             }
         }
         auto visible = scene;

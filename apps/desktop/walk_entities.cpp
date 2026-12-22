@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "walk_entities.h"
+#include "editor_render.h"
 #include "core/map_core/entity_link.h"
 #include <QQuaternion>
 #include <QtMath>
@@ -13,6 +14,12 @@ float number(const QString& value, float fallback) {
     bool ok;
     const float n = value.toFloat(&ok);
     return ok && std::isfinite(n) ? n : fallback;
+}
+std::optional<bool> triggerState(const MapDraft& d, int id) {
+    const auto state = d.firstValue(id,"triggerstate");
+    if (state=="1") return true;
+    if (state=="0") return false;
+    return {};
 }
 QVector3D slideDirection(const MapDraft& d, int id, QVector3D size) {
     const auto angles = d.firstValue(id, "angles").simplified().split(' ');
@@ -157,24 +164,66 @@ bool arcHitsWalker(const SceneBrush& base, QVector3D hinge, QVector3D axis, floa
     return arcHitsWalker(base, hinge, axis, radius, eye, from, mid, hull) ||
            arcHitsWalker(base, hinge, axis, radius, eye, mid, to, hull);
 }
+// Sharing the editor list also signals that F5 has no tool faces to hide.
+// Check every face, including mixed walls whose display group is ordinary.
+bool plainWorld(const MapDraft& d, const QList<SceneBrush>& brushes) {
+    if (brushes.isEmpty()) return false;
+    const int owner = brushes.constFirst().entity;
+    // BrushScene normally stores brush entities after the world.
+    if (brushes.constLast().entity!=owner || d.rowOfEntity(owner)<0 ||
+        d.firstValue(owner,"classname").toLower()!="worldspawn") return false;
+    QStringView last;
+    for (const auto& brush : brushes) {
+        if (brush.entity!=owner || brush.faces.isEmpty() || (brush.displayGroups & walkHiddenGroups)) return false;
+        for (const auto& face : brush.faces) {
+            if (last==face.texture) continue;
+            if (face.texture.startsWith('!') || hiddenMapTexture(walkHiddenGroups,face.texture.toUpper())) return false;
+            last = face.texture;
+        }
+    }
+    return true;
+}
 } // namespace
 
-WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QString& radPath, WalkGame game)
+WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QString& radPath, WalkGame game,
+                           WorldCache* cache)
     : player{game}, lights(std::make_unique<WalkLighting>(d,editor,radPath)) {
     solids.points = editor.points;
+    // Resolve destinations before reading triggers so MAP order does not matter.
+    QHash<QString,Arrival> destinations;
+    solids.points.removeIf([&](const ScenePoint& p) {
+        if (!p.isTeleportDestination()) return false;
+        const auto name = d.firstValue(p.entity,"targetname");
+        if (!name.isEmpty() && !destinations.contains(name)) {
+            const auto angles = d.firstValue(p.entity,"angles").simplified().split(' ');
+            const float yaw = number(d.firstValue(p.entity,"angle"),0);
+            destinations.insert(name,{p.position, angles.size()==3 ? number(angles[1],yaw) : yaw,
+                                      angles.size()==3 ? std::clamp(-number(angles[0],0),-89.f,89.f) : 0.f});
+        }
+        return true;
+    });
     QHash<int, QList<SceneBrush>> owners;
-    for (const auto& b : editor.brushes)
-        owners[b.entity].append(b);
+    if (cache) cache->invalidateIfChanged(editor);
+    const bool reuse = cache && !cache->brushes.isEmpty() &&
+        d.rowOfEntity(cache->brushes.constFirst().entity)>=0 &&
+        d.firstValue(cache->brushes.constFirst().entity,"classname").toLower()=="worldspawn";
+    const bool plain = reuse || plainWorld(d,editor.brushes);
+    if (plain) {
+        solids.brushes = editor.brushes;
+    } else {
+        for (const auto& b : editor.brushes)
+            owners[b.entity].append(b);
+    }
     for (int row = 0; row < d.document().entities().size(); ++row) {
         const int id = d.entityIdAt(row);
         auto brushes = owners.value(id);
-        const auto type = d.firstValue(id, "classname"), target = d.firstValue(id, "target");
+        const auto type = d.firstValue(id, "classname").toLower(), target = d.firstValue(id, "target");
         if (type == "trigger_auto" && d.document().entities()[row].brushes.isEmpty()) {
             // The preview clock starts at zero. Resolve names when signals are delivered
             // so an auto can precede its door or manager in the MAP, even with zero delay.
             const auto delay = triggerAutoDelay(d.firstValue(id, "delay"));
             if (delay && !target.isEmpty() && d.firstValue(id, "globalstate").isEmpty())
-                pendingSignals.insert(*delay, {target, SignalKind::DoorOrManager, {}});
+                pendingSignals.insert(*delay, {target,id,{},triggerState(d,id)});
             continue;
         }
         if (type == "trigger_counter" && d.document().entities()[row].brushes.isEmpty()) {
@@ -182,7 +231,7 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
             const int count = triggerCounterCount(d.firstValue(id, "count"));
             if (count > 0 && !name.isEmpty() && !target.isEmpty()) {
                 const float delay = std::max(0.f, number(d.firstValue(id, "delay"), 0));
-                namedCounters.insert(name, Counter{target, count, 0, delay});
+                namedCounters.insert(name, Counter{id,target, count, 0, delay});
             }
             continue;
         }
@@ -213,7 +262,7 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
             if (!name.isEmpty() && !target.isEmpty()) {
                 const float delay = std::max(0.f, number(d.firstValue(id, "delay"), 0));
                 const bool once = d.firstValue(id, "spawnflags").toInt() & 1;
-                namedRelays.insert(name, Relay{target, delay, once});
+                namedRelays.insert(name, Relay{id,target,delay,once,false,triggerState(d,id)});
             }
             continue;
         }
@@ -229,23 +278,123 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
                 return origin;
             });
         }
+        if (type=="worldspawn") {
+            for (auto& brush : brushes) {
+                for (const auto& face : std::as_const(brush.faces)) {
+                    const auto texture = face.texture.toUpper();
+                    if (!texture.startsWith('!') && texture!="CONTENTWATER") continue;
+                    const int medium = texture.startsWith("!LAVA") ? -5 : texture.startsWith("!SLIME") ? -4 : -3;
+                    brush.walkThrough = true;
+                    liquids.append(Liquid{brush,medium});
+                    break;
+                }
+            }
+            // Compiler helpers have no player hull. Keep CLIP, PLAYERCLIP,
+            // NULL and mixed visible walls solid even when their faces are hidden.
+            brushes.removeIf([](const SceneBrush& b) {
+                if (b.displayGroups & (TriggerGroup | HintGroup)) return true;
+                return std::all_of(b.faces.cbegin(),b.faces.cend(),[](const BrushSurface& face) {
+                    const auto name = face.texture.toUpper();
+                    return name=="SKIP" || name=="ORIGIN" || name=="BOUNDINGBOX" ||
+                           name=="MONSTERCLIP" || name=="NOCLIP" || name=="NULLNOCLIP" ||
+                           name=="CONTENTEMPTY" || name=="CONTENTWATER";
+                });
+            });
+            for (auto& brush : brushes) {
+                brush.walkThrough |= std::any_of(brush.faces.cbegin(),brush.faces.cend(),[](const BrushSurface& face) {
+                    return face.texture.compare("NOCLIP",Qt::CaseInsensitive)==0 ||
+                           face.texture.compare("NULLNOCLIP",Qt::CaseInsensitive)==0;
+                });
+            }
+        }
         if (brushes.isEmpty())
             continue;
+        const bool ladderSkin = (type=="func_illusionary" || type=="func_water") &&
+                                d.firstValue(id,"skin")=="-16";
+        if (type=="func_ladder" || ladderSkin) {
+            ladders.append(brushes);
+            if (!ladderSkin) continue;
+        }
+        // The visual ladder mesh is often a separate illusionary brush.
+        // Keep it visible without letting it wall off the climb volume.
+        if (type=="func_illusionary" || type=="func_water") {
+            const auto skin = d.firstValue(id,"skin").toInt();
+            const int medium = !skin && type=="func_water" ? -3 : skin;
+            for (auto& b : brushes) {
+                b.walkThrough = true;
+                if (medium>=-5 && medium<=-3) liquids.append(Liquid{b,medium});
+            }
+        }
+        // Game rule volumes are not walls, regardless of their editor material.
+        if (type=="func_buyzone" || type=="func_bomb_target" || type=="func_hostage_rescue" ||
+            type=="func_escapezone" || type=="func_vip_safetyzone")
+            continue;
+        const auto flags = d.firstValue(id,"spawnflags").toInt();
+        const auto name = d.firstValue(id,"targetname");
+        const float delay = std::max(0.f,number(d.firstValue(id,"delay"),0));
         if (type.startsWith("trigger_")) {
-            if (type == "trigger_multiple" || type == "trigger_once" || type == "trigger_hurt")
-                zones.append({id, brushes, target, type == "trigger_once"});
+            Zone zone{id,brushes,target,type=="trigger_once"};
+            zone.delay = delay;
+            if (type=="trigger_push") {
+                zone.disabled = flags & 2;
+                zone.once = flags & 1;
+                const auto speed = std::clamp(number(d.firstValue(id,"speed"),40),0.f,2000.f);
+                if (!speed) continue;
+                zone.push = slideDirection(d,id,{})*speed;
+            } else if (type=="trigger_teleport") {
+                const auto destination = destinations.constFind(target);
+                if ((flags & 2) || destination==destinations.cend()) continue;
+                zone.destination = *destination;
+            } else if (type=="trigger_once" || type=="trigger_multiple") {
+                if (flags & 2) continue;
+                zone.wait = number(d.firstValue(id,"wait"),0);
+                zone.once |= zone.wait < 0;
+            } else if (type=="trigger_hurt") {
+                if (flags & 8) continue;
+                zone.disabled = flags & 2;
+                zone.targetOnce = flags & 1;
+                zone.damage = number(d.firstValue(id,"dmg"),10);
+                zone.wait = .5f;
+            } else if (type=="trigger_gravity") {
+                zone.gravity = std::clamp(number(d.firstValue(id,"gravity"),1),0.f,10.f);
+            } else continue;
+            if (!name.isEmpty()) namedZones.insert(name,int(zones.size()));
+            zones.append(std::move(zone));
             continue;
         }
         const int first = int(solids.brushes.size());
+        if (type=="func_wall_toggle") {
+            Wall wall;
+            wall.enabled = !(flags & 1);
+            for (int i=0;i<brushes.size();++i) wall.panels.append(first+i);
+            walls.insert(name,std::move(wall));
+        }
+        if (type=="func_conveyor") {
+            Belt belt{{},slideDirection(d,id,{})*std::clamp(number(d.firstValue(id,"speed"),100),-2000.f,2000.f),name};
+            for (int i=0; i<brushes.size(); ++i) {
+                if (flags & 2) brushes[i].walkThrough = true;
+                else belt.panels.append(first+i);
+            }
+            if (!(flags & 1) && !belt.panels.isEmpty()) belts.append(std::move(belt));
+        }
+        if ((type=="func_door" || rotating) && (flags & 8))
+            for (auto& b : brushes) b.walkThrough = true;
         solids.brushes.append(brushes);
-        if (type == "func_button" || type == "func_rot_button" || type == "button_target")
-            buttonTargets.insert(id, target);
+        if (type == "func_button" || type == "func_rot_button" || type == "button_target") {
+            Button button{target,delay,(flags & 32) ? 0.f : number(d.firstValue(id,"wait"),0)};
+            if (flags & 256)
+                for (int i=0; i<brushes.size(); ++i) button.touchPanels.append(first+i);
+            buttons.insert(id,std::move(button));
+        }
         if (type != "func_door" && !rotating)
             continue;
-        const auto name = d.firstValue(id, "targetname");
-        if (name.isEmpty())
-            continue;
         Door door;
+        door.touchOpen = name.isEmpty() && !(flags & 256);
+        door.toggle = flags & 32;
+        door.entity = id;
+        door.target = target;
+        door.onClose = d.firstValue(id,"netname");
+        door.delay = delay;
         auto low = brushes.first().low, high = brushes.first().high;
         for (int i = 0; i < brushes.size(); ++i) {
             door.members.append(first + i);
@@ -259,7 +408,6 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
             door.hinge = originBrush ? originBrush : mapOrigin(d.firstValue(id, "origin"));
             if (!door.hinge)
                 door.hinge = (low + high) * 0.5f;
-            const int flags = d.firstValue(id, "spawnflags").toInt();
             const int axis = flags & 64 ? 0 : flags & 128 ? 1 : 2;
             door.twoWay = axis == 2 && !(flags & 16); // Vertical hinge without the One-way flag.
             const float angle = number(d.firstValue(id, "distance"), 90);
@@ -289,7 +437,18 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
         if (door.speed <= 0)
             door.speed = 100;
         door.wait = number(d.firstValue(id, "wait"), 3);
-        namedDoors.insert(name, int(doors.size()));
+        if (flags & 1) {
+            // Start open swaps the two endpoints. Keep the editor mesh untouched.
+            for (int i : door.members) {
+                const auto base = solids.brushes.at(i);
+                if (door.hinge) solids.brushes[i] = rotatedPanel(base,*door.hinge,door.direction,door.travel);
+                else translate(solids.brushes[i],base,door.direction*door.travel);
+            }
+            door.direction = -door.direction;
+            door.twoWay = false;
+        }
+        if (!name.isEmpty()) namedDoors.insert(name, int(doors.size()));
+        if (flags & 256) useDoors.insert(id,int(doors.size()));
         doors.append(door);
     }
     // Register callers after reading every controller so MAP entity order is immaterial.
@@ -310,17 +469,30 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
         }
     }
     rest = solids.brushes;
-    if (rest.size() >= 128) {
+    updateWalls({});
+    if (reuse) {
+        collisionBlocks = cache->blocks;
+    } else if (rest.size() >= 128) {
         collisionBlocks.reserve((rest.size()+blockSize-1)/blockSize);
         for (qsizetype i=0; i<rest.size(); ++i) {
             const auto& b = rest.at(i);
             if (i%blockSize==0) collisionBlocks.push_back({b.low,b.high});
             else collisionBlocks.back().include({b.low,b.high});
         }
+        if (cache && plain && rest.isSharedWith(editor.brushes)) {
+            cache->brushes = editor.brushes;
+            cache->blocks = collisionBlocks;
+        }
     }
 }
-bool WalkEntities::activate(const QString& target, int caller, QString* feedback) {
-    bool accepted = operateDoorsAndLights(target);
+bool WalkEntities::fire(const QString& target, int caller, float delay, QString* feedback) {
+    if (target.isEmpty()) return false;
+    if (!delay) return deliver({target,caller},feedback);
+    return schedule({target,caller},delay);
+}
+bool WalkEntities::deliver(const TimedSignal& signal, QString* feedback) {
+    const auto& target = signal.target;
+    bool accepted = operateTargets(target,signal.enabled);
     const auto counters = namedCounters.equal_range(target);
     for (auto it = counters.first; it != counters.second; ++it) {
         auto& counter = it.value();
@@ -328,14 +500,14 @@ bool WalkEntities::activate(const QString& target, int caller, QString* feedback
             continue;
         ++counter.received;
         if (counter.received == counter.required)
-            schedule({counter.output, SignalKind::Door, {}}, counter.delay);
+            schedule({counter.output,counter.entity,signal.path}, counter.delay);
         if (feedback)
             *feedback = uiText("「%1」已触发 %2/%3 次。").arg(target).arg(counter.received).arg(counter.required);
         accepted = true;
     }
-    accepted |= toggleMultiSources(target, caller, feedback);
-    accepted |= fireRelays(target);
-    return startManagers(target) || accepted;
+    accepted |= toggleMultiSources(target,signal.caller,feedback);
+    accepted |= fireRelays(target,signal.path);
+    return startManagers(target,signal.path) || accepted;
 }
 bool WalkEntities::toggleMultiSources(const QString& target, int caller, QString* feedback) {
     bool accepted = false;
@@ -348,7 +520,7 @@ bool WalkEntities::toggleMultiSources(const QString& target, int caller, QString
         input.value() = !input.value();
         const auto on = std::count(gate.inputs.cbegin(), gate.inputs.cend(), true);
         if (on == gate.inputs.size())
-            operateDoorsAndLights(gate.output);
+            operateTargets(gate.output);
         if (feedback)
             *feedback = uiText("「%1」已接通 %2/%3 路输入。").arg(target).arg(on).arg(gate.inputs.size());
         accepted = true;
@@ -360,8 +532,10 @@ bool WalkEntities::fireRelays(const QString& target, const QList<int>& managerPa
     const auto range = namedRelays.equal_range(target);
     for (auto it = range.first; it != range.second; ++it) {
         auto& relay = it.value();
-        if (relay.spent || !schedule({relay.target, SignalKind::DoorOrManager, managerPath}, relay.delay))
-            continue;
+        if (relay.spent || managerPath.contains(relay.entity)) continue;
+        auto path = managerPath;
+        path.append(relay.entity);
+        if (!schedule({relay.target,relay.entity,path,relay.enabled},relay.delay)) continue;
         relay.spent = relay.once;
         accepted = true;
     }
@@ -377,85 +551,181 @@ bool WalkEntities::startManagers(const QString& target, const QList<int>& manage
         auto path = managerPath;
         path.append(manager.entity);
         for (const auto& [name, delay] : std::as_const(manager.outputs)) {
-            accepted |= schedule({name, SignalKind::ManagerOutput, path}, delay);
+            accepted |= schedule({name,manager.entity,path}, delay);
             manager.busyUntil = std::max(manager.busyUntil, previewTime + delay);
         }
     }
     return accepted;
 }
 bool WalkEntities::schedule(TimedSignal signal, float delay) {
-    const bool toManager = signal.kind != SignalKind::Door && namedManagers.contains(signal.target);
-    // Queue even an immediate manager activation so long chains don't nest calls.
-    if (delay == 0 && !toManager)
+    const bool toController = namedManagers.contains(signal.target) || namedRelays.contains(signal.target) ||
+                              namedCounters.contains(signal.target);
+    // Keep controller chains iterative, including zero-delay links.
+    if (delay == 0 && !toController)
         return deliver(signal);
-    const bool toController = signal.kind == SignalKind::ManagerOutput &&
-                              (namedRelays.contains(signal.target) || namedMultiSources.contains(signal.target));
-    if (!toManager && !namedDoors.contains(signal.target) && !lights->hasTarget(signal.target) && !toController)
+    if (!toController && !namedDoors.contains(signal.target) && !lights->hasTarget(signal.target) &&
+        !namedZones.contains(signal.target) && !namedMultiSources.contains(signal.target) && !walls.contains(signal.target) &&
+        std::none_of(belts.cbegin(),belts.cend(),[&](const Belt& b){return b.name==signal.target;}))
         return false;
     pendingSignals.insert(previewTime + delay, std::move(signal));
     return true;
 }
-bool WalkEntities::deliver(const TimedSignal& signal) {
-    bool accepted = operateDoorsAndLights(signal.target);
-    if (signal.kind != SignalKind::Door)
-        accepted |= startManagers(signal.target, signal.managerPath);
-    if (signal.kind == SignalKind::ManagerOutput) {
-        // The last manager on this output's path is the one wired to the input.
-        accepted |= toggleMultiSources(signal.target, signal.managerPath.constLast());
-        accepted |= fireRelays(signal.target, signal.managerPath);
-    }
-    return accepted;
+void WalkEntities::operateDoor(Door& door) {
+    if (door.motion==Motion::Open) {
+        if (door.toggle) door.motion = Motion::Closing;
+        else door.remaining = door.wait;
+    } else door.motion = Motion::Opening;
 }
-bool WalkEntities::operateDoorsAndLights(const QString& target) {
+bool WalkEntities::operateTargets(const QString& target, std::optional<bool> enabled) {
+    if (target.isEmpty()) return false;
+    const auto volumes = namedZones.values(target);
+    for (int index : volumes) {
+        auto& zone = zones[index];
+        const bool disabled = !enabled.value_or(zone.disabled);
+        if (zone.disabled!=disabled) zone.inside = false;
+        zone.disabled = disabled;
+    }
+    const auto range = walls.equal_range(target);
+    for (auto it=range.first;it!=range.second;++it)
+        it.value().enabled = enabled.value_or(!it.value().enabled);
     const auto ids = namedDoors.values(target);
-    for (int i : ids) {
-        auto& door = doors[i];
-        if (door.motion == Motion::Open)
-            door.remaining = door.wait;
-        else
-            door.motion = Motion::Opening;
-    }
-    const bool toggled = lights->toggle(target);
-    return !ids.isEmpty() || toggled;
+    for (int i : ids) operateDoor(doors[i]);
+    bool toggled = lights->toggle(target);
+    for (auto& belt : belts)
+        if (belt.name==target) {
+            belt.speed = -belt.speed;
+            toggled = true;
+        }
+    return !ids.isEmpty() || !volumes.isEmpty() || range.first!=range.second || toggled;
 }
-bool WalkEntities::use(QVector3D eye, QString* feedback) {
+bool WalkEntities::updateWalls(std::optional<QVector3D> origin) {
+    bool changed = false;
+    for (auto& wall : walls) {
+        if (wall.visible==wall.enabled) continue;
+        // Never trap a walker inside a wall being switched back on.
+        if (wall.enabled && origin && std::any_of(wall.panels.cbegin(),wall.panels.cend(),[&](int i){
+            return rest.at(i).overlapsWalker(*origin,player.hull);
+        })) continue;
+        for (int i : wall.panels) {
+            auto& panel = solids.brushes[i];
+            panel.walkThrough = !wall.enabled;
+            panel.displayGroups = rest.at(i).displayGroups | (wall.enabled ? 0 : walkToolGroup);
+        }
+        wall.visible = wall.enabled;
+        changed = true;
+    }
+    return changed;
+}
+bool WalkEntities::press(int id, QString* feedback) {
+    auto& button = buttons[id];
+    if (previewTime+1e-6<button.nextUse || !fire(button.target,id,button.delay,feedback)) return false;
+    button.nextUse = button.wait<0 ? std::numeric_limits<double>::infinity() : previewTime+button.wait;
+    return true;
+}
+bool WalkEntities::use(QVector3D eye, QString* feedback, QVector3D forward) {
     if (feedback)
         feedback->clear();
-    float best = 64 * 64;
+    constexpr float reachSquared = 64 * 64;
+    float best = std::numeric_limits<float>::infinity();
     int nearest = -1;
     for (const auto& b : std::as_const(solids.brushes)) {
-        if (!buttonTargets.contains(b.entity))
+        if (!buttons.contains(b.entity) && !useDoors.contains(b.entity))
             continue;
         QVector3D boundsPoint;
         for (int i = 0; i < 3; ++i)
             boundsPoint[i] = std::clamp(eye[i], b.low[i], b.high[i]);
-        if ((boundsPoint - eye).lengthSquared() > best)
+        if ((boundsPoint - eye).lengthSquared() > reachSquared)
             continue;
         const auto point = closestSurface(b, eye);
         const float distance = (point - eye).lengthSquared();
-        if (distance > best)
+        if (distance > reachSquared)
             continue;
+        // Prefer a switch in the line of sight when two are in reach.
+        const float facing = dot((point-eye).normalized(),forward);
+        const float score = distance - reachSquared*facing;
+        if (score>=best) continue;
         if (std::any_of(solids.brushes.cbegin(), solids.brushes.cend(), [&](const SceneBrush& other) {
-                return other.entity != b.entity && crosses(other, eye, point);
+                return !other.walkThrough && other.entity != b.entity && crosses(other, eye, point);
             }))
             continue;
-        best = distance;
+        best = score;
         nearest = b.entity;
     }
-    return nearest >= 0 && activate(buttonTargets.value(nearest), nearest, feedback);
+    if (nearest<0) return false;
+    if (useDoors.contains(nearest)) {
+        operateDoor(doors[useDoors.value(nearest)]);
+        if (feedback) *feedback = uiText("已操作门。");
+        return true;
+    }
+    return press(nearest,feedback);
 }
-void WalkEntities::touch(QVector3D eye) {
+void WalkEntities::touch(QVector3D& eye, QVector3D& velocity, bool beforeMove) {
+    bool inTeleport = false;
     for (auto& zone : zones) {
-        if (zone.spent)
+        if (zone.spent || zone.disabled)
             continue;
         const bool inside = std::any_of(zone.volumes.cbegin(), zone.volumes.cend(),
                                         [&](const auto& b) { return b.overlapsWalker(eye, player.hull); });
-        if (inside && !zone.inside) {
-            activate(zone.target, zone.entity);
+        if (zone.destination && inside) {
+            inTeleport = true;
+            if (!teleportLocked && !zone.inside) {
+                auto landing = zone.destination->feet;
+                landing.setZ(landing.z()+player.hull.halfHeight()+1.f);
+                if (!solids.blocksCamera(landing,player.hull)) {
+                    arrival = zone.destination;
+                    ladderIndex = -1;
+                    ladderDetach = 0;
+                    waterJump = 0;
+                    eye = landing;
+                    velocity = {};
+                    pushVelocity = {};
+                    jumpMeasurement.reset();
+                    teleportLocked = true;
+                    // Never process the segment between two portals as a walk.
+                    for (auto& other : zones) other.inside = false;
+                    return;
+                }
+            }
+        } else if (!zone.push.isNull() && inside) {
+            if (zone.once) {
+                velocity += zone.push;
+                zone.spent = true;
+            } else if (beforeMove) pushVelocity += zone.push;
+        } else if (inside && zone.gravity) {
+            gravityScale = *zone.gravity;
+        } else if (inside && (!zone.inside || zone.wait>0) && previewTime+1e-6>=zone.nextUse) {
+            if (zone.damage) hitPoints = std::clamp(hitPoints-*zone.damage*.5f,0.f,100.f);
+            fire(zone.target,zone.entity,zone.delay);
+            if (zone.targetOnce) zone.target.clear();
+            zone.nextUse = previewTime+zone.wait;
             zone.spent = zone.once;
         }
         zone.inside = inside;
     }
+    if (!inTeleport) teleportLocked = false;
+    if (!beforeMove) return;
+    const auto nearPanel = [&](int index) {
+        return crosses(solids.brushes.at(index),eye,eye,player.hull.extents()+QVector3D(.1f,.1f,.1f));
+    };
+    for (auto& door : doors)
+        if (door.touchOpen && door.motion==Motion::Closed &&
+            std::any_of(door.members.cbegin(),door.members.cend(),nearPanel))
+            operateDoor(door);
+    for (auto it=buttons.begin(); it!=buttons.end(); ++it) {
+        auto& b = it.value();
+        const bool touching = std::any_of(b.touchPanels.cbegin(),b.touchPanels.cend(),nearPanel);
+        if (touching && !b.touching) press(it.key());
+        b.touching = touching;
+    }
+    if (velocity.z()<=0)
+        for (const auto& belt : std::as_const(belts))
+            for (int i : belt.panels) {
+                const auto& panel = solids.brushes.at(i);
+                if (std::abs(eye.z()-player.hull.halfHeight()-panel.high.z())<.2f && nearPanel(i)) {
+                    pushVelocity += belt.speed;
+                    return;
+                }
+            }
 }
 bool WalkEntities::wouldSwingTowardWalker(const Door& door, QVector3D eye) const {
     const auto center = eye;
@@ -487,8 +757,8 @@ bool WalkEntities::moveDoor(const Door& door, float distance, QVector3D eye) {
         QList<SceneBrush> panels;
         for (int i : door.members) {
             auto panel = rotatedPanel(rest.at(i), *door.hinge, axis, angle);
-            if (panel.overlapsWalker(eye, player.hull) ||
-                arcHitsWalker(rest.at(i), *door.hinge, axis, door.radius, eye, from, from + sweep, player.hull))
+            if (!panel.walkThrough && (panel.overlapsWalker(eye, player.hull) ||
+                arcHitsWalker(rest.at(i), *door.hinge, axis, door.radius, eye, from, from + sweep, player.hull)))
                 return false;
             panels.append(std::move(panel));
         }
@@ -499,7 +769,7 @@ bool WalkEntities::moveDoor(const Door& door, float distance, QVector3D eye) {
         const auto center = eye;
         const auto start = center - door.direction * door.distance;
         for (int i : door.members)
-            if (crosses(rest.at(i), start, center - offset, player.hull.extents()))
+            if (!rest.at(i).walkThrough && crosses(rest.at(i), start, center - offset, player.hull.extents()))
                 return false;
         for (int i : door.members)
             translate(solids.brushes[i], rest.at(i), offset);
@@ -519,7 +789,7 @@ bool WalkEntities::advanceDoors(QVector3D eye, float dt) {
         if (door.motion == Motion::Closed)
             continue;
         if (door.motion == Motion::Open) {
-            if (door.wait < 0)
+            if (door.toggle || door.wait < 0)
                 continue;
             door.remaining -= dt;
             if (door.remaining > 0)
@@ -543,18 +813,64 @@ bool WalkEntities::advanceDoors(QVector3D eye, float dt) {
         if (opening && distance == door.travel) {
             door.motion = Motion::Open;
             door.remaining = door.wait;
-        } else if (!opening && distance == 0)
+            fire(door.target,door.entity,door.delay);
+        } else if (!opening && distance == 0) {
             door.motion = Motion::Closed;
+            fire(door.onClose,door.entity,door.delay);
+        }
     }
     return moved;
 }
+void WalkEntities::sampleWater(QVector3D origin) {
+    immersion = contents = 0;
+    if (liquids.isEmpty()) return;
+    // Each point can be in a different brush in a tiled or stacked pool.
+    const auto medium = [&](float offset) {
+        const auto point = origin+QVector3D(0,0,offset);
+        for (const auto& liquid : std::as_const(liquids))
+            if (crosses(liquid.volume,point,point)) return liquid.contents;
+        return 0;
+    };
+    contents = medium(1-player.hull.halfHeight());
+    if (!contents) return;
+    immersion = !medium(0) ? 1 : medium(player.viewOffset) ? 3 : 2;
+    if (swimming()) jumpMeasurement.reset();
+}
+void WalkEntities::updateBreath(float dt) {
+    if (dt<=0 || hitPoints<=0) return;
+    if (immersion==3) {
+        breath = std::max(0.f,breath-dt);
+        if (!breath) {
+            drownTime -= dt;
+            if (drownTime<=0) {
+                const float lost = std::min(hitPoints,5.f);
+                hitPoints -= lost;
+                drownDebt += lost;
+                drownTime += 1;
+            }
+        }
+    } else {
+        breath = 12;
+        drownTime = 0;
+        const float recovered = std::min(drownDebt,5*dt);
+        hitPoints = std::min(100.f,hitPoints+recovered);
+        drownDebt -= recovered;
+    }
+    if ((contents==-4 || contents==-5) && previewTime>=nextBurn) {
+        hitPoints = std::max(0.f,hitPoints-immersion*(contents==-5 ? 10.f : 4.f));
+        nextBurn = previewTime+(contents==-5 ? .2 : 1.);
+    }
+}
 bool WalkEntities::advance(QVector3D& eye, QVector3D& velocity, QVector3D direction, bool jump, float dt,
-                           bool slow, int maxSpeed, int airAcceleration, bool wantCrouch) {
+                           bool slow, int maxSpeed, int airAcceleration, bool wantCrouch, QVector3D viewForward) {
     dt = std::clamp(dt, 0.f, 0.05f);
     const auto before = eye;
     const float oldView = player.viewOffset;
+    const int oldHealth = health(), oldAir = airSeconds(), oldLevel = immersion;
     const auto previousLight = lights->revision();
-    touch(eye);
+    arrival.reset();
+    pushVelocity = {};
+    touch(eye,velocity,true);
     const double end = previewTime + dt;
     bool moved = false;
     while (!pendingSignals.isEmpty() && pendingSignals.firstKey() <= end) {
@@ -562,15 +878,17 @@ bool WalkEntities::advance(QVector3D& eye, QVector3D& velocity, QVector3D direct
         const double due = next.key();
         const auto signal = next.value();
         pendingSignals.erase(next);
-        if (due > previewTime)
-            moved |= advanceDoors(eye, float(due - previewTime));
+        const auto interval = due-previewTime;
         previewTime = due;
+        if (interval>0) moved |= advanceDoors(eye,float(interval));
         deliver(signal);
     }
-    if (end > previewTime)
-        moved |= advanceDoors(eye, float(end - previewTime));
+    const auto interval = end-previewTime;
     previewTime = end;
-    const auto step = advancePlayer(eye, velocity, direction, jump, dt, slow, maxSpeed, airAcceleration, wantCrouch);
+    if (interval>0) moved |= advanceDoors(eye,float(interval));
+    moved |= updateWalls(eye);
+    sampleWater(eye);
+    const auto step = advancePlayer(eye,velocity,direction,jump,dt,slow,maxSpeed,airAcceleration,wantCrouch,viewForward);
     if (step.takeoffSpeed)
         jumpMeasurement = JumpMeasurement{before.toPointF(), *step.takeoffSpeed};
     if (jumpMeasurement && !jumpMeasurement->landed) {
@@ -578,8 +896,11 @@ bool WalkEntities::advance(QVector3D& eye, QVector3D& velocity, QVector3D direct
         jumpMeasurement->distance = std::hypot(delta.x(), delta.y());
         jumpMeasurement->landed = step.groundContact.has_value();
     }
-    touch(eye);
+    touch(eye,velocity,false);
+    sampleWater(eye);
+    updateBreath(dt);
     lights->advance(previewTime);
-    return moved || oldView != player.viewOffset || before != eye || previousLight != lights->revision();
+    return moved || arrival || oldView != player.viewOffset || before != eye || previousLight != lights->revision() ||
+           oldHealth!=health() || oldAir!=airSeconds() || oldLevel!=immersion;
 }
 } // namespace gams

@@ -144,6 +144,10 @@ int main(int argc, char** argv) {
         puts("    hole    (0, -2.5, 128)   marked in the pointfile");
         return 1;
     }
+    if (instructions.contains("// many-lines-" + stage.toLatin1())) {
+        for (int i = 0; i < 30000; ++i) puts("Working 42%");
+        puts("Warning: last diagnostic");
+    }
     if (instructions.contains("// progress-diagnostic-" + stage.toLatin1())) {
 #ifdef _WIN32
         _setmode(_fileno(stderr), _O_BINARY);

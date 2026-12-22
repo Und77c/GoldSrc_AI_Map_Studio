@@ -1,4 +1,8 @@
 #include "compiler_install.h"
+#include "services/compiler/bundled.h"
+#include <QJsonDocument>
+#include <QLockFile>
+#include <QSaveFile>
 #include <QtCore/private/qzipreader_p.h>
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -41,6 +45,39 @@ bool hasInstalledCompiler(const CompilerAdapter& adapter, const QString& root, c
     for (int i = 0; i < stageNames.size(); ++i)
         if (adapter.resolveProgram(Stage(i), canonicalDirectory).isEmpty()) return false;
     return true;
+}
+
+Result<QString> publishCompiler(const PreparedToolset& tools, const Release& release, const QString& root,
+                                const CompilerAdapter& adapter) {
+    const auto family = adapter.family();
+    if (!tools.storage || adapter.isCancelled() ||
+        !((family == Family::SDHLT && release.name == "SDHLT") ||
+          (family == Family::UnifiedHLTools && release.name == "HLTools")) ||
+        compilerVersion(release.version).isNull() || !hasInstalledCompiler(adapter, root, tools.directory))
+        return failure("Invalid toolset");
+    const auto marker = toolsetMarker(family, root);
+    QLockFile lock(marker + ".lock");
+    if (!lock.tryLock()) return failure("Update in progress");
+    const auto existing = activeToolset(family, root);
+    if (compilerVersion(existing.version) > compilerVersion(release.version)) return failure("Older version");
+    const auto relative = QDir(root).relativeFilePath(tools.directory);
+    const auto json = QJsonDocument(QJsonObject{{"version", release.version}, {"directory", relative}})
+                          .toJson(QJsonDocument::Compact);
+    // A single atomic commit switches every profile that follows the bundled tools.
+    QSaveFile file(marker);
+    if (!file.open(QIODevice::WriteOnly) || file.write(json) != json.size() || !file.commit())
+        return failure(file.errorString());
+    tools.storage->setAutoRemove(false);
+    return tools.directory;
+}
+
+Result<PreparedToolset> importCompiler(const QString& path, const Release& release, const QString& root,
+                                       const std::shared_ptr<CompilerAdapter>& adapter) {
+    QFile archive(path);
+    if (!QFileInfo(path).isFile() || !archive.open(QIODevice::ReadOnly) || release.bytes <= 0 ||
+        release.bytes > 64 * 1024 * 1024 || archive.size() != release.bytes)
+        return failure("ZIP size / file");
+    return installCompilerArchive(archive.read(release.bytes + 1), release, root, adapter);
 }
 
 Result<PreparedToolset> installCompilerArchive(QByteArray bytes, const Release& release, const QString& root,
@@ -90,7 +127,11 @@ Result<PreparedToolset> installCompilerArchive(QByteArray bytes, const Release& 
     if (directories.isEmpty()) return failure("Missing " + candidates.join(" / "));
     QTemporaryDir scratch;
     if (!scratch.isValid()) return failure(scratch.errorString());
-    const auto directory = directories.first();
+    const auto found = std::find_if(directories.cbegin(), directories.cend(), [&](const QString& path) {
+        return !adapter->resolveProgram(Stage::CSG, path).isEmpty();
+    });
+    if (found == directories.cend()) return failure("Missing compatible compiler");
+    const auto directory = QFileInfo(adapter->resolveProgram(Stage::CSG, *found)).absolutePath();
     for (int i = 0; i < stageNames.size(); ++i) {
         const auto probe = adapter->detect(Stage(i), directory, scratch.path());
         if (!probe) return failure(stageNames[i] + " · " + probe.error().message);
@@ -109,7 +150,8 @@ Result<PreparedToolset> downloadCompiler(const Release& release, const QString& 
         return failure("Invalid release asset");
     QNetworkAccessManager network;
     QNetworkRequest request(release.packageUrl);
-    request.setTransferTimeout(30000);
+    request.setTransferTimeout(12000);
+    request.setRawHeader("User-Agent", "GAMS-Updater");
     request.setMaximumRedirectsAllowed(5);
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     auto* reply = network.get(request);
@@ -125,6 +167,8 @@ Result<PreparedToolset> downloadCompiler(const Release& release, const QString& 
     QTimer cancel;
     QObject::connect(&cancel, &QTimer::timeout, &loop, [&] { if (adapter->isCancelled()) reply->abort(); });
     cancel.start(100);
+    // A trickle of data can indefinitely reset the inactivity timeout.
+    QTimer::singleShot(45000, reply, [reply] { if (!reply->isFinished()) reply->abort(); });
     if (!reply->isFinished()) loop.exec();
     if (reply->error() != QNetworkReply::NoError) return failure(reply->errorString());
     if (reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() != 200) return failure("HTTP status");

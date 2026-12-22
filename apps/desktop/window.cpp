@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "qa_trace.h"
 #include "game_resources.h"
 #include "game_fgd_profiles.h"
 #include "window.h"
@@ -45,10 +46,59 @@
 #include <QTimeZone>
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
+#include "history_log.h"
 #include <algorithm>
 namespace gams {
 namespace {
 constexpr int findingsPerPage = 32;
+constexpr int issuesPerPage = 512;
+
+// The report includes informational rows. The diagnostic list counts only
+// actionable findings and keeps the original log and entity coordinates.
+void populateIssues(QListWidget& list, const Report& report, int page, QListWidget* warnings = nullptr) {
+    list.clear();
+    if (warnings) warnings->clear();
+    const int first = (page - 1) * issuesPerPage;
+    const auto graph = report.stats.value("entity_qa").toObject();
+    const auto digest = graph.value("bsp_sha256").toString();
+    const auto count = graph.value("records").toArray().size();
+    int row = 0;
+    for (const auto& f : report.items) {
+        if (f.severity == "INFO") continue;
+        const bool visible = row >= first && row < first + issuesPerPage;
+        ++row;
+        const bool entity = f.rule_id == "bsp.entity_target" && !digest.isEmpty();
+        if (!visible && !(entity && warnings)) continue;
+        QListWidgetItem item(f.severity + "  " + f.description + "  " + f.location);
+        if (f.location.startsWith("build.log:")) {
+            item.setData(Qt::UserRole, f.location.section(':', 1).toInt());
+            item.setData(Qt::UserRole + 3, f.description);
+        }
+        if (entity) {
+            static const QRegularExpression entityLocation(
+                R"(^Entities\[(\d+)\]\.(target|master|killtarget)$)");
+            bool ok = false;
+            const int index = entityLocation.match(f.location).captured(1).toInt(&ok);
+            if (ok && index >= 0 && index < count) {
+                item.setData(Qt::UserRole + 1, digest);
+                item.setData(Qt::UserRole + 2, index);
+                if (warnings) warnings->addItem(item.clone());
+            }
+        }
+        if (visible) list.addItem(item.clone());
+        if (!warnings && row >= first + issuesPerPage) break;
+    }
+    if (warnings) {
+        warnings->setVisible(warnings->count() > 0);
+        auto* selector = list.parentWidget()->findChild<QSpinBox*>("issuePage");
+        const QSignalBlocker block(selector);
+        const int pages = row ? (row - 1) / issuesPerPage + 1 : 1;
+        selector->setRange(1, pages);
+        selector->setSuffix(QString(" / %1").arg(pages));
+        selector->setValue(1);
+        selector->setVisible(pages > 1);
+    }
+}
 QFormLayout* formSection(QBoxLayout& pageLayout, const QString& title) {
     auto* box = new QGroupBox(title);
     pageLayout.addWidget(box);
@@ -371,7 +421,16 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     auto* diagnostics = new QGroupBox(uiText("编译诊断"));
     compilerLayout->addWidget(diagnostics, 1);
     auto* diagnosticsLayout = new QVBoxLayout(diagnostics);
+    auto* issuePage = new QSpinBox;
+    issuePage->setObjectName("issuePage");
+    issuePage->setAccessibleName(uiText("编译诊断"));
+    issuePage->setKeyboardTracking(false);
+    issuePage->hide();
+    diagnosticsLayout->addWidget(issuePage);
     diagnosticsLayout->addWidget(&issues);
+    connect(issuePage, &QSpinBox::valueChanged, this, [this](int page) {
+        populateIssues(issues, currentReport, page);
+    });
     issues.setAlternatingRowColors(true);
     issues.setObjectName("issues");
     auto* inspector = page("bspInspector", uiText("BSP 检查器"));
@@ -750,11 +809,15 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         auto pos = item->data(Qt::UserRole).toInt();
         if (pos <= 0)
             return;
-        const auto block = console.document()->findBlockByNumber(pos - 1);
         if (locateLogLine(item->data(Qt::UserRole + 3).toString(), logArchive)) return;
+        const auto block = historyLog::locate(console, pos);
+        if (!block.isValid()) {
+            statusBar()->showMessage(uiText("无法读取 build.log 第 %1 行。").arg(pos), 8000);
+            return;
+        }
         showToolWindow(&console);
         QTextCursor cursor(block);
-        cursor.select(QTextCursor::BlockUnderCursor);
+        cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
         console.setTextCursor(cursor);
         console.centerCursor();
     });
@@ -763,6 +826,8 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         auto v = watcher.result();
         setBusy(false);
         if (v.kind == "build") {
+            historyLog::finishLive(console);
+            if (!v.details.isEmpty()) console.appendPlainText(v.details);
             if (lastEditorBuild.pending()) {
                 lastEditorBuild.finish(v.path, v.status, v.report);
                 editor->refreshBuildAnswers();
@@ -798,12 +863,17 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
 }
 void Window::flushLog() {
     QStringList lines;
+    QString path;
+    bool dropped;
     {
         QMutexLocker lock(&logMutex);
         lines.swap(pendingLog);
+        pendingChars = 0;
+        path = pendingLogPath;
+        dropped = std::exchange(droppedLog, false);
     }
     if (!lines.isEmpty())
-        console.appendPlainText(lines.join('\n'));
+        historyLog::appendLive(console, lines.join('\n'), path, dropped);
 }
 void Window::setBusy(bool value) {
     busy_ = value;
@@ -828,6 +898,7 @@ void Window::setBusy(bool value) {
     exportQa.setEnabled(!value && !currentReport.items.isEmpty());
 }
 void Window::launch(std::function<JobView()> job) {
+    ++reportGeneration;
     setBusy(true);
     status.setText(uiText("正在处理…"));
     watcher.setFuture(QtConcurrent::run(std::move(job)));
@@ -922,14 +993,25 @@ Result<bool> Window::createProject(const Project& p) {
     return openProject(QDir(p.root).filePath("project.gams"));
 }
 Result<bool> Window::openProject(const QString& path) {
+#ifdef GAMS_QA_TRACE
+    QaOperation trace(this,"open_project");
+    trace.result = "not_opened";
+#endif
     auto p = Project::open(path);
-    if (!p)
+    if (!p) {
+#ifdef GAMS_QA_TRACE
+        if (trace.session) trace.session->error(p.error().code);
+#endif
         return p.error();
+    }
     const auto source = p.value().map;
     QString mapPath = source.isEmpty() ? untitledMapPath : source;
     if (!studio.openMap(mapPath))
         return Error{"project.map", uiText("未切换工程。请检查地图文件或保留当前草稿。"), mapPath};
     bindProject(p.value(), path);
+#ifdef GAMS_QA_TRACE
+    trace.result = "opened";
+#endif
     return true;
 }
 void Window::bindProject(const Project& input, const QString& path) {
@@ -941,7 +1023,7 @@ void Window::bindProject(const Project& input, const QString& path) {
     rememberWads(project.wads);
     logArchive.clear();
     liveMapHash.clear();
-    console.clear();
+    historyLog::clear(console);
     syncEditorWads(true);
     assetsPanel->setContext(project);
     preview.closeScene();
@@ -1049,32 +1131,7 @@ void Window::compile() {
         }
         req.snapshotBuild = selected.first()->data(Qt::UserRole).toString();
     } else {
-        const auto bytes = readMapBytes(project.map);
-        const auto disk = bytes ? worldWads(bytes.value()) : Result<std::optional<WadField>>(bytes.error());
-        if (disk && disk.value()) {
-            QStringList roots{QFileInfo(project.map).absolutePath()};
-            roots.append(req.project.assetRoots);
-            for (const auto& ref : disk.value()->refs) {
-                const auto relative = QDir::fromNativeSeparators(ref.trimmed());
-                const auto name = QFileInfo(relative).fileName();
-                const auto existing = std::find_if(req.project.wads.begin(), req.project.wads.end(),
-                    [&](const QString& path) { return !QFileInfo(path).fileName().compare(name, Qt::CaseInsensitive); });
-                if (existing != req.project.wads.end() && QFileInfo(*existing).isFile()) continue;
-                QStringList candidates;
-                for (const auto& root : roots) {
-                    candidates << QDir(root).absoluteFilePath(relative) << QDir(root).filePath(name);
-                }
-                for (const auto& path : configuredWads())
-                    if (QFileInfo(path).fileName().compare(name, Qt::CaseInsensitive) == 0) candidates << path;
-                for (const auto& path : candidates) {
-                    const QFileInfo candidate(path);
-                    if (!candidate.isFile()) continue;
-                    if (existing == req.project.wads.end()) req.project.wads.append(candidate.canonicalFilePath());
-                    else *existing = candidate.canonicalFilePath();
-                    break;
-                }
-            }
-        }
+        req.diskWadCandidates = configuredWads();
     }
     if (stage.currentData() == "editorPlan")
         applyEditorStages(req);
@@ -1126,20 +1183,29 @@ void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<Game
     logArchive.clear();
     liveMapHash = req.draft && req.snapshotBuild.isEmpty() && !req.map2Curve
                       ? req.draft->map.sha256() : QString();
-    console.clear();
+    historyLog::clear(console);
     applyReport({});
+    pendingLogPath.clear();
     launch([this, req, a, playtest, cached = historyRows, generation = ++historyGeneration] {
         auto log = [this](const QString& s) {
             QMutexLocker lock(&logMutex);
             pendingLog.append(s);
+            pendingChars += s.size() + 1;
+            while (pendingLog.size() > 1 && (pendingLog.size() > 4096 || pendingChars > 512 * 1024)) {
+                pendingChars -= pendingLog.first().size() + 1;
+                pendingLog.removeFirst();
+                droppedLog = true;
+            }
         };
-        auto r = build(req, *a, log);
+        auto r = build(req, *a, log, [this](const QString& path) {
+            QMutexLocker lock(&logMutex);
+            pendingLogPath = path;
+        });
         QString message;
         if (playtest && r.status == "succeeded" && !a->isCancelled()) {
             const auto started = playtest->start(r, [a] { return a->isCancelled(); });
             message = started ? uiText("已请求游戏加载地图 %1").arg(started.value())
                               : uiText("编译成功，游戏测试启动失败：%1").arg(started.error().message + " " + started.error().location);
-            log(message);
         }
         return JobView{"build", r.status, r.directory, message, r.report,
                        readBuildHistory(req.project.root, cached), generation};
@@ -1193,6 +1259,7 @@ void Window::refreshReportLabels() {
             .arg(tex["dimensions"].toObject().keys().join(", ")));
 }
 void Window::applyReport(const Report& rep) {
+    ++reportGeneration;
     currentReport = rep;
     {
         const QSignalBlocker block(reportPage);
@@ -1201,8 +1268,7 @@ void Window::applyReport(const Report& rep) {
         reportPage.setSuffix(QString(" / %1").arg(pages));
         reportPage.setValue(1);
     }
-    issues.clear();
-    entityWarnings.clear();
+    populateIssues(issues, rep, 1, &entityWarnings);
     const auto graph = rep.stats.value("entity_qa").toObject();
     browser.setGraph(graph);
     const auto digest = graph.value("bsp_sha256").toString();
@@ -1210,27 +1276,6 @@ void Window::applyReport(const Report& rep) {
     openEntities.setEnabled(!digest.isEmpty() && count > 0);
     lumps.setRowCount(0);
     refreshReportLabels();
-    for (auto f : rep.items)
-        if (f.severity != "INFO") {
-            auto* item = new QListWidgetItem(f.severity + "  " + f.description + "  " + f.location, &issues);
-            if (f.location.startsWith("build.log:")) {
-                item->setData(Qt::UserRole, f.location.section(':', 1).toInt());
-                item->setData(Qt::UserRole + 3, f.description);
-            }
-            if (f.rule_id == "bsp.entity_target" && !digest.isEmpty()) {
-                static const QRegularExpression entityLocation(
-                    R"(^Entities\[(\d+)\]\.(target|master|killtarget)$)");
-                const auto match = entityLocation.match(f.location);
-                bool ok = false;
-                const int index = match.captured(1).toInt(&ok);
-                if (ok && index >= 0 && index < count) {
-                    item->setData(Qt::UserRole + 1, digest);
-                    item->setData(Qt::UserRole + 2, index);
-                    entityWarnings.addItem(item->clone());
-                }
-            }
-        }
-    entityWarnings.setVisible(entityWarnings.count() > 0);
     for (auto v : rep.stats["lumps"].toArray()) {
         auto obj = v.toObject();
         int idx = lumps.rowCount();
@@ -1516,41 +1561,8 @@ void Window::historyDetails() {
     provenance.horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
 }
 void Window::openBuildAssets(const QString& path) {
-    const QDir dir(path);
-    auto m = QJsonDocument::fromJson(readSmall(dir.filePath("manifest.json"), 4 * 1024 * 1024)).object();
-    auto snap = verifySnapshot(dir, m["snapshot_id"].toString());
-    if (!snap) {
-        alert(this, snap.error());
-        return;
-    }
-    auto p = project;
-    p.map.clear();
-    p.wads.clear();
-    p.rad.clear();
-    p.bsp.clear();
-    QHash<QString,QString> fingerprints;
-    if (snap.value().resources) {
-        p.assetRoots = {dir.filePath("snapshot/resources")};
-        for (const auto& resource : snap.value().archivedResources(dir))
-            fingerprints.insert(resource.source, resource.sha256);
-    }
-    for (auto value : snap.value().files) {
-        auto f = value.toObject();
-        auto input = dir.filePath("snapshot/" + f["name"].toString());
-        fingerprints.insert(input,f["sha256"].toString());
-        if (f["role"] == "map")
-            p.map = input;
-        else if (f["role"] == "wad")
-            p.wads << input;
-        else if (f["role"] == "rad")
-            p.rad = input;
-    }
-    auto expected = m["artifacts"].toObject()["level.bsp"].toString();
-    if (!expected.isEmpty()) {
-        p.bsp = dir.filePath("level.bsp");
-        fingerprints.insert(p.bsp,expected);
-    }
-    assetsPanel->setContext(p, m["build_id"].toString(dir.dirName()),fingerprints);
+    // Keep the panel's generation check across verification and indexing.
+    assetsPanel->setContext(project, QDir(path).dirName(), {}, path);
     showToolWindow(assetsPanel);
 }
 void Window::bindProblemLog(QPlainTextEdit& view, const QString& archive, QDialog* dialog) {
@@ -1655,59 +1667,119 @@ void Window::showStageLogs() {
 
 void Window::viewFrozenMap() {
     const auto items = history.selectedItems();
-    if (items.size() != 1)
-        return;
+    if (items.size() != 1) return;
     const QDir dir(items.first()->data(Qt::UserRole).toString());
-    const auto m = QJsonDocument::fromJson(readSmall(dir.filePath("manifest.json"), 4 * 1024 * 1024)).object();
-    auto snapshot = verifySnapshot(dir, m["snapshot_id"].toString());
-    if (!snapshot) {
-        alert(this, snapshot.error());
-        return;
-    }
-    auto bytes = readMapBytes(dir.filePath("snapshot/level.map"));
-    if (!bytes ||
-        QString::fromLatin1(QCryptographicHash::hash(bytes.value(), QCryptographicHash::Sha256).toHex()) !=
-            snapshot.value().identity["map_sha256"].toString()) {
-        alert(this, Error{"build.snapshot", uiText("无法验证快照中的 MAP"), dir.path()});
-        return;
-    }
     QDialog dialog(this);
-    dialog.setWindowTitle(uiText("快照 MAP · ") + dir.dirName() + " · r" +
-                          snapshot.value().identity["revision"].toString());
+    dialog.setWindowTitle(uiText("快照 MAP · ") + dir.dirName());
     dialog.resize(820, 540);
     QVBoxLayout layout(&dialog);
+    QLabel statusLabel(uiText("正在处理…"));
+    layout.addWidget(&statusLabel);
     QPlainTextEdit content;
     content.setReadOnly(true);
     content.setLineWrapMode(QPlainTextEdit::NoWrap);
-    const auto& mapBytes = bytes.value();
-    constexpr qsizetype limit = 1024 * 1024;
-    if (mapBytes.size() > limit)
-        layout.addWidget(new QLabel(uiText("仅显示已验证 MAP 的前 1 MiB。")));
-    content.setPlainText(mapBytes.isValidUtf8()
-                             ? QString::fromUtf8(mapBytes.first(std::min(mapBytes.size(), limit)))
-                             : QString::fromLatin1(mapBytes.first(std::min(mapBytes.size(), limit))));
     layout.addWidget(&content);
+    QFutureWatcher<Result<QPair<BuildSnapshot, QByteArray>>> job;
+    connect(&job, &QFutureWatcherBase::finished, &dialog, [&] {
+        const auto result = job.result();
+        if (!result) {
+            statusLabel.setText(uiText("无法验证快照中的 MAP"));
+            content.setPlainText(result.error().message + "\n" + result.error().location);
+            return;
+        }
+        const auto& [snapshot, bytes] = result.value();
+        dialog.setWindowTitle(dialog.windowTitle() + " · r" + snapshot.identity["revision"].toString());
+        const bool partial = snapshot.files.first().toObject()["bytes"].toInteger() > bytes.size();
+        statusLabel.setVisible(partial);
+        statusLabel.setText(uiText("仅显示已验证 MAP 的前 1 MiB。"));
+        QByteArrayView text(bytes);
+        // The preview boundary may fall in the middle of the last UTF-8 character.
+        if (partial && !text.isValidUtf8()) {
+            for (int cut = 1; cut <= 3 && cut < text.size(); ++cut) {
+                if (text.chopped(cut).isValidUtf8()) {
+                    text = text.chopped(cut);
+                    break;
+                }
+            }
+        }
+        content.setPlainText(text.isValidUtf8() ? QString::fromUtf8(text) : QString::fromLocal8Bit(text));
+    });
+    job.setFuture(QtConcurrent::run([dir]() -> Result<QPair<BuildSnapshot, QByteArray>> {
+        const auto m = QJsonDocument::fromJson(readSmall(dir.filePath("manifest.json"), 4 * 1024 * 1024)).object();
+        QByteArray preview;
+        const auto snapshot = verifySnapshot(dir, m["snapshot_id"].toString(), &preview);
+        if (!snapshot) return snapshot.error();
+        return QPair{snapshot.value(), std::move(preview)};
+    }));
     dialog.exec();
 }
-void Window::showHistory() {
-    if (!history.currentItem())
-        return;
-    QString dir = history.currentItem()->data(Qt::UserRole).toString();
-    auto json = QJsonDocument::fromJson(readSmall(dir + "/qa.json", 96 * 1024 * 1024)).object();
+namespace {
+constexpr qint64 reportLimitMiB = sizeof(void*) == 8 ? 256 : 96;
+Report readHistoryReport(const QString& dir) {
+    QFile file(dir + "/qa.json");
+    QJsonObject json;
+    QString problem;
+    if (!file.open(QIODevice::ReadOnly)) {
+        problem = file.errorString();
+    } else if (file.size() > reportLimitMiB * 1024 * 1024) {
+        problem = uiText("报告超过 %1 MiB，请直接打开归档文件。").arg(reportLimitMiB);
+    } else {
+        const auto expected = file.size();
+        const auto bytes = file.read(expected + 1);
+        if (bytes.size() == expected && file.error() == QFile::NoError)
+            json = QJsonDocument::fromJson(bytes).object();
+        if (!json["items"].isArray()) problem = uiText("报告不完整或格式无效。");
+    }
     Report r;
+    if (!problem.isEmpty())
+        r.items.append({"history.read", "ERROR", problem, file.fileName(), {}});
     r.stats = json["statistics"].toObject();
-    for (auto v : json["items"].toArray()) {
+    const auto items = json["items"].toArray();
+    r.items.reserve(items.size());
+    for (const auto& v : items) {
         auto f = v.toObject();
         r.items.append({f["rule_id"].toString(), f["severity"].toString(), f["description"].toString(),
                         f["location"].toString(), f["suggestion"].toString()});
     }
-    applyReport(r);
+    return r;
+}
+QThreadPool* reportPool() {
+    // Do not parse several large JSON trees at once when the user switches rows.
+    static QThreadPool pool;
+    pool.setMaxThreadCount(1);
+    return &pool;
+}
+} // namespace
+void Window::showHistory() {
+    if (!history.currentItem()) return;
+    const QString dir = history.currentItem()->data(Qt::UserRole).toString();
+    const auto size = QFileInfo(dir + "/qa.json").size();
+    const bool background = size > 1024 * 1024 && size <= reportLimitMiB * 1024 * 1024;
+    if (background) applyReport({});
+    const auto generation = ++reportGeneration;
+    auto display = [this, dir, generation](const Report& report) {
+        if (generation != reportGeneration) return;
+        applyReport(report);
+        statusBar()->showMessage(dir);
+    };
+    if (background) {
+        statusBar()->showMessage(uiText("正在处理…"));
+        auto* job = new QFutureWatcher<Report>(this);
+        job->setObjectName("historyReportReader");
+        connect(job, &QFutureWatcherBase::finished, this, [job, display] {
+            job->deleteLater();
+            if (!job->isCanceled()) display(job->result());
+        });
+        connect(&history, &QListWidget::currentItemChanged, job, [job] { job->cancel(); });
+        job->setFuture(QtConcurrent::run(reportPool(), [dir] { return readHistoryReport(dir); }));
+    } else {
+        display(readHistoryReport(dir));
+    }
     inspected.setText(dir);
     seedDir.setText(dir);
     logArchive = dir;
     liveMapHash.clear();
-    console.setPlainText(QString::fromUtf8(readSmall(dir + "/build.log", 32 * 1024 * 1024)));
+    historyLog::load(console, dir + "/build.log");
     showToolWindow(qa.parentWidget());
-    statusBar()->showMessage(dir);
 }
 } // namespace gams

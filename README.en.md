@@ -1,5 +1,7 @@
 # GoldSrc AI Map Studio
 
+**Beta 24** improves Vulkan wireframe and vertex editing for large selections. The x64 package includes HLTools 1.27.0. The 32-bit package uses SDHLT.
+
 [简体中文](README.md) · **English** · [Русский](README.ru.md)　|　[Wiki · User manual](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) · [Download](#download)
 
 Create maps for Half-Life, CS 1.6 and other GoldSrc games on Windows. Edit in four views. Press **F5** to walk through the map. Press **F9** to choose build settings, then click **Start Build**.
@@ -21,7 +23,7 @@ Change the language under **F2 → General → Appearance → Language**. Open t
 
 ## Download
 
-**0.1.0-beta.22** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.22/GAMS-0.1.0-beta.22-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.22/GAMS-0.1.0-beta.22-win-x86.zip)
+**0.1.0-beta.24** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.24/GAMS-0.1.0-beta.24-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.24/GAMS-0.1.0-beta.24-win-x86.zip)
 
 The x64 ZIP includes SDHLT and HLTools. The x86 ZIP includes SDHLT. Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map. The sample room comes with the source code.
 

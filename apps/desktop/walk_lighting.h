@@ -33,6 +33,10 @@ class WalkLighting {
     bool updatePreviewEmission(const QHash<QString, QVector3D>& values);
     static constexpr int maxPreviewBounces = maxTextureLightBounces;
     void setPreviewBounces(int count);
+    void attachPreviewDevice(std::shared_ptr<VulkanRayDevice> device) {
+        if (shadowMode==Shadows::HardwareOnly && device && !hardware && !sources.isEmpty())
+            hardware = VulkanShadows::create(occluders,std::move(device));
+    }
     bool hardwareShadows() const { return bool(hardware); }
     bool hardwareFailed() const {
         return shadowMode == Shadows::HardwareOnly && !hardware && !background &&

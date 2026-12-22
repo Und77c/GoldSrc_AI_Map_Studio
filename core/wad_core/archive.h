@@ -1,7 +1,9 @@
 #pragma once
 #include "core/project/result.h"
 #include <QByteArrayView>
+#include <QHash>
 #include <QImage>
+#include <QSet>
 #include <array>
 namespace gams::wad {
 constexpr qint64 maxBytes = 256LL * 1024 * 1024;
@@ -39,6 +41,19 @@ struct ImageTextureReport {
 Result<QByteArray> fromImage(const QImage& image, const QString& name, WaterFog fog = {},
                              ImageTextureReport* report = nullptr);
 
+// Managed WAD3 packages retain the original indexed mip data without re-encoding it.
+class ImagePack {
+  public:
+    Result<bool> append(QByteArrayView wad, const QString& omit = {}, bool skipIdentical = false);
+    QByteArray finish();
+    bool empty() const { return table_.isEmpty(); }
+    static bool marked(QByteArrayView header);
+    static bool verified(QByteArrayView bytes);
+  private:
+    QByteArray data_, table_;
+    QHash<QString,QPair<qsizetype,qsizetype>> names_;
+};
+
 class Archive {
   public:
     static Result<Archive> open(const QString& path, qint64 budget = maxBytes);
@@ -47,6 +62,8 @@ class Archive {
     const QString& path() const { return source; }
     const QByteArray& sha256() const { return hash; }
     qsizetype byteSize() const { return bytes.size(); }
+    bool isImagePack() const { return ImagePack::verified(bytes); }
+    const QByteArray& contents() const { return bytes; }
     Result<QImage> image(int entry, int level, bool masked = true) const;
     QByteArray entryHash(int entry) const;
 

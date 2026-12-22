@@ -1,4 +1,5 @@
 #include "game_fgd_profiles.h"
+#include "services/compiler/bundled.h"
 #include <QDir>
 
 namespace gams {
@@ -38,9 +39,9 @@ CompilerResources compilerResources(Family family, const QString& directory, Too
     };
     const QString base = family == Family::SDHLT ? QStringLiteral("sdhlt") : QStringLiteral("zhlt");
     add(resources.fgds, {base + ".fgd"});
-    if (family == Family::UnifiedHLTools) {
-        add(resources.wads, {"hltools.wad", "sdhlt.wad", "zhlt.wad"});
-        add(resources.wads, {"sdhlt.wad"});
+    if (usesSdhltToolWad(family)) {
+        const auto wad = findSdhltToolWad(resolved, program, sharedDirectory);
+        if (!wad.isEmpty()) resources.wads << wad;
     } else
         add(resources.wads, {base + ".wad"});
     return resources;

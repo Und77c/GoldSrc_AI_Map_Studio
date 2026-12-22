@@ -312,7 +312,7 @@ void EntityGuide::present(const FgdCatalog& definitions, const MapDraft* draft, 
         for (const auto& cls : catalog.classes()) {
             if (cls.kind == "baseclass") continue;
             const auto entry = entryFor(cls, language);
-            entries.insert(cls.name.toLower(), QStringList{cls.description, entry.game, entry.category,
+            entries.insert(cls.name.toLower(), QStringList{cls.description, cls.sourceFile, entry.game, entry.category,
                 entry.separator ? QString() : kindLabel(cls), entry.purpose}.join(" "));
         }
         for (auto it = lessons.cbegin(); it != lessons.cend(); ++it)
@@ -353,6 +353,7 @@ void EntityGuide::browse(const QString& key) {
     labels.removeAll(QString());
     if (!cls.description.isEmpty()) labels << "FGD · " + cls.description;
     if (!labels.isEmpty()) html += paragraph(labels.join("   /   "));
+    if (!cls.sourceFile.isEmpty()) html += paragraph("FGD · " + cls.sourceFile);
     if (lesson.purpose) html += paragraph(uiText(lesson.purpose));
     if (!entry.purpose.isEmpty()) html += paragraph(entry.purpose);
     if (cls.kind.isEmpty()) html += paragraph(uiText("当前 FGD 没有此类定义，无法核实游戏支持情况。"));

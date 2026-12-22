@@ -21,6 +21,37 @@ bool write(const QString& path, const QByteArray& b) {
 }
 int number(const QByteArray& b, int at) { return qFromLittleEndian<qint32>(b.constData() + at); }
 void put(QByteArray& b, int at, int value) { qToLittleEndian<qint32>(value, b.data() + at); }
+TEST(Wad, ImagePackPreservesEntriesAndRejectsDuplicatesAndCorruption) {
+    using namespace gams::wad;
+    QImage image(32,16,QImage::Format_ARGB32);
+    image.fill(Qt::cyan);
+    const auto water = fromImage(image,"!SEA");
+    image.setPixel(1,1,0);
+    const auto mask = fromImage(image,"{WIRE");
+    ASSERT_TRUE(water && mask);
+    EXPECT_FALSE(ImagePack::verified(water.value()));
+    ImagePack pack;
+    ASSERT_TRUE(pack.append(water.value()));
+    ASSERT_TRUE(pack.append(mask.value()));
+    EXPECT_FALSE(pack.append(water.value()));
+    EXPECT_TRUE(pack.append(water.value(),{},true));
+    image.fill(Qt::red);
+    EXPECT_FALSE(pack.append(fromImage(image,"!SEA").value(),{},true));
+    auto bytes = pack.finish();
+    EXPECT_TRUE(ImagePack::verified(bytes));
+    const auto entries = directory(bytes);
+    ASSERT_TRUE(entries);
+    ASSERT_EQ(entries.value().size(),2);
+    int index = 0;
+    for (const auto& original : {water.value(),mask.value()}) {
+        const auto before = directory(original).value().first();
+        const auto& after = entries.value()[index++];
+        EXPECT_EQ(bytes.mid(after.offset,after.size),original.mid(before.offset,before.size));
+    }
+    EXPECT_FALSE(ImagePack::verified(bytes.left(28)));
+    bytes[entries.value().first().offset+54] ^= 1;
+    EXPECT_FALSE(ImagePack::verified(bytes));
+}
 TEST(Wad, ImageImportRoundTripsMaskedPixelsAndAllMips) {
     EXPECT_EQ(gams::wad::imageTextureSize({1080,1080}),QSize(512,512));
     EXPECT_EQ(gams::wad::imageTextureSize({1,8192}),QSize(16,512));

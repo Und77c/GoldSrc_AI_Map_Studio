@@ -298,6 +298,36 @@ TEST(MapDocument, ValidatedBrushFragmentsMatchFullParseAndIgnoreStaleHints) {
     }
 }
 
+TEST(MapDocument, LocalBrushEditChecksBytesEvenWhenReplacementOffsetsAreStale) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}").value());
+    ASSERT_TRUE(draft.addBox({0,0,0},{32,32,32},"GRID"));
+    ASSERT_TRUE(draft.addBox({40,0,0},{64,32,32},"NEXT"));
+    const auto& doc = draft.document();
+    const auto span = doc.entities().first().brushes.first().span;
+    auto raw = doc.view(span).toByteArray();
+    raw.replace("GRID","LONGER");
+    const MapReplacements changes{{span.begin,{span,raw}}};
+    const auto edited = rewriteMapSpans(doc.originalBytes(),0,changes);
+    ASSERT_TRUE(edited);
+    for (const auto& bytes : {edited.value(),QByteArray(edited.value()).replace("NEXT","DIFF"),
+                              edited.value().chopped(6)}) {
+        const auto full = MapDocument::parse(bytes);
+        const auto local = reparseMapBrushes(doc,bytes,changes);
+        ASSERT_TRUE(full && local);
+        EXPECT_EQ(local.value().sha256(),full.value().sha256());
+        EXPECT_EQ(local.value().region(),full.value().region());
+        EXPECT_EQ(local.value().diagnostics().size(),full.value().diagnostics().size());
+        ASSERT_EQ(local.value().entities().first().brushes.size(),2);
+        const auto& a = local.value().entities().first().brushes.last();
+        const auto& b = full.value().entities().first().brushes.last();
+        EXPECT_EQ(a.span.begin,b.span.begin);
+        EXPECT_EQ(a.span.end,b.span.end);
+        ASSERT_EQ(a.faces.size(),b.faces.size());
+        for (int i=0;i<a.faces.size();++i)
+            EXPECT_EQ(local.value().view(a.faces[i].texture),full.value().view(b.faces[i].texture));
+    }
+}
+
 TEST(MapDocument, PointOriginKeepsWorldAndRelocatesFollowingBrushSpans) {
     const QByteArray source = "\xef\xbb\xbf// scene\r\n{\"classname\" \"worldspawn\"}\r\n"
         "{\"classname\" \"cycler_sprite\" \"origin\" /* offset */ \"1 2 3\" \"model\" \"fan.mdl\"}\r\n";

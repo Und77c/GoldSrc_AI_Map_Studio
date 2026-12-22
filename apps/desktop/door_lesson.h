@@ -55,6 +55,7 @@ struct FirstMapProgress {
     // Zero keeps the original six-step course. A task specifies just its own steps.
     unsigned plan{};
     static constexpr unsigned bit(Step step) { return 1u << step; }
+    static constexpr unsigned starterPlan() { return bit(Room) | bit(Spawn); }
     bool wants(Step step) const { return !plan || (plan & bit(step)); }
     int total() const;
     int completed() const;

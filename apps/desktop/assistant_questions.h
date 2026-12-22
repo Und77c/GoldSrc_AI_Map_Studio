@@ -157,6 +157,8 @@ class AssistantQuestions final : public QDockWidget {
     void setToolPractice(ToolPractice* practice, QWidget* card);
     void attachTools(QToolBar* bar);
     void setGuideAction(QAction* action);
+    using LaunchExample = std::function<bool(LessonCourse, unsigned)>;
+    void setExampleLauncher(LaunchExample launch);
     void refreshBuildAnswers();
     void attachFixEditor(MapEditor* editor, std::function<void()> openProperties, std::function<QWidget*()> topView);
     void guideBrushSource(int owner, int index, QPlainTextEdit& source, QPushButton& save, QLabel& tip);
@@ -165,6 +167,7 @@ class AssistantQuestions final : public QDockWidget {
     void guideProperties(int id, QTableWidget& fields, QComboBox& schema, QPushButton& add,
                          QPushButton& ok, QLabel& tip);
     std::function<bool(int)> openToolDemo;
+    std::function<bool()> openPointLinkPractice;
     std::function<QString()> openMountainDemo;
     std::function<TutorialAnswer(bool)> checkDrawing;
     std::function<TutorialAnswer(const QString&)> checkCarve;
@@ -182,6 +185,9 @@ class AssistantQuestions final : public QDockWidget {
   private:
     void setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMenu* courses);
     void refreshMapOptions();
+    void showOperationGuide();
+    void showLessonExamples(LaunchExample launch = {});
+    TutorialAnswer operationPreview(const QString& title) const;
     void updateSelectionAction(const QuestionContext&);
     SelectionAction selectionAction = SelectionAction::None;
     QPushButton* selectionButton{};

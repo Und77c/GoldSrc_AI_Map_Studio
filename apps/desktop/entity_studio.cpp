@@ -1,6 +1,9 @@
 #include "ui_language.h"
 #include "entity_studio.h"
+#include "qa_trace.h"
+#include "backup_retention.h"
 #include "game_fgd_profiles.h"
+#include "fgd_class_field.h"
 #include "user_preferences.h"
 #include "explanation_view.h"
 #include "inspector_view.h"
@@ -299,6 +302,10 @@ bool EntityStudio::takeOpeningScene(BrushScene& scene, BrushMeshCache& cache) {
 }
 
 bool EntityStudio::openMap(const QString& path, const QString& filter) {
+#ifdef GAMS_QA_TRACE
+    QaOperation trace(this,"open_map");
+    trace.result = "cancelled";
+#endif
     if (openingScene_) return false;
     QPointer<EntityStudio> self(this);
     PreparedMapScene pending, ready;
@@ -315,6 +322,10 @@ bool EntityStudio::openMap(const QString& path, const QString& filter) {
         return false;
     const auto readUs = loadClock.nsecsElapsed()/1000;
     if (!result) {
+#ifdef GAMS_QA_TRACE
+        if (trace.session) trace.session->error(result.error().code);
+        trace.result = "failed";
+#endif
         openError_ = result.error().message;
         if (!openError_.isEmpty()) feedback(result.error());
         return false;
@@ -336,9 +347,17 @@ bool EntityStudio::openMap(const QString& path, const QString& filter) {
     }
     const auto readyUs = loadClock.nsecsElapsed()/1000;
     rebuild({0});
+#ifdef GAMS_QA_TRACE
+    trace.result = "opened";
+#endif
     if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
         qInfo("load read_us=%lld index_us=%lld publish_us=%lld",readUs,readyUs-readUs,loadClock.nsecsElapsed()/1000-readyUs);
     return true;
+}
+void EntityStudio::adoptSavedMap() {
+    if (!draft_) return;
+    path_ = draft_->sourcePath();
+    importDirectory_.reset();
 }
 void EntityStudio::refreshDraft() {
     if (!draft_) return;
@@ -371,6 +390,29 @@ void EntityStudio::historyStep(bool forward) {
     rebuild(keep);
     message_.setText(uiText("%1 · 草稿 r%2").arg(forward ? uiText("已重做") : uiText("已撤销")).arg(draft_->revision()));
 }
+Result<std::shared_ptr<PendingMapCopy>> EntityStudio::prepareMapCopy(const MapDraft& draft, quint64 revision,
+                                                                    const QString& path, MapSaveMode mode) {
+    const auto id = draft.documentId();
+    const bool live = activeDraft() == &draft;
+    QString chosen;
+    for (;;) {
+        auto result = PendingMapCopy::prepare(draft,revision,path,chosen,mode);
+        if (result || (result.error().code!="copy.wad_exists" && result.error().code!="copy.wad_name"))
+            return result;
+        bool ok = false;
+        const auto suggestion = chosen.isEmpty() ? QFileInfo(path).completeBaseName()+"_gams.wad" : chosen;
+        const auto reason = result.error().code=="copy.wad_exists"
+            ? uiText("已存在或已引用同名 WAD。") : uiText("请输入有效的 WAD 文件名，不要包含路径。");
+        chosen = QInputDialog::getText(this,uiText("选择自定义纹理包名称"),
+                  reason+"\n"+result.error().location+"\n"+
+                  uiText("原文件将保留。请输入与地图保存在同一目录的新文件名。"),
+                  QLineEdit::Normal,suggestion,&ok).trimmed();
+        if (!ok) return Error{"copy.cancelled",uiText("已取消保存。"),path};
+        if (!draft_ || draft_->documentId()!=id || (live && activeDraft()!=&draft))
+            return Error{"copy.revision",uiText("当前文档已有改动，请重新检查副本。"),path};
+    }
+}
+
 bool EntityStudio::reviewMapCopy(const QString& newPath) {
     if (!draft_)
         return false;
@@ -384,9 +426,9 @@ bool EntityStudio::reviewMapCopy(const QString& newPath) {
         message_.setText(uiText("当前文档已有改动，请重新检查副本。"));
         return false;
     }
-    auto staged = PendingMapCopy::prepare(*draft_, revision, newPath);
+    auto staged = prepareMapCopy(*draft_, revision, newPath);
     if (!staged) {
-        feedback(staged.error());
+        if (staged.error().code!="copy.cancelled") feedback(staged.error());
         return false;
     }
     auto saved = staged.value()->publish(*draft_, disk.value().fingerprint, backupOnSave);
@@ -394,9 +436,13 @@ bool EntityStudio::reviewMapCopy(const QString& newPath) {
         feedback(saved.error());
         return false;
     }
-    rebuild(selected());
+    refreshDraft();
     if (copySaved) copySaved();
-    message_.setText(uiText("已保存 r%1 · %2").arg(revision).arg(draft_->lastCopy()));
+    const auto& backup = staged.value()->wadBackup();
+    message_.setText(backup.isEmpty() ? uiText("已保存 r%1 · %2").arg(draft_->savedRevision()).arg(draft_->lastCopy())
+                                      : uiText("已合并纹理，原包备份在 %1").arg(backup));
+    const auto warning = maintainBackups(*staged.value());
+    if (!warning.isEmpty()) message_.setText(warning+" · "+message_.text());
     return true;
 }
 bool EntityStudio::importFgd(const QString& path) {
@@ -750,8 +796,14 @@ void EntityStudio::templateDialog() {
             classes << def.name;
     classes.removeDuplicates();
     classes.sort();
-    for (auto it = savedTemplates_.cbegin(); it != savedTemplates_.cend(); ++it)
+    for (auto it = savedTemplates_.cbegin(); it != savedTemplates_.cend(); ++it) {
         cls.addItem(uiText("模板 · ") + it.key(), it.key());
+        for (const auto& [key, value] : it.value()) {
+            if (key.compare("classname", Qt::CaseInsensitive) != 0) continue;
+            cls.setItemData(cls.count() - 1, value, fgdClassNameRole);
+            break;
+        }
+    }
     for (const auto& classname : classes) {
         auto def = fgd_.classes().constFind(classname.toLower());
         if (def == fgd_.classes().cend() || def->kind == "pointclass")
@@ -763,6 +815,7 @@ void EntityStudio::templateDialog() {
                                            : TemplateFields{{"classname", cls.currentText()}};
     };
     QLabel preview;
+    preview.setObjectName("templatePreview");
     plain(preview);
     auto showPreview = [&] {
         const auto pairs = explicitFields();
@@ -774,7 +827,7 @@ void EntityStudio::templateDialog() {
     connect(&cls, &QComboBox::currentIndexChanged, &dialog, showPreview);
     showPreview();
     QLineEdit origin, name, target;
-    form.addRow(uiText("模板或实体类"), &cls);
+    form.addRow(uiText("模板或实体类"), fgdClassField(cls, fgd_));
     form.addRow(uiText("将写入的字段"), &preview);
     form.addRow(uiText("位置（origin）"), &origin);
     form.addRow(uiText("目标名称（targetname）"), &name);
@@ -842,7 +895,7 @@ void EntityStudio::placeAsset(const QString& name) {
     origin.setObjectName("assetOrigin");
     angles.setObjectName("assetAngles");
     form.addRow(uiText("操作"), &action);
-    form.addRow(uiText("点实体类"), &classes);
+    form.addRow(uiText("点实体类"), fgdClassField(classes,fgd_));
     form.addRow(fieldName, &value);
     form.addRow(uiText("位置（origin）"), &origin);
     form.addRow(uiText("角度（angles）"), &angles);

@@ -2,6 +2,7 @@
 #include "core/project/result.h"
 #include <QJsonObject>
 #include <QUrl>
+#include <QVersionNumber>
 
 namespace gams::updates {
 inline constexpr char releasesUrl[] = "https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/";
@@ -19,6 +20,10 @@ struct Feed {
     Release app;
     QList<Release> compilers;
 };
+QUrl compilerApi(const QString& name);
+QVersionNumber compilerVersion(const QString& tag);
+Release githubCompiler(const QString& name, const QByteArray& json);
+QList<Release> pinnedCompilers(const QByteArray& json);
 Result<Feed> readFeed(const QByteArray& envelope);
 Result<Feed> readFeed(const QByteArray& envelope, const QByteArray& trustedModulus,
                       WindowsArch arch = WindowsArch::X64);

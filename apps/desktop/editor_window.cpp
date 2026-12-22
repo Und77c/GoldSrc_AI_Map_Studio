@@ -1,5 +1,8 @@
 #include "ui_language.h"
 #include "diagnostics.h"
+#include "qa_trace.h"
+#include "backup_retention.h"
+#include "history_log.h"
 #include "game_resources.h"
 #include "installed_game_models.h"
 #include "resource_browser.h"
@@ -49,7 +52,6 @@
 #include <QColorDialog>
 #include <QDialogButtonBox>
 #include <QFormLayout>
-#include <QTemporaryFile>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
@@ -417,7 +419,7 @@ QPixmap texturePreview(const QImage& image) {
     return tile;
 }
 }
-Result<QString> Window::importTextureImage(const QString& path, QString name, const QString& directory) {
+Result<QString> Window::importTextureImage(const QString& path, QString name, const QString&) {
     const auto input=readTextureInput(path);
     if (!input) return input.error();
     name=name.trimmed().toUpper();
@@ -428,31 +430,22 @@ Result<QString> Window::importTextureImage(const QString& path, QString name, co
     }
     const auto bytes = wad::fromImage(input.value().image, name);
     if (!bytes) return bytes.error();
-    const auto result=storeTextureImage(bytes.value(),name,directory);
+    const auto result=storeTextureImage(bytes.value(),name);
     if (result) editor->selectMaterial(name);
     return result;
 }
-Result<QString> Window::storeTextureImage(const QByteArray& bytes,const QString& name,const QString& directory) {
-    if (!studio.activeDraft() || !QFileInfo(directory).isDir() || gameTree(QFileInfo(directory).canonicalFilePath()))
-        return Error{"wad.import",uiText("请选择游戏目录之外的工程文件夹。"),directory};
+Result<QString> Window::storeTextureImage(const QByteArray& bytes,const QString& name) {
+    auto* draft = studio.activeDraft();
+    if (!draft) return Error{"wad.import",uiText("请先打开地图。"),name};
     if (editor->hasMaterial(name))
         return Error{"wad.name", uiText("地图已加载同名纹理，请更换纹理名。"), name};
-    QDir dir(directory);
-    const auto textureDir = dir.canonicalPath() + "/gams_textures";
-    if (!dir.mkpath("gams_textures") || !dir.cd("gams_textures") ||
-        dir.canonicalPath().compare(textureDir, Qt::CaseInsensitive) || gameTree(dir.canonicalPath()))
-        return Error{"wad.import", uiText("无法创建工程纹理目录。"), directory};
-    const auto output = dir.filePath("gams_" + name + ".wad");
-    QTemporaryFile file(dir.filePath("import-XXXXXX.tmp"));
-    if (!file.open() || file.write(bytes) != bytes.size() || !file.flush())
-        return Error{"wad.write", file.errorString(), output};
-    file.close();
-    if (!file.rename(output))
-        return Error{"wad.write", uiText("未写入纹理包，请检查是否有同名 WAD 以及目录是否可写。"), output};
-    const auto added = addMapWad(output);
-    if (!added)
-        return added.error();
-    file.setAutoRemove(false);
+    wad::ImagePack pack;
+    const auto converted = pack.append(bytes);
+    if (!converted) return converted.error();
+    const auto output = draft->stageTextureWad(name,pack.finish());
+    if (!output) return output.error();
+    const auto added = addMapWad(output.value());
+    if (!added) return added.error();
     return output;
 }
 QString Window::chooseTextureImage(QWidget* parent) {
@@ -467,12 +460,11 @@ QString Window::chooseTextureImage(QWidget* parent) {
     QLabel limits(uiText("PNG、JPEG、BMP，原图最多 3200 万像素。输出宽高须为 16 的倍数，每边 16–512 像素。"));
     limits.setWordWrap(true);
     form.addRow(&limits);
-    QHBoxLayout files,folders;
-    QLineEdit file,name,folder;
+    QHBoxLayout files;
+    QLineEdit file,name;
     file.setObjectName("textureImagePath");
     name.setObjectName("textureImageName");
-    folder.setReadOnly(true);
-    QPushButton browse(uiText("选择图片…")),destination(uiText("浏览…"));
+    QPushButton browse(uiText("选择图片…"));
     files.addWidget(&file);
     files.addWidget(&browse);
     form.addRow(uiText("图片"),&files);
@@ -530,12 +522,9 @@ QString Window::chooseTextureImage(QWidget* parent) {
     QLabel naming(uiText("最多 15 位，可用英文字母、数字、下划线和加减号。自动添加的 ! 或 { 也占一位。"));
     naming.setWordWrap(true);
     form.addRow(&naming);
-    const auto mapDir=QFileInfo(studio.openedPath()).absolutePath();
-    const bool useImageDir=mapDir==untitled.path() || gameTree(mapDir);
-    if (!useImageDir) folder.setText(mapDir);
-    folders.addWidget(&folder);
-    folders.addWidget(&destination);
-    form.addRow(uiText("纹理保存目录"),&folders);
+    QLabel storage(uiText("保存地图时，已有的 GAMS 自定义包会先备份再合并。其他同名 WAD 需另取名。"));
+    storage.setWordWrap(true);
+    form.addRow(&storage);
     QLabel message;
     message.setObjectName("textureImportStatus");
     message.setTextFormat(Qt::PlainText);
@@ -558,10 +547,8 @@ QString Window::chooseTextureImage(QWidget* parent) {
         if (!input.image.isNull() && problem.isEmpty()) {
             if (!wad::validImageTextureName(label) || (prefix.isEmpty() && (label.startsWith('!') || label.startsWith('{'))))
                 problem=uiText("请输入符合限制的纹理名。");
-            else if (editor->hasMaterial(label) || QFileInfo::exists(QDir(folder.text()).filePath("gams_textures/gams_"+label+".wad")))
+            else if (editor->hasMaterial(label))
                 problem=uiText("已有同名纹理，请换一个名称。");
-            else if (folder.text().isEmpty() || !QFileInfo(folder.text()).isDir() || gameTree(folder.text()))
-                problem=uiText("请选择游戏目录之外的工程文件夹。");
         }
         message.setText(problem.isEmpty() && !input.image.isNull() && label != name.text()
                         ? uiText("写入名称为 %1").arg(label) : problem);
@@ -603,7 +590,6 @@ QString Window::chooseTextureImage(QWidget* parent) {
         if (custom.startsWith('!') || custom.startsWith('{')) custom.remove(0, 1);
         suggested = prefix + base.left(15 - prefix.size());
         name.setText(autoName ? suggested : prefix + custom);
-        if (useImageDir && folder.text().isEmpty()) folder.setText(QFileInfo(file.text()).absolutePath());
 
         readError = type == Masked ? maskProblem(input) : QString();
         wad::ImageTextureReport report;
@@ -629,14 +615,9 @@ QString Window::chooseTextureImage(QWidget* parent) {
     connect(&kind,&QComboBox::currentIndexChanged,&dialog,[&]{ refresh(false); });
     connect(&blueKey,&QCheckBox::toggled,&dialog,[&]{ refresh(false); });
     connect(&name,&QLineEdit::textChanged,&dialog,validate);
-    connect(&folder,&QLineEdit::textChanged,&dialog,validate);
     connect(&browse,&QPushButton::clicked,&dialog,[&] {
         const auto path=QFileDialog::getOpenFileName(&dialog,uiText("选择纹理图片"),file.text(),uiText("图片 (*.png *.jpg *.jpeg *.bmp)"));
         if (!path.isEmpty()) file.setText(path);
-    });
-    connect(&destination,&QPushButton::clicked,&dialog,[&] {
-        const auto path=QFileDialog::getExistingDirectory(&dialog,uiText("选择保存纹理的工程目录"),folder.text());
-        if (!path.isEmpty()) folder.setText(path);
     });
     connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     connect(&buttons,&QDialogButtonBox::accepted,&dialog,[&] {
@@ -649,7 +630,7 @@ QString Window::chooseTextureImage(QWidget* parent) {
         fog.density = quint8(density.value());
         const auto bytes = wad::fromImage(input.image, label, fog);
         if (!bytes) { message.setText(bytes.error().message); return; }
-        const auto result=storeTextureImage(bytes.value(),label,folder.text());
+        const auto result=storeTextureImage(bytes.value(),label);
         if (!result) { message.setText(result.error().message); return; }
         added=label;
         dialog.accept();
@@ -793,6 +774,13 @@ void Window::syncEditorWads(bool reload) {
                 continue;
             auto path = knownWads.value(name.toCaseFolded());
             const auto relative=QDir::fromNativeSeparators(ref.trimmed());
+            // A project may remember another WAD with the same basename.
+            // Resolve the map's own image pack beside it before using that fallback.
+            if (!path.isEmpty() && relative==name) {
+                QFile local(QDir(roots.first()).filePath(name));
+                if (QFileInfo(local)!=QFileInfo(path) && local.open(QIODevice::ReadOnly) &&
+                    wad::ImagePack::marked(local.read(28))) path = QFileInfo(local).canonicalFilePath();
+            }
             if (relative.contains('/') || !QFileInfo(path).isFile()) {
                 for (const auto& root : roots) {
                     QFileInfo candidate(QDir(root).absoluteFilePath(relative));
@@ -1013,12 +1001,17 @@ void Window::setupEditor(QMenu* file) {
     auto* openMap = new QAction(uiText("打开地图…"), this);
     openMap->setObjectName("openEditorMap");
     file->insertAction(createAction, openMap);
-    auto* saveMap = new QAction(uiText("地图另存为…"), this);
+    auto* saveMap = new QAction(uiText("保存地图"), this);
+    saveMap->setObjectName("saveEditorMap");
     file->insertAction(createAction, saveMap);
+    auto* saveAs = new QAction(uiText("地图另存为…"),this);
+    saveAs->setObjectName("saveEditorMapAs");
+    file->insertAction(createAction,saveAs);
     file->insertSeparator(createAction);
     newMap->setShortcut(QKeySequence::New);
     openMap->setShortcut(QKeySequence::Open);
     saveMap->setShortcut(QKeySequence::Save);
+    saveAs->setShortcut(QKeySequence(Qt::CTRL|Qt::SHIFT|Qt::Key_S));
     studio.documentChanged = [this] {
         updateMapWindowTitle();
         const bool newDocument=studio.draft() && studio.draft()->documentId()!=wadDocument;
@@ -1052,6 +1045,7 @@ void Window::setupEditor(QMenu* file) {
     connect(openMap, &QAction::triggered, this, [this] { chooseMapFiles(false); });
     studio.chooseMaps = [this] { chooseMapFiles(true); };
     connect(saveMap, &QAction::triggered, this, [this] { saveEditorCopy(false,true); });
+    connect(saveAs, &QAction::triggered, this, [this] { saveEditorCopy(false,true,true); });
     auto* edit = menuBar()->addMenu(uiText("编辑(&E)"));
     auto* undo = edit->addAction(uiText("撤销"));
     undo->setShortcut(QKeySequence::Undo);
@@ -1346,7 +1340,7 @@ void Window::setupEditor(QMenu* file) {
             return;
         }
         flushLog();
-        auto saved = writeFile(path, console.toPlainText().toUtf8());
+        auto saved = historyLog::save(console, path);
         if (!saved) QMessageBox::warning(this, uiText("导出消息日志"), saved.error().message);
     });
     auto* windows = menuBar()->addMenu(uiText("窗口(&W)"));
@@ -1390,13 +1384,8 @@ void Window::setupEditor(QMenu* file) {
     editor->lessonBuild = &lastEditorBuild;
     editor->compilerIssues = [this] { return lastEditorBuild.summary(studio.activeDraft()); };
     if (mapWorkspace) {
-        const auto practiceWindow = [this](LessonCourse course, bool room, bool inChat, bool beginner,
-                                            bool tools = false, std::optional<int> demo = {}) {
-            const auto plan = !beginner && inChat && course == LessonCourse::FirstMap ? editor->currentRoomPlan() : 0u;
-            const auto stages = !beginner && inChat && !room ? editor->remainingStages() : QList<LessonCourse>{};
+        const auto openSample = [this](const QString& file) -> Window* {
             auto result = mapWorkspace->open([=](Window& target) -> Result<bool> {
-                const auto file = tools ? QStringLiteral("tool-practice.map") :
-                                  room ? QStringLiteral("door-walk.map") : lessonInfo(course).practice;
                 if (file.isEmpty()) {
                     if (!target.studio.activeDraft()) return Error{"lesson.new", uiText("无法打开练习图。"), {}};
                     return true;
@@ -1413,21 +1402,33 @@ void Window::setupEditor(QMenu* file) {
             });
             if (!result) {
                 QMessageBox::warning(this, uiText("互动跟练…"), result.error().message);
-                return false;
+                return nullptr;
             }
-            auto* target = result.value()->editor;
+            return result.value();
+        };
+        const auto practiceWindow = [this,openSample](LessonCourse course, bool room, bool inChat, bool beginner,
+                                            bool tools = false, std::optional<int> demo = {}, unsigned examplePlan = 0) {
+            const auto plan = !beginner && inChat && course == LessonCourse::FirstMap ? editor->currentRoomPlan() : 0u;
+            const auto stages = !beginner && inChat && !room ? editor->remainingStages() : QList<LessonCourse>{};
+            auto* page = openSample(tools ? QStringLiteral("tool-practice.map") :
+                                    room ? QStringLiteral("door-walk.map") : lessonInfo(course).practice);
+            if (!page) return false;
+            auto* target = page->editor;
             // Saved layouts restore on the first event loop turn and can hide the assistant.
             if (demo && tools) {
-                const auto* draft = result.value()->studio.activeDraft();
+                const auto* draft = page->studio.activeDraft();
                 if (!draft) return false;
-                QTimer::singleShot(0, target, [page = result.value(), target, id = draft->documentId(),
+                QTimer::singleShot(0, target, [page, target, id = draft->documentId(),
                                                revision = draft->revision(), tool = *demo] {
                     const auto* current = page->studio.activeDraft();
                     if (!current || current->documentId() != id || current->revision() != revision ||
                         page->mapWorkspace->activeDocument() != page) return;
                     ToolPractice::demonstrate(*target, tool);
                 });
-            } else if (beginner) QTimer::singleShot(0, target, tools ? &MapEditor::startToolPractice : &MapEditor::startBeginnerPractice);
+            } else if (beginner) QTimer::singleShot(0, target, [target, tools, examplePlan] {
+                if (tools) target->startToolPractice();
+                else target->startBeginnerPractice(examplePlan);
+            });
             else {
                 target->frame();
                 target->startPractice(course, room, inChat, plan, stages);
@@ -1441,6 +1442,22 @@ void Window::setupEditor(QMenu* file) {
         beginnerGuide->setObjectName("openBeginnerGuide");
         auto* panel = static_cast<AssistantQuestions*>(findChild<QDockWidget*>("assistantQuestions"));
         panel->setGuideAction(beginnerGuide);
+        panel->openPointLinkPractice = [openSample] {
+            auto* page = openSample("point-link.map");
+            if (!page) return false;
+            const auto* draft = page->studio.activeDraft();
+            if (!draft) return false;
+            QTimer::singleShot(0, page, [page,id=draft->documentId(),revision=draft->revision()] {
+                const auto* current = page->studio.activeDraft();
+                if (current && current->documentId()==id && current->revision()==revision &&
+                    page->mapWorkspace->activeDocument()==page) page->editor->startPointLinkPractice();
+            });
+            return true;
+        };
+        panel->setExampleLauncher([practiceWindow](LessonCourse course, unsigned plan) {
+            const bool door = course == LessonCourse::Door;
+            return practiceWindow(course, door, true, !door, false, {}, plan);
+        });
         panel->openToolDemo = [practiceWindow](int tool) {
             return practiceWindow(LessonCourse::FirstMap, false, true, true, true, tool);
         };
@@ -1527,7 +1544,35 @@ void Window::setupEditor(QMenu* file) {
     editor->previewChanged();
     QTimer::singleShot(0, editor, [this] { editor->frame(); });
 }
-bool Window::saveEditorCopy(bool repeat, bool shortcut) {
+void Window::finishMapSave(const PendingMapCopy& saved, MapSaveMode saveMode, const QString& path, bool refresh) {
+#ifdef GAMS_QA_TRACE
+    if (auto* log = QaTrace::forWidget(this)) log->action("save_complete",int(saveMode));
+#endif
+    if (saveMode==MapSaveMode::FirstSave) {
+        studio.adoptSavedMap();
+        refreshEditorRoots();
+    }
+    if (refresh || saveMode!=MapSaveMode::Copy) studio.refreshDraft();
+    else {
+        updateMapWindowTitle();
+        editor->refresh();
+    }
+    recordOperation("export");
+    QStringList backups;
+    if (!saved.mapBackup().isEmpty()) backups << QDir::toNativeSeparators(saved.mapBackup());
+    if (!saved.wadBackup().isEmpty()) backups << QDir::toNativeSeparators(saved.wadBackup());
+    auto message = uiText("已保存 ") + QDir::toNativeSeparators(path);
+    if (!backups.isEmpty()) message += uiText(" · 备份 %1").arg(backups.join(" · "));
+    const auto warning = maintainBackups(saved);
+    if (!warning.isEmpty()) message = warning+" · "+message;
+    statusBar()->showMessage(message);
+}
+
+bool Window::saveEditorCopy(bool repeat, bool shortcut, bool saveAs) {
+#ifdef GAMS_QA_TRACE
+    QaOperation trace(this,saveAs ? "save_as" : repeat ? "save_copy" : "save_map");
+    trace.result = "not_saved";
+#endif
     auto* draft = studio.activeDraft();
     if (!draft)
         return false;
@@ -1546,7 +1591,14 @@ bool Window::saveEditorCopy(bool repeat, bool shortcut) {
         if (QFileInfo(dir).isDir()) start = dir;
     }
     if (studio.isImported()) start = QFileInfo(current).dir().filePath(QFileInfo(current).completeBaseName() + "-goldsrc.map");
-    QString name;
+    const auto source = QFileInfo(draft->sourcePath());
+    const bool chooseFile = saveAs || studio.isImported() || source.absolutePath()==untitled.path() ||
+                            source.suffix().compare("map",Qt::CaseInsensitive)!=0 ||
+                            gameTree(source.canonicalPath()) || source.isSymLink() ||
+                            (source.exists() && !source.isWritable());
+    const auto saveMode = repeat ? MapSaveMode::Copy :
+                      chooseFile ? MapSaveMode::FirstSave : MapSaveMode::Current;
+    QString name = saveMode==MapSaveMode::Current ? draft->sourcePath() : QString{};
     if (repeat && !draft->lastCopy().isEmpty()) {
         const QFileInfo previous(draft->lastCopy());
         auto base = previous.completeBaseName();
@@ -1576,7 +1628,7 @@ bool Window::saveEditorCopy(bool repeat, bool shortcut) {
             return false;
         }
         statusBar()->showMessage(uiText("正在保存移动后的地图…"));
-        editor->saveSelectionSnapshot([this,name,doc](std::shared_ptr<MapDraft> snapshot) {
+        editor->saveSelectionSnapshot([this,name,doc,saveMode](std::shared_ptr<MapDraft> snapshot) {
             if (!snapshot || doc!=snapshot->documentId()) {
                 statusBar()->showMessage(uiText("操作已取消或未通过检查，未保存。"));
                 return;
@@ -1584,53 +1636,79 @@ bool Window::saveEditorCopy(bool repeat, bool shortcut) {
             using Saved = Result<std::shared_ptr<PendingMapCopy>>;
             auto* work = new QFutureWatcher<Saved>(this);
             work->setObjectName("writingMovedMap");
-            connect(work,&QFutureWatcherBase::finished,this,[this,work,doc,name,previous=snapshot->lastCopy()] {
+            connect(work,&QFutureWatcherBase::finished,this,[this,work,doc,name,saveMode,snapshot,previous=snapshot->lastCopy()] {
                 work->deleteLater();
-                const auto saved = work->result();
+                auto saved = work->result();
                 auto* active = studio.activeDraft();
                 if (!active || active->documentId()!=doc) return;
+                if (!saved && (saved.error().code=="copy.wad_exists" || saved.error().code=="copy.wad_name")) {
+                    saved = studio.prepareMapCopy(*snapshot,snapshot->revision(),name,saveMode);
+                    active = studio.activeDraft();
+                    if (!active || active->documentId()!=doc) return;
+                    if (saved) {
+                        auto ok = saved.value()->publish(*snapshot,{},studio.backupOnSave);
+                        if (!ok) saved = ok.error();
+                    } else if (saved.error().code=="copy.cancelled") {
+                        statusBar()->showMessage(uiText("已取消保存。"));
+                        return;
+                    }
+                }
                 if (!saved) {
+#ifdef GAMS_QA_TRACE
+                    if (auto* log = QaTrace::forWidget(this)) log->error(saved.error().code);
+#endif
                     statusBar()->showMessage(uiText("保存失败。"));
-                    if (saved.error().code=="copy.conflict" && !editor->hasPendingEdit())
+                    if (saved.error().code=="copy.conflict" && saveMode!=MapSaveMode::Current && !editor->hasPendingEdit())
                         studio.reviewMapCopy(name);
-                    else QMessageBox::warning(this,uiText("保存地图"),saved.error().message);
+                    else QMessageBox::warning(this,uiText("保存地图"),saved.error().code=="copy.conflict"
+                        ? uiText("原地图已在外部修改，未覆盖。请另存为新文件或重新打开地图。") : saved.error().message);
                     return;
                 }
                 // A different export may have completed via the review UI.
                 // Never replace its more recent save marker with this one.
-                if (active->lastCopy()==previous && saved.value()->recordPublication(*active)) {
-                    updateMapWindowTitle();
-                    editor->refresh();
-                }
-                recordOperation("export");
-                statusBar()->showMessage(uiText("已保存 ") + name);
+                const auto before = active->revision();
+                if ((saveMode!=MapSaveMode::Copy || active->lastCopy()==previous) &&
+                    saved.value()->recordPublication(*active))
+                    finishMapSave(*saved.value(),saveMode,name,active->revision()!=before);
             });
-            work->setFuture(QtConcurrent::run([snapshot=std::move(snapshot),name,backup=studio.backupOnSave]() -> Saved {
-                auto copy = PendingMapCopy::prepare(*snapshot,snapshot->revision(),name);
+            work->setFuture(QtConcurrent::run([snapshot=std::move(snapshot),name,saveMode,backup=studio.backupOnSave]() -> Saved {
+                auto copy = PendingMapCopy::prepare(*snapshot,snapshot->revision(),name,{},saveMode);
                 if (!copy) return copy.error();
                 auto ok = copy.value()->publish(*snapshot,{},backup);
                 if (!ok) return ok.error();
                 return copy.value();
             }));
         });
+#ifdef GAMS_QA_TRACE
+        trace.result = "pending";
+#endif
         return true;
     }
-    auto copy = PendingMapCopy::prepare(*draft, draft->revision(), name);
+    auto copy = studio.prepareMapCopy(*draft, draft->revision(), name,saveMode);
     if (!copy) {
+        if (copy.error().code=="copy.cancelled") return false;
+#ifdef GAMS_QA_TRACE
+        if (trace.session) trace.session->error(copy.error().code);
+#endif
         QMessageBox::warning(this, uiText("保存地图"), copy.error().message);
         return false;
     }
+    const auto before = draft->revision();
     auto published = copy.value()->publish(*draft, {}, studio.backupOnSave);
     if (!published) {
-        if (published.error().code == "copy.conflict")
+#ifdef GAMS_QA_TRACE
+        if (trace.session) trace.session->error(published.error().code);
+#endif
+        if (published.error().code == "copy.conflict" && saveMode!=MapSaveMode::Current)
             return studio.reviewMapCopy(name);
-        QMessageBox::warning(this, uiText("保存地图"), published.error().message);
+        QMessageBox::warning(this,uiText("保存地图"),published.error().code=="copy.conflict"
+            ? uiText("原地图已在外部修改，未覆盖。请另存为新文件或重新打开地图。") : published.error().message);
         return false;
     }
-    updateMapWindowTitle();
-    editor->refresh();
-    recordOperation("export");
-    statusBar()->showMessage(uiText("已保存 ") + name);
+    finishMapSave(*copy.value(),saveMode,name,draft->revision()!=before);
+#ifdef GAMS_QA_TRACE
+    trace.result = "saved";
+#endif
     return true;
 }
 QPair<QString, QString> Window::editorBuildModes() const {

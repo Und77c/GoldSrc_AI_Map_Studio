@@ -55,6 +55,7 @@ class TutorPanel;
 enum class LessonCourse;
 class EditorMaterials;
 class MapViewport;
+class QuickShapePanel;
 class ViewportLayout;
 class SurfacePanel;
 class DistanceTool;
@@ -73,8 +74,9 @@ class MapEditor final : public QWidget {
     const BuildEvidence* lessonBuild{};
     std::function<void(LessonCourse, bool, bool)> openPractice;
     void openLessonPractice();
-    void startBeginnerPractice();
+    void startBeginnerPractice(unsigned plan = 0);
     void startToolPractice();
+    void startPointLinkPractice();
     void startPractice(LessonCourse course, bool room, bool inChat, unsigned plan = 0,
                        QList<LessonCourse> stages = {});
     QList<LessonCourse> remainingStages() const;
@@ -114,6 +116,7 @@ class MapEditor final : public QWidget {
     bool currentMaterialSource(const QString& path) const;
     bool hasMaterial(const QString& name) const;
     void selectMaterial(const QString& name);
+    Result<bool> removeImportedTexture(const QString& path, const QString& name);
     void setPreviewRadPath(const QString& path) { previewRadPath = path; }
     void frame();
     void setPerspectivePose(QVector3D eye, float yaw, float pitch, float horizontalFov);
@@ -255,6 +258,7 @@ class MapEditor final : public QWidget {
     QPointer<QWidget> lastCameraView;
     MapViewport* trackedCamera() const;
     QComboBox *tool, *grid, *pointClass, *primitive, *brushClass;
+    QuickShapePanel* quickShapes{};
     QActionGroup* toolActions{};
     QSpinBox* sides;
     QPushButton* rerollShape{};
@@ -305,6 +309,8 @@ class MapEditor final : public QWidget {
     const char* creationInstructions() const;
     std::optional<FreehandStroke> stroke;
     std::optional<StrokeExtension> strokeExtension;
+    QString extensionWarning;
+    void showExtensionError(const QString& reason);
     StrokeDragCache strokeDragCache;
     QFutureWatcherBase* strokeValidation{};
     bool confirmAfterValidation{};
@@ -412,9 +418,11 @@ class MapEditor final : public QWidget {
     QPushButton *curveButton{}, *confirmCurvesButton{}, *clearCurvesButton{}, *extendStrokeButton{};
     QPushButton* pointLinkButton{};
     QPushButton* vertexDockButton{};
-    QLabel* pointLinkHelp{};
+    QLabel *pointLinkHelp{}, *pointLinkDescription{};
+    void updatePointLinkHelp(bool missed = false);
     std::optional<QVector3D> pointLinkSource, pointLinkHover;
     int previousPrimitiveIndex{};
+    bool pointLinkPractice{};
     QWidget* curveControls{};
     QSpinBox *curveRadius{}, *curveSegments{}, *curveSwing{};
     QComboBox *curveDirection{}, *curveRoute{};
@@ -495,7 +503,9 @@ class MapEditor final : public QWidget {
     void showShape(const Result<BrushReshape>&);
     void updateCut();
     void clearShape();
+    void resetShape();
     bool commitShape();
+    bool finishShapeCommit(const Result<bool>& result, BrushKeys resultKeys);
     void choose(int id, int index);
     void changed(const Result<bool>& result);
     void updateViews(bool movingBoundsOnly = false);

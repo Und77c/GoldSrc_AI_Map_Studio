@@ -5,6 +5,8 @@
 #include "apps/desktop/window.h"
 #include "core/map_core/brush_group.h"
 #include "services/compiler/map_diagnostics.h"
+#include <QCheckBox>
+#include <QLabel>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFile>
@@ -300,6 +302,121 @@ TEST(BrushReshape, FlattenCliffBasePreservesCrestAndNeighborAndUndoesTheWholeGro
     EXPECT_EQ(draft.document().originalBytes(),before);
 }
 
+TEST(BrushReshape, BatchVertexDragMatchesSerialBytesAndRejectsAStaleLastBrush) {
+    MapDraft seed(emptyWorld());
+    ASSERT_TRUE(seed.addBox({0,0,0},{32,32,32},"TILE"));
+    const auto span = seed.document().entities().first().brushes.first().span;
+    auto raw = seed.document().originalBytes();
+    const auto block = seed.document().view(span).toByteArray()+"\n";
+    raw.replace(span.begin,span.end-span.begin,block.repeated(512));
+    const auto parsed = MapDocument::parse(raw);
+    ASSERT_TRUE(parsed);
+    MapDraft serial(parsed.value()), batch(parsed.value());
+    auto scene = BrushScene::build(batch);
+    ASSERT_EQ(scene.brushes.size(),512);
+    BrushKeys keys;
+    for (int i=0;i<512;++i) keys.insert({0,i});
+    auto points = brushCorners(scene.brushes.first());
+    const QVector3D delta(-128,0,0);
+    const auto one = BrushReshape::dragSelection(serial,scene,keys,points,delta);
+    ASSERT_TRUE(one);
+    ASSERT_TRUE(one.value().commit(serial));
+    // Additional distant points trigger batch validation without changing any hit.
+    for (int i=0;i<512;++i) points.append({float(i),1024,0});
+    const auto many = BrushReshape::dragSelection(batch,scene,keys,points,delta);
+    ASSERT_TRUE(many);
+    EXPECT_EQ(batch.document().originalBytes(),raw);
+    ASSERT_TRUE(many.value().commit(batch));
+    EXPECT_EQ(batch.document().originalBytes(),serial.document().originalBytes());
+    const auto reread = MapDocument::parse(batch.document().originalBytes());
+    ASSERT_TRUE(reread);
+    const auto& brushes = batch.document().entities().first().brushes;
+    ASSERT_EQ(brushes.size(),512);
+    for (int i=0;i<512;++i) {
+        const auto& expected = reread.value().entities().first().brushes.at(i);
+        EXPECT_EQ(brushes[i].span.begin,expected.span.begin);
+        EXPECT_EQ(brushes[i].span.end,expected.span.end);
+        EXPECT_EQ(brushes[i].faces.last().texture.begin,expected.faces.last().texture.begin);
+    }
+    ASSERT_TRUE(batch.undo());
+    EXPECT_EQ(batch.document().originalBytes(),raw);
+    keys.remove({0,511});
+    keys.insert({0,999});
+    scene.brushes.last().index = 999;
+    EXPECT_FALSE(BrushReshape::dragSelection(batch,scene,keys,points,delta));
+    EXPECT_EQ(batch.document().originalBytes(),raw);
+}
+
+TEST(BrushReshape, VertexReleaseReusesValidatedWorldAndKeepsPartialSelectionAndUndoExact) {
+    for (bool lock : {false,true}) {
+        MapDraft seed(emptyWorld());
+        ASSERT_TRUE(seed.addBox({0,0,0},{32,32,32},"TILE"));
+        ASSERT_TRUE(seed.addBox({512,32,0},{576,96,24},"FIXED"));
+        const auto span = seed.document().entities().first().brushes.first().span;
+        auto raw = seed.document().originalBytes();
+        const auto block = seed.document().view(span).toByteArray()+"\n// keep between blocks\n";
+        raw.replace(span.begin,span.end-span.begin,block.repeated(512));
+        raw += "\n{\n\"classname\" \"info_target\"\n\"origin\" \"0 10 20\"\n}\n";
+        const auto parsed = MapDocument::parse(raw);
+        ASSERT_TRUE(parsed);
+        MapDraft slow(parsed.value()), fast(parsed.value());
+        const auto scene = BrushScene::build(fast);
+        ASSERT_EQ(scene.brushes.size(),513);
+        BrushKeys moving;
+        for (int i=0;i<512;++i) moving.insert({0,i});
+        const auto points = brushCorners(scene.brushes.first());
+        const QVector3D delta(-128,8,0);
+        const auto expected = BrushReshape::dragSelection(slow,scene,moving,points,delta,true,true,lock);
+        ASSERT_TRUE(expected);
+        ASSERT_TRUE(expected.value().commit(slow));
+        const auto revision = fast.revision();
+        BrushScene prepared;
+        std::atomic_bool cancelled{true};
+        const auto aborted = BrushReshape::commitVertexTranslation(fast,scene,moving,delta,true,true,lock,true,prepared,&cancelled);
+        ASSERT_TRUE(aborted);
+        EXPECT_FALSE(aborted.value());
+        EXPECT_EQ(fast.revision(),revision);
+        EXPECT_TRUE(prepared.brushes.isEmpty());
+        const auto result = BrushReshape::commitVertexTranslation(fast,scene,moving,delta,true,true,lock,true,prepared);
+        ASSERT_TRUE(result);
+        ASSERT_TRUE(result.value());
+        EXPECT_EQ(fast.revision(),revision+1);
+        EXPECT_EQ(fast.revisionReason(),"reshape_selection");
+        EXPECT_EQ(fast.document().originalBytes(),slow.document().originalBytes());
+        const auto rebuilt = BrushScene::build(slow);
+        ASSERT_EQ(prepared.brushes.size(),rebuilt.brushes.size());
+        ASSERT_EQ(prepared.points.size(),1);
+        EXPECT_EQ(prepared.points.first().position,QVector3D(0,10,20));
+        for (int i=0;i<513;++i) {
+            const auto& a = prepared.brushes.at(i);
+            const auto& b = rebuilt.brushes.at(i);
+            EXPECT_EQ(a.low,b.low);
+            EXPECT_EQ(a.high,b.high);
+            EXPECT_EQ(a.sourceDigest,fast.document().sha256());
+            ASSERT_EQ(a.faces.size(),b.faces.size());
+            for (int j=0;j<a.faces.size();++j) {
+                EXPECT_EQ(a.faces[j].vertices,b.faces[j].vertices);
+                EXPECT_EQ(a.faces[j].shift,b.faces[j].shift);
+                EXPECT_EQ(a.faces[j].texture,b.faces[j].texture);
+            }
+        }
+        BrushScene unused;
+        const auto stale = BrushReshape::commitVertexTranslation(fast,scene,moving,delta,true,true,lock,true,unused);
+        EXPECT_FALSE(stale && stale.value());
+        EXPECT_EQ(fast.revision(),revision+1);
+        ASSERT_TRUE(fast.undo());
+        EXPECT_EQ(fast.document().originalBytes(),raw);
+        moving.insert({0,512});
+        // Only the last brush exceeds the limit. Earlier slices must stay private.
+        const auto failed = BrushReshape::commitVertexTranslation(fast,scene,moving,{32400,0,0},true,true,lock,true,unused);
+        EXPECT_FALSE(failed);
+        EXPECT_EQ(fast.document().originalBytes(),raw);
+        EXPECT_TRUE(unused.brushes.isEmpty());
+        ASSERT_TRUE(fast.redo());
+        EXPECT_EQ(fast.document().originalBytes(),slow.document().originalBytes());
+    }
+}
+
 TEST(BrushReshape, FlattenBaseRejectsAnEdgeSharedWithTheTopWithoutPartialEdits) {
     MapDraft draft(emptyWorld());
     ASSERT_TRUE(draft.addBox({-64,-32,-16}, {0,32,32}, "CLIFF"));
@@ -438,7 +555,10 @@ TEST(VertexDock, OneClickFitsTheWholeNearRowOfA64BrushCliffAndUndoesTogether) {
     auto at = [&](float x, float y) {
         return QPoint(qRound(top->width() * .5 + x * scale), qRound(top->height() * .5 - (y - 12) * scale));
     };
-    QTest::mousePress(top, Qt::LeftButton, {}, at(-105, 2));
+    // Start outside the five-pixel pick radius of the narrow CLOSER strip,
+    // even when fitting the view to a small high-DPI pane.
+    const auto margin = std::max(9.f, 6.f / scale);
+    QTest::mousePress(top, Qt::LeftButton, {}, at(-96 - margin, 2));
     QTest::mouseRelease(top, Qt::LeftButton, {}, at(105, 78));
     ASSERT_TRUE(dock && dock->isVisible());
     const auto original = draft.document().originalBytes();
@@ -1050,6 +1170,241 @@ TEST(BrushReshape, PreservingMergeRevisitsPairsAfterBothRowsAreComplete) {
     EXPECT_EQ(scene.brushes.first().low, QVector3D(0, 0, 0));
     EXPECT_EQ(scene.brushes.first().high, QVector3D(96, 64, 32));
 }
+TEST(BrushReshape, HollowTerrainPreservesExteriorAndLeavesSharedFacesOpen) {
+    for (auto shape : {BrushPrimitive::Mountain,BrushPrimitive::Cliff})
+        for (bool grid : {false,true}) {
+            SCOPED_TRACE(int(shape));
+            SCOPED_TRACE(grid);
+            MapDraft d(emptyWorld(grid));
+            ASSERT_TRUE(d.addPrimitive(shape,{0,0,0},{384,256,160},2,8,"GRID",grid,false,1.,17));
+            ASSERT_TRUE(d.addBox({0,0,-16},{384,256,0},"BRICK"));
+            ASSERT_TRUE(d.addPrimitive(shape,{512,0,0},{896,256,160},2,8,"ROCK",grid,false,1.,17));
+            const auto bytes = d.document().originalBytes();
+            const auto scene = BrushScene::build(d);
+            ASSERT_EQ(scene.brushes.size(),129);
+            const auto patch = connectedTerrain(d,scene,{{0,27}});
+            ASSERT_EQ(patch.columns.size(),64);
+            EXPECT_EQ(patch.perimeter.size(),24);
+            EXPECT_TRUE(connectedTerrain(d,scene,{{0,27},{0,66}}).columns.empty());
+            EXPECT_TRUE(connectedTerrain(d,scene,{{0,64}}).columns.empty());
+            EXPECT_FALSE(BrushReshape::hollowTerrain(d,scene,patch,80));
+            auto plan = BrushReshape::hollowTerrain(d,scene,patch,16);
+            ASSERT_TRUE(plan) << plan.error().message.toStdString();
+            EXPECT_EQ(d.document().originalBytes(),bytes);
+            ASSERT_TRUE(plan.value().commit(d));
+            EXPECT_FALSE(BrushReshape::hollowTerrain(d,BrushScene::build(d),patch,16));
+            const auto parsed = MapDocument::parse(d.document().originalBytes());
+            ASSERT_TRUE(parsed);
+            MapDraft reopened(parsed.value());
+            const auto result = BrushScene::build(reopened);
+            ASSERT_EQ(result.omitted,0);
+            const int count = int(plan.value().resultSelection().size());
+            ASSERT_EQ(result.brushes.size(),count+65);
+            const auto& brushes = reopened.document().entities().first().brushes;
+            for (int i = 0; i < count; ++i) {
+                EXPECT_FALSE(isGeneratedTerrainBrush(reopened.document().view(brushes[i].span)));
+                EXPECT_TRUE(convexBrushVolume(brushes[i]).has_value());
+                const auto findings = checkBrushInput(brushes[i],0,i);
+                EXPECT_TRUE(findings.empty()) << i << " " << findings.first().description.toStdString();
+            }
+            const auto original = MapDocument::parse(bytes).value();
+            for (int i = 0; i < 65; ++i)
+                EXPECT_EQ(reopened.document().view(brushes[count+i].span),
+                          original.view(original.entities().first().brushes[64+i].span));
+            auto occupied = [&](QVector3D p) {
+                int hits = 0;
+                for (int i = 0; i < count; ++i) {
+                    const auto& b = result.brushes[i];
+                    if (std::all_of(b.faces.begin(),b.faces.end(),[&](const auto& f) {
+                        return QVector3D::dotProduct(f.inward,p) >= f.distance-.001f;
+                    })) ++hits;
+                }
+                return hits;
+            };
+            int seams = 0;
+            for (int i = 0; i < 64; ++i) {
+                for (const auto& f : scene.brushes[i].faces) {
+                    const bool roof = f.inward.z() < 0;
+                    if (!roof && (f.inward.z() != 0 || f.vertices.size() != 4)) continue;
+                    QVector3D p;
+                    for (auto v : f.vertices) p += v;
+                    p /= float(f.vertices.size());
+                    if (p.x() < 15.99f || p.x() > 368.01f || p.y() < 15.99f || p.y() > 240.01f) {
+                        if (roof && p.z() > 33) EXPECT_EQ(occupied(p - QVector3D(0,0,17)),1);
+                        continue;
+                    }
+                    if (p.x() < 16.01f || p.x() > 367.99f || p.y() < 16.01f || p.y() > 239.99f) continue;
+                    if (!roof) {
+                        if (p.z() > 16.1f) {
+                            EXPECT_EQ(occupied(p),0);
+                            ++seams;
+                        }
+                    } else if (p.z() > 33) {
+                        EXPECT_EQ(occupied(p + QVector3D(0,0,1)),0);
+                        EXPECT_EQ(occupied(p - QVector3D(0,0,8)),1);
+                        EXPECT_EQ(occupied(p - QVector3D(0,0,17)),0);
+                        EXPECT_EQ(occupied({p.x(),p.y(),8}),1);
+                    }
+                }
+            }
+            EXPECT_GT(seams,40);
+            qInfo() << primitiveTag(shape) << "grid" << grid << "pieces" << count << "open samples" << seams;
+            ASSERT_TRUE(d.undo());
+            EXPECT_EQ(d.document().originalBytes(),bytes);
+            ASSERT_TRUE(d.redo());
+            EXPECT_EQ(d.document().originalBytes(),parsed.value().originalBytes());
+        }
+}
+TEST(BrushReshape, HollowTerrainRejectsMissingRimAndOverlappingColumns) {
+    MapDraft d(emptyWorld());
+    ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Mountain,{0,0,0},{384,256,160},2,8,"GRID",true,false,1.,17));
+    const auto scene = BrushScene::build(d);
+    auto patch = connectedTerrain(d,scene,{{0,27}});
+    ASSERT_EQ(patch.columns.size(),64);
+    const auto& brushes = d.document().entities().first().brushes;
+    QMap<int,MapBrush> columns;
+    for (const auto& key : patch.columns) columns.insert(key.second,brushes[key.second]);
+    QList<QPair<int,int>> rim;
+    for (const auto& side : patch.perimeter) rim.append({side[1],side[2]});
+    EXPECT_TRUE(validHollowTerrain(columns,rim));
+    columns.insert(64,brushes.first());
+    EXPECT_FALSE(validHollowTerrain(columns,rim));
+    patch.perimeter.removeLast();
+    EXPECT_FALSE(BrushReshape::hollowTerrain(d,scene,patch,16));
+}
+TEST(BrushReshape, HollowTerrainAwayFromOrigin) {
+    for (int seed : {0,17,37}) for (bool grid : {false,true}) {
+        SCOPED_TRACE(seed);
+        SCOPED_TRACE(grid);
+        MapDraft d(emptyWorld());
+        ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Mountain,{-4096,2048,128},{-3072,2560,512},
+                                   2,12,"GRID",grid,false,1.,seed));
+        const auto scene = BrushScene::build(d);
+        const auto patch = connectedTerrain(d,scene,{{0,37}});
+        ASSERT_EQ(patch.columns.size(),96);
+        EXPECT_EQ(patch.perimeter.size(),32);
+        auto plan = BrushReshape::hollowTerrain(d,scene,patch,16);
+        ASSERT_TRUE(plan) << plan.error().message.toStdString();
+        ASSERT_TRUE(plan.value().commit(d));
+        EXPECT_EQ(BrushScene::build(d).omitted,0);
+    }
+}
+TEST(BrushReshape, HollowCurvedRidge) {
+    MapDraft d(emptyWorld());
+    FreehandStroke stroke;
+    stroke.points = {{0,0},{180,36},{360,0}};
+    stroke.terrain = StrokeTerrain::Mountain;
+    stroke.width = 160;
+    stroke.depth = 128;
+    stroke.integerPoints = true;
+    ASSERT_TRUE(d.addFreehand(stroke,"GRID"));
+    auto scene = BrushScene::build(d);
+    const auto patch = connectedTerrain(d,scene,{{0,3}});
+    ASSERT_EQ(patch.columns.size(),scene.brushes.size());
+    auto plan = BrushReshape::hollowTerrain(d,scene,patch,12);
+    ASSERT_TRUE(plan) << plan.error().message.toStdString();
+    ASSERT_TRUE(plan.value().commit(d));
+    EXPECT_FALSE(d.document().originalBytes().contains("// GAMS-RIDGE-"));
+    const auto result = BrushScene::build(d);
+    EXPECT_EQ(result.omitted,0);
+    int seams = 0;
+    for (const auto& b : scene.brushes) {
+        for (const auto& face : b.faces) {
+            if (face.inward.z() != 0) continue;
+            QVector3D p;
+            for (auto v : face.vertices) p += v;
+            p /= float(face.vertices.size());
+            if (p.x() < 100 || p.x() > 260 || std::abs(p.y()-30) > 20 || p.z() < 14) continue;
+            for (const auto& piece : result.brushes)
+                ASSERT_FALSE(std::all_of(piece.faces.begin(),piece.faces.end(),[&](const auto& f) {
+                    return QVector3D::dotProduct(f.inward,p) >= f.distance-.001f;
+                }));
+            ++seams;
+        }
+    }
+    EXPECT_GT(seams,4);
+}
+TEST(BrushReshape, HollowMountainFromOneClickOrGroup) {
+    for (bool grouped : {false, true}) {
+        SCOPED_TRACE(grouped);
+        Window w;
+        w.show();
+        QApplication::processEvents();
+        auto* editor = static_cast<MapEditor*>(w.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+        auto& d = *studio->activeDraft();
+        ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Mountain, {0,0,0}, {384,256,160}, 2,8,"GRID",true,false,1.,17));
+        studio->refreshDraft();
+        if (grouped) {
+            BrushKeys group;
+            for (const auto& b : editor->brushScene().brushes) group.insert({b.entity,b.index});
+            ASSERT_TRUE(BrushSelection::setGroup(d,editor->brushScene(),group,QUuid::createUuid()));
+            studio->refreshDraft();
+        }
+        const auto bytes = d.document().originalBytes();
+        editor->frame();
+        auto* top = editor->findChild<QWidget*>("topView");
+        QTest::mouseClick(top,Qt::LeftButton,{},top->rect().center()+QPoint(4,7));
+        auto* button = editor->findChild<QPushButton*>("hollowBrushButton");
+        ASSERT_TRUE(button && button->isEnabled());
+        for (bool cancel : {true,false}) {
+            w.activateWindow();
+            top->setFocus();
+            QApplication::processEvents();
+            bool visited = false;
+            QTimer::singleShot(0,&w,[&] {
+                auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                if (!dlg) return;
+                visited = true;
+                auto* whole = dlg->findChild<QCheckBox*>("hollowTerrain");
+                if (!whole) {
+                    ADD_FAILURE() << "Missing connected terrain option";
+                    dlg->reject();
+                    return;
+                }
+                EXPECT_TRUE(whole->isChecked());
+                EXPECT_TRUE(whole->text().contains("64"));
+                EXPECT_EQ(whole->isEnabled(),!grouped);
+                auto* direction = dlg->findChild<QComboBox*>("wallDirection");
+                EXPECT_FALSE(direction->isEnabled());
+                if (!grouped) {
+                    whole->click();
+                    EXPECT_TRUE(direction->isEnabled());
+                    whole->click();
+                }
+                auto* thickness = dlg->findChild<QSpinBox*>("wallThickness");
+                auto* ok = dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+                thickness->setValue(81);
+                EXPECT_FALSE(ok->isEnabled());
+                thickness->setValue(16);
+                EXPECT_TRUE(ok->isEnabled()) << dlg->findChild<QLabel*>("hollowSummary")->text().toStdString();
+                const auto shot = qEnvironmentVariable("GAMS_HOLLOW_SHOT");
+                if (!shot.isEmpty() && cancel && !grouped) EXPECT_TRUE(dlg->grab().save(shot));
+                EXPECT_EQ(d.document().originalBytes(),bytes);
+                if (cancel || !ok->isEnabled()) dlg->reject();
+                else ok->click();
+            });
+            if (cancel) button->click();
+            else QTest::keyClick(top,Qt::Key_H,Qt::ControlModifier);
+            ASSERT_TRUE(visited);
+            if (cancel) EXPECT_EQ(d.document().originalBytes(),bytes);
+        }
+        const auto scene = BrushScene::build(d);
+        EXPECT_EQ(scene.omitted,0);
+        EXPECT_GT(scene.brushes.size(),64);
+        auto filled = [&](QVector3D p) {
+            return std::any_of(scene.brushes.begin(),scene.brushes.end(),[&](const auto& b) {
+                return std::all_of(b.faces.begin(),b.faces.end(),[&](const auto& f) {
+                    return QVector3D::dotProduct(f.inward,p) >= f.distance - .001f;
+                });
+            });
+        };
+        EXPECT_FALSE(filled({192,128,40}));
+        EXPECT_TRUE(filled({192,128,8}));
+        editor->undo(false);
+        EXPECT_EQ(d.document().originalBytes(),bytes);
+    }
+}
 TEST(BrushReshape, HollowShellIsTheOuterBrushMinusItsInset) {
     for (auto direction : {ShellDirection::Inward, ShellDirection::Outward})
         for (bool valve : {false, true})
@@ -1107,6 +1462,52 @@ TEST(BrushReshape, HollowShellIsTheOuterBrushMinusItsInset) {
                 EXPECT_EQ(BrushScene::build(draft).brushes.size(), original.faces.size());
             }
 }
+TEST(BrushReshape, HollowChecksCoverageEvenWhenOverlapAndGapHaveEqualVolumes) {
+    MapDraft d(emptyWorld());
+    auto box = [&](std::array<double,3> low, std::array<double,3> high) {
+        EXPECT_TRUE(d.addBox(low,high,"GRID"));
+        return d.document().entities().first().brushes.last();
+    };
+    const auto outer = box({0,0,0},{128,128,128});
+    const auto cavity = box({16,16,16},{112,112,112});
+    const HollowBoundary shell{outer,&cavity,{}};
+    QList<MapBrush> walls{box({0,0,0},{128,128,16}), box({0,0,112},{128,128,128}),
+                          box({0,0,16},{16,128,112}), box({112,0,16},{128,128,112}),
+                          box({16,0,16},{112,16,112}), box({16,112,16},{112,128,112})};
+    EXPECT_EQ(shell.check(walls), HollowIssue::None);
+    const auto top = walls.takeAt(1);
+    EXPECT_EQ(shell.check(walls), HollowIssue::Opening);
+    walls.prepend(walls.first()); // Missing roof, doubled floor.
+    EXPECT_EQ(shell.check(walls), HollowIssue::Overlap);
+    walls[0] = box({0,0,113},{128,128,129});
+    EXPECT_EQ(shell.check(walls), HollowIssue::Outside);
+    walls[0] = top;
+    walls.removeLast();
+    const auto open = box({16,16,16},{112,128,112});
+    const HollowBoundary missingSide{outer,&open,{}};
+    EXPECT_EQ(missingSide.check(walls), HollowIssue::Opening);
+}
+QByteArray repeatedHollowFace() {
+    MapDraft seed(emptyWorld());
+    EXPECT_TRUE(seed.addBox({0,0,0}, {256,256,160}, "GRID"));
+    const auto& src = seed.document();
+    const auto& face = src.entities().first().brushes.first().faces.first();
+    auto raw = src.originalBytes();
+    raw.insert(face.span.begin, src.view(face.span).toByteArray() + "\n");
+    return raw;
+}
+TEST(BrushReshape, HollowRejectsRepeatedSurfaceBeforeCutting) {
+    const auto raw = repeatedHollowFace();
+    MapDraft draft(MapDocument::parse(raw).value());
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(), 1);
+    for (auto direction : {ShellDirection::Inward, ShellDirection::Outward}) {
+        const auto plan = BrushReshape::hollow(draft, scene.brushes.first(), 16, direction);
+        ASSERT_FALSE(plan);
+        EXPECT_TRUE(plan.error().message.contains("重复面"));
+    }
+    EXPECT_EQ(draft.document().originalBytes(), raw);
+}
 TEST(BrushReshape, HollowRejectsOverflowAndKeepsBrushEntityOwnership) {
     MapDraft d(emptyWorld());
     ASSERT_TRUE(d.addBox({32600, 0, 0}, {32768, 64, 80}, "GRID"));
@@ -1125,6 +1526,235 @@ TEST(BrushReshape, HollowRejectsOverflowAndKeepsBrushEntityOwnership) {
     EXPECT_TRUE(d.document().entities()[0].brushes.isEmpty());
     EXPECT_EQ(d.document().entities()[d.rowOfEntity(id)].brushes.size(), 6);
     EXPECT_EQ(d.firstValue(id, "classname"), "func_wall");
+}
+TEST(BrushReshape, HollowStandingHullUsesSlopesAndOffCentreSpace) {
+    MapDraft d(emptyWorld());
+    ASSERT_TRUE(d.addBox({0,0,0},{64,64,103},"GRID"));
+    ASSERT_TRUE(d.addBox({0,0,0},{63,64,104},"GRID"));
+    ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Wedge,{0,0,0},{96,96,96},2,4,"GRID"));
+    ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Wedge,{0,0,0},{256,96,128},2,4,"GRID"));
+    ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Rock,{0,0,0},{48,48,80},2,8,"GRID",true,false,1.,37));
+    ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Rock,{-215,-207,0},{215,207,160},2,32,"GRID",false,false,1.,37));
+    const auto scene = BrushScene::build(d);
+    ASSERT_EQ(scene.brushes.size(),6);
+    for (int i : {0,1}) {
+        EXPECT_FALSE(fitsStandingHull(scene.brushes[i],16));
+        EXPECT_TRUE(fitsStandingHull(scene.brushes[i],15));
+    }
+    // Both bounding boxes fit. Only the taller ramp has a wide enough high end.
+    EXPECT_FALSE(fitsStandingHull(scene.brushes[2],0));
+    EXPECT_TRUE(fitsStandingHull(scene.brushes[3],0));
+    EXPECT_FALSE(fitsStandingHull(scene.brushes[4],0));
+    EXPECT_TRUE(fitsStandingHull(scene.brushes[5],0));
+}
+TEST(BrushReshape, HollowRoomChecksTerrainAcrossColumnSeams) {
+    for (auto [width,height] : {std::pair{256,96},std::pair{56,192},std::pair{256,192}}) {
+        MapDraft d(emptyWorld());
+        ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Mountain,{0,0,0},{384,double(width),double(height)},2,16,"GRID",true,false,1.,17));
+        const auto scene = BrushScene::build(d);
+        const auto patch = connectedTerrain(d,scene,{{0,1}});
+        auto plan = BrushReshape::hollowTerrain(d,scene,patch,16);
+        ASSERT_TRUE(plan) << plan.error().message.toStdString();
+        // Each column is just 24 units wide, the player spans more than one.
+        EXPECT_EQ(fitsTerrainHull(scene,patch,plan.value(),16),height==192 && width==256);
+    }
+}
+TEST(BrushReshape, HollowRoomChecksRejectBrokenGeometryEvenForShellOnly) {
+    QTemporaryDir dir;
+    QFile file(dir.filePath("repeated.map"));
+    const auto before = repeatedHollowFace();
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_EQ(file.write(before),before.size());
+    file.close();
+    Window w;
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio->openMap(file.fileName()));
+    auto& d = *studio->activeDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    QTest::mouseClick(top,Qt::LeftButton,{},top->rect().center());
+    auto* button = editor->findChild<QPushButton*>("hollowBrushButton");
+    ASSERT_TRUE(button && button->isEnabled());
+    bool visited = false;
+    QTimer::singleShot(0,&w,[&] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dlg) return;
+        visited = true;
+        dlg->findChild<QSpinBox*>("wallThickness")->setValue(16);
+        auto* ok = dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        auto* shell = dlg->findChild<QCheckBox*>("hollowShellOnly");
+        EXPECT_TRUE(dlg->findChild<QLabel*>("hollowSummary")->text().contains("重复面"));
+        EXPECT_FALSE(ok->isEnabled());
+        EXPECT_FALSE(shell->isVisible());
+        const auto shot = qEnvironmentVariable("GAMS_ROOM_INVALID_SHOT");
+        if (!shot.isEmpty()) EXPECT_TRUE(dlg->grab().save(shot));
+        shell->setChecked(true);
+        EXPECT_FALSE(ok->isEnabled());
+        dlg->accept();
+    });
+    button->click();
+    EXPECT_TRUE(visited);
+    EXPECT_EQ(d.document().originalBytes(),before);
+}
+TEST(BrushReshape, HollowRoomChecksStandingSpaceBeforeCommit) {
+    Window w;
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addBox({-32,-32,0},{32,32,104},"GRID"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    QTest::mouseClick(top,Qt::LeftButton,{},top->rect().center());
+    auto* button = editor->findChild<QPushButton*>("hollowBrushButton");
+    ASSERT_TRUE(button && button->isEnabled());
+    const auto bytes = d.document().originalBytes();
+    bool visited = false;
+    QTimer::singleShot(0,&w,[&] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dlg) return;
+        visited = true;
+        auto* direction = dlg->findChild<QComboBox*>("wallDirection");
+        auto* thickness = dlg->findChild<QSpinBox*>("wallThickness");
+        auto* ok = dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        auto* summary = dlg->findChild<QLabel*>("hollowSummary");
+        direction->setCurrentIndex(0);
+        thickness->setValue(16);
+        EXPECT_TRUE(ok->isEnabled()); // Exactly 32 x 32 x 72.
+        EXPECT_TRUE(summary->text().contains("墙体闭合"));
+        thickness->setValue(17);
+        EXPECT_FALSE(ok->isEnabled());
+        EXPECT_TRUE(summary->text().contains("32 × 32 × 72")) << summary->text().toStdString();
+        EXPECT_TRUE(summary->text().contains("16"));
+        const auto shot = qEnvironmentVariable("GAMS_ROOM_FIT_SHOT");
+        if (!shot.isEmpty()) EXPECT_TRUE(dlg->grab().save(shot));
+        auto* shell = dlg->findChild<QCheckBox*>("hollowShellOnly");
+        if (!shell) {
+            ADD_FAILURE() << "Missing shell option";
+            dlg->reject();
+            return;
+        }
+        EXPECT_TRUE(shell->isVisible());
+        shell->click();
+        EXPECT_TRUE(ok->isEnabled());
+        direction->setCurrentIndex(1);
+        EXPECT_FALSE(shell->isVisible());
+        EXPECT_FALSE(shell->isChecked());
+        EXPECT_TRUE(ok->isEnabled()); // Outward walls do not consume interior space.
+        direction->setCurrentIndex(0);
+        EXPECT_FALSE(ok->isEnabled());
+        thickness->setValue(32);
+        EXPECT_FALSE(ok->isEnabled()); // No cavity at all.
+        EXPECT_FALSE(shell->isVisible());
+        dlg->reject();
+    });
+    button->click();
+    ASSERT_TRUE(visited);
+    EXPECT_EQ(d.document().originalBytes(),bytes);
+    QTimer::singleShot(0,&w,[&] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dlg) return;
+        dlg->findChild<QComboBox*>("wallDirection")->setCurrentIndex(0);
+        dlg->findChild<QSpinBox*>("wallThickness")->setValue(17);
+        auto* ok = dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+        EXPECT_FALSE(ok->isEnabled());
+        dlg->findChild<QCheckBox*>("hollowShellOnly")->click();
+        if (ok->isEnabled()) ok->click();
+        else dlg->reject();
+    });
+    button->click();
+    EXPECT_EQ(BrushScene::build(d).brushes.size(),6);
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(),bytes);
+}
+TEST(BrushReshape, HollowSelectsOnlyNewWallsForImmediateMove) {
+    for (bool rock : {true,false}) {
+        SCOPED_TRACE(rock);
+        Window w;
+        w.show();
+        w.activateWindow();
+        QApplication::processEvents();
+        auto* editor = static_cast<MapEditor*>(w.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+        auto& d = *studio->activeDraft();
+        ASSERT_TRUE(d.addBox({-420,-32,0},{-356,32,64},"LEFT"));
+        if (rock)
+            ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Rock,{-215,-207,0},{215,207,160},2,32,"GRID",false,false,1.,37));
+        else
+            ASSERT_TRUE(d.addBox({-128,-128,0},{128,128,160},"GRID"));
+        ASSERT_TRUE(d.addBox({356,-32,0},{420,32,64},"RIGHT"));
+        const auto original = d.document().originalBytes();
+        studio->refreshDraft();
+        editor->frame();
+        auto* top = editor->findChild<QWidget*>("topView");
+        auto* mode = editor->findChild<QComboBox*>("editorTool");
+        auto* grid = editor->findChild<QComboBox*>("editorGrid");
+        auto* button = editor->findChild<QPushButton*>("hollowBrushButton");
+        ASSERT_TRUE(top && mode && grid && button);
+        grid->setCurrentText("16");
+        QTest::mouseClick(top,Qt::LeftButton,{},top->rect().center());
+        if (rock) mode->setCurrentIndex(1); // The recording starts in the creation tool.
+        ASSERT_TRUE(button->isEnabled());
+        QTimer::singleShot(0,&w,[&] {
+            auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dlg);
+            dlg->findChild<QComboBox*>("wallDirection")->setCurrentIndex(rock ? 1 : 0);
+            dlg->findChild<QSpinBox*>("wallThickness")->setValue(rock ? 27 : 16);
+            auto* ok = dlg->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);
+            EXPECT_TRUE(ok->isEnabled()) << dlg->findChild<QLabel*>("hollowSummary")->text().toStdString();
+            if (ok->isEnabled()) ok->click();
+            else dlg->reject();
+        });
+        button->click();
+        const auto shell = d.document().originalBytes();
+        const auto before = BrushScene::build(d);
+        ASSERT_EQ(before.omitted,0);
+        ASSERT_GT(before.brushes.size(),3);
+        EXPECT_EQ(mode->currentIndex(),0);
+        // Still measure the selection if a build leaves the drawing tool active.
+        if (mode->currentIndex() != 0) mode->setCurrentIndex(0);
+        top->setFocus();
+        QApplication::processEvents();
+        const auto shot = qEnvironmentVariable("GAMS_HOLLOW_SELECTION_SHOT");
+        if (rock && !shot.isEmpty()) EXPECT_TRUE(w.grab().save(shot));
+        if (!rock) {
+            QTest::keyClick(top,Qt::Key_F5);
+            const auto pos = editor->walkingPosition();
+            ASSERT_TRUE(pos);
+            EXPECT_NEAR(pos->x(),0,.1f);
+            EXPECT_NEAR(pos->z(),53,1.f);
+            QTest::keyClick(editor->findChild<QWidget*>("cameraView"),Qt::Key_Escape);
+            top->setFocus();
+        }
+        const auto revision = d.revision();
+        QTest::keyClick(top,Qt::Key_Right);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !editor->hasPendingEdit(); }));
+        ASSERT_EQ(d.revision(),revision+1);
+        const auto moved = BrushScene::build(d);
+        ASSERT_EQ(moved.brushes.size(),before.brushes.size());
+        int shifted = 0;
+        for (int i = 0; i < before.brushes.size(); ++i) {
+            const auto& b = before.brushes[i];
+            const auto& m = moved.brushes[i];
+            EXPECT_TRUE(b.group.isNull());
+            if (i == 0 || i == before.brushes.size()-1) {
+                EXPECT_EQ(m.low,b.low);
+                EXPECT_EQ(m.high,b.high);
+            } else if ((m.low-b.low-QVector3D(16,0,0)).length() < .05f &&
+                       (m.high-b.high-QVector3D(16,0,0)).length() < .05f) ++shifted;
+        }
+        qInfo() << (rock ? "rock" : "box") << "walls" << before.brushes.size()-2 << "moved" << shifted;
+        EXPECT_EQ(shifted,before.brushes.size()-2);
+        editor->undo(false);
+        EXPECT_EQ(d.document().originalBytes(),shell);
+        editor->undo(false);
+        EXPECT_EQ(d.document().originalBytes(),original);
+    }
 }
 TEST(BrushReshape, HollowDialogCanCancelAndRejectThicknessThenWalkInside) {
     Window w;
@@ -1336,6 +1966,72 @@ TEST(BrushReshape, BatchClipRemapsIndicesOwnersAndUndoWithoutTouchingOtherBrushe
         ASSERT_TRUE(d.undo());
         EXPECT_EQ(d.document().originalBytes(),before);
     }
+}
+TEST(BrushReshape, VertexCommitSharesUnchangedPrefixAndRelocatesFollowingFaceSpans) {
+    MapDraft seed(emptyWorld());
+    for (int i=0;i<3;++i)
+        ASSERT_TRUE(seed.addBox({double(96*i),0,0},{double(96*i+64),64,64},"GRID"));
+    auto bytes = seed.document().originalBytes();
+    const auto& last = seed.document().entities().first().brushes.last();
+    bytes.append("\n{\n\"classname\" \"func_wall\"\n// tail\n");
+    bytes.append(seed.document().view(last.span));
+    bytes.append("\n}\n");
+    MapDraft draft(MapDocument::parse(bytes).value());
+    const auto source = draft.document();
+    auto plan = BrushReshape::dragSelection(draft,BrushScene::build(draft),{{0,0},{0,1},{0,2}},
+                                            {{96,0,0},{96,0,64}},{-1200,0,0});
+    ASSERT_TRUE(plan);
+    ASSERT_TRUE(plan.value().commit(draft));
+    const auto& edited = draft.document();
+    const auto full = MapDocument::parse(edited.originalBytes());
+    ASSERT_TRUE(full);
+    EXPECT_EQ(full.value().sha256(),edited.sha256());
+    EXPECT_TRUE(source.entities().first().brushes.first().faces.isSharedWith(
+        edited.entities().first().brushes.first().faces));
+    ASSERT_EQ(edited.entities().size(),2);
+    for (int row=0;row<2;++row) {
+        const auto& actual = edited.entities()[row].brushes;
+        const auto& reference = full.value().entities()[row].brushes;
+        ASSERT_EQ(actual.size(),reference.size());
+        for (int i=0;i<actual.size();++i) {
+            ASSERT_EQ(actual[i].span.begin,reference[i].span.begin);
+            ASSERT_EQ(actual[i].span.end,reference[i].span.end);
+            ASSERT_EQ(actual[i].faces.size(),reference[i].faces.size());
+            for (int j=0;j<actual[i].faces.size();++j) {
+                const auto& a = actual[i].faces[j];
+                const auto& b = reference[i].faces[j];
+                EXPECT_EQ(a.points,b.points);
+                EXPECT_EQ(a.span.begin,b.span.begin);
+                EXPECT_EQ(a.span.end,b.span.end);
+                EXPECT_EQ(a.texture.begin,b.texture.begin);
+                EXPECT_EQ(a.texture.end,b.texture.end);
+            }
+        }
+    }
+    EXPECT_FALSE(plan.value().commit(draft));
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),bytes);
+}
+TEST(BrushReshape, IndexedVertexDragMatchesTheSmallSelectionAndUndoesExactly) {
+    MapDraft draft(emptyWorld());
+    ASSERT_TRUE(draft.addBox({-32,-32,0},{32,32,32},"GRID"));
+    const auto scene = BrushScene::build(draft);
+    const auto before = draft.document().originalBytes();
+    QList<QVector3D> handles{{-32,-32,32},{-32,32,32}};
+    const auto drag = [&] { return BrushReshape::dragSelection(draft,scene,{{0,0}},handles,{0,0,16}); };
+    auto small = drag();
+    ASSERT_TRUE(small);
+    ASSERT_TRUE(small.value().commit(draft));
+    const auto expected = draft.document().originalBytes();
+    ASSERT_TRUE(draft.undo());
+    for (int i=0;i<100;++i) handles.append(QVector3D(500+i,0,0));
+    handles.append({32.009f,32,32}); // Within picking tolerance, outside reshape tolerance.
+    auto indexed = drag();
+    ASSERT_TRUE(indexed);
+    ASSERT_TRUE(indexed.value().commit(draft));
+    EXPECT_EQ(draft.document().originalBytes(),expected);
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),before);
 }
 TEST(BrushReshape, SharedEdgeAcrossTwoSelectedBrushesMovesTogetherAndRejectsInvalidDrag) {
     MapDraft d(emptyWorld());

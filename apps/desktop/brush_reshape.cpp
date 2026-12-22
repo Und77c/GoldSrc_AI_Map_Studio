@@ -1,11 +1,14 @@
 #include "ui_language.h"
 #include "brush_reshape.h"
+#include "brush_batch.h"
+#include "vertex_lookup.h"
 #include "carve_review.h"
 #include "selection_curve.h"
 #include "road_seam.h"
 #include "brush_selection.h"
 #include "carve_merge.h"
 #include "core/map_core/source.h"
+#include "core/map_core/document_edit.h"
 #include "core/map_core/primitive_profile.h"
 #include "core/map_core/brush_mesh.h"
 #include "core/map_core/carve_stamp.h"
@@ -15,6 +18,8 @@
 #include <cmath>
 #include <limits>
 #include <utility>
+#include <memory>
+#include <vector>
 
 namespace gams {
 namespace {
@@ -2043,7 +2048,12 @@ Result<BrushReshape> BrushReshape::resegmentPrimitive(const MapDraft& draft, con
     return plan;
 }
 Result<BrushReshape> BrushReshape::prepare(const MapDraft& draft, int entity, int index,
-                                           const QList<QByteArray>& pieces, bool append) {
+                                           const QList<QByteArray>& pieces, bool append, bool retainBrush) {
+    return preparePieces(draft, entity, index, pieces, nullptr, append, retainBrush);
+}
+Result<BrushReshape> BrushReshape::preparePieces(const MapDraft& draft, int entity, int index,
+                                                const QList<QByteArray>& pieces, const HollowBoundary* shell,
+                                                bool append, bool retainBrush) {
     BrushReshape out;
     out.append_ = append;
     out.entity_ = entity;
@@ -2059,17 +2069,47 @@ Result<BrushReshape> BrushReshape::prepare(const MapDraft& draft, int entity, in
     if (!doc || doc.value().region() != MapRegion::Known || doc.value().entities().size() != 1 ||
         doc.value().entities().first().brushes.size() != pieces.size())
         return invalid(uiText("固体无法存为 MAP。"));
-    for (const auto& brush : doc.value().entities().first().brushes) {
+    const auto& parsed = doc.value().entities().first().brushes;
+    if (shell) {
+        switch (shell->check(parsed)) {
+        case HollowIssue::InvalidSolid:
+            return invalid(uiText("固体有重复面或无法闭合，请修正形状。"));
+        case HollowIssue::Opening:
+            return invalid(uiText("墙体有破洞，请调整墙厚或形状。"));
+        case HollowIssue::Overlap:
+            return invalid(uiText("墙体发生重叠，请调整墙厚或形状。"));
+        case HollowIssue::Outside:
+            return invalid(uiText("墙体超出外轮廓，请调整墙厚或形状。"));
+        case HollowIssue::None:
+            break;
+        }
+    }
+    for (const auto& brush : parsed) {
         SceneBrush mesh{out.entity_, out.index_ + int(out.pieces_.size())};
         if (!SceneBrush::mesh(doc.value(), brush, mesh, draft.firstValue(entity, "classname")))
             return invalid(uiText("结果无法形成闭合的凸固体。"));
         out.pieces_ << std::move(mesh);
     }
+    if (retainBrush && pieces.size()==1)
+        out.checked_.insert(sourceBrush(draft,out.pieces_.first()).span.begin,doc.value());
     return out;
 }
 Result<bool> BrushReshape::commit(MapDraft& draft) const {
     if (draft.documentId() != document_ || draft.revision() != revision_)
         return invalid(uiText("草稿已改变，请重新操作。"));
+    if (!checked_.isEmpty() && !replacements_.isEmpty()) {
+        // MAP order can differ from scene order. Relocate every validated
+        // fragment before the enclosing parser checks boundaries and bytes.
+        QHash<qsizetype,MapDocument> relocated;
+        relocated.reserve(checked_.size());
+        qsizetype shift = 0;
+        for (const auto& [span,bytes] : replacements_) {
+            const auto doc = checked_.constFind(span.begin);
+            if (doc!=checked_.cend()) relocated.insert(span.begin+shift,doc.value());
+            shift += bytes.size()-(span.end-span.begin);
+        }
+        return BrushSelection::commitValidated(draft,replacements_,"reshape_selection",removedOwners_,0,relocated);
+    }
     if (!replacements_.isEmpty()) return BrushSelection::commit(draft, replacements_, "reshape_selection", removedOwners_);
     return draft.patchBrush(entity_, append_ ? -1 : index_, bytes_, int(pieces_.size()) - 1);
 }
@@ -2554,6 +2594,7 @@ Result<BrushReshape> BrushReshape::stageSelection(const MapDraft& draft, const B
                 bytes += edit.bytes_.size();
                 if (bytes > maxMapBytes) return invalid(uiText("几何结果超出 MAP 大小限制。"));
                 plan.replacements_.insert(span.begin, {span, edit.bytes_});
+                if (!edit.checked_.isEmpty()) plan.checked_.insert(edit.checked_);
                 for (int i = 0; i < edit.pieces_.size(); ++i) {
                     preview.append(edit.pieces_[i]);
                     preview.last().index = index + i;
@@ -2577,6 +2618,8 @@ Result<BrushReshape> BrushReshape::stageSelection(const MapDraft& draft, const B
         plan.replacements_.insert(owner.span.begin, {owner.span, {}});
         plan.removedOwners_.insert(it.key());
     }
+    // For local edits reusing the untouched source is cheaper.
+    if (plan.checked_.size()*2<scene.brushes.size()) plan.checked_.clear();
     return plan;
 }
 Result<BrushReshape> BrushReshape::fitCliffToRoad(const MapDraft& draft, const BrushScene& scene,
@@ -2708,15 +2751,392 @@ Result<BrushReshape> BrushReshape::cutSelection(const MapDraft& draft, const Bru
 Result<BrushReshape> BrushReshape::dragSelection(const MapDraft& draft, const BrushScene& scene,
                                                  const BrushKeys& keys, const QList<QVector3D>& handles,
                                                  QVector3D delta,bool strict,bool weld,bool lockUv,bool mergeCoplanar) {
-    return stageSelection(draft, scene, keys, [&](const SceneBrush& b) -> Result<std::optional<BrushReshape>> {
+    const VertexLookup selected(handles);
+    // A local drag in a large selection rarely touches most of its brushes.
+    // Use the original positions, including the tolerance of the exact test.
+    QVector3D low = handles.value(0), high = low;
+    for (auto point : handles)
+        for (int axis=0;axis<3;++axis) {
+            low[axis] = std::min(low[axis],point[axis]);
+            high[axis] = std::max(high[axis],point[axis]);
+        }
+    const auto reshape = [&](const SceneBrush& b) -> Result<std::optional<BrushReshape>> {
+        for (int axis=0;axis<3;++axis)
+            if (b.high[axis]+tolerance<low[axis] || b.low[axis]-tolerance>high[axis])
+                return std::optional<BrushReshape>{};
         QList<QVector3D> local;
         for (auto corner : brushCorners(b))
-            if (contains(handles, corner)) local.append(corner);
+            if (selected.contains(corner,near)) local.append(corner);
         if (local.isEmpty()) return std::optional<BrushReshape>{};
         auto shape = drag(draft, b, local, delta,strict,weld,lockUv,mergeCoplanar);
         if (!shape) return shape.error();
         return std::optional{shape.value()};
+    };
+    if (keys.size()<512 || handles.size()<512)
+        return stageSelection(draft,scene,keys,reshape);
+    // Validate independently, then join in the same scene order as a small
+    // drag. No slice publishes a change or mutates the original scene.
+    std::vector<std::unique_ptr<BrushReshape>> edits(scene.brushes.size());
+    auto ready = prepareBrushBatch(scene.brushes.size(),[&](qsizetype begin,qsizetype end,int) -> Result<bool> {
+        for (auto i=begin;i<end;++i) {
+            const auto& b = scene.brushes[i];
+            if (!keys.contains({b.entity,b.index})) continue;
+            if (!current(draft,b)) return invalid(uiText("固体已改变，请重新选择。"));
+            auto next = reshape(b);
+            if (!next) return next.error();
+            if (next.value()) edits[i] = std::make_unique<BrushReshape>(*next.value());
+        }
+        return true;
     });
+    if (!ready) return ready.error();
+    return stageSelection(draft,scene,keys,[&](const SceneBrush& b) -> Result<std::optional<BrushReshape>> {
+        auto& edit = edits[&b-scene.brushes.constData()];
+        if (!edit) return std::optional<BrushReshape>{};
+        return std::optional{std::move(*edit)};
+    });
+}
+namespace {
+// A horizontal slice of the possible player centres. Keep points and line
+// segments too: a room exactly as wide as the standing hull is a valid fit.
+using Footprint = QList<QPointF>;
+constexpr double fitEpsilon = 0.0001;
+Footprint clipFootprint(const Footprint& polygon, double x, double y, double limit) {
+    if (polygon.isEmpty()) return {};
+    auto distance = [&](QPointF p) { return x*p.x()+y*p.y()-limit; };
+    Footprint out;
+    auto a = polygon.last();
+    auto da = distance(a);
+    for (auto b : polygon) {
+        const auto db = distance(b);
+        if ((da < 0) != (db < 0)) out.append(a+(b-a)*(da/(da-db)));
+        if (db >= 0) out.append(b);
+        a = b;
+        da = db;
+    }
+    return out;
+}
+double hullReach(QVector3D n) {
+    const auto size = WalkerHull{}.extents();
+    return std::abs(n.x())*size.x()+std::abs(n.y())*size.y()+std::abs(n.z())*size.z();
+}
+} // namespace
+
+bool fitsStandingHull(const SceneBrush& solid, int inset) {
+    const auto margin = WalkerHull{}.extents()+QVector3D(inset,inset,inset);
+    const auto lo = solid.low+margin, hi = solid.high-margin;
+    for (int i = 0; i < 3; ++i)
+        if (lo[i] > hi[i]+fitEpsilon) return false;
+    if (solid.axisAlignedBox) return true;
+    Footprint xy{{lo.x(),lo.y()},{hi.x(),lo.y()},{hi.x(),hi.y()},{lo.x(),hi.y()}};
+    struct Limit { double x,y,z,d; };
+    QList<Limit> lower, upper;
+    for (const auto& face : solid.faces) {
+        const auto n = face.inward;
+        const double d = face.distance + hullReach(n) + inset - fitEpsilon;
+        if (n.z() == 0) xy = clipFootprint(xy,n.x(),n.y(),d);
+        else (n.z() > 0 ? lower : upper).append({n.x(),n.y(),n.z(),d});
+    }
+    // Eliminate Z: at a feasible XY every lower bound on Z must be at
+    // most every upper bound. This also finds spaces far from the centre.
+    for (const auto& a : lower) for (const auto& b : upper) {
+        xy = clipFootprint(xy,a.z*b.x-b.z*a.x,a.z*b.y-b.z*a.y,a.z*b.d-b.z*a.d);
+        if (xy.isEmpty()) return false;
+    }
+    return !xy.isEmpty() && !lower.isEmpty() && !upper.isEmpty();
+}
+
+namespace {
+// For a fixed standing height, the forbidden centres around one wall form
+// a convex polygon. Remove it from each candidate area, keeping both sides
+// of narrow seams available. Use the same bevels as the F5 collision test.
+void excludeWall(QList<Footprint>& areas, const SceneBrush& wall, double z) {
+    const auto h = WalkerHull{}.extents();
+    const auto lo = wall.low-h, hi = wall.high+h;
+    if (z <= lo.z()+fitEpsilon || z >= hi.z()-fitEpsilon) return;
+    QList<Footprint> open;
+    for (const auto& area : std::as_const(areas)) {
+        const auto start = open.size();
+        auto inside = area;
+        auto cut = [&](double x,double y,double d) {
+            if (inside.isEmpty()) return;
+            d += fitEpsilon;
+            if (std::none_of(inside.cbegin(),inside.cend(),[&](auto p){ return x*p.x()+y*p.y() > d; })) {
+                inside.clear();
+                return;
+            }
+            auto outside = clipFootprint(inside,-x,-y,-d);
+            if (!outside.isEmpty()) open.append(std::move(outside));
+            inside = clipFootprint(inside,x,y,d);
+        };
+        cut(1,0,lo.x());
+        cut(-1,0,-hi.x());
+        cut(0,1,lo.y());
+        cut(0,-1,-hi.y());
+        auto plane = [&](const auto& f) {
+            const auto n = f.inward;
+            cut(n.x(),n.y(),f.distance-hullReach(n)-n.z()*z);
+        };
+        for (const auto& face : wall.faces) plane(face);
+        for (const auto& bevel : wall.bevels) plane(bevel);
+        if (inside.isEmpty()) {
+            // This wall misses the candidate. Avoid subdividing it unnecessarily.
+            open.resize(start);
+            open.append(area);
+        }
+    }
+    areas = std::move(open);
+}
+} // namespace
+
+bool fitsTerrainHull(const BrushScene& scene, const TerrainShell& patch, const BrushReshape& shell, int thickness) {
+    if (!shell.selectionPreview()) return false;
+    QList<const SceneBrush*> walls;
+    for (const auto& wall : shell.selectionPreview()->brushes)
+        if (shell.resultSelection().contains({wall.entity,wall.index})) walls.append(&wall);
+    const auto h = WalkerHull{}.extents();
+    for (const auto& column : scene.brushes) {
+        if (!patch.columns.contains({column.entity,column.index})) continue;
+        const double z = double(column.low.z())+thickness+h.z();
+        if (column.high.z() < z+h.z()+thickness-fitEpsilon) continue;
+        Footprint xy;
+        for (const auto& f : column.faces)
+            if (f.inward.z() > .99999f)
+                for (auto p : f.vertices) xy.append({p.x(),p.y()});
+        // Only the centre must lie in this column. The hull can straddle
+        // several columns, so test the generated walls, not the original sides.
+        for (const auto& f : column.faces)
+            if (f.inward.z() < 0)
+                xy = clipFootprint(xy,f.inward.x(),f.inward.y(),
+                                   f.distance-f.inward.z()*(z+h.z()+thickness)-fitEpsilon);
+        if (xy.isEmpty()) continue;
+        QList<Footprint> areas{xy};
+        for (const auto* wall : std::as_const(walls)) {
+            if (wall->high.x()+h.x() < column.low.x() || wall->low.x()-h.x() > column.high.x() ||
+                wall->high.y()+h.y() < column.low.y() || wall->low.y()-h.y() > column.high.y()) continue;
+            excludeWall(areas,*wall,z);
+            if (areas.isEmpty()) break;
+        }
+        if (!areas.isEmpty()) return true;
+    }
+    return false;
+}
+
+// A terrain patch is a height field. Only full matching vertical sides connect
+// columns. Touching a corner, a floor or an unrelated wall must not expand a hit.
+TerrainShell connectedTerrain(const MapDraft& draft, const BrushScene& scene, const BrushKeys& picked, int hidden) {
+    if (picked.isEmpty() || picked.size() > TerrainShell::maxColumns) return {};
+    const auto start = *std::min_element(picked.cbegin(),picked.cend());
+    const auto first = std::find_if(scene.brushes.begin(),scene.brushes.end(),[&](const auto& b) {
+        return b.entity == start.first && b.index == start.second;
+    });
+    if (first == scene.brushes.end() || !current(draft,*first)) return {};
+    const auto& doc = draft.document();
+    const auto tag = sourceTag(doc,sourceBrush(draft,*first));
+    if (tag != "mountain" && tag != "cliff" && tag != "freehand-mountain" && tag != "freehand-cliff") return {};
+    QList<const SceneBrush*> candidates;
+    for (const auto& b : scene.brushes) {
+        if (b.entity != start.first || b.group != first->group || b.faces.size() != 5 ||
+            !current(draft,b) || sourceTag(doc,sourceBrush(draft,b)) != tag) continue;
+        candidates.append(&b);
+    }
+    TerrainShell patch;
+    patch.sourceDigest = doc.sha256();
+    QList<const SceneBrush*> queue{&*first};
+    patch.columns.insert(start);
+    while (!queue.empty()) {
+        const auto& b = *queue.takeLast();
+        if (b.faces.size() != 5 || (b.displayGroups & hidden) || patch.columns.size() > TerrainShell::maxColumns)
+            return {};
+        int sides = 0;
+        for (int i = 0; i < b.faces.size(); ++i) {
+            const auto& side = b.faces[i];
+            if (std::abs(side.inward.z()) > 1e-5f) continue;
+            ++sides;
+            const SceneBrush* neighbor = nullptr;
+            for (const auto* other : candidates) {
+                if (other == &b || other->low.x() > b.high.x()+tolerance || other->high.x() < b.low.x()-tolerance ||
+                    other->low.y() > b.high.y()+tolerance || other->high.y() < b.low.y()-tolerance) continue;
+                for (const auto& back : other->faces) {
+                    if ((side.inward+back.inward).length() > .0001f ||
+                        !std::all_of(side.vertices.begin(),side.vertices.end(),[&](auto p){return contains(back.vertices,p);}) ||
+                        !std::all_of(back.vertices.begin(),back.vertices.end(),[&](auto p){return contains(side.vertices,p);}))
+                        continue;
+                    if (neighbor) return {};
+                    neighbor = other;
+                }
+            }
+            if (!neighbor) {
+                patch.perimeter.append({b.entity,b.index,i});
+                continue;
+            }
+            const auto key = qMakePair(neighbor->entity,neighbor->index);
+            if (!patch.columns.contains(key)) {
+                patch.columns.insert(key);
+                queue.append(neighbor);
+            }
+        }
+        if (sides != 3) return {};
+    }
+    if (patch.columns.size() < 2 || (picked.size() > 1 && patch.columns != picked)) return {};
+    std::sort(patch.perimeter.begin(),patch.perimeter.end());
+    return patch;
+}
+
+Result<BrushReshape> BrushReshape::hollowTerrain(const MapDraft& draft, const BrushScene& scene,
+                                                  const TerrainShell& patch, int thickness) {
+    if (thickness < 1 || thickness > 4096)
+        return invalid(uiText("墙厚须在 1 到 4096 个地图单位之间。"));
+    const auto unsupported = invalid(uiText("请选择一片完整相连、底面平坦的山体或岩壁。"));
+    if (patch.columns.size() < 2 || patch.perimeter.isEmpty()) return unsupported;
+    if (patch.sourceDigest != draft.document().sha256()) return invalid(uiText("草稿已改变，请重新操作。"));
+    QHash<int,const SceneBrush*> columns;
+    for (const auto& b : scene.brushes)
+        if (patch.columns.contains({b.entity,b.index}) && current(draft,b)) columns.insert(b.index,&b);
+    if (columns.size() != patch.columns.size()) return unsupported;
+    const auto* first = columns.value(patch.perimeter.first()[1]);
+    if (!first) return unsupported;
+    QMap<int,MapBrush> sources;
+    for (const auto* b : std::as_const(columns))
+        sources.insert(b->index,sourceBrush(draft,*b));
+    QList<QPair<int,int>> perimeter;
+    for (const auto& key : patch.perimeter) perimeter.append({key[1],key[2]});
+    if (!validHollowTerrain(sources,std::move(perimeter)))
+        return invalid(uiText("地形块重叠或接缝不完整，请修正地形。"));
+    const float base = first->low.z();
+    struct Cut { QVector3D normal, origin; const MapFace* donor; };
+    QList<Cut> rim;
+    QList<QPair<QVector3D,QVector3D>> outline;
+    for (const auto& [owner,index,face] : patch.perimeter) {
+        const auto* b = columns.value(index);
+        if (!b || b->entity != owner || face < 0 || face >= b->faces.size()) return unsupported;
+        const auto& side = b->faces[face];
+        const auto n = side.inward;
+        QList<QVector3D> ends;
+        for (auto v : side.vertices)
+            if (std::abs(v.z()-base) < tolerance && !contains(ends,v)) ends.append(v);
+        if (ends.size() != 2) return unsupported;
+        const auto p = ends.first();
+        outline.append({p,ends.last()});
+        if (std::any_of(rim.cbegin(),rim.cend(),[&](const Cut& c) {
+            return (c.normal-n).length() < 1e-5f && std::abs(dot(n,p-c.origin)) < tolerance;
+        })) continue;
+        rim.append({n,p,&sourceBrush(draft,*b).faces[face]});
+    }
+    const bool convex = std::all_of(rim.cbegin(),rim.cend(),[&](const Cut& c) {
+        return std::all_of(outline.cbegin(),outline.cend(),[&](const auto& edge) {
+            return dot(c.normal,edge.first-c.origin) >= -tolerance &&
+                   dot(c.normal,edge.second-c.origin) >= -tolerance;
+        });
+    });
+    // A supporting plane extended past a bend can cut through a distant hill.
+    // For a concave outline interpolate distance to the finite rim segments
+    // over each floor triangle. Adjacent triangles agree along their common edge.
+    auto clearance = [&](QVector3D p) {
+        float squared = std::numeric_limits<float>::max();
+        for (const auto& [a,b] : std::as_const(outline)) {
+            const auto edge = b-a;
+            const float s = std::clamp(dot(p-a,edge)/edge.lengthSquared(),0.f,1.f);
+            squared = std::min(squared,(p-a-s*edge).lengthSquared());
+        }
+        return std::sqrt(squared);
+    };
+    // Inset the footprint once for the entire mountain, including triangles
+    // which meet the outside at just a corner. Never inset an internal seam.
+    bool excavated = false;
+    auto result = stageSelection(draft,scene,patch.columns,[&](const SceneBrush& b) -> Result<std::optional<BrushReshape>> {
+        const auto& doc = draft.document();
+        const auto& original = sourceBrush(draft,b);
+        int bottom = -1, roof = -1;
+        for (int i = 0; i < b.faces.size(); ++i) {
+            const auto& f = b.faces[i];
+            if (std::abs(f.inward.z()) < 1e-5f) continue;
+            if (f.inward.z() < 0) roof = i;
+            else if ((f.inward-QVector3D(0,0,1)).length() <= 1e-5f && std::abs(f.distance-base) <= tolerance)
+                bottom = i;
+        }
+        if (bottom < 0 || roof < 0 || b.faces[bottom].vertices.size() != 3) return unsupported;
+        QList<Cut> cuts;
+        for (int i : {bottom,roof})
+            cuts.append({b.faces[i].inward,b.faces[i].vertices.first(),&original.faces[i]});
+        const auto& floor = b.faces[bottom].vertices;
+        bool solidToe = false;
+        if (convex) {
+            for (const auto& edge : std::as_const(rim)) {
+                float minimum = std::numeric_limits<float>::max();
+                for (auto p : floor) minimum = std::min(minimum,dot(edge.normal,p-edge.origin));
+                if (minimum < -tolerance) return unsupported;
+                if (minimum < thickness-tolerance) cuts.append(edge);
+            }
+        } else {
+            const float d0 = clearance(floor[0]), d1 = clearance(floor[1]), d2 = clearance(floor[2]);
+            solidToe = std::max({d0,d1,d2}) <= thickness+tolerance;
+            if (!solidToe && std::min({d0,d1,d2}) < thickness-tolerance) {
+                const auto u = floor[1]-floor[0], v = floor[2]-floor[0];
+                const QVector3D z(0,0,1);
+                const auto gradient = ((d1-d0)*cross(v,z)+(d2-d0)*cross(z,u))/dot(cross(u,v),z);
+                if (!std::isfinite(gradient.lengthSquared()) || gradient.isNull()) return unsupported;
+                cuts.append({gradient.normalized(),floor[0]+gradient*((thickness-d0)/gradient.lengthSquared()),nullptr});
+            }
+        }
+        // Keep perimeter strips full-height. Cutting the floor and roof first
+        // can leave tiny wedges where a shallow slope meets an outside wall.
+        std::rotate(cuts.begin(),cuts.begin()+2,cuts.end());
+        Fragment rest{doc,original,b};
+        QList<QByteArray> walls;
+        for (const auto& cut : std::as_const(cuts)) {
+            if (solidToe) break;
+            const auto n = cut.normal;
+            // Translate roofs vertically so adjoining slopes share the exact same inner edge.
+            const auto shift = !cut.donor ? QVector3D{} :
+                n.z() < 0 ? QVector3D(0,0,-thickness) : n*float(thickness);
+            const auto origin = cut.origin + shift;
+            bool inside = false, outside = false;
+            for (const auto& f : std::as_const(rest.mesh.faces)) for (auto p : f.vertices) {
+                const auto d = dot(n,p-origin);
+                inside |= d > tolerance;
+                outside |= d < -tolerance;
+            }
+            // A low toe may have no cavity. Retain all its material without any intermediate cuts.
+            if (!inside) {
+                solidToe = true;
+                break;
+            }
+            if (!outside) continue;
+            const auto half = [&](bool wall) {
+                const auto up = QVector3D(0,0,128);
+                // Both halves must serialize the same three points. Mirroring an
+                // offset around a float origin can leave a sliver on a curved rim.
+                Plane plane{origin,origin+cross(up,n),origin+up};
+                if (wall) std::swap(plane.b,plane.c);
+                const auto cap = cut.donor ? parallelFace(doc,*cut.donor,shift,wall) :
+                    projectedFaceLine(doc,original.faces[roof],plane);
+                return halfBrush(rest.doc,rest.brush,rest.mesh,wall ? -n : n,origin,cap,0);
+            };
+            walls.append(half(true));
+            if (!rest.load(half(false))) return invalid(uiText("内腔尺寸过小或面无法闭合。请调整墙厚。"));
+        }
+        if (solidToe) walls = {doc.view(original.span).toByteArray()};
+        else excavated = true;
+        for (auto& wall : walls) {
+            auto lines = wall.split('\n');
+            lines.removeIf([](const QByteArray& line) {
+                const auto tag = line.trimmed();
+                return tag.startsWith("// GAMS-PRIMITIVE ") || tag.startsWith("// GAMS-VARIATION ") ||
+                       tag.startsWith("// GAMS-RIDGE-");
+            });
+            wall = lines.join('\n');
+        }
+        HollowBoundary shell{original, solidToe ? nullptr : &rest.brush, {}};
+        for (int i = 0; i < b.faces.size(); ++i)
+            if (i != bottom && i != roof && !patch.perimeter.contains({b.entity,b.index,i}))
+                shell.sharedFaces.append(i);
+        auto edit = preparePieces(draft,b.entity,b.index,walls,&shell);
+        if (!edit) return edit.error();
+        return std::optional{std::move(edit.value())};
+    });
+    if (!result) return result.error();
+    if (!excavated) return invalid(uiText("墙太厚，内部没有剩余空间。请减小墙厚。"));
+    return result;
 }
 Result<BrushReshape> BrushReshape::hollow(const MapDraft& draft, const SceneBrush& solid, int thickness,
                                           ShellDirection direction) {
@@ -2739,8 +3159,9 @@ Result<BrushReshape> BrushReshape::hollow(const MapDraft& draft, const SceneBrus
             if (remainder.low[axis] < -32768.01f || remainder.high[axis] > 32768.01f)
                 return invalid(uiText("墙体超出地图坐标范围。请减小墙厚。"));
     }
+    const auto envelope = fragment.brush;
     QList<QByteArray> walls;
-    // Peel the floor first. It spans the footprint and becomes the selected piece for F5.
+    // Keep the floor first so F5 can use it while the entire shell is selected.
     QList<int> order;
     for (int i = 0; i < solid.faces.size(); ++i)
         order << i;
@@ -2773,7 +3194,8 @@ Result<BrushReshape> BrushReshape::hollow(const MapDraft& draft, const SceneBrus
     }
     if (walls.isEmpty())
         return invalid(uiText("未生成有效的墙体。"));
-    return prepare(draft, solid.entity, solid.index, walls);
+    const HollowBoundary shell{envelope, &fragment.brush, {}};
+    return preparePieces(draft, solid.entity, solid.index, walls, &shell);
 }
 namespace {
 Result<QByteArray> reshapeCorners(const MapDocument& doc, const MapBrush& source, const SceneBrush& solid,
@@ -2866,6 +3288,98 @@ Result<QByteArray> reshapeCorners(const MapDocument& doc, const MapBrush& source
     return rewrite(doc, source, lines);
 }
 } // namespace
+Result<bool> BrushReshape::commitVertexTranslation(MapDraft& draft, const BrushScene& scene, const BrushKeys& moving,
+                                                   QVector3D delta, bool strict, bool weld, bool lockUv,
+                                                   bool mergeCoplanar, BrushScene& prepared,
+                                                   const std::atomic_bool* cancelled) {
+    const auto obsolete = [cancelled] { return cancelled && cancelled->load(std::memory_order_relaxed); };
+    if (obsolete()) return false;
+    const auto& doc = draft.document();
+    if (moving.size()<512 || delta.isNull() || scene.omitted || doc.region()!=MapRegion::Known ||
+        doc.entities().isEmpty()) return false;
+    const auto& world = doc.entities().first();
+    const auto count = world.brushes.size();
+    const auto owner = draft.entityIdAt(0);
+    // Only the unfiltered, ordered world prefix can be replaced by blocks.
+    // Avoid scanning an entire large world for a small local selection.
+    if (moving.size()>count || moving.size()*8<count || scene.brushes.size()<count ||
+        draft.firstValue(owner,"classname")!="worldspawn" || !draft.editable(owner) ||
+        (!world.pairs.isEmpty() && world.pairs.last().span.end>world.brushes.first().span.begin)) return false;
+    QByteArray mask(count,'\0');
+    for (const auto& key : moving) {
+        if (key.first!=owner || key.second<0 || key.second>=count) return false;
+        mask[key.second]=1;
+    }
+    for (qsizetype i=0;i<count;++i) {
+        const auto& b = scene.brushes.at(i);
+        if (b.entity!=owner || b.index!=i || !current(draft,b)) return false;
+    }
+    // Generate exactly the same faces as drag(). Parse each contiguous
+    // run once and keep its verified meshes for the first committed frame.
+    QList<SceneBrush> output(count);
+    auto* meshes = output.data();
+    std::array<std::optional<MapDocument>,8> blocks;
+    const auto ready = prepareBrushBatch(count,[&](qsizetype begin,qsizetype end,int slice) -> Result<bool> {
+        QByteArray bytes("{");
+        bytes.reserve(world.brushes[end-1].span.end-world.brushes[begin].span.begin+2);
+        for (auto i=begin;i<end;++i) {
+            if ((i&15)==0 && obsolete()) return false;
+            const auto& brush = world.brushes.at(i);
+            if (i) bytes.append(doc.view({world.brushes.at(i-1).span.end,brush.span.begin}));
+            if (!mask.at(i)) {
+                bytes.append(doc.view(brush.span));
+                continue;
+            }
+            const auto& solid = scene.brushes.at(i);
+            const auto text = reshapeCorners(doc,brush,solid,brushCorners(solid),
+                [delta](QVector3D p) { return p+delta; },strict,weld,lockUv,mergeCoplanar);
+            if (!text) return text.error();
+            bytes.append(text.value());
+            if (bytes.size()>=maxMapBytes) return invalid(uiText("几何结果超出 MAP 大小限制。"));
+        }
+        if (obsolete()) return false;
+        const auto part = MapDocument::parse(bytes.append('}'));
+        if (!part || part.value().region()!=MapRegion::Known || part.value().entities().size()!=1 ||
+            part.value().entities().first().brushes.size()!=end-begin)
+            return invalid(uiText("固体无法存为 MAP。"));
+        SurfaceNames names;
+        for (auto i=begin;i<end;++i) {
+            if ((i&15)==0 && obsolete()) return false;
+            const auto& old = scene.brushes.at(i);
+            auto& next = meshes[i];
+            if (!mask.at(i)) {
+                next = old;
+                continue;
+            }
+            next.entity = owner;
+            next.index = int(i);
+            next.renderMode = old.renderMode;
+            next.renderAmount = old.renderAmount;
+            next.renderEffect = old.renderEffect;
+            next.lightmapStep = old.lightmapStep;
+            const auto& brush = part.value().entities().first().brushes.at(i-begin);
+            if (!meshSolid(part.value(),brush,next,{},&names))
+                return invalid(uiText("结果无法形成闭合的凸固体。"));
+        }
+        blocks[slice] = part.value();
+        return true;
+    });
+    if (obsolete()) return false;
+    if (!ready) return ready.error();
+    QList<MapDocument> parts;
+    for (auto& block : blocks)
+        if (block) parts.append(std::move(*block));
+    const auto joined = joinMapBrushes(doc,std::move(parts),false);
+    if (obsolete()) return false;
+    if (!joined) return joined.error();
+    auto next = draft.current_;
+    next.document = joined.value();
+    draft.publish(std::move(next),draft.nextId_,"reshape_selection");
+    for (auto& b : output) b.sourceDigest = draft.document().sha256();
+    prepared = buildWithWorld(draft,std::move(output));
+    return true;
+}
+
 Result<BrushReshape> BrushReshape::drag(const MapDraft& draft, const SceneBrush& solid,
                                         const QList<QVector3D>& handles, QVector3D delta,bool strict,bool weld,bool lockUv,bool mergeCoplanar) {
     if (!current(draft, solid))
@@ -2879,7 +3393,7 @@ Result<BrushReshape> BrushReshape::drag(const MapDraft& draft, const SceneBrush&
     const auto bytes = reshapeCorners(draft.document(), sourceBrush(draft,solid), solid, corners,
         [&](QVector3D p) { return contains(handles,p) ? p+delta : p; }, strict, weld, lockUv, mergeCoplanar);
     if (!bytes) return bytes.error();
-    return prepare(draft, solid.entity, solid.index, {bytes.value()});
+    return prepare(draft, solid.entity, solid.index, {bytes.value()},false,true);
 }
 Result<BrushReshape> BrushReshape::flattenBase(const MapDraft& draft, const BrushScene& scene,
                                                const BrushKeys& keys, bool lockUv) {

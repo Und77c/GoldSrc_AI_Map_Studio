@@ -78,7 +78,7 @@ const QList<Option> sdhltGeneral{
     {"-noinfo", "隐藏工具配置摘要。"},
     integer("-dev", "设置开发调试消息级别。")};
 
-// The public stage switches shared by the SDHLT 1.3.1 and HLTools 1.26.0 CLIs.
+// The public stage switches shared by the SDHLT 1.3.1 and HLTools 1.27.0 CLIs.
 const QList<Option> sharedOptions[] = {
     {operandOption("-wadinclude", "把匹配指定名称的 WAD 纹理嵌入 BSP。", Input::Text, "WAD 名称", true),
      {"-nowadautodetect", "保留 WAD 配置中的未使用条目。具体效果取决于工具和纹理模式。"},
@@ -186,11 +186,11 @@ const QList<Option> sdhltAdditional[] = {
 
 const QList<Option> hltoolsAdditional[] = {
     {{"-wadtextures", "保留外部 WAD 引用。"},
-     {"-nullifytrigger", "把触发器的 AAATRIGGER 表面改成 NULL。"},
+     {"-nullifytrigger", "GAMS 默认添加一次，把触发器的 AAATRIGGER 表面改成 NULL。"},
      real("-worldextent", "设置世界几何范围。", 65536, 1)},
     {{"-allleaks", "报告所有检测到的漏点。"}},
     {{"-nofull", "使用普通可见性计算。请同时把 VIS 模式设为「正常」。"},
-     operandOption("-maxdistance", "HLTools 1.26.0 识别此开关，但尚未实现距离限制。", Input::Reference)},
+     operandOption("-maxdistance", "HLTools 1.27.0 识别此开关，但尚未实现距离限制。", Input::Reference)},
     {{"-gpu", "用支持 Vulkan 的显卡计算部分光照。不支持的工作会交回 CPU。"},
      integer("-bounce", "设置光线反弹的次数。填 0 关闭反弹光。", 8),
      {"-noopaque", "关闭不透明实体的阴影。"},

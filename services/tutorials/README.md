@@ -16,6 +16,8 @@ M30 在正文匹配和规划建议之前检查问题。单问旅行计划、下�
 
 ## 本机原文与离线复现
 
+桌面端「THE303 与 TWHL 教程」复用 `catalog.json` 的来源、中文步骤和关键词，以文章 id 关联 [lessons.zh-CN.json](../../resources/tutorials/lessons.zh-CN.json) 的 23 组练习、自测和答题说明。`correct` 从 0 开始计数，`operations` 对应基础操作标题。练习与示意图由 GAMS 提供，不要求读者安装原文缓存。界面显示 `reading.json` 的 SHA-256 前缀，不代表读者机器上的正文已校验。课程测试和本轮原文核对见[测试记录](../../docs/qa/tutorial-lessons-1220.md)。
+
 - Windows 正文目录为 `%LOCALAPPDATA%/GAMS/tutorial-reading/v1`。已有 J.A.C.K. 教程缓存的电脑可用下面的命令准备或校验本机正文。这项工作不需要下载、插图包、模型或游戏。重开程序后载入新缓存。
 
 ```powershell

@@ -2,6 +2,8 @@
 #include "user_preferences.h"
 #include "core/map_core/draft.h"
 #include "editor_materials.h"
+#include "imported_texture.h"
+#include <QMessageBox>
 #include "zhlt_texture_help.h"
 #include <QCheckBox>
 #include <QComboBox>
@@ -221,6 +223,12 @@ QWidget* EditorMaterials::createPalette(QWidget* parent, QLineEdit* active) {
 std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, const QString& current,
                                                              bool brushSelected, std::optional<int> group, bool mapActions,
                                                              const std::function<QString(QWidget*)>& addImage) {
+    return pick(parent,current,brushSelected,group,mapActions,addImage,{});
+}
+std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, const QString& current,
+                                                             bool brushSelected, std::optional<int> group, bool mapActions,
+                                                             const std::function<QString(QWidget*)>& addImage,
+                                                             const RemoveImage& removeImage) {
     QDialog dialog(parent);
     dialog.setObjectName("materialPicker");
     dialog.setWindowTitle(uiText("纹理浏览器"));
@@ -286,6 +294,10 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
     auto* add = buttons.addButton(uiText("添加图片…"),QDialogButtonBox::ActionRole);
     add->setObjectName("addTextureImage");
     add->setVisible(bool(addImage));
+    auto* remove = buttons.addButton(uiText("移除自定义纹理…"),QDialogButtonBox::ActionRole);
+    remove->setObjectName("removeTextureImage");
+    remove->setVisible(bool(removeImage));
+    remove->setAutoDefault(false);
     auto* choose = buttons.addButton(uiText("选用纹理"), QDialogButtonBox::AcceptRole);
     auto* whole = buttons.addButton(uiText("贴到选中固体"), QDialogButtonBox::ActionRole);
     whole->setVisible(brushSelected);
@@ -321,6 +333,19 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
             if (!effective)
                 info += uiText("\n同名纹理由更高优先级的 WAD 提供");
         }
+        const auto texture = ix.data().toString();
+        bool custom = false;
+        if (removeImage && valid) {
+            const auto& source = sources.at(ix.data(SourceRole).toInt());
+            custom = source.imagePack || importedTexture::matches(source.path,source.digest);
+            if (source.imagePack) info += "\n"+uiText("GAMS 自定义纹理包");
+        }
+        const bool inUse = ix.data(UsedRole).toInt() > 0 || previewTextures.contains(texture.toUpper());
+        remove->setEnabled(custom && !inUse);
+        remove->setToolTip(!custom ? uiText("只能移除通过「添加图片」导入的纹理。") :
+                           inUse ? uiText("地图正在使用此纹理，请先替换后再移除。") :
+                                   uiText("仅从当前地图移除，保留原图和 WAD 文件。"));
+        if (custom && inUse) info += "\n" + remove->toolTip();
         details.setText(info);
         choose->setEnabled(valid);
         whole->setEnabled(brushSelected && valid);
@@ -385,6 +410,39 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
     packs.setCurrentIndex(qBound(0, group.value_or(int(packPaths.indexOf(savedPack))) + 1, packs.count() - 1));
     connect(&packs, &QTabBar::currentChanged, &events, [this](int tab) {
         userPreferences::store().setValue("browser/materials/pickerPack", sourcePaths().value(tab - 1));
+    });
+    connect(remove,&QPushButton::clicked,&events,[&] {
+        update();
+        if (!remove->isEnabled()) return;
+        const auto ix = list->currentIndex();
+        const auto name = ix.data().toString();
+        const auto source = sources.at(ix.data(SourceRole).toInt());
+        QMessageBox confirm(QMessageBox::Question,uiText("移除自定义纹理"),
+                            uiText("从当前地图移除纹理「%1」？").arg(name),
+                            QMessageBox::Yes | QMessageBox::Cancel,&dialog);
+        confirm.setInformativeText(uiText("仅从当前地图移除，保留原图和 WAD 文件。"));
+        confirm.button(QMessageBox::Yes)->setText(uiText("移除"));
+        confirm.button(QMessageBox::Cancel)->setText(uiText("取消"));
+        confirm.setDefaultButton(QMessageBox::Cancel);
+        if (confirm.exec() != QMessageBox::Yes) return;
+        const auto current = wad::Archive::open(source.path);
+        if (!current || current.value().sha256()!=source.digest ||
+            (!source.imagePack && !importedTexture::matches(source.path,source.digest)) ||
+            previewTextures.contains(name.toUpper()) || uses.value(name.toUpper()) > 0) {
+            update();
+            return;
+        }
+        const auto result = removeImage(source.path,name);
+        if (!result) {
+            QMessageBox::warning(&dialog,uiText("移除自定义纹理"),result.error().message);
+            return;
+        }
+        refillPacks();
+        packs.setCurrentIndex(0);
+        userPreferences::store().remove("browser/materials/pickerPack");
+        search.clear();
+        refilter();
+        load->setVisible(mapActions && !rowCount());
     });
     connect(add,&QPushButton::clicked,&events,[&] {
         const auto name = addImage(&dialog);

@@ -15,7 +15,8 @@ class AssetTable;
 class AssetManager final : public QWidget {
   public:
     explicit AssetManager(QWidget* parent = nullptr);
-    void setContext(Project p, QString buildId = {}, QHash<QString, QString> fingerprints = {});
+    void setContext(Project p, QString buildId = {}, QHash<QString, QString> fingerprints = {},
+                    QString archive = {});
     void refresh();
     std::optional<assets::Index> evidence() const;
     std::function<std::optional<MapDocument>(const QString&)> currentDraft;
@@ -39,6 +40,7 @@ class AssetManager final : public QWidget {
     QString logicalForPlacement() const;
     Project project;
     QString buildId;
+    QString archivePath;
     QHash<QString, QString> frozenHashes;
     quint64 generation = 0;
     bool pending = false, dirty = true;

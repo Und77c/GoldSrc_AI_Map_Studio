@@ -17,6 +17,23 @@ inline bool isTransparentToolTexture(QStringView upperName) {
         if (upperName == name) return true;
     return false;
 }
+// This extra bit is only passed to the renderer during F5. It is never
+// persisted with the four editor display groups.
+inline constexpr int walkToolGroup = 1 << 4;
+inline constexpr int walkHiddenGroups = NoDrawGroup | HintGroup | ClipGroup | TriggerGroup | walkToolGroup;
+inline bool hiddenMapTexture(int groups, const QString& upperName) {
+    if (!groups) return false;
+    if (groups & textureDisplayGroup(upperName)) return true;
+    if (!(groups & walkToolGroup)) return false;
+    // Match complete tool names so ordinary materials such as CLIPBOARD
+    // remain visible. SKY and visible water surfaces still use their own pass.
+    const QStringView name(upperName);
+    return name == u"BEVEL" || name == u"ORIGIN" || name == u"BEVELBRUSH" ||
+           name == u"CLIPBEVEL" || name == u"CLIPBEVELBRUSH" || name == u"CLIPHULL1" ||
+           name == u"CLIPHULL2" || name == u"CLIPHULL3" || name == u"NOCLIP" ||
+           name == u"NULLNOCLIP" || name == u"BOUNDINGBOX" || name == u"BLACK_HIDDEN" ||
+           name == u"CONTENTEMPTY" || name == u"CONTENTWATER";
+}
 inline constexpr float pointCubeHalfSize = 5.f;
 inline constexpr QRgb pointMarkerLight = qRgb(204, 138, 255);
 inline constexpr QRgb pointMarkerDark = qRgb(132, 68, 185);
@@ -25,6 +42,7 @@ inline constexpr std::array<QRgb, 3> teleportMarkerColors{qRgb(22, 134, 48), qRg
 inline constexpr QRgb entityDirectionColor = qRgb(183, 255, 149);
 enum class RenderStyle { Shaded, Textured, Flat, Wireframe, LightmapGrid, SmoothingGroups, LegacyLighting, RayLighting };
 class MapModels;
+class BrushPickIndex;
 class EditorSky;
 class WalkLighting;
 class WalkGpu;
@@ -66,7 +84,10 @@ std::optional<MapSurfaceHit> pickMapSurface(const BrushScene& scene, EditorCamer
                                         QPoint pixel, const QHash<QString, QImage>& textures,
                                         int hiddenGroups, RenderStyle style);
 int pickMapPoint(const BrushScene&, EditorCamera, QSize viewport, QPoint pixel, const QHash<QString, QImage>&,
-                 int hiddenGroups, RenderStyle, const BrushKeys& moved = {}, QVector3D offset = {});
+                 int hiddenGroups, RenderStyle, const BrushKeys& moved = {}, QVector3D offset = {},
+                 const BrushPickIndex* index = nullptr);
+int animatedRenderAmount(int base, int effect, int animationFrame);
+bool supportsGpuWire(const BrushScene&, const EditorCamera&, QVector3D delta, const QList<FaceKey>* faces);
 QImage renderMapGpu(WalkGpu& gpu, const BrushScene& scene, const EditorCamera& camera, QSize size,
                         const QHash<QString, QImage>& textures, int entity, int brush, const BrushKeys& selection,
                         QVector3D delta, RenderStyle style, bool highlight, int hiddenGroups = 0, const QList<FaceKey>* faces = nullptr, bool faceMask = false);

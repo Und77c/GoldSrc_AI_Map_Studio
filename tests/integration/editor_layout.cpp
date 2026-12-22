@@ -1,6 +1,7 @@
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/walk_gpu.h"
 #include "apps/desktop/wire_raster.h"
+#include "apps/desktop/vertex_stamps.h"
 #include "apps/desktop/ui_language.h"
 #include "apps/desktop/map_review.h"
 #include <QTableView>
@@ -26,6 +27,7 @@
 #include "core/map_core/map_copy.h"
 #include "core/map_core/pattern.h"
 #include <QSlider>
+#include <QScrollBar>
 #include <QScopeGuard>
 #include <QScreen>
 #include <QProcess>
@@ -2571,6 +2573,298 @@ TEST_F(EditorLayoutTest, VulkanNativePresentationAndFallback) {
     EXPECT_FALSE(view->grab().isNull());
 }
 
+TEST_F(EditorLayoutTest, WireWithTargetLinksKeepsVulkanAndF3Recording) {
+    prefs.setValue("editor/render/limitFps",false);
+    prefs.setValue("editor/render/nativePixels",true);
+    prefs.setValue("editor/render/directPresent",false);
+    const bool measure = qEnvironmentVariableIsSet("GAMS_WIRE_LINK_TIMING");
+    const bool deep = qEnvironmentVariable("GAMS_WIRE_LINK_TIMING")=="deep";
+    const bool partial = qEnvironmentVariable("GAMS_WIRE_LINK_TIMING")=="partial";
+    const bool mixed = partial && qEnvironmentVariableIsSet("GAMS_LINK_MIXED");
+    const bool vertex = partial || deep || qEnvironmentVariable("GAMS_WIRE_LINK_TIMING")=="vertex";
+    if (vertex) {
+        prefs.setValue("editor/render/modelDistance",0);
+        prefs.setValue("editor/render/animateModels",!deep);
+        if (deep || partial) {
+            prefs.setValue("editor/grid/models",true);
+            prefs.setValue("editor/grid/vertices",true);
+            prefs.setValue("editor/grid/crosshair",false);
+        }
+        prefs.setValue("editor/render/animateTextures",true);
+        prefs.setValue("editor/render/largeCache",true);
+        prefs.setValue("editor/render/batchTextures",true);
+    }
+    QTemporaryDir dir;
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"})").value());
+    ASSERT_TRUE(draft.addBox({3001,3002,-48},{3011,3012,-32},"GRID"));
+    const auto& doc = draft.document();
+    const auto tile = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    QByteArray map = "{\n\"classname\" \"worldspawn\"\n";
+    for (int i=0;i<(deep ? 21815 : vertex ? 17452 : measure ? 4363 : 32);++i) {
+        // One brush entity in the marquee keeps the target overview visible.
+        if (mixed && i==17451) map += "}\n{\n\"classname\" \"func_wall\"\n";
+        const int x = partial && (mixed ? i>=17440 && i<17451 : i>=17441) ? 3800 : 64+(i/(vertex ? 132 : 66))*16, y = (i%(vertex ? 132 : 66)-(vertex ? 66 : 33))*16;
+        map += QByteArray(tile).replace("3001",QByteArray::number(x)).replace("3011",QByteArray::number(x+10))
+                               .replace("3002",QByteArray::number(y)).replace("3012",QByteArray::number(y+10)) + '\n';
+    }
+    map += R"(}
+        {"classname" "trigger_relay" "origin" "320 160 0" "target" "dest"}
+        {"classname" "info_target" "origin" "320 -160 0" "targetname" "dest"})";
+    if (measure) {
+        const bool crowded = partial || qEnvironmentVariable("GAMS_WIRE_LINK_TIMING")=="occlusion";
+        for (int i=0;i<173;++i) {
+            if (vertex && i<70) {
+                const auto name = QString("fan%1.mdl").arg(i);
+                ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),
+                                        dir.filePath(name)));
+                map += QString("\n{\"classname\" \"cycler\" \"model\" \"%1\" \"origin\" \"%2 %3 -32\"}")
+                           .arg(name).arg(240+i/10*60).arg((i%10-5)*58).toUtf8();
+                continue;
+            }
+            map += "\n{\"classname\" \"light\" \"origin\" \"" + QByteArray::number(200+i*4);
+            if (crowded || (vertex && i<73))
+                map += " " + QByteArray::number((i%17-8)*18) + " -84\" \"target\" \"dest\"}";
+            else map += " 64 48\"}";
+        }
+    }
+    const auto path = dir.filePath("wire-links.map");
+    ASSERT_TRUE(writeFile(path,map));
+    Window window;
+    window.resize(vertex ? 1916 : 1440,vertex ? 1040 : 900);
+    window.show();
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* view = window.findChild<QWidget*>("cameraView");
+    auto* links = window.findChild<QAction*>("barLinks");
+    ASSERT_TRUE(studio && editor && view && links && studio->openMap(path));
+    auto* modes = view->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(modes);
+    modes->activated(modes->findData(5));
+    links->setChecked(true);
+    if (vertex) {
+        auto* top = editor->findChild<QWidget*>("topView");
+        auto* tool = editor->findChild<QComboBox*>("editorTool");
+        ASSERT_TRUE(top && tool);
+        tool->setCurrentIndex(0);
+        editor->frame();
+        QTest::qWait(150);
+        QTest::mousePress(top,Qt::LeftButton,{},QPoint(4,4));
+        const auto margin = partial ? top->width()/3 : 4;
+        QTest::mouseRelease(top,Qt::LeftButton,{},top->rect().bottomRight()-QPoint(margin,4));
+        QTest::qWait(150);
+        const auto labels = editor->findChildren<QLabel*>();
+        ASSERT_TRUE(std::any_of(labels.cbegin(),labels.cend(),[deep,partial](const QLabel* label) {
+            return label->text().contains(partial ? "17441" : deep ? "21815" : "17452");
+        }));
+        tool->setCurrentIndex(4);
+        QTest::qWait(150);
+    }
+    editor->setPerspectivePose({},0,0,73);
+    QTest::keyClick(view,Qt::Key_F3);
+    auto* panel = view->findChild<QDialog*>("viewProfiler");
+    ASSERT_TRUE(panel && panel->isVisible());
+    auto* record = panel->findChild<QPushButton*>();
+    ASSERT_TRUE(record && record->isCheckable());
+#ifdef GAMS_QA_TRACE
+    if (vertex && qEnvironmentVariableIsSet("GAMS_MEASURE_DETAILED_TRACE")) {
+        auto* detailed = panel->findChild<QCheckBox*>("qaDetailedTrace");
+        ASSERT_TRUE(detailed);
+        detailed->setChecked(true);
+    }
+#endif
+    QTest::qWait(300);
+    record->click();
+#ifdef GAMS_QA_TRACE
+    if (vertex && qEnvironmentVariableIsSet("GAMS_MEASURE_DETAILED_TRACE"))
+        qInfo().noquote() << "detail_path" << panel->property("qaTracePath").toString();
+#endif
+    QElapsedTimer timer;
+    timer.start();
+    modes->activated(modes->findData(4));
+    view->repaint();
+    if (measure) qInfo("switch_ns=%lld",timer.nsecsElapsed());
+    if (partial) {
+        auto* tool = editor->findChild<QComboBox*>("editorTool");
+        ASSERT_TRUE(tool);
+        for (int i=0;i<4;++i) {
+            tool->setCurrentIndex(10);
+            QTest::qWait(75);
+            timer.restart();
+            tool->setCurrentIndex(4);
+            for (auto id : {"cameraView","topView","frontView","sideView"}) editor->findChild<QWidget*>(id)->repaint();
+            qInfo("four_ns=%lld",timer.nsecsElapsed());
+            QTest::qWait(100);
+        }
+        for (auto id : {"topView","frontView","sideView"}) {
+            auto* pane = editor->findChild<QWidget*>(id);
+            ASSERT_TRUE(pane);
+            const QPointF pos(pane->rect().center());
+            for (int i=0;i<6;++i) {
+                QWheelEvent wheel(pos,pane->mapToGlobal(pos),{},{0,i<3 ? 120 : -120},{},{},Qt::NoScrollPhase,false);
+                timer.restart();
+                QApplication::sendEvent(pane,&wheel);
+                pane->repaint();
+                qInfo("zoom_ns=%lld",timer.nsecsElapsed());
+            }
+        }
+        QTest::qWait(250);
+        for (int i=0;i<36;++i) {
+            if (mixed) editor->setPerspectivePose({},0,0,73);
+            timer.restart();
+            view->repaint();
+            qInfo("idle_ns=%lld",timer.nsecsElapsed());
+        }
+    }
+    if (deep) {
+        auto* tool = editor->findChild<QComboBox*>("editorTool");
+        ASSERT_TRUE(tool);
+        auto hash = [](QWidget* pane) {
+            const auto image = pane->grab().toImage();
+            return QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(image.constBits()),
+                                            image.sizeInBytes()),QCryptographicHash::Sha256).toHex();
+        };
+        for (int index : {0,4}) {
+            tool->setCurrentIndex(index);
+            QTest::qWait(250);
+            for (auto id : {"topView","frontView","sideView"}) {
+                auto* pane = editor->findChild<QWidget*>(id);
+                ASSERT_TRUE(pane);
+                const QPointF pos(pane->rect().center());
+                for (int i=0;i<8;++i) {
+                    QWheelEvent wheel(pos,pane->mapToGlobal(pos),{},{0,i<4 ? 120 : -120},{},{},Qt::NoScrollPhase,false);
+                    timer.restart();
+                    QApplication::sendEvent(pane,&wheel);
+                    pane->repaint();
+                    const auto ns = timer.nsecsElapsed();
+                    const auto digest = hash(pane);
+                    qInfo("grid %d %s %d %lld %s",index,id,i,ns,digest.constData());
+                }
+            }
+        }
+        QTest::qWait(250);
+        for (int round=0;round<2;++round)
+            for (int mode : {4,5,6,0,7,8,9,5,6,8,6,4}) {
+                timer.restart();
+                modes->activated(modes->findData(mode));
+                view->repaint();
+                const auto ns = timer.nsecsElapsed();
+                const auto digest = hash(view);
+                qInfo("mode %d %d %lld %s",round,mode,ns,digest.constData());
+            }
+    }
+    timer.restart();
+    for (int i=-4;i<(measure ? 64 : 6);++i) {
+        editor->setPerspectivePose({},float(i%16-8),0,73);
+        view->repaint();
+        if (vertex && i>=0) qInfo("vertex_paint_ns=%lld",timer.nsecsElapsed());
+        QApplication::processEvents();
+        const auto ns = timer.nsecsElapsed();
+        timer.restart();
+        if (measure && i>=0) qInfo("wire_ns=%lld",ns);
+    }
+    QTest::qWait(270);
+    editor->setPerspectivePose({},0,0,73);
+    view->repaint();
+    const auto lines = window.findChild<QPlainTextEdit*>("console")->toPlainText().split('\n').filter(uiText("3D 绘制方式 · "));
+    ASSERT_FALSE(lines.isEmpty());
+    qInfo().noquote() << lines.last() << view->size();
+    EXPECT_TRUE(lines.last().contains("Vulkan") && lines.last().contains(uiText("3D 线框")));
+    auto counter = [&](QString field) {
+        for (auto* label : panel->findChildren<QLabel*>()) {
+            auto match = QRegularExpression(field+" (\\d+)").match(label->text());
+            if (match.hasMatch()) return match.captured(1).toInt();
+        }
+        return -1;
+    };
+    const int wireSamples = counter("samples");
+    qInfo("wire samples=%d lines=%d",wireSamples,counter("lines"));
+    if (vertex) {
+        for (auto* label : panel->findChildren<QLabel*>())
+            if (label->text().contains("Model instances")) qInfo().noquote() << label->text();
+        EXPECT_GT(counter("Model instances"),0);
+        // Compare the handles separately from the moving model frames. Change
+        // the pose between grabs so each pass must build its own overlay.
+        auto* pool = QThreadPool::globalInstance();
+        const int threads = pool->maxThreadCount();
+        const auto restorePool = qScopeGuard([&] { pool->setMaxThreadCount(threads); });
+        const auto handles = [&](int workers, float yaw) {
+            pool->setMaxThreadCount(workers);
+            editor->setPerspectivePose({},yaw+1,0,73);
+            view->repaint();
+            editor->setPerspectivePose({},yaw,0,73);
+            const auto image = view->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            QByteArray mask;
+            mask.reserve(image.width()*image.height());
+            for (int y=0;y<image.height();++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                for (int x=0;x<image.width();++x)
+                    mask.append(row[x]==qRgb(255,219,73) ? 'y' : row[x]==qRgb(255,255,255) ? 'w' :
+                                row[x]==qRgb(51,46,38) ? 'b' : row[x]==qRgb(221,221,221) ? 'e' : '.');
+            }
+            EXPECT_GT(mask.count('y'),100);
+            EXPECT_GT(mask.count('w'),100);
+            return QCryptographicHash::hash(mask,QCryptographicHash::Sha256).toHex();
+        };
+        for (float yaw : {-8.f,0.f,7.f}) {
+            const auto serial = handles(1,yaw);
+            qInfo() << "handle_mask" << yaw << serial;
+            EXPECT_EQ(serial,handles(std::max(2,threads),yaw));
+        }
+    }
+    EXPECT_GT(wireSamples,5);
+    EXPECT_GT(counter("lines"),0);
+    EXPECT_TRUE(record->isChecked());
+    if (!measure) {
+        // Face guides temporarily use the painter. They must not evict Vulkan
+        // or leave the previous wire counters on screen.
+        trigger(window,"facePaintTool");
+        QTest::qWait(270);
+        view->repaint();
+        EXPECT_GT(counter("samples"),wireSamples);
+        EXPECT_EQ(counter("lines"),0);
+        trigger(window,"selectTool");
+        QTest::qWait(270);
+        view->repaint();
+        EXPECT_GT(counter("lines"),0);
+    }
+    const auto beforeTexture = counter("samples");
+    modes->activated(modes->findData(6));
+    QTest::qWait(270);
+    editor->setPerspectivePose({},2,0,73);
+    view->repaint();
+    qInfo("texture samples=%d",counter("samples"));
+    EXPECT_GT(counter("samples"),beforeTexture);
+    EXPECT_EQ(counter("lines"),0);
+    EXPECT_TRUE(record->isChecked());
+    record->click();
+    if (measure) return;
+    const bool native = QApplication::testAttribute(Qt::AA_DontUseNativeDialogs);
+    QApplication::setAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([native] { QApplication::setAttribute(Qt::AA_DontUseNativeDialogs,native); });
+    const auto output = dir.filePath("frames.json");
+    QTimer::singleShot(0,panel,[&] {
+        auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        dialog->selectFile(output);
+        static_cast<QDialog*>(dialog)->accept();
+        if (dialog->isVisible()) dialog->reject();
+    });
+    for (auto* button : panel->findChildren<QPushButton*>())
+        if (button->text()=="JSON") button->click();
+    QFile file(output);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto frames = QJsonDocument::fromJson(file.readAll()).array();
+    ASSERT_GE(frames.size(),counter("samples"));
+    bool sawWire = false;
+    for (const auto& frame : frames) {
+        auto row = frame.toObject();
+        if (row["lines"].toInt()>0 && row["device"].toString().contains("Vulkan")) sawWire = true;
+    }
+    EXPECT_TRUE(sawWire);
+    EXPECT_EQ(frames.last().toObject()["lines"].toInt(-1),0);
+    EXPECT_TRUE(frames.last().toObject()["device"].toString().contains("Vulkan"));
+}
+
 TEST_F(EditorLayoutTest, PerformancePanelDistanceAndViewportLifecycle) {
     Window window;
     openRoom(window);
@@ -2710,6 +3004,106 @@ TEST_F(EditorLayoutTest, VulkanMultiSelectionRestoresBothBrushesAfterResize) {
     QTest::keyClick(view,Qt::Key_Escape);
     EXPECT_EQ(editor->selectedEntity(),-1);
     check(false,false);
+}
+
+TEST_F(EditorLayoutTest, VulkanDensePicksKeepSceneSharedAcrossCameraMoves) {
+    if (QApplication::platformName() != "windows") GTEST_SKIP();
+    const bool measure = qEnvironmentVariableIsSet("GAMS_DENSE_PICK_TIMING");
+    const bool flush = qEnvironmentVariable("GAMS_DENSE_PICK_TIMING") == "events";
+    prefs.setValue("editor/render/nativePixels",true);
+    prefs.setValue("editor/render/directPresent",false);
+    prefs.setValue("editor/render/limitFps",false);
+    prefs.setValue("editor/render/largeCache",true);
+    prefs.setValue("editor/render/spatialCulling",true);
+    QTemporaryDir dir;
+    const auto path = dir.filePath("dense-pick.map");
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"})").value());
+    ASSERT_TRUE(draft.addBox({48,48,-16},{64,80,16},"WALL"));
+    ASSERT_TRUE(draft.addBox({3001,3002,-48},{3011,3012,-32},"GRID"));
+    const auto& doc = draft.document();
+    const auto tile = doc.view(doc.entities().first().brushes.last().span).toByteArray();
+    QByteArray map = "{\n\"classname\" \"worldspawn\"\n";
+    map += doc.view(doc.entities().first().brushes.first().span).toByteArray() + '\n';
+    const int side = measure ? 128 : 16;
+    for (int row=0;row<side;++row) for (int col=0;col<side;++col) {
+        const int x = 32+row*16, y = (col-side/2)*16;
+        map += QByteArray(tile).replace("3001",QByteArray::number(x)).replace("3011",QByteArray::number(x+10))
+                               .replace("3002",QByteArray::number(y)).replace("3012",QByteArray::number(y+10)) + '\n';
+    }
+    map += R"(}
+        {"classname" "light" "origin" "100 0 0"}
+        {"classname" "light" "origin" "100 64 0"}
+        {"classname" "light" "origin" "100 128 0"})";
+    ASSERT_TRUE(writeFile(path,map));
+    Window window;
+    window.resize(1240,800);
+    window.show();
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* view = window.findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(studio && editor && view && studio->openMap(path));
+    auto* modes = view->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(modes);
+    modes->activated(modes->findData(6));
+    editor->setPerspectivePose({},0,0,73);
+    QTest::qWait(250);
+    const auto devices = window.findChild<QPlainTextEdit*>("console")->toPlainText().split('\n').filter(uiText("3D 绘制方式 · "));
+    ASSERT_FALSE(devices.isEmpty());
+    ASSERT_TRUE(devices.last().contains("Vulkan"));
+    const auto source = editor->brushScene();
+    ASSERT_EQ(source.brushes.size(),side*side+1);
+    const auto* d = studio->activeDraft();
+    const int expected[] = {d->entityIdAt(1),d->entityIdAt(0),d->entityIdAt(3),-1};
+    const auto pos = view->rect().center();
+    QList<qint64> clicks, intervals;
+    QElapsedTimer clock;
+    clock.start();
+    qint64 previous = 0;
+    for (int i=-4;i<(measure ? 96 : 4);++i) {
+        const int step = (i+4)%4;
+        editor->setPerspectivePose({0,float(step*64),0},0,0,73);
+        QMouseEvent down(QEvent::MouseButtonPress,pos,view->mapToGlobal(pos),Qt::LeftButton,Qt::LeftButton,{});
+        QMouseEvent up(QEvent::MouseButtonRelease,pos,view->mapToGlobal(pos),Qt::LeftButton,Qt::NoButton,{});
+        const auto start = clock.nsecsElapsed();
+        QApplication::sendEvent(view,&down);
+        QApplication::sendEvent(view,&up);
+        const auto elapsed = clock.nsecsElapsed()-start;
+        ASSERT_EQ(editor->selectedEntity(),expected[step]) << i;
+        view->repaint();
+        if (flush || !measure) QApplication::processEvents();
+        const auto now = clock.nsecsElapsed();
+        if (!measure) {
+            auto* options = window.findChild<QWidget*>("mapOptions");
+            ASSERT_TRUE(options && options->layout()->isEnabled());
+            const auto visible = [&](const char* name) {
+                auto* button = options->findChild<QPushButton*>(name);
+                return button && !button->isHidden();
+            };
+            EXPECT_EQ(visible("mapSelectionAction"),step!=3);
+            EXPECT_EQ(visible("mapBrushCheck"),step==1);
+            EXPECT_EQ(visible("mapOverview"),step==3);
+            EXPECT_EQ(visible("mapTrace"),step==0 || step==2);
+        }
+        if (i>=0) {
+            clicks.append(elapsed);
+            intervals.append(now-previous);
+        }
+        previous = now;
+    }
+    if (measure) {
+        qInfo() << devices.last() << view->property("gpuFrameSize");
+        qInfo() << "click_ns" << clicks;
+        qInfo() << "interval_ns" << intervals;
+        for (int step=0;step<4;++step) {
+            editor->setPerspectivePose({0,float(step*64),0},0,0,73);
+            const auto image = view->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            ASSERT_FALSE(image.isNull());
+            const QByteArrayView pixels(reinterpret_cast<const char*>(image.constBits()),image.sizeInBytes());
+            qInfo() << "view_hash" << step << QCryptographicHash::hash(pixels,QCryptographicHash::Sha256).toHex();
+        }
+    }
+    EXPECT_TRUE(source.points.isSharedWith(editor->brushScene().points));
+    EXPECT_TRUE(source.brushes.isSharedWith(editor->brushScene().brushes));
 }
 
 TEST_F(EditorLayoutTest, VulkanPickAfterPoseChangeRejectsPreviousMarker) {
@@ -4432,6 +4826,70 @@ TEST(WireRasterTest, InteriorStrokesMatchQtIndividually) {
     }
 }
 
+TEST(WireRasterTest, VertexHandlesKeepQtOutlineAndOverlapOrder) {
+    QImage actual(32,32,QImage::Format_ARGB32_Premultiplied);
+    actual.fill(0);
+    QImage expected = actual.copy();
+    const QColor border(51,46,38);
+    WireRaster raster(actual,border.rgba());
+    QPainter painter(&expected);
+    painter.setPen(border);
+    for (int i=0;i<256;++i) {
+        const QPointF point(9.5+i%10+i/256.,19.5-i%7-i/256.);
+        const auto color = i%2 ? QColor(Qt::white) : QColor(255,219,73);
+        ASSERT_TRUE(raster.handle(point,color.rgba()));
+        painter.setBrush(color);
+        painter.drawRect(QRectF(point-QPointF(3.5,3.5),QSizeF(7,7)));
+        ASSERT_EQ(actual,expected) << i;
+    }
+    EXPECT_FALSE(raster.handle({3,17},Qt::white));
+    EXPECT_FALSE(raster.handle({18,30},Qt::white));
+    EXPECT_EQ(actual,expected);
+}
+TEST(WireRasterTest, DenseSelectedInteriorsCoverCrossingBordersAndClipAtPaneEdges) {
+    const auto red = qRgb(246,84,82), border = qRgb(51,46,38);
+    for (double scale : {1.,1.25,1.5,1.75,2.}) {
+        QImage layer(96,96,QImage::Format_ARGB32_Premultiplied);
+        layer.setDevicePixelRatio(scale);
+        layer.fill(Qt::white);
+        const QPointF offset(.25,.5);
+        QList<QPointF> points(512,QPointF(16,16));
+        points << QPointF(20,16) << QPointF(16,20) << QPointF(0,0) << QPointF(95,95)/scale;
+        ASSERT_TRUE(VertexStamps::drawSelection(layer,offset,points,border,red));
+        for (auto p : std::as_const(points)) {
+            const auto pixel = (p*scale+offset).toPoint();
+            EXPECT_EQ(layer.pixel(qMin(95,pixel.x()),qMin(95,pixel.y())),red);
+        }
+        EXPECT_EQ(layer.pixel(64,64),qRgb(255,255,255));
+    }
+}
+TEST(WireRasterTest, ScaledVertexStampsMatchQtAtEverySubpixelPosition) {
+    VertexStamps cache;
+    const QColor border(51,46,38);
+    const std::array<QColor,3> colors{Qt::white,QColor(255,219,73),QColor(246,84,82)};
+    for (double scale : {1.25,1.5,1.75,2.,1.25}) {
+        SCOPED_TRACE(scale);
+        ASSERT_TRUE(cache.supports(scale));
+        QImage actual(36,36,QImage::Format_ARGB32_Premultiplied);
+        actual.setDevicePixelRatio(scale);
+        actual.fill(0);
+        QImage expected = actual.copy();
+        QPainter painter(&expected);
+        painter.setPen(border);
+        for (int i=0;i<4096;++i) {
+            const QPointF center(16.+(i&63)/64.,16.+(i>>6)/64.);
+            for (const auto& color : colors) {
+                ASSERT_TRUE(cache.draw(actual,center,border.rgba(),color.rgba()));
+                painter.setBrush(color);
+                painter.drawRect(QRectF(center/scale-QPointF(3.5,3.5),QSizeF(7,7)));
+                ASSERT_EQ(actual,expected) << i;
+            }
+        }
+        for (auto p : {QPointF(-5,5),QPointF(0,16),QPointF(16,34),QPointF(39,12)})
+            EXPECT_FALSE(cache.draw(actual,p,border.rgba(),qRgb(255,255,255)));
+        EXPECT_EQ(actual,expected);
+    }
+}
 TEST(WireRasterTest, DefersClippingAndCollapsedLinesWithoutWriting) {
     QImage layer(32,32,QImage::Format_ARGB32_Premultiplied);
     layer.fill(0);
@@ -4622,6 +5080,68 @@ TEST_F(EditorLayoutTest, DenseGridAppendMatchesRebuiltProjectionAndUndo) {
     studio->refreshDraft();
     EXPECT_EQ(sample(),before);
 }
+TEST_F(EditorLayoutTest, WalkHidesToolWallsWithoutChangingTheEditorOrCollision) {
+    prefs.setValue("extensions/viewRenderer","vulkan");
+    prefs.setValue("editor/render/directPresent",false);
+    prefs.setValue("editor/navigation/walkMouseLook",false);
+    Window window;
+    window.resize(1280,800);
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    QString renderer;
+    editor->reportWalkRenderer = [&](const QString& name) { renderer = name; };
+    const auto reset = qScopeGuard([&] { editor->reportWalkRenderer = {}; });
+    window.show();
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* view = window.findChild<QWidget*>("cameraView");
+    auto* tools = window.findChild<QAction*>("barToolTransparency");
+    ASSERT_TRUE(editor && studio && view && tools);
+    auto* picker = view->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(picker);
+    picker->activated(picker->findData(6));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-256,-256,-16},{256,256,0},"GAMS_RELAY"));
+    ASSERT_TRUE(draft.addBox({128,-192,0},{144,192,192},"GAMS_RELAY"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","info_player_start"},{"origin","0 0 37"}}));
+    studio->refreshDraft();
+    ASSERT_TRUE(editor->setWads({QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/wad/workshop.wad")}).isEmpty());
+    const auto captureWall = [&](const QString& phase) {
+        SCOPED_TRACE(phase.toStdString());
+        QTest::qWait(80);
+        const auto shot = view->grab().toImage();
+        const auto path = qEnvironmentVariable("GAMS_WALK_TOOL_SHOTS");
+        if (!path.isEmpty()) EXPECT_TRUE(shot.save(path+"/"+phase+".png"));
+        EXPECT_TRUE(renderer.contains("Vulkan")) << renderer.toStdString();
+        EXPECT_EQ(renderer.contains("F5"),editor->walkingPosition().has_value());
+        return shot.copy(shot.width()/3,shot.height()/3,shot.width()/3,shot.height()/8);
+    };
+    editor->setPerspectivePose({0,0,54},0,0,85);
+    const auto plainEditor = captureWall("editor-wall");
+    editor->preview();
+    ASSERT_TRUE(editor->walkingPosition());
+    const auto plainWalk = captureWall("walk-wall");
+    editor->stopPreview();
+    ASSERT_TRUE(draft.addBox({48,-160,0},{56,160,160},"cLiP"));
+    studio->refreshDraft();
+    const auto revision = draft.revision();
+    EXPECT_TRUE(editor->brushScene().blocksCamera({52,0,37}));
+    for (bool cache : {false,true}) {
+        tools->setChecked(cache);
+        editor->setStaticBrushCacheEnabled(cache);
+        editor->setPerspectivePose({0,0,54},0,0,85);
+        const auto suffix = cache ? "-cached" : "-stream";
+        const auto before = captureWall(QString("editor-clip")+suffix);
+        EXPECT_NE(before,plainEditor);
+        editor->preview();
+        ASSERT_TRUE(editor->walkingPosition());
+        EXPECT_EQ(captureWall(QString("walk-clip")+suffix),plainWalk);
+        editor->stopPreview();
+        EXPECT_EQ(captureWall(QString("restored")+suffix),before);
+        EXPECT_EQ(tools->isChecked(),cache);
+    }
+    EXPECT_EQ(draft.revision(),revision);
+}
+
 TEST_F(EditorLayoutTest, TexturedWalkReusesWorldAndHonoursCacheSwitch) {
     if (QApplication::platformName()!="windows") GTEST_SKIP();
     const auto previous = qgetenv("GAMS_VIEW_TRACE");
@@ -4658,8 +5178,13 @@ TEST_F(EditorLayoutTest, TexturedWalkReusesWorldAndHonoursCacheSwitch) {
     for (bool cache : {true,false,true}) {
         editor->setStaticBrushCacheEnabled(cache);
         editor->setPerspectivePose({0,0,64},0,0,85);
+        picker->activated(picker->findData(6));
+        view->repaint();
         editor->preview();
         ASSERT_TRUE(editor->walkingPosition());
+        // The first walk frame must reuse the unlit textured editor mesh.
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::UpdateRequest);
+        if (cache) EXPECT_EQ(view->property("geometryUploadBytes").toLongLong(),0);
         QTest::qWait(100);
         view->repaint();
         view->repaint();
@@ -4837,6 +5362,142 @@ TEST_F(EditorLayoutTest, ToolRailSwitchesObjectAndTextureControls) {
     EXPECT_EQ(shape->currentIndex(), 2);
     EXPECT_EQ(draft->revision(), before);
 }
+TEST_F(EditorLayoutTest, PropertySourceFollowsClickedFieldAndClassWithoutEditingMap) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto game = dir.filePath("game.fgd"), common = dir.filePath("common.fgd");
+    ASSERT_TRUE(writeFile(common, "@BaseClass = Light [power(integer) : \"Power\" : 8]"));
+    QByteArray schema = "@include \"common.fgd\"\n@PointClass base(Light) = light [mode(choices) : \"Mode\" : 0 = [0 : \"Off\" 1 : \"On\"]]\n"
+                        "@PointClass = info_target [power(integer) : \"Power\" : 16]\n";
+    for (int i = 0; i < 48; ++i)
+        schema += "@PointClass = fixture_" + QByteArray::number(i) + " []\n";
+    ASSERT_TRUE(writeFile(game, schema));
+    ASSERT_TRUE(studio->importFgds({game}, {}));
+    auto* draft = studio->activeDraft();
+    auto light = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "16 0 32"},
+                                    {"power", "23"}, {"_tb_name", "black wall"}});
+    ASSERT_TRUE(light);
+    studio->refreshDraft();
+    editor->locateEntity(light.value(), true);
+    const auto before = draft->revision();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        auto* classes = dialog.findChild<QComboBox*>("objectClass");
+        auto* source = dialog.findChild<QLabel*>("objectFieldSource");
+        ASSERT_TRUE(table && classes && source);
+        const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        classes->showPopup();
+        QApplication::processEvents();
+        auto* list = classes->view();
+        EXPECT_GT(classes->count(), 48);
+        EXPECT_TRUE(classes->currentData(Qt::ToolTipRole).toString().isEmpty());
+        EXPECT_TRUE(dialog.findChild<QLabel*>("objectClassSource")->toolTip().contains("game.fgd"));
+        EXPECT_GT(list->verticalScrollBar()->maximum(), 0);
+        EXPECT_TRUE(QTest::qWaitFor([&] { return list->verticalScrollBar()->isVisible(); }, 1200));
+        EXPECT_LE(list->viewport()->height(), 10 * list->sizeHintForRow(0) + 2);
+        if (!shots.isEmpty()) EXPECT_TRUE(list->window()->grab().save(QDir(shots).filePath("class-menu.png")));
+        list->scrollToBottom();
+        EXPECT_GT(list->verticalScrollBar()->value(), 0);
+        classes->hidePopup();
+        auto click = [&](QString key, int column) {
+            auto items = table->findItems(key, Qt::MatchExactly);
+            ASSERT_EQ(items.size(), 1);
+            auto* cell = table->item(items.first()->row(), column);
+            table->scrollToItem(cell);
+            QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, table->visualItemRect(cell).center());
+            QApplication::processEvents();
+        };
+        click("classname", 0);
+        EXPECT_TRUE(source->isVisible());
+        EXPECT_TRUE(source->text().contains("game.fgd"));
+        click("power", 1);
+        EXPECT_TRUE(source->text().contains("common.fgd"));
+        EXPECT_TRUE(source->toolTip().contains(QFileInfo(common).canonicalFilePath()));
+        if (!shots.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(shots).filePath("field-source.png")));
+        click("_tb_name", 0);
+        EXPECT_FALSE(source->text().contains(".fgd"));
+        EXPECT_TRUE(source->toolTip().isEmpty());
+        click("mode", 0);
+        EXPECT_TRUE(source->text().contains("game.fgd"));
+        click("power", 0);
+        dialog.findChild<QPushButton*>("objectSmart")->click();
+        EXPECT_TRUE(source->text().contains("common.fgd"));
+        classes->setCurrentText("info_target");
+        EXPECT_TRUE(source->text().contains("game.fgd"));
+        EXPECT_FALSE(source->text().contains("common.fgd"));
+        dialog.reject();
+    });
+    EXPECT_EQ(draft->revision(), before);
+}
+TEST_F(EditorLayoutTest, FuncGroupShowsSourceForSelectedPropertyAndCustomKeys) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    const auto zhlt = QStringLiteral(GAMS_SOURCE_DIR "/resources/fgd-locales/zhlt.zh-CN.fgd");
+    ASSERT_TRUE(studio->importFgds({csFgdChinese, zhlt}, {}));
+    const auto& room = studio->activeDraft()->document();
+    const auto brush = room.view(room.entities().first().brushes.first().span).toByteArray();
+    const auto path = dir.filePath("group.map");
+    const QByteArray map = R"({"classname" "worldspawn"}
+        {"classname" "func_group"
+        "_tb_type" "_tb_layer"
+        "_tb_name" "black wall"
+        "_tb_id" "261092"
+        "_tb_layer_sort_index" "29"
+        )" + brush + "\n}\n";
+    ASSERT_TRUE(writeFile(path, map));
+    ASSERT_TRUE(studio->openMap(path));
+    auto* draft = studio->activeDraft();
+    const auto id = draft->entityIdAt(1);
+    editor->locateEntity(id, true);
+    const auto before = draft->revision();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        auto* classes = dialog.findChild<QComboBox*>("objectClass");
+        auto* source = dialog.findChild<QLabel*>("objectFieldSource");
+        ASSERT_TRUE(table && classes && source);
+        const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!shots.isEmpty()) {
+            classes->showPopup();
+            QApplication::processEvents();
+            EXPECT_TRUE(classes->view()->window()->grab().save(QDir(shots).filePath("group-list.png")));
+            classes->hidePopup();
+        }
+        const auto custom = table->findItems("_tb_type", Qt::MatchExactly);
+        const auto choices = table->findItems("zhlt_noclip", Qt::MatchExactly);
+        ASSERT_EQ(custom.size(), 1);
+        ASSERT_EQ(choices.size(), 1);
+        auto selectRow = [&](QTableWidgetItem* item) {
+            table->scrollToItem(item);
+            table->setFocus();
+            QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, table->visualItemRect(item).center());
+            QApplication::processEvents();
+            EXPECT_EQ(table->currentRow(), item->row());
+        };
+        selectRow(custom.first());
+        EXPECT_EQ(source->text(), uiText("当前 FGD 没有此字段定义。"));
+        EXPECT_TRUE(source->toolTip().isEmpty());
+        if (!shots.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(shots).filePath("group-custom.png")));
+        auto* box = qobject_cast<QComboBox*>(table->cellWidget(choices.first()->row(), 1));
+        ASSERT_TRUE(box);
+        box->showPopup();
+        QApplication::processEvents();
+        EXPECT_EQ(source->toolTip(), QFileInfo(zhlt).canonicalFilePath());
+        box->hidePopup();
+        selectRow(choices.first());
+        EXPECT_TRUE(source->text().contains("zhlt.zh-CN.fgd"));
+        if (!shots.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(shots).filePath("group-field.png")));
+        dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    EXPECT_EQ(draft->revision(), before);
+}
 TEST_F(EditorLayoutTest, ChineseLightDisplaysTranslatedFieldsAndKeepsMapValues) {
     Window window;
     openRoom(window);
@@ -4855,6 +5516,9 @@ TEST_F(EditorLayoutTest, ChineseLightDisplaysTranslatedFieldsAndKeepsMapValues) 
         ASSERT_TRUE(table && classes);
         EXPECT_EQ(classes->currentText(), "light");
         EXPECT_EQ(classes->toolTip(), "不可见点光源");
+        auto* source = dialog.findChild<QLabel*>("objectClassSource");
+        ASSERT_TRUE(source);
+        EXPECT_TRUE(source->text().contains("counter-strike.zh-CN.fgd"));
         const auto fields = table->findItems("_light", Qt::MatchExactly);
         ASSERT_EQ(fields.size(), 1);
         EXPECT_EQ(fields.first()->data(Qt::UserRole + 1).toString(), "亮度");
@@ -5143,6 +5807,10 @@ TEST_F(EditorLayoutTest, FgdPropertiesFollowClassAndCommitOnlyEditedValues) {
             auto* table = dialog.findChild<QTableWidget*>("mapFields");
             auto* cls = dialog.findChild<QComboBox*>("objectClass");
             ASSERT_TRUE(table && cls);
+            auto* summary = editor->findChild<QLabel*>("editorSelectionInfo");
+            ASSERT_TRUE(summary);
+            EXPECT_TRUE(summary->text().contains("objects.fgd"));
+            EXPECT_TRUE(summary->toolTip().contains("objects.fgd"));
             auto value = [&](const QString& key) -> QTableWidgetItem* {
                 const auto matches = table->findItems(key, Qt::MatchFixedString);
                 return matches.size() == 1 ? table->item(matches.first()->row(), 1) : nullptr;
@@ -6461,6 +7129,77 @@ TEST_F(EditorLayoutTest, PurplePointCubeProjectsFacesAndPicksOnlyVisiblePixels) 
     EXPECT_EQ(ids.pixel(160, 120), 0u);
 }
 
+TEST_F(EditorLayoutTest, GridDirectionsFollowNameZoomWithoutHidingTeleportMarkers) {
+    Window window;
+    window.resize(1440,900);
+    window.show();
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    ASSERT_TRUE(studio && editor && studio->importFgds({csFgdChinese}));
+    auto& draft = *studio->activeDraft();
+    for (int i=-4;i<=4;++i) {
+        for (int j=-4;j<=4;++j) {
+            const auto pos = QString("%1 %2 %3").arg(i*128).arg(j*128).arg((i+j)*128);
+            ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","info_teleport_destination"},
+                {"origin",pos},{"angles","-30 45 0"}}));
+        }
+    }
+    studio->refreshDraft();
+    editor->frame();
+    const auto revision = draft.revision();
+    auto* names = editor->findChild<QToolButton*>("showEntityNames");
+    ASSERT_TRUE(names);
+    names->setChecked(false);
+    for (auto id : {"topView","frontView","sideView"}) {
+        SCOPED_TRACE(id);
+        auto* pane = editor->findChild<QWidget*>(id);
+        ASSERT_TRUE(pane);
+        const auto at = pane->rect().center();
+        const auto zoom = [&](int steps) {
+            QWheelEvent wheel(at,pane->mapToGlobal(at),{},{0,steps*120},{},{},Qt::NoScrollPhase,false);
+            QApplication::sendEvent(pane,&wheel);
+        };
+        const auto image = [&](const char* phase) {
+            const auto shot = pane->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            const auto path = qEnvironmentVariable("GAMS_LINK_SHOTS");
+            if (!path.isEmpty()) EXPECT_TRUE(shot.save(path+"/"+id+"-arrows-"+phase+".png"));
+            return shot;
+        };
+        const auto contains = [](const QImage& shot,QRgb color) {
+            for (int y=0;y<shot.height();++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(shot.constScanLine(y));
+                if (std::find(row,row+shot.width(),color)!=row+shot.width()) return true;
+            }
+            return false;
+        };
+        zoom(-40);
+        const auto floor = .9*std::min(pane->width(),pane->height())/262144.;
+        zoom(qRound(std::log(.07/floor)/std::log(1.25)));
+        const auto overview = image("far");
+        EXPECT_TRUE(contains(overview,teleportMarkerColors[1]));
+        EXPECT_FALSE(contains(overview,entityDirectionColor));
+        // The same projection should have translucent arrows at a lower threshold.
+        prefs.setValue("editor/grid/entityNameZoom",5);
+        editor->restoreConfiguration(prefs);
+        const auto faded = image("faded");
+        EXPECT_NE(faded,overview);
+        EXPECT_FALSE(contains(faded,entityDirectionColor));
+        prefs.setValue("editor/grid/entityNameZoom",10);
+        editor->restoreConfiguration(prefs);
+        zoom(8);
+        EXPECT_TRUE(contains(image("near"),entityDirectionColor));
+        zoom(-8);
+        EXPECT_FALSE(contains(image("back"),entityDirectionColor));
+        prefs.setValue("editor/grid/entityNameZoom",0);
+        editor->restoreConfiguration(prefs);
+        EXPECT_TRUE(contains(image("always"),entityDirectionColor));
+        prefs.setValue("editor/grid/entityNameZoom",10);
+        editor->restoreConfiguration(prefs);
+    }
+    EXPECT_EQ(draft.revision(),revision);
+}
+
 TEST_F(EditorLayoutTest, TeleportDestinationShowsGreenMarkerAndFacingInFourViews) {
     Window window;
     openRoom(window);
@@ -6614,6 +7353,16 @@ TEST_F(EditorLayoutTest, SelectedFgdDoorShowsDirectionUntilItsFgdIsRemoved) {
         EXPECT_TRUE(viewImage(*camera).save(QDir(screenshots).filePath("fgd-selected-door-perspective.png")));
     ASSERT_TRUE(visibleInCamera) << "perspective view";
     capture(window, "fgd-selected-door-direction.png");
+    const auto zoomSide = [&](int steps) {
+        const QPointF at(side->width()*.5,side->height()*.5);
+        QWheelEvent wheel(at,side->mapToGlobal(at),{},{0,steps*120},{},{},Qt::NoScrollPhase,false);
+        QApplication::sendEvent(side,&wheel);
+    };
+    zoomSide(-28);
+    EXPECT_TRUE(arrowBounds(*side).isEmpty());
+    EXPECT_TRUE(arrowBounds(*camera).isValid());
+    zoomSide(28);
+    EXPECT_TRUE(arrowBounds(*side).isValid());
     editor->locateEntity(-1, false);
     EXPECT_TRUE(QTest::qWaitFor([&] { return arrowBounds(*side).isEmpty(); }, 1500));
     editor->locateEntity(id, false);
@@ -7923,6 +8672,84 @@ TEST_F(EditorLayoutTest, WalkCheckpointsStayWithTheirDocument) {
     EXPECT_LT(hud->geometry().right(), fps->geometry().left());
     QTest::keyClick(camera, Qt::Key_Escape);
 }
+TEST_F(EditorLayoutTest, WalkKeepsRenderingAtRestWithoutAnimatedSurfaces) {
+    const bool measure = qEnvironmentVariableIsSet("GAMS_WALK_CADENCE");
+    const int cap = measure ? qEnvironmentVariableIntValue("GAMS_WALK_CAP") : 0;
+    const bool animated = measure && qEnvironmentVariableIsSet("GAMS_WALK_ANIMATED");
+    prefs.setValue("editor/navigation/walkMouseLook",false);
+    prefs.setValue("editor/render/limitFps",cap>0);
+    prefs.setValue("editor/render/fps",cap>0 ? cap : 60);
+    prefs.setValue("editor/render/powerSaving",false);
+    prefs.setValue("editor/render/animateTextures",animated);
+    prefs.setValue("editor/render/animateModels",animated);
+    prefs.setValue("editor/bar/sky",animated);
+    const bool direct = measure && qEnvironmentVariableIsSet("GAMS_WALK_DIRECT");
+    prefs.setValue("editor/render/nativePixels",direct);
+    prefs.setValue("editor/render/directPresent",direct);
+    QString renderer;
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* fps = camera->findChild<QLabel*>("walkFpsReadout");
+    ASSERT_TRUE(fps);
+    editor->reportWalkRenderer = [&](const QString& name) { renderer = name; };
+    camera->setFocus();
+    QTest::keyClick(camera,Qt::Key_F5);
+    ASSERT_TRUE(editor->walkingPosition());
+    struct Probe final : QObject {
+        QElapsedTimer clock;
+        QList<qint64> paints;
+        bool eventFilter(QObject*,QEvent* e) override {
+            if (e->type()==QEvent::Paint) paints.append(clock.nsecsElapsed()/1000);
+            return false;
+        }
+    } probe;
+    auto run = [](int ms) {
+        QEventLoop loop;
+        QTimer::singleShot(ms,Qt::PreciseTimer,&loop,&QEventLoop::quit);
+        loop.exec();
+    };
+    run(1150); // Allow the spawn to settle and discard the entry frame.
+    if (QApplication::platformName()=="windows") ASSERT_TRUE(renderer.contains("Vulkan"));
+    qInfo() << "cadence" << renderer << camera->size() << cap << animated
+            << "direct" << camera->property("vulkanPresented").toBool();
+    auto sample = [&](const char* action) {
+        QList<int> readings;
+        QTimer poll;
+        QObject::connect(&poll,&QTimer::timeout,[&] {
+            readings.append(fps->text().section(' ',0,0).toInt());
+        });
+        if (measure) poll.start(500);
+        probe.paints.clear();
+        probe.clock.start();
+        camera->installEventFilter(&probe);
+        run(measure ? 2200 : 650);
+        camera->removeEventFilter(&probe);
+        const auto us = probe.clock.nsecsElapsed()/1000;
+        qInfo() << "walk-frames" << action << probe.paints.size() << us << fps->text();
+        if (measure) qInfo() << "walk-hud" << action << readings;
+        if (measure)
+            for (auto time : std::as_const(probe.paints)) qInfo() << "walk-paint" << action << time;
+        // Check for a continuing stream without imposing a GPU speed on CI.
+        EXPECT_GT(probe.paints.size(),2);
+        EXPECT_GT(fps->text().section(' ',0,0).toInt(),0);
+    };
+    const auto resting = editor->walkingPosition();
+    sample("idle");
+    EXPECT_EQ(resting,editor->walkingPosition());
+    if (measure) {
+        QTest::keyPress(camera,Qt::Key_W);
+        sample("walk");
+        QTest::keyRelease(camera,Qt::Key_W);
+        QTest::keyClick(camera,Qt::Key_V);
+        QTest::keyPress(camera,Qt::Key_W);
+        sample("fly");
+        QTest::keyRelease(camera,Qt::Key_W);
+    }
+    QTest::keyClick(camera,Qt::Key_Escape);
+    EXPECT_FALSE(fps->isVisible());
+}
 TEST_F(EditorLayoutTest, WalkFpsCountsFreshFramesAndResetsBetweenSessions) {
     prefs.setValue("editor/render/limitFps", true);
     prefs.setValue("editor/render/fps", 10);
@@ -9011,6 +9838,15 @@ TEST_F(EditorLayoutTest, MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow
     EXPECT_TRUE(draft->canRedo());
     QTest::keySequence(viewport, QKeySequence::Redo);
     EXPECT_EQ(first->draft()->document().sha256(), firstHash);
+    const auto original = second->openedPath();
+    QTest::keySequence(viewport, QKeySequence::Save);
+    QApplication::processEvents();
+    ASSERT_TRUE(QFileInfo::exists(original+".bak"));
+    EXPECT_EQ(MapDocument::read(original+".bak").value().sha256(),firstHash);
+    EXPECT_EQ(MapDocument::read(original).value().sha256(),draft->document().sha256());
+    EXPECT_FALSE(draft->dirty());
+    EXPECT_FALSE(tabs->tabText(tabs->currentIndex()).contains('*'));
+    EXPECT_FALSE(QFileInfo::exists(first->openedPath()+".bak"));
     const auto copyPath = dir.filePath("active-export.map");
     QTimer::singleShot(0, &host, [copyPath] {
         auto* dialog = qobject_cast<QFileDialog*>(QApplication::activeModalWidget());
@@ -9018,9 +9854,10 @@ TEST_F(EditorLayoutTest, MultiSelectOpensTwoSourcesAndF9SnapshotsTheChosenWindow
         dialog->selectFile(copyPath);
         static_cast<QDialog*>(dialog)->accept();
     });
-    QTest::keySequence(viewport, QKeySequence::Save);
+    QTest::keyClick(viewport,Qt::Key_S,Qt::ControlModifier|Qt::ShiftModifier);
     QApplication::processEvents();
     auto saved = MapDocument::read(copyPath);
+    EXPECT_EQ(second->openedPath(),copyPath);
     ASSERT_TRUE(saved);
     EXPECT_FALSE(tabs->tabText(tabs->currentIndex()).contains('*'));
     EXPECT_EQ(saved.value().sha256(), draft->document().sha256());

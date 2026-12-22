@@ -229,10 +229,23 @@ void ViewportLayout::previewCamera(bool start) {
         revealDocument();
         changeMode(fixed.first(), 0);
         maximizeGrid(0);
+        // The first walking frame must use the expanded pane, including
+        // the HUD texture and the anchor for captured mouse movement.
+        if (priorSolo < 0 && !independent) {
+            rows->refresh();
+            upper->refresh();
+        }
         fixed.first()->setFocus();
     } else {
         changeMode(fixed.first(), priorMode);
         maximizeGrid(priorSolo);
+        // Settle the row heights before painting the restored columns.
+        // Otherwise Qt can render the upper row at full height first.
+        if (priorSolo < 0 && !independent) {
+            rows->refresh();
+            upper->refresh();
+            lower->refresh();
+        }
         current = priorCurrent;
         pages->setCurrentWidget(independent ? static_cast<QWidget*>(mdi) : gridPage);
         if (auto* pane = activeView()) pane->setFocus();

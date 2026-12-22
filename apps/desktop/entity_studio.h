@@ -1,6 +1,7 @@
 #pragma once
 #include "ui_language.h"
 #include "core/map_core/entity_index.h"
+#include "core/map_core/map_copy.h"
 #include "core/assets/index.h"
 #include "services/ai/repair_history.h"
 #include <QCheckBox>
@@ -41,6 +42,9 @@ class EntityStudio final : public QWidget {
     const QStringList& fgdPaths() const { return fgdPaths_; }
     void clearFgd();
     bool reviewMapCopy(const QString& newPath = {});
+    Result<std::shared_ptr<PendingMapCopy>> prepareMapCopy(const MapDraft& draft, quint64 revision,
+                                                           const QString& path, MapSaveMode mode = MapSaveMode::Copy);
+    void adoptSavedMap();
     std::function<void()> copySaved;
     bool backupOnSave{};
     bool allowDiscard(QWidget* promptParent = nullptr);

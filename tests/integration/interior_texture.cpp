@@ -1,4 +1,5 @@
 #include "apps/desktop/assistant_questions.h"
+#include "core/map_core/brush_mesh.h"
 #include <QTabBar>
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/map_workspace.h"
@@ -98,6 +99,44 @@ void checkMountain(bool grouped) {
 TEST(InteriorTextureTest, ClickMountainPreviewApplyAndUndo) { checkMountain(true); }
 TEST(InteriorTextureTest, SingleUngroupedHitFindsOnlyTheConnectedMountain) { checkMountain(false); }
 
+TEST(InteriorTextureTest, SlopedWallNeedsCompleteCoverageEvenWithOverlappingTiles) {
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}").value());
+    ASSERT_TRUE(draft.addBox({-64,-32,0},{0,32,64},"WALL"));
+    ASSERT_TRUE(draft.addBox({0,-32,0},{64,8,64},"LOW"));
+    ASSERT_TRUE(draft.addBox({0,0,0},{64,32,64},"HIGH"));
+    auto brushes=draft.document().entities().first().brushes;
+    for (auto& brush : brushes)
+        for (auto& face : brush.faces)
+            for (auto& p : face.points) p[0]+=16384.+.375*p[1];
+    const auto covered=[&] { return fullyCoveredBrushFaces(brushes[0],{&brushes[1],&brushes[2]}); };
+    ASSERT_EQ(covered().size(),1);
+    // The combined area is still larger than the wall, but the top strip is exposed.
+    for (auto& face : brushes[2].faces)
+        for (auto& p : face.points) {
+            p[1]-=.0005;
+            p[0]-=.375*.0005;
+        }
+    EXPECT_TRUE(covered().isEmpty());
+}
+
+TEST(InteriorTextureTest, ShuffledStripsAtSelectionLimit) {
+    constexpr int n=2047;
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}").value());
+    ASSERT_TRUE(draft.addBox({-8,0,0},{0,8,n},"WALL"));
+    ASSERT_TRUE(draft.addBox({0,0,0},{8,8,1},"TILE"));
+    const auto& source=draft.document().entities().first().brushes;
+    QList<MapBrush> strips(n,source[1]);
+    QList<const MapBrush*> tiles;
+    for (int i=0;i<n;++i) {
+        for (auto& face : strips[i].faces)
+            for (auto& p : face.points) p[2]+=i*673%n;
+        tiles.append(&strips[i]);
+    }
+    EXPECT_EQ(fullyCoveredBrushFaces(source[0],tiles).size(),1);
+    tiles.removeLast();
+    EXPECT_TRUE(fullyCoveredBrushFaces(source[0],tiles).isEmpty());
+}
+
 class InteriorSelection : public ::testing::Test {
   protected:
     Window w;
@@ -171,6 +210,100 @@ TEST_F(InteriorSelection, GapBetweenNeighborsLeavesLargeFaceUntouched) {
     chat->ask("把内部纹理替换成null");
     EXPECT_FALSE(apply->isEnabled());
     EXPECT_TRUE(message->text().contains("已经是"));
+}
+
+TEST_F(InteriorSelection, NarrowAirGapIsNotAContact) {
+    ASSERT_TRUE(d.addBox({-64,-32,0},{0,32,64},"WALL"));
+    ASSERT_TRUE(d.addBox({.0005,-32,0},{64,32,64},"OTHER"));
+    groupAndClick();
+    const auto before=d.document().originalBytes();
+    chat->ask("把内部纹理替换成 NULL");
+    EXPECT_TRUE(message->text().contains("完全贴合 0 面")) << message->text().toStdString();
+    EXPECT_FALSE(apply->isEnabled());
+    apply->click();
+    EXPECT_EQ(d.document().originalBytes(),before);
+}
+
+TEST_F(InteriorSelection, ExpansionStopsAtNarrowAirGapBetweenTaggedPieces) {
+    MapDraft sample(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}").value());
+    for (double x : {-64.,-32.,.0005,32.0005})
+        ASSERT_TRUE(sample.addBox({x,-32,0},{x+32,32,64},"WALL"));
+    QByteArray parts;
+    for (const auto& brush : sample.document().entities().first().brushes)
+        parts+=sample.document().view(brush.span).toByteArray()+"\n";
+    parts.replace("GAMS-PRIMITIVE block","GAMS-PRIMITIVE mountain");
+    ASSERT_TRUE(d.appendGeneratedBrushes(d.documentId(),d.revision(),d.entityIdAt(0),parts,4));
+    w.resize(1370,820);
+    w.show();
+    editor->showQuestions();
+    studio->refreshDraft();
+    QTest::qWait(120);
+    clickGroup();
+    chat->ask("把内部纹理替换成 NULL");
+    ASSERT_TRUE(apply->isEnabled()) << message->text().toStdString();
+    EXPECT_TRUE(message->text().contains("已查 2 个固体")) << message->text().toStdString();
+    apply->click();
+    EXPECT_EQ(count("NULL"),2);
+}
+
+TEST_F(InteriorSelection, NarrowSlitBetweenTilesDoesNotCoverWall) {
+    boxes(.00025);
+    const auto before=d.document().originalBytes();
+    chat->ask("把内部纹理替换成 NULL");
+    ASSERT_TRUE(apply->isEnabled());
+    apply->click();
+    EXPECT_EQ(count("WALL"),6);
+    EXPECT_EQ(count("NULL"),2);
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(),before);
+}
+
+TEST_F(InteriorSelection, RoundedDisplayCoordinatesDoNotCloseAirGap) {
+    constexpr double x=16384;
+    ASSERT_TRUE(d.addBox({x-64,-32,0},{x,32,64},"WALL"));
+    ASSERT_TRUE(d.addBox({x+.0005,-32,0},{x+64,32,64},"OTHER"));
+    groupAndClick();
+    const auto& brushes=editor->brushScene().brushes;
+    ASSERT_EQ(brushes.size(),2);
+    ASSERT_EQ(brushes[0].high.x(),brushes[1].low.x());
+    chat->ask("把内部纹理替换成 NULL");
+    EXPECT_TRUE(message->text().contains("完全贴合 0 面")) << message->text().toStdString();
+    EXPECT_FALSE(apply->isEnabled());
+}
+
+TEST_F(InteriorSelection, ManyTilesCoverEntireWallInShuffledOrder) {
+    constexpr int tiles=65;
+    ASSERT_TRUE(d.addBox({-64,-32,0},{0,32,8*tiles},"WALL"));
+    for (int i=0;i<tiles;++i) {
+        const double z=8*(i*17%tiles);
+        ASSERT_TRUE(d.addBox({0,-32,z},{64,32,z+8},"TILE"));
+    }
+    groupAndClick();
+    const auto before=d.document().originalBytes();
+    chat->ask("把内部纹理替换成 NULL");
+    EXPECT_EQ(d.document().originalBytes(),before);
+    ASSERT_TRUE(apply->isEnabled());
+    apply->click();
+    // Each tile touches the wall, adjacent tiles touch on both sides, plus one large wall face.
+    EXPECT_EQ(count("NULL"),tiles+2*(tiles-1)+1);
+    EXPECT_EQ(count("WALL"),5);
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(),before);
+}
+
+TEST_F(InteriorSelection, ManyTilesWithOneMissingDoNotCoverWall) {
+    ASSERT_TRUE(d.addBox({-64,-32,0},{0,32,528},"WALL"));
+    for (int i=0;i<66;++i) {
+        if (i==32) continue;
+        const double z=8*i;
+        ASSERT_TRUE(d.addBox({0,-32,z},{64,32,z+8},"TILE"));
+    }
+    groupAndClick();
+    chat->ask("把内部纹理替换成 NULL");
+    ASSERT_TRUE(apply->isEnabled());
+    apply->click();
+    EXPECT_EQ(count("NULL"),65+2*(31+32));
+    EXPECT_EQ(count("WALL"),6);
 }
 
 TEST_F(InteriorSelection, AmbiguityNegationCancellationAndStalePreview) {

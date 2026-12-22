@@ -27,6 +27,18 @@ bool meshBspCell(QList<BrushPolygon>& planes, QVector3D& low, QVector3D& high);
 bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3D& low, QVector3D& high);
 bool hasUnboundedBrushInterior(const MapBrush& brush);
 std::optional<double> convexBrushVolume(const MapBrush& brush);
+// Input brushes are closed convex MAP solids. The caller filters selection and ownership.
+QList<int> fullyCoveredBrushFaces(const MapBrush& brush, QList<const MapBrush*> neighbors);
+enum class HollowIssue { None, InvalidSolid, Opening, Overlap, Outside };
+// The walls are successive plane cuts. Only shared terrain faces may touch the cavity.
+struct HollowBoundary {
+    const MapBrush& outer;
+    const MapBrush* cavity; // null for an uncut, solid terrain toe
+    QList<int> sharedFaces;
+    HollowIssue check(const QList<MapBrush>& walls) const;
+};
+// Only a fully matched vertical side may be left open between terrain columns.
+bool validHollowTerrain(const QMap<int,MapBrush>& columns, QList<QPair<int,int>> perimeter);
 std::array<QVector3D, 2> classicTextureBasis(QVector3D normal);
 std::array<std::array<double,3>,2> textureVectors(const MapFace& face,QVector3D normal);
 }

@@ -1,5 +1,7 @@
 # 第三方依赖记录
 
+Windows x64 便携版附带独立的 [HLTools 1.27.0](https://github.com/speedrun-16/hltools/releases/tag/v1.27.0)。程序和上游随附文件原样分发。参阅[对应源码](https://github.com/speedrun-16/hltools/tree/v1.27.0) 和包内 `compiler-toolsets/hltools/` 的 GPL 第 2 版许可、README 及第三方声明。
+
 | 组件 | 本机验证版本 | 用途与许可 |
 | --- | --- | --- |
 | Qt Base（Core、Gui、Widgets、Concurrent） | 6.8.1，MSVC 2022 x64 | 动态链接。官方 SBOM 对使用的库列出 LicenseRef-Qt-Commercial OR LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only。Qt 内含组件另有许可 |

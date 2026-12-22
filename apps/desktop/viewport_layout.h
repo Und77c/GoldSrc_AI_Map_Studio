@@ -28,6 +28,7 @@ class ViewportLayout final : public QMainWindow {
     void displayMapArea();
     void detachMapArea();
     void showFourViews() { if (independent && !previewing) setIndependent(false); }
+    void showPracticeGrid() { showFourViews(); equalize(); }
     void toggleMapWindow();
     std::function<void()> closeMap;
     void saveSession();

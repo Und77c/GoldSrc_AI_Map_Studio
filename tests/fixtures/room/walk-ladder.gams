@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "map": "walk-ladder.map",
+  "rad": "",
+  "bsp": "",
+  "wads": ["grid.wad", "../wad/workshop.wad"]
+}

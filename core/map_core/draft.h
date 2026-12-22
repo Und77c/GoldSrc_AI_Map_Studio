@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 
+class QTemporaryDir;
 namespace gams {
 // Entity and pair IDs survive history navigation. Abandoned IDs are never reallocated.
 using PairId = quint64;
@@ -82,6 +83,8 @@ class MapDraft {
     const QUuid& documentId() const { return documentId_; }
     bool dirty() const { return document().sha256() != savedHash_; }
     const QString& lastCopy() const { return lastCopy_; }
+    Result<QString> stageTextureWad(const QString& name, const QByteArray& contents);
+    bool ownsTemporaryWad(const QString& path) const;
     quint64 savedRevision() const { return savedRevision_; }
     bool canUndo() const { return !undo_.isEmpty(); }
     bool canRedo() const { return !redo_.isEmpty(); }
@@ -174,5 +177,7 @@ class MapDraft {
     QString revisionReason_{"open"};
     bool utf8_{}, rootLocked_{};
     HistorySink history_;
+    // Snapshots used for background saves keep all undoable texture versions alive.
+    std::shared_ptr<QTemporaryDir> textureScratch_;
 };
 } // namespace gams

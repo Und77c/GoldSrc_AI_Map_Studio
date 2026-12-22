@@ -75,9 +75,40 @@ TEST(Adapter, ExpertMapTemplateUsesOneFamilySpecificInput) {
     const Probe probe{Stage::CSG, "tool"};
     const auto command = UnifiedHLToolsAdapter().buildCommand(probe, {}, false, parsed.value());
     ASSERT_TRUE(command);
-    EXPECT_EQ(command.value().args, (QStringList{"csg", "-label", "level suffix", "-path", "./level.map", "level.map"}));
+    EXPECT_EQ(command.value().args, (QStringList{"csg", "-nullifytrigger", "-label", "level suffix", "-path", "./level.map", "level.map"}));
     EXPECT_FALSE(parseStageArguments("-threads " + stageMapOperand));
     EXPECT_FALSE(parseStageArguments("-label \"incomplete " + stageMapOperand));
+}
+TEST(Adapter, NullifyTriggerIsOnlyDefaultForUnifiedHltoolsCsg) {
+    UnifiedHLToolsAdapter hl;
+    const Probe csg{Stage::CSG, "tool", "test", {}, {"-onlyents"}};
+    const auto standard = hl.buildCommand(csg, {}, false);
+    ASSERT_TRUE(standard);
+    EXPECT_EQ(standard.value().args, (QStringList{"csg", "-nullifytrigger", "level.map"}));
+    for (const auto* flag : {"-nullifytrigger", "-NULLIFYTRIGGER"}) {
+        const auto expert = hl.buildCommand(csg, {}, false, {flag});
+        ASSERT_TRUE(expert);
+        EXPECT_EQ(expert.value().args, standard.value().args);
+    }
+    const auto duplicate = hl.buildCommand(csg, {}, false, {"-nullifytrigger", "-NULLIFYTRIGGER"});
+    ASSERT_TRUE(duplicate);
+    EXPECT_EQ(duplicate.value().args, standard.value().args);
+    Options entities;
+    entities.onlyEntities = true;
+    const auto update = hl.buildCommand(csg, entities, false);
+    ASSERT_TRUE(update);
+    EXPECT_TRUE(update.value().args.contains("-onlyents"));
+    EXPECT_EQ(update.value().args.count("-nullifytrigger"), 1);
+    for (auto stage : {Stage::BSP, Stage::VIS, Stage::RAD}) {
+        const auto command = hl.buildCommand({stage, "tool"}, {}, false);
+        ASSERT_TRUE(command);
+        EXPECT_FALSE(command.value().args.contains("-nullifytrigger"));
+    }
+    for (auto family : {Family::SDHLT, Family::ZHLT, Family::VHLT, Family::ValveSDK, Family::Mock}) {
+        const auto command = adapterFor(family)->buildCommand(csg, {}, false);
+        ASSERT_TRUE(command);
+        EXPECT_EQ(command.value().args, QStringList{"level"});
+    }
 }
 TEST(Adapter, MissingAndUnrecognized) {
     QTemporaryDir d;

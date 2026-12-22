@@ -191,6 +191,11 @@ void DoorLesson::firstMapLesson(const MapDraft& draft, const DoorLessonInput& in
                 ? uiText("请移到室内空处，避开这块固体。") + " " + position : position;
             return cue(0, label + " · " + move, "origin = " + origin.left(64) + "\n" + cause + "\n" + edit + " " + reference, "topView");
         }
+        // The short course skips the texture step where the view normally gets centered.
+        if (spawn && guidingBeginner() && firstMap.plan == FirstMapProgress::starterPlan() &&
+            (input.viewHeight <= firstMap.low.z() || input.viewHeight >= firstMap.high.z()))
+            return cue(0, uiText("点「全图」，把视图对准房间中心。"),
+                       uiText("出生点决定玩家从哪里出发。"), "lessonFitMap");
         if (!input.placingPoint)
             return cue(0, uiText("按 Shift+E 切换到点实体工具。"),
                        guidingBeginner() ? (spawn ? uiText("出生点决定玩家从哪里出发。") : uiText("放灯")) : type + "\n" + position, "pointTool");
@@ -204,6 +209,10 @@ void DoorLesson::firstMapLesson(const MapDraft& draft, const DoorLessonInput& in
         }
         return cue(0, spawn ? uiText("在房间内放置出生点。") : uiText("在房间内放一盏灯。"), position, "topView");
     }
+    if (step == FirstMapProgress::Count && firstMap.plan == FirstMapProgress::starterPlan() &&
+        guidingBeginner() && uiLanguage() == "zh-CN")
+        return cue(firstMap.completed(), "房间和出生点都做好了！",
+                   "按 F5 试走，看看能否站稳、走到四面墙边。按 Esc 返回。想学贴图和放灯，可从「帮助 → 新手引导」选「第一张地图」。");
     if (step == FirstMapProgress::Count && firstMap.plan)
         return cue(firstMap.completed(), uiText("任务清单已通过当前草稿检查。"),
                    uiText("仍需检查画面和实际运行效果。"));

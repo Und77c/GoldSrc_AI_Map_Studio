@@ -1,6 +1,8 @@
 #include "ui_language.h"
 #include "game_resources.h"
 #include "asset_manager.h"
+#include "core/map_core/source.h"
+#include "services/compiler/snapshot.h"
 #include "user_preferences.h"
 #include <QAbstractTableModel>
 #include <QApplication>
@@ -424,7 +426,8 @@ void AssetManager::applyFilter() {
 QStringList AssetManager::configuredRoots(const Project& p) {
     return QSettings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS","CompilerStudio").value(rootsKey(p),p.assetRoots).toStringList();
 }
-void AssetManager::setContext(Project p, QString id, QHash<QString, QString> fingerprints) {
+void AssetManager::setContext(Project p, QString id, QHash<QString, QString> fingerprints, QString archive) {
+    archivePath = std::move(archive);
     ++generation;
     dirty = true;
     project = std::move(p);
@@ -450,6 +453,43 @@ void AssetManager::showEvent(QShowEvent* e) {
     }
     if (dirty)
         refresh();
+}
+static Result<bool> loadArchive(const QString& archive, Project& p, QString& id,
+                                QHash<QString, QString>& fingerprints) {
+    const QDir dir(archive);
+    QFile manifest(dir.filePath("manifest.json"));
+    if (!manifest.open(QIODevice::ReadOnly) || manifest.size() > 4 * 1024 * 1024)
+        return Error{"asset.build", uiText("报告不完整或格式无效。"), manifest.fileName()};
+    const auto m = QJsonDocument::fromJson(manifest.read(4 * 1024 * 1024)).object();
+    const auto snap = verifySnapshot(dir, m["snapshot_id"].toString());
+    if (!snap) return snap.error();
+    id = m["build_id"].toString(dir.dirName());
+    p.map.clear();
+    p.wads.clear();
+    p.rad.clear();
+    p.bsp.clear();
+    if (snap.value().resources) {
+        p.assetRoots = {dir.filePath("snapshot/resources")};
+        for (const auto& resource : snap.value().archivedResources(dir))
+            fingerprints.insert(resource.source, resource.sha256);
+    }
+    for (auto value : snap.value().files) {
+        auto f = value.toObject();
+        auto input = dir.filePath("snapshot/" + f["name"].toString());
+        fingerprints.insert(input,f["sha256"].toString());
+        if (f["role"] == "map")
+            p.map = input;
+        else if (f["role"] == "wad")
+            p.wads << input;
+        else if (f["role"] == "rad")
+            p.rad = input;
+    }
+    auto expected = m["artifacts"].toObject()["level.bsp"].toString();
+    if (!expected.isEmpty()) {
+        p.bsp = dir.filePath("level.bsp");
+        fingerprints.insert(p.bsp,expected);
+    }
+    return true;
 }
 void AssetManager::refresh() {
     if (project.root.isEmpty())
@@ -496,8 +536,12 @@ void AssetManager::refresh() {
                 .arg(s.unresolved);
         if (!s.inventoryOnly && s.references.isEmpty())
             summary = uiText("共 %1 个文件 · %2 个搜索目录").arg(s.files.size()).arg(s.roots.size());
-        if (s.deferredFiles && !s.inventoryOnly)
-            summary += "\n" + uiText("受 2 GiB 校验上限限制，%1 个文件仅记录路径和大小，打开时再读取。").arg(s.deferredFiles);
+        if (s.deferredFiles && !s.inventoryOnly) {
+            const auto note = s.mapHash.isEmpty() && s.bspHash.isEmpty()
+                ? uiText("受 2 GiB 校验上限限制，%1 个文件仅记录路径和大小，打开时再读取。")
+                : uiText("%1 个未引用文件仅记录路径和大小，打开时再读取。");
+            summary += "\n" + note.arg(s.deferredFiles);
+        }
         status->setText(summary +
             (s.warnings.isEmpty() ? QString() : "\n" + s.warnings.mid(0, 3).join("\n")));
         status->setToolTip("MAP " + s.mapHash + "\nBSP " + s.bspHash + "\n" + s.roots.join("\n") + "\n" +
@@ -515,7 +559,12 @@ void AssetManager::refresh() {
                                                    searchProject.assetRoots, searchProject.root);
     }
     job->setFuture(QtConcurrent::run(
-        [p = std::move(searchProject), doc, id = buildId, fgd, expected = frozenHashes]() -> Result<assets::Index> {
+        [p = std::move(searchProject), doc, id = buildId, fgd, expected = frozenHashes,
+         archive = archivePath]() mutable -> Result<assets::Index> {
+            if (!archive.isEmpty()) {
+                auto loaded = loadArchive(archive, p, id, expected);
+                if (!loaded) return loaded.error();
+            }
             auto result = assets::scan(p, doc, id, fgd);
             if (!result || expected.isEmpty())
                 return result;
@@ -523,9 +572,18 @@ void AssetManager::refresh() {
             QHash<QString, QString> observed{{p.map, index.mapHash}, {p.bsp, index.bspHash}};
             for (const auto& f : index.files)
                 observed.insert(f.path, f.hash);
-            for (auto it = expected.cbegin(); it != expected.cend(); ++it)
-                if (observed.value(it.key()) != it.value())
-                    return Error{"asset.build", uiText("快照资源与清单不符：") + it.key(), it.key()};
+            for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+                // Sky faces and compiler hulls are verified snapshot members,
+                // but neither format is a browser inventory item.
+                const auto suffix = QFileInfo(it.key()).suffix().toLower();
+                if (suffix == "tga" || suffix == "hull") {
+                    const auto digest = hashFile(it.key());
+                    if (digest && digest.value() == it.value()) continue;
+                } else if (observed.value(it.key()) == it.value()) {
+                    continue;
+                }
+                return Error{"asset.build", uiText("快照资源与清单不符：") + it.key(), it.key()};
+            }
             return result;
         }));
 }

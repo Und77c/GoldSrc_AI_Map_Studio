@@ -1,4 +1,11 @@
 #include "view_profiler.h"
+#include "qa_trace.h"
+#ifdef GAMS_QA_TRACE
+#include <QCheckBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QUrl>
+#endif
 #include "ui_language.h"
 #include <QFileDialog>
 #include <QJsonArray>
@@ -13,6 +20,29 @@
 #include <cmath>
 
 namespace gams {
+ViewProfiler::~ViewProfiler() = default;
+ViewProfiler* ViewProfiler::on(const QWidget* view) {
+    ViewProfiler* found = nullptr;
+    for (auto* child : view->children()) {
+        if (!child->isWidgetType() || !static_cast<QWidget*>(child)->isWindow()) continue;
+        if (auto* panel = dynamic_cast<ViewProfiler*>(child)) {
+            if (panel->record->isChecked()) return panel;
+            found = panel;
+        }
+    }
+    return found;
+}
+void ViewProfiler::follow(QWidget* view) {
+    if (parentWidget()==view) return;
+    const auto pos = this->pos();
+    setParent(view,Qt::Tool);
+    move(pos);
+    last.invalidate();
+    refresh.invalidate();
+    history.clear();
+    show();
+    view->update();
+}
 ViewProfiler::ViewProfiler(QWidget* parent) : QDialog(parent, Qt::Tool) {
     setWindowTitle(uiText("3D 性能统计 · F3"));
     setObjectName("viewProfiler");
@@ -38,6 +68,59 @@ ViewProfiler::ViewProfiler(QWidget* parent) : QDialog(parent, Qt::Tool) {
         connect(button,&QPushButton::clicked,this,[this,json] { save(json); });
         connect(record,&QPushButton::toggled,button,&QWidget::setDisabled);
     }
+#ifdef GAMS_QA_TRACE
+    auto* details = new QCheckBox(uiText("详细记录（测试版）"));
+    details->setObjectName("qaDetailedTrace");
+    auto* mark = new QPushButton(uiText("标记卡顿"));
+    mark->setObjectName("qaMark");
+    mark->setEnabled(false);
+    auto* folder = new QPushButton(uiText("打开记录目录"));
+    auto* options = new QHBoxLayout;
+    options->addWidget(details);
+    options->addWidget(mark);
+    options->addWidget(folder);
+    column->addLayout(options);
+    auto* info = new QLabel(uiText("勾选后点「开始记录」，仅在本机保存视口操作键、项目操作和帧数据。"));
+    info->setObjectName("qaTraceStatus");
+    info->setTextFormat(Qt::PlainText);
+    info->setWordWrap(true);
+    info->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    column->addWidget(info);
+    auto* update = new QTimer(this);
+    connect(update,&QTimer::timeout,this,[this,info] {
+        if (!trace) return;
+        if (trace->done()) record->setChecked(false);
+        else info->setText(trace->status()+"\n"+QFileInfo(trace->filePath()).fileName());
+    });
+    connect(mark,&QPushButton::clicked,this,[this] { if (trace) trace->mark(); });
+    connect(folder,&QPushButton::clicked,this,[this] {
+        const auto path = QaTrace::directory();
+        if (!QDir().mkpath(path) || !QDesktopServices::openUrl(QUrl::fromLocalFile(path)))
+            QMessageBox::information(this,windowTitle(),QDir::toNativeSeparators(path));
+    });
+    connect(record,&QPushButton::toggled,this,[this,details,info,mark,update](bool enabled) {
+        details->setDisabled(enabled);
+        if (enabled && details->isChecked()) {
+            trace = std::make_unique<QaTrace>(parentWidget());
+            if (!trace->start(QaTrace::directory())) {
+                trace.reset();
+                info->setText(uiText("无法开始详细记录，请检查目录写入权限或先停止其他窗口的记录。"));
+                record->setChecked(false);
+                return;
+            }
+            history.clear();
+            setProperty("qaTracePath",trace->filePath());
+            info->setText(uiText("正在本机记录视口操作键、项目操作和每帧耗时。"));
+            update->start(250);
+            mark->setEnabled(true);
+        } else if (trace) {
+            update->stop();
+            mark->setEnabled(false);
+            info->setText(trace->stop()+"\n"+QFileInfo(trace->filePath()).fileName());
+            trace.reset();
+        }
+    });
+#endif
     connect(this,&QDialog::finished,this,[this] { record->setChecked(false); last.invalidate(); });
 }
 void ViewProfiler::sample(const ViewFrameStats& s, int brushes, int points) {
@@ -67,7 +150,7 @@ void ViewProfiler::sample(const ViewFrameStats& s, int brushes, int points) {
         "CPU render %15   visibility %16   record %17   finish %18 ms\n"
         "GPU (history) %19   brush pick %20 ms\n"
         "Brush %21   points %22   chunks culled %23 / %24\n"
-        "Draw %25   model %26   overlay %27   triangles %28\n"
+        "Draw %25   model %26   overlay %27   triangles %28   lines %49\n"
         "VB %29 B   upload world %30   model %31   texture %32 B (%33)\n"
         "Readback %34 B   samples %35\n"
         "Device-local MiB %36 / %37   texture cache %38 MiB (%39)\n"
@@ -88,7 +171,7 @@ void ViewProfiler::sample(const ViewFrameStats& s, int brushes, int points) {
         .arg(ms(s.textureCache/1048576.)).arg(s.textures).arg(s.pipelines).arg(s.draws).arg(s.rebuilds)
         .arg(s.worldTriangles).arg(s.visibleModels).arg(s.models)
         .arg(s.pvsRejected < 0 ? QString("N/A") : QString::number(s.pvsRejected))
-        .arg(s.distance).arg(s.modelDistance));
+        .arg(s.distance).arg(s.modelDistance).arg(s.lines));
     QPixmap graph(420,60);
     graph.fill(QColor("#142434"));
     QPainter p(&graph);
@@ -99,6 +182,23 @@ void ViewProfiler::sample(const ViewFrameStats& s, int brushes, int points) {
     }
     p.end();
     plot->setPixmap(graph);
+}
+QJsonObject viewFrameJson(const ViewFrameStats& s,double interval,int brushes,int points) {
+    QJsonObject row{{"interval_ms",interval},{"render_ms",s.renderMs},{"gpu_history_ms",s.gpuMs},
+        {"pick_ms",s.pickMs},{"record_ms",s.recordMs},{"finish_ms",s.finishMs},{"visibility_ms",s.chunks ? s.visibilityMs : -1.},
+        {"draws",s.draws},{"triangles",s.triangles},{"lines",s.lines},{"brushes",brushes},{"points",points},
+        {"chunks",s.chunks},{"culled",s.culled},{"width",s.size.width()},{"height",s.size.height()},
+        {"world_upload",s.geometryBytes},{"model_upload",s.modelBytes},{"texture_upload",s.textureBytes},
+        {"textures",s.textureUploads},{"readback",s.readbackBytes},{"buffer",s.bufferBytes},
+        {"model_draws",s.modelDraws},{"overlay_draws",s.overlayDraws},{"models",s.models},
+        {"visible_models",s.visibleModels},{"pipelines",s.pipelines},{"static_builds",s.rebuilds},
+        {"world_triangles",s.worldTriangles},{"heap_bytes",s.heapUsage},{"heap_budget",s.heapBudget},
+        {"texture_cache",s.textureCache},{"distance",s.distance},{"model_distance",s.modelDistance},
+        {"pvs_rejected",s.pvsRejected}};
+    for (auto key : {"gpu_history_ms","record_ms","finish_ms","visibility_ms","pick_ms","heap_bytes","heap_budget","pvs_rejected"})
+        if (row.value(key).toDouble()<0) row[key] = QJsonValue::Null;
+    if (!interval) row["interval_ms"] = QJsonValue::Null;
+    return row;
 }
 void ViewProfiler::save(bool json) {
     if (samples.empty()) {
@@ -114,19 +214,7 @@ void ViewProfiler::save(bool json) {
     bool first = true;
     for (const auto& sample : samples) {
         const auto& s = sample.stats;
-        QJsonObject row{{"interval_ms",sample.interval},{"render_ms",s.renderMs},{"gpu_history_ms",s.gpuMs},
-            {"pick_ms",s.pickMs},{"record_ms",s.recordMs},{"finish_ms",s.finishMs},{"visibility_ms",s.chunks ? s.visibilityMs : -1.},
-            {"draws",s.draws},{"triangles",s.triangles},{"brushes",sample.brushes},{"points",sample.points},
-            {"chunks",s.chunks},{"culled",s.culled},{"width",s.size.width()},{"height",s.size.height()},
-            {"world_upload",s.geometryBytes},{"model_upload",s.modelBytes},{"texture_upload",s.textureBytes},
-            {"textures",s.textureUploads},{"readback",s.readbackBytes},{"buffer",s.bufferBytes},
-            {"model_draws",s.modelDraws},{"overlay_draws",s.overlayDraws},{"models",s.models},
-            {"visible_models",s.visibleModels},{"pipelines",s.pipelines},{"static_builds",s.rebuilds},
-            {"world_triangles",s.worldTriangles},{"heap_bytes",s.heapUsage},{"heap_budget",s.heapBudget},
-            {"texture_cache",s.textureCache},{"distance",s.distance},{"model_distance",s.modelDistance},
-            {"pvs_rejected",s.pvsRejected}};
-        for (auto key : {"gpu_history_ms","visibility_ms","pick_ms","heap_bytes","heap_budget","pvs_rejected"}) if (row.value(key).toDouble()<0) row[key] = QJsonValue::Null;
-        if (!sample.interval) row["interval_ms"] = QJsonValue::Null;
+        auto row = viewFrameJson(s,sample.interval,sample.brushes,sample.points);
         if (json) {
             if (!first) write(",");
             row["device"] = s.device;

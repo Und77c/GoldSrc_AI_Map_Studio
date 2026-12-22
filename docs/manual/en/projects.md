@@ -6,7 +6,9 @@
 | GAMS project | File → Open Project | Choose `project.gams` to load the recorded map and resource paths. Check them in Tools → Project Explorer. |
 | Blank map | File → New Map (Ctrl+N) | An untitled map. Use New Project to associate an existing MAP with project files and assets. |
 
-**Save a copy.** File → Save Map As (Ctrl+S) lets you choose a destination. Press F4 to export a numbered copy in the last export directory. On first use you will be asked for a location.
+Ctrl+S saves the current MAP after backing it up as `123.map.bak`. Further backups are numbered. New and imported maps ask for a path the first time. Ctrl+Shift+S saves as a new MAP and switches to it. F4 exports a numbered copy.
+
+Under **F2 → Miscellaneous → Backup**, choose how many MAP and WAD backups to keep. Each original file keeps its own history. The default is five backups per file. Set 0 for unlimited backups. After a successful update GAMS removes the oldest backups it recorded. Manual and untracked files are kept. This setting is independent of autosave.
 
 **Compile a map.** Run Map opens the same F9 dialog from File or Build. See the [Compiler guide](compiler.md) for stage and input options.
 

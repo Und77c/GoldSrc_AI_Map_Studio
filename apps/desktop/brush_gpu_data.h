@@ -28,6 +28,10 @@ struct ModelGpuDraw {
 };
 // Geometry is shared by all instances with the same model, body, skin and pose in this frame.
 struct ModelGpuFrame {
+    // Bounded spare space for edits that change the number of wire edges.
+    static constexpr int wireSpareVertices = 4096, wireSpareIndices = 16384;
+    bool reserveWire{};
+    int indexPatchFirst{-1};
     int worldPatchFirst{-1}; // First vertex in an existing Vulkan world buffer.
     bool displayBlending{}; // Interactive color readback may use the same blend pass as direct presentation.
     bool wire{};

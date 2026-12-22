@@ -2,6 +2,7 @@
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/entity_studio.h"
 #include "apps/desktop/map_editor.h"
+#include "apps/desktop/point_link_preview.h"
 #include "apps/desktop/ui_language.h"
 #include "apps/desktop/walk_entities.h"
 #include "apps/desktop/walk_gpu.h"
@@ -12,6 +13,7 @@
 #include <QCryptographicHash>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QSettings>
 #include <QScreen>
 #include <QTemporaryDir>
@@ -20,11 +22,17 @@
 #include <cmath>
 #include <numbers>
 #include <gtest/gtest.h>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#include <psapi.h>
+#undef far
+#endif
 
 namespace gams {
 namespace {
 // Keep a clear lane down the middle so every run starts with the same 100 Hz walk.
-void makeTerrain(const QString& path, int editColumns = 0, bool pillars = false, bool playerStart = false) {
+void makeTerrain(const QString& path, int editColumns = 0, bool pillars = false, bool playerStart = false,
+                 bool alignment = false) {
     using P = BrushPrimitive;
     const auto empty = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n");
     ASSERT_TRUE(empty);
@@ -62,6 +70,15 @@ void makeTerrain(const QString& path, int editColumns = 0, bool pillars = false,
             ASSERT_TRUE(road.addBox({288.*i,-192,-48},{288.*(i+1),192,0},"GRID"));
         const auto& slabs = road.document().entities().first().brushes;
         bytes += road.document().view({slabs.first().span.begin,slabs.last().span.end});
+        bytes += '\n';
+    }
+    if (alignment) {
+        MapDraft ends(empty.value());
+        const double edge = columns*512.;
+        ASSERT_TRUE(ends.addBox({edge+512,-1024,0},{edge+1024,0,512},"GRID"));
+        ASSERT_TRUE(ends.addBox({edge+2048,-1024,128},{edge+3072,1024,640},"GRID"));
+        const auto& boxes = ends.document().entities().first().brushes;
+        bytes += ends.document().view({boxes.first().span.begin,boxes.last().span.end});
         bytes += '\n';
     }
     bytes += "}\n";
@@ -202,6 +219,31 @@ void measureMotion(const QString& output, const QString& path, bool terrain, boo
     };
     ASSERT_EQ(view->property("viewMode").toInt(),4);
     checkDevice("3D 绘制方式 · ");
+    const int switches = qEnvironmentVariableIntValue("GAMS_TERRAIN_UI_SWITCHES");
+    if (terrain && switches>0) {
+        ASSERT_LE(switches,1000);
+        ASSERT_TRUE(view->property("vulkanPresented").toBool());
+        ASSERT_TRUE(qEnvironmentVariableIsSet("GAMS_VIEW_TRACE"));
+        for (int i=-1;i<switches;++i) {
+            for (int target : {6,4}) {
+                const int item = mode->findData(target);
+                ASSERT_GE(item,0);
+                view->setProperty("geometryUploadBytes",QVariant{});
+                timer.start();
+                mode->activated(item);
+                QCoreApplication::sendPostedEvents(nullptr,QEvent::UpdateRequest);
+                sample(target==4 ? "rewire" : "texture",i);
+                ASSERT_EQ(view->property("viewMode").toInt(),target);
+                ASSERT_TRUE(view->property("vulkanPresented").toBool());
+                const auto upload = view->property("geometryUploadBytes");
+                ASSERT_TRUE(upload.isValid());
+                if (i<0 && target==6) ASSERT_GT(upload.toLongLong(),0);
+                else if (qEnvironmentVariableIsSet("GAMS_REQUIRE_MODE_CACHE"))
+                    ASSERT_EQ(upload.toLongLong(),0);
+                QTest::qWait(1);
+            }
+        }
+    }
     const bool composed = !view->property("vulkanPresented").toBool();
     auto snapshot = [&](const char* phase,int step) {
         QImage image(view->size(),QImage::Format_RGB32);
@@ -374,9 +416,16 @@ void measureMotion(const QString& output, const QString& path, bool terrain, boo
     view->setFocus();
     timer.start();
     QTest::keyClick(view,Qt::Key_F5);
+    const auto keyNs = timer.nsecsElapsed();
     QCoreApplication::sendPostedEvents(nullptr,QEvent::UpdateRequest);
     sample("enter",0);
     ASSERT_TRUE(editor->walkingPosition());
+    if (terrain) {
+        csv << "key,0," << keyNs/1.e6 << ",,,,\n";
+        if (qEnvironmentVariableIsSet("GAMS_VIEW_TRACE"))
+            std::cout << "F5 geometry bytes=" << view->property("geometryUploadBytes").toLongLong() << std::endl;
+        if (composed) snapshot("walkimage",0);
+    }
     const bool replay = !terrain && composed && qEnvironmentVariableIntValue("GAMS_MOTION_FIXED");
     if (!replay) QTest::qWait(250);
     checkDevice("F5 绘制方式 · ");
@@ -660,6 +709,607 @@ TEST(ViewPerformance, TerrainMotion) {
     const auto path = tmp.filePath("terrain.map");
     ASSERT_NO_FATAL_FAILURE(makeTerrain(path));
     measureMotion(output,path,true);
+}
+
+// Exercise complete F5 sessions in one process. Keep the paint timestamps
+// independent of the HUD, which counts only completed fresh scene frames.
+TEST(ViewPerformance, F5SessionStress) {
+    QFile file(qEnvironmentVariable("GAMS_F5_STRESS_CSV"));
+    if (file.fileName().isEmpty()) GTEST_SKIP() << "Opt-in F5 session stress";
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+    QTextStream csv(&file);
+    csv << "phase,index,us,x,y,z,hud,private_bytes,input_tick,mouse_dx\n";
+    const bool large = qEnvironmentVariableIntValue("GAMS_F5_LARGE")!=0;
+    const bool direct = qEnvironmentVariableIntValue("GAMS_BENCH_DIRECT")!=0;
+    const int laps = qBound(2,qEnvironmentVariableIntValue("GAMS_F5_LAPS"),200);
+    const int duration = qBound(3000,qEnvironmentVariableIntValue("GAMS_F5_MS"),15000);
+    const bool high = qEnvironmentVariableIntValue("GAMS_F5_HIGH")!=0;
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const auto path = tmp.filePath("f5.map");
+    ASSERT_NO_FATAL_FAILURE(makeTerrain(path,large ? 23 : 0,false,true));
+    QSettings prefs(QSettings::defaultFormat(),QSettings::UserScope,"GAMS","CompilerStudio");
+    prefs.setValue("editor/render/directPresent",direct);
+    prefs.setValue("editor/render/nativePixels",true);
+    prefs.setValue("editor/render/limitFps",false);
+    prefs.setValue("editor/render/powerSaving",false);
+    prefs.setValue("editor/render/animateTextures",true);
+    prefs.setValue("editor/render/animateModels",true);
+    prefs.setValue("editor/render/farClip",32768);
+    prefs.setValue("editor/navigation/walkMouseLook",false);
+    prefs.setValue("editor/navigation/sensitivity",10);
+    prefs.setValue("editor/navigation/mouse",true);
+    Window window;
+    window.resize(high ? QSize(2560,1440) : QSize(1600,940));
+    window.show();
+    ASSERT_TRUE(window.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/project.gams")));
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio && editor && studio->openMap(path));
+    ASSERT_EQ(editor->brushScene().brushes.size(),large ? 105880 : 35881);
+    const auto original = studio->activeDraft()->document().originalBytes();
+    const auto revision = studio->activeDraft()->revision();
+    auto* view = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(view);
+    auto* mode = view->findChild<QComboBox*>("viewportModePicker");
+    auto* fps = view->findChild<QLabel*>("walkFpsReadout");
+    auto* console = window.findChild<QPlainTextEdit*>("console");
+    ASSERT_TRUE(mode && fps && console);
+    mode->activated(mode->findData(6));
+    editor->setPerspectivePose({-5920,0,64},0,0,85);
+    QTest::qWait(250);
+    if (!window.isActiveWindow()) QApplication::setActiveWindow(&window);
+    view->setFocus();
+    struct Probe final : QObject {
+        struct Frame { qint64 us; QVector3D pos; int hud, tick, dx; };
+        int tick{}, dx{};
+        QList<Frame> frames;
+        QElapsedTimer clock;
+        MapEditor* editor{};
+        QLabel* fps{};
+        bool eventFilter(QObject*,QEvent* event) override {
+            if (event->type()==QEvent::Paint) {
+                const auto t = clock.nsecsElapsed()/1000;
+                if (auto p=editor->walkingPosition())
+                    frames.append({t,*p,fps->text().section(' ',0,0).toInt(),tick,dx});
+            }
+            return false;
+        }
+    } probe;
+    probe.editor = editor;
+    probe.fps = fps;
+    probe.frames.reserve(5000);
+    auto run = [](int ms) {
+        QEventLoop loop;
+        QTimer::singleShot(ms,Qt::PreciseTimer,&loop,&QEventLoop::quit);
+        loop.exec();
+    };
+    auto toggle = [&](bool entering,int lap) {
+        QElapsedTimer clock;
+        clock.start();
+        QTest::keyClick(view,Qt::Key_F5);
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::UpdateRequest);
+        const auto us = clock.nsecsElapsed()/1000;
+        ASSERT_EQ(bool(editor->walkingPosition()),entering);
+        ASSERT_EQ(fps->isVisible(),entering);
+        run(70);
+        qint64 bytes = -1;
+#ifdef Q_OS_WIN
+        PROCESS_MEMORY_COUNTERS_EX usage{};
+        if (GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&usage),sizeof usage))
+            bytes = qint64(usage.PrivateUsage);
+#endif
+        csv << (entering ? "enter" : "exit") << ',' << lap << ',' << us << ",,,,," << bytes << ",,\n";
+        csv.flush();
+        EXPECT_EQ(view->property("vulkanPresented").toBool(),direct);
+        EXPECT_EQ(studio->activeDraft()->revision(),revision);
+    };
+    ASSERT_NO_FATAL_FAILURE(toggle(true,0));
+    const auto lines = console->toPlainText().split('\n').filter(uiText("F5 绘制方式 · "));
+    ASSERT_FALSE(lines.isEmpty());
+    ASSERT_TRUE(lines.last().contains("Vulkan"));
+    std::cout << lines.last().toStdString() << " view=" << view->width() << 'x' << view->height()
+              << " brushes=" << editor->brushScene().brushes.size() << " direct=" << direct << std::endl;
+    const auto initialReports = lines.size();
+    run(1100);
+    auto phase = [&](const char* name,bool walk,bool turn,bool jump) {
+        const auto center = view->rect().center();
+        probe.tick = probe.dx = 0;
+        QTimer input;
+        input.setTimerType(Qt::PreciseTimer);
+        if (walk) QTest::keyPress(view,Qt::Key_W);
+        if (turn) QTest::mousePress(view,Qt::RightButton,{},center);
+        QObject::connect(&input,&QTimer::timeout,view,[&] {
+            const int i = ++probe.tick;
+            if (turn) {
+                probe.dx = 5*(36-std::abs((i+36)%144-72));
+                const auto at = center+QPoint(probe.dx,0);
+                QMouseEvent move(QEvent::MouseMove,at,view->mapToGlobal(at),Qt::NoButton,Qt::RightButton,{});
+                QApplication::sendEvent(view,&move);
+            }
+            if (jump) {
+                switch (i%150) {
+                case 1: QTest::keyPress(view,Qt::Key_Space); break;
+                case 6: QTest::keyRelease(view,Qt::Key_Space); break;
+                case 16: QTest::keyPress(view,Qt::Key_Control); break;
+                case 90: QTest::keyRelease(view,Qt::Key_Control); break;
+                }
+            }
+        });
+        probe.frames.clear();
+        probe.clock.start();
+        view->installEventFilter(&probe);
+        if (turn || jump) input.start(8);
+        run(duration);
+        input.stop();
+        view->removeEventFilter(&probe);
+        if (turn) QTest::mouseRelease(view,Qt::RightButton,{},center);
+        if (jump) {
+            QTest::keyRelease(view,Qt::Key_Space);
+            QTest::keyRelease(view,Qt::Key_Control);
+        }
+        if (walk) QTest::keyRelease(view,Qt::Key_W);
+        ASSERT_TRUE(editor->walkingPosition());
+        ASSERT_GT(probe.frames.size(),2);
+        int index = 0;
+        float peak = 0;
+        int steadyHud = 0, aboveLimit = 0;
+        for (const auto& f : std::as_const(probe.frames)) {
+            if (f.us >= 1000000) {
+                ++steadyHud;
+                if (f.hud > 104) ++aboveLimit;
+            }
+            csv << name << ',' << index++ << ',' << f.us << ',' << f.pos.x() << ',' << f.pos.y()
+                << ',' << f.pos.z() << ',' << f.hud << ",," << f.tick << ',' << f.dx << '\n';
+            peak = qMax(peak,f.pos.z());
+        }
+        csv.flush();
+        std::cout << name << " paints=" << index << " input=" << probe.tick << " maxZ=" << peak << std::endl;
+        if (jump) EXPECT_GT(peak,50);
+        if (walk) EXPECT_GT((probe.frames.last().pos-probe.frames.first().pos).length(),100);
+        if (walk && turn) {
+            EXPECT_TRUE(std::any_of(probe.frames.cbegin(),probe.frames.cend(),[&](const auto& frame) {
+                return std::abs(frame.pos.y()-probe.frames.first().pos.y()) > 10;
+            })) << "Flight must follow the turned camera";
+        }
+        if (turn) EXPECT_GT(probe.tick,100);
+        // The label samples fresh frames in half-second windows. Do not
+        // mistake cached Qt expose events for extra simulation frames.
+        EXPECT_GT(steadyHud,0) << name;
+        EXPECT_EQ(aboveLimit,0) << name;
+        EXPECT_EQ(view->property("vulkanPresented").toBool(),direct);
+    };
+    ASSERT_NO_FATAL_FAILURE(phase("idle",false,false,false));
+    ASSERT_NO_FATAL_FAILURE(phase("walk",true,false,false));
+    ASSERT_NO_FATAL_FAILURE(phase("jumpDuck",true,false,true));
+    ASSERT_NO_FATAL_FAILURE(phase("turn",false,true,false));
+    QTest::keyClick(view,Qt::Key_V);
+    ASSERT_NO_FATAL_FAILURE(phase("flightTurn",true,true,false));
+    ASSERT_NO_FATAL_FAILURE(toggle(false,0));
+    for (int i=1;i<laps;++i) {
+        ASSERT_NO_FATAL_FAILURE(toggle(true,i));
+        ASSERT_NO_FATAL_FAILURE(toggle(false,i));
+    }
+    EXPECT_EQ(studio->activeDraft()->document().originalBytes(),original);
+    EXPECT_EQ(console->toPlainText().split('\n').filter(uiText("F5 绘制方式 · ")).size(),initialReports);
+}
+
+TEST(ViewPerformance, VulkanTerrainModeSwitch) {
+    const auto path = qEnvironmentVariable("GAMS_VULKAN_SWITCH_CSV");
+    if (path.isEmpty()) GTEST_SKIP() << "Opt-in Vulkan terrain mode timing";
+    const auto scenario = qEnvironmentVariable("GAMS_VK_STRESS");
+    const bool stress = !scenario.isEmpty();
+    const int laps = stress ? qEnvironmentVariableIntValue("GAMS_VK_LAPS") : 8;
+    ASSERT_TRUE(!stress || scenario=="reset" || scenario=="repeat" || scenario=="resize" ||
+                scenario=="small" || scenario=="large");
+    ASSERT_GE(laps,1);
+    ASSERT_LE(laps,1000);
+    const int columns = scenario=="large" ? 23 : scenario=="small" ? 4 : 0;
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    const auto map = tmp.filePath("terrain.map");
+    ASSERT_NO_FATAL_FAILURE(makeTerrain(map,columns));
+    const auto doc = MapDocument::read(map);
+    ASSERT_TRUE(doc);
+    const auto scene = BrushScene::build(MapDraft(doc.value(),map));
+    ASSERT_EQ(scene.brushes.size(),columns==23 ? 105880 : columns==4 ? 1840 : 35881);
+    ASSERT_EQ(scene.omitted,0);
+    QImage grid(32,32,QImage::Format_ARGB32);
+    for (int y=0;y<32;++y)
+        for (int x=0;x<32;++x) grid.setPixel(x,y,qRgb(48+x*6,48+y*6,96));
+    const QHash<QString,QImage> textures{{"GRID",grid}};
+    EditorCamera camera;
+    camera.profile = camera.largeCache = camera.cacheStaticBrushes = camera.cacheDenseWorld = true;
+    camera.farClip = 32768;
+    WalkGpu gpu;
+    QFile output(path);
+    ASSERT_TRUE(output.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+    QTextStream csv(&output);
+    csv << "phase,lap,ms,bytes,sha256";
+    if (stress) csv << ",width,height,private_bytes,heap_bytes,record_ms,finish_ms,draws,lines,triangles";
+    csv << '\n';
+    QElapsedTimer timer;
+    for (int lap=-1;lap<laps;++lap) {
+        if (lap<0 || !stress || scenario=="reset") gpu.discardDocument();
+        const auto size = scenario=="resize" && lap%2==0 ? QSize(1920,1080) : QSize(1004,647);
+        camera.eye = {-9700,0,3900};
+        camera.pitch = -22;
+        camera.yaw = 0;
+        auto draw = [&](const char* phase, RenderStyle style, bool reuse=false) {
+            timer.start();
+            const auto image = renderMapGpu(gpu,scene,camera,size,textures,-1,-1,{},{},style,true);
+            const auto ms = timer.nsecsElapsed()/1.e6;
+            ASSERT_FALSE(image.isNull());
+            const auto stats = gpu.stats();
+            const auto bytes = stats.geometryBytes;
+            const bool firstPair = (lap<0 || !stress || scenario=="reset") &&
+                (QByteArrayView(phase)=="wire" || QByteArrayView(phase)=="texture");
+            if (firstPair) EXPECT_GT(bytes,0);
+            else if (reuse || qEnvironmentVariableIsSet("GAMS_REQUIRE_MODE_CACHE")) EXPECT_EQ(bytes,0);
+            else EXPECT_EQ(bytes==0,stats.rebuilds==0);
+            csv << phase << ',' << lap << ',' << ms << ',' << bytes << ','
+                << QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(image.constBits()),
+                    image.sizeInBytes()),QCryptographicHash::Sha256).toHex();
+            if (stress) {
+                qint64 processBytes = -1;
+#ifdef Q_OS_WIN
+                PROCESS_MEMORY_COUNTERS_EX usage{};
+                if (GetProcessMemoryInfo(GetCurrentProcess(),reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&usage),sizeof usage))
+                    processBytes = qint64(usage.PrivateUsage);
+#endif
+                csv << ',' << size.width() << ',' << size.height() << ',' << processBytes << ',' << stats.heapUsage
+                    << ',' << stats.recordMs << ',' << stats.finishMs << ',' << stats.draws << ',' << stats.lines
+                    << ',' << stats.triangles;
+            }
+            csv << '\n';
+        };
+        ASSERT_NO_FATAL_FAILURE(draw("wire",RenderStyle::Wireframe));
+        if (lap<0) {
+            std::cout << gpu.device().toStdString() << std::endl;
+            ASSERT_TRUE(gpu.device().contains("Vulkan"));
+        }
+        ASSERT_NO_FATAL_FAILURE(draw("texture",RenderStyle::Textured));
+        ASSERT_NO_FATAL_FAILURE(draw("shade",RenderStyle::Shaded,true));
+        camera.eye = {-5900,0,110};
+        camera.pitch = 0;
+        ASSERT_NO_FATAL_FAILURE(draw("move",RenderStyle::Shaded,true));
+        ASSERT_NO_FATAL_FAILURE(draw("rewire",RenderStyle::Wireframe));
+        ASSERT_NO_FATAL_FAILURE(draw("retexture",RenderStyle::Textured));
+        if (stress) csv.flush();
+    }
+}
+
+TEST(ViewPerformance, PointLinkMaskPreservesGapsAndHonorsHiddenAndTransparentBrushes) {
+    QList<SceneBrush> geometry;
+    BrushKeys keys;
+    for (int i=0;i<256;++i) {
+        SceneBrush box{};
+        box.entity=0;
+        box.index=i;
+        const int x=i==253 ? -12 : i==254 ? 10 : i==255 ? 24 : -26;
+        box.low={float(x),-3,-3};
+        box.high=box.low+QVector3D(6,6,6);
+        if (i==253) box.displayGroups=ClipGroup;
+        if (i==254) { box.renderMode=2; box.renderAmount=0; }
+        if (i!=255) keys.insert({0,i});
+        geometry.append(box);
+    }
+    auto parts=std::make_shared<PointLinkSet>(geometry,keys,ClipGroup);
+    ASSERT_EQ(parts->targets.size(),1);
+    EXPECT_EQ(parts->targets.first().index,255);
+    ASSERT_EQ(parts->selected.size(),254);
+    PointLinkProjection view{{96,64},2.,0,1,1.f,{},{0,-48,0},90,0,.5f,0,false,true};
+    pointLink::Layer layer{parts,view,pointLink::Kind::Move,{4,0,0}};
+    auto image=layer.overview();
+    const auto ink=image.pixelColor(29,32);
+    EXPECT_GT(ink.alpha(),0);
+    EXPECT_LT(ink.alpha(),255);
+    EXPECT_EQ(image.pixelColor(65,32),ink);
+    for (int x : {23,43,48,79}) EXPECT_EQ(image.pixelColor(x,32).alpha(),0);
+    layer.view.perspective=true;
+    image=layer.overview();
+    EXPECT_EQ(image.pixelColor(29,32),ink);
+    EXPECT_EQ(image.pixelColor(65,32).alpha(),0);
+    layer.view.opacity=false;
+    EXPECT_EQ(layer.overview().pixelColor(65,32),ink);
+    layer.view.farClip=16;
+    EXPECT_EQ(layer.overview().pixelColor(29,32).alpha(),0);
+}
+
+TEST(ViewPerformance, PointLinkDetailFollowsSlopesAndPreservesFillAndGaps) {
+    pointLink::Layer layer{};
+    for (double scale : {1.,1.5,2.}) {
+        layer.view.ratio=scale;
+        QImage image(QSize(32,24)*scale,QImage::Format_ARGB32_Premultiplied);
+        image.fill(Qt::transparent);
+        QPolygonF slope{{3,3},{15,3},{3,15}};
+        for (auto& xy : slope) xy/=scale;
+        ASSERT_TRUE(layer.smallFace(image,slope));
+        auto alpha=[&](int x,int y){ return qAlpha(image.pixel(x,y)); };
+        EXPECT_EQ(alpha(6,6),38);
+        EXPECT_GT(alpha(8,9),150);
+        EXPECT_EQ(alpha(12,12),0);
+        // At higher pixel ratios the cap reaches the next physical pixel.
+        EXPECT_EQ(alpha(2,16),scale==1. ? 0 : scale==1.5 ? 11 : 107);
+        EXPECT_EQ(alpha(2,17),0);
+        EXPECT_EQ(alpha(18,4),0);
+        std::reverse(slope.begin(),slope.end());
+        ASSERT_TRUE(layer.smallFace(image,slope));
+        EXPECT_GT(alpha(6,6),38);
+        EXPECT_EQ(alpha(12,12),0);
+        EXPECT_TRUE(layer.smallFace(image,{{-2,20},{2,20},{2,26}}));
+        EXPECT_GT(qAlpha(image.pixel(int(scale),int(21*scale))),0);
+        EXPECT_FALSE(layer.smallFace(image,{{0,0},{30,0},{0,23}}));
+    }
+}
+
+TEST(ViewPerformance, PointLinkDenseUploadMatchesOrdinaryVulkanWithMixedTextures) {
+    if (QGuiApplication::platformName()=="offscreen") GTEST_SKIP();
+    MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    ASSERT_TRUE(draft.addBox({64,-25,-9},{72,-9,9},"A"));
+    ASSERT_TRUE(draft.addBox({64,-7,-9},{72,7,9},"B"));
+    ASSERT_TRUE(draft.addBox({64,9,-9},{72,25,9},"B"));
+    ASSERT_TRUE(draft.addBox({-128,-8,0},{-112,8,8},"A"));
+    auto scene=BrushScene::build(draft);
+    BrushKeys selection{{0,0},{0,2}};
+    const auto behind=scene.brushes.last();
+    for (int i=4;i<32770;++i) {
+        auto copy=behind;
+        copy.index=i;
+        scene.brushes.append(copy);
+        selection.insert({0,i});
+    }
+    QImage tile(16,16,QImage::Format_RGB32);
+    tile.fill(Qt::blue);
+    tile.setPixelColor(2,3,Qt::yellow);
+    QHash<QString,QImage> textures{{"A",tile}};
+    tile.fill(Qt::green);
+    textures.insert("B",tile);
+    EditorCamera camera;
+    camera.pitch=camera.yaw=0;
+    camera.cacheStaticBrushes=camera.largeCache=camera.filter=true;
+    for (auto style : {RenderStyle::Shaded,RenderStyle::Textured}) {
+        // Frame zero forces the general path. Neither material is animated.
+        auto draw=[&](int frame,const BrushKeys& keys) {
+            WalkGpu gpu;
+            camera.animationFrame=frame;
+            return renderMapGpu(gpu,scene,camera,{256,144},textures,-1,-1,keys,{},style,true);
+        };
+        auto image=draw(-1,selection);
+        ASSERT_FALSE(image.isNull());
+        EXPECT_EQ(image,draw(0,selection));
+        EXPECT_NE(image,draw(-1,{}));
+    }
+}
+
+// Time actual mouse events and all four paints separately from generating/reading the sample.
+TEST(ViewPerformance, PointLinkTerrainPreview) {
+    const auto out = qEnvironmentVariable("GAMS_ALIGN_PERF");
+    if (out.isEmpty()) GTEST_SKIP() << "Opt-in synthetic alignment benchmark";
+    const int columns = qEnvironmentVariableIntValue("GAMS_ALIGN_COLUMNS");
+    ASSERT_TRUE(columns==4 || columns==12 || columns==23);
+    QTemporaryDir temp;
+    const auto path = temp.filePath("align.map");
+    ASSERT_TRUE(temp.isValid());
+    ASSERT_NO_FATAL_FAILURE(makeTerrain(path,columns,false,false,true));
+    QString renderer;
+    Window w;
+    w.resize(1916,1040);
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    editor->reportWalkRenderer = [&](const QString& r){ renderer=r; };
+    w.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&w));
+    ASSERT_TRUE(studio->openMap(path));
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* link = editor->findChild<QPushButton*>("pointLinkButton");
+    auto* help = editor->findChild<QLabel*>("pointLinkHelp");
+    ASSERT_TRUE(top && camera && link && help);
+    QTest::qWait(200);
+    editor->frame();
+    QTest::qWait(300);
+    ASSERT_TRUE(renderer.contains("Vulkan"));
+    const auto& scene = editor->brushScene();
+    const auto before = scene.brushes;
+    const int count = columns==23 ? 105881 : columns==12 ? 35881 : 1841;
+    ASSERT_EQ(before.size(),count+1);
+    const auto original = studio->activeDraft()->document().originalBytes();
+    const auto rev = studio->activeDraft()->revision();
+    auto low = before.first().low, high = before.first().high;
+    for (const auto& b : before) for (int i=0;i<3;++i) {
+        low[i]=std::min(low[i],b.low[i]);
+        high[i]=std::max(high[i],b.high[i]);
+    }
+    const auto center = (high+low)*.5f, span = high-low;
+    // A narrow high-DPI pane may fit the map at less than .01 pixels per unit.
+    const auto minimum=std::min(.01f,.9f*std::min(top->width(),top->height())/262144.f);
+    const auto scale = std::clamp(.82f*std::min(top->width()/span.x(),top->height()/span.y()),minimum,2.f);
+    auto at = [&](float x,float y) {
+        return QPoint(qRound(top->width()*.5+(x-center.x())*scale),qRound(top->height()*.5-(y-center.y())*scale));
+    };
+    const int x=columns*512+1024;
+    QTest::mousePress(top,Qt::LeftButton,{},QPoint(4,4));
+    QTest::mouseRelease(top,Qt::LeftButton,{},QPoint(at(x+512,0).x(),top->height()-4));
+    auto selected = [&] {
+        for (auto* label : editor->findChildren<QLabel*>())
+            if (label->text().section('\n',0,0).contains(QString::number(count))) return true;
+        return false;
+    };
+    ASSERT_TRUE(QTest::qWaitFor(selected,15000)) << top->width() << "x" << top->height() << " scale " << scale;
+    QTest::qWait(400);
+    ASSERT_TRUE(link->isVisible());
+    qInfo() << "alignment" << count << renderer << top->size() << camera->size() << scale;
+    MotionProbe grid, view;
+    grid.clock.start();
+    view.clock.start();
+    top->installEventFilter(&grid);
+    camera->installEventFilter(&view);
+    QFile csv(out+".csv");
+    ASSERT_TRUE(csv.open(QIODevice::WriteOnly));
+    csv.write("phase,index,input_us,total_us,grid_paints,camera_paints\n");
+    auto timed = [&](QByteArray phase,int index,auto input) {
+        const auto g=grid.starts.size(), v=view.starts.size();
+        QElapsedTimer clock;
+        clock.start();
+        input();
+        const auto returned=clock.nsecsElapsed()/1000;
+        QApplication::sendPostedEvents(nullptr,QEvent::UpdateRequest);
+        const auto total=clock.nsecsElapsed()/1000;
+        csv.write(phase+','+QByteArray::number(index)+','+QByteArray::number(returned)+','+QByteArray::number(total)+','+
+                  QByteArray::number(grid.starts.size()-g)+','+QByteArray::number(view.starts.size()-v)+'\n');
+        csv.flush();
+    };
+    auto hover = [&](QPoint pos) {
+        QMouseEvent event(QEvent::MouseMove,pos,top->mapToGlobal(pos),Qt::NoButton,Qt::NoButton,{});
+        QApplication::sendEvent(top,&event);
+    };
+    const auto originalSize=top->size();
+    timed("start",0,[&]{link->click();});
+    EXPECT_EQ(top->size(),originalSize);
+    const auto source=at(x,0);
+    for (int i=0;i<4;++i)
+        timed("source",i,[&]{hover(at(x,i%2 ? 0 : -1024));});
+    timed("pick",0,[&]{QTest::mouseClick(top,Qt::LeftButton,{},source);});
+    ASSERT_TRUE(help->text().contains("2/2")) << help->text().toStdString();
+    const QPoint target[] = {at(x+1024,1024),at(x+2048,1024),at(x+1024,-1024),at(x+2048,-1024)};
+    const int samples=std::max(4,qEnvironmentVariableIntValue("GAMS_ALIGN_SAMPLES"));
+    for (int i=0;i<samples;++i) {
+        timed("hover",i,[&]{hover(target[i%4]);});
+        ASSERT_TRUE(help->text().contains(QString("%1 %2 128").arg(i%2 ? 2048 : 1024).arg(i%4<2 ? 1024 : -1024)));
+        if (i==0) ASSERT_TRUE(w.grab().save(out+".png"));
+    }
+    for (int i=0;i<8;++i)
+        timed("miss",i,[&]{hover(at(scale<.01f ? x-2048 : x+512,i*32));});
+    EXPECT_FALSE(help->text().contains("位移"));
+    ASSERT_EQ(studio->activeDraft()->revision(),rev);
+    ASSERT_EQ(studio->activeDraft()->document().originalBytes(),original);
+    timed("return",0,[&]{hover(target[0]);});
+    if (qEnvironmentVariableIsSet("GAMS_ALIGN_DETAIL")) {
+        ASSERT_TRUE(qEnvironmentVariableIsSet("GAMS_VIEW_TRACE"));
+        auto settled=[&] {
+            for (auto* name : {"topView","frontView","sideView","cameraView"}) {
+                auto* pane=editor->findChild<QWidget*>(name);
+                if (!pane || !pane->property("alignmentDetailed").toBool()) return false;
+            }
+            return true;
+        };
+        QElapsedTimer detail;
+        detail.start();
+        ASSERT_TRUE(QTest::qWaitFor(settled,30000));
+        qInfo() << "alignment detail-ms" << detail.nsecsElapsed()/1.e6;
+        EXPECT_TRUE(w.grab().save(out+"-detail.png"));
+        const auto stable=top->grab().toImage();
+        timed("replace",0,[&]{hover(target[2]);});
+        EXPECT_FALSE(settled());
+        QTest::qWait(100);
+        timed("replace",1,[&]{hover(target[0]);});
+        detail.restart();
+        ASSERT_TRUE(QTest::qWaitFor(settled,30000));
+        qInfo() << "alignment replace-ms" << detail.nsecsElapsed()/1.e6;
+        EXPECT_EQ(stable,top->grab().toImage());
+        EXPECT_TRUE(help->text().contains("1024 1024 128"));
+        EXPECT_EQ(studio->activeDraft()->revision(),rev);
+        for (int i=0;i<12;++i) {
+            timed("interactive",i,[&]{hover(target[(i+1)%4]);});
+            QTest::qWait(i%3==0 ? 105 : 10);
+            ASSERT_TRUE(help->text().contains(QString("%1 %2 128").arg(i%2 ? 1024 : 2048).arg((i+1)%4<2 ? 1024 : -1024)));
+        }
+        QTest::keyClick(top,Qt::Key_Escape);
+        QTest::qWait(120);
+        EXPECT_FALSE(link->isChecked());
+        ASSERT_EQ(studio->activeDraft()->revision(),rev);
+        link->click();
+        QTest::mouseClick(top,Qt::LeftButton,{},source);
+        hover(target[0]);
+        QTest::qWait(100);
+        EXPECT_TRUE(help->text().contains("1024 1024 128"));
+    }
+    if (qEnvironmentVariableIsSet("GAMS_ALIGN_ABANDON")) {
+        hover(target[1]);
+        QTest::qWait(550);
+        QTest::keyClick(top,Qt::Key_Escape);
+        EXPECT_FALSE(link->isChecked());
+        QTest::qWait(1200);
+        ASSERT_EQ(studio->activeDraft()->revision(),rev);
+        EXPECT_EQ(studio->activeDraft()->document().originalBytes(),original);
+        link->click();
+        QTest::mouseClick(top,Qt::LeftButton,{},source);
+        hover(target[2]);
+        QTest::qWait(1800);
+        timed("abandon",0,[&]{hover(target[0]);});
+        EXPECT_TRUE(help->text().contains("1024 1024 128"));
+    }
+    const auto hold=qEnvironmentVariableIntValue("GAMS_ALIGN_HOLD_MS");
+    if (hold>0) {
+        QTest::qWait(hold);
+        EXPECT_EQ(studio->activeDraft()->revision(),rev);
+        EXPECT_EQ(studio->activeDraft()->document().originalBytes(),original);
+        EXPECT_FALSE(editor->hasPendingEdit());
+    }
+    if (qEnvironmentVariableIsSet("GAMS_ALIGN_DIRECT")) {
+        // No move event at the destination. The first chance to know the
+        // requested translation is the actual press, even on a slow machine.
+        QTest::keyClick(top,Qt::Key_Escape);
+        link->click();
+        QTest::mouseClick(top,Qt::LeftButton,{},source);
+        ASSERT_TRUE(help->text().contains("2/2"));
+        ASSERT_FALSE(help->text().contains("位移"));
+    }
+    QElapsedTimer commit, pulse;
+    QTimer heartbeat;
+    qint64 longest=0;
+    auto beat=[&] { longest=std::max(longest,pulse.nsecsElapsed()); pulse.restart(); };
+    QObject::connect(&heartbeat,&QTimer::timeout,&heartbeat,beat);
+    heartbeat.start(5);
+    pulse.start();
+    commit.start();
+    timed("click",0,[&]{QTest::mouseClick(top,Qt::LeftButton,{},target[0]);});
+    ASSERT_FALSE(link->isChecked());
+    ASSERT_TRUE(QTest::qWaitFor([&]{return !editor->hasPendingEdit();},60000));
+    qInfo() << "alignment commit-ms" << commit.nsecsElapsed()/1.e6;
+    ASSERT_EQ(studio->activeDraft()->revision(),rev+1);
+    auto framesReady=[&] { return !editor->findChild<QObject*>("alignmentFrames"); };
+    if (qEnvironmentVariableIsSet("GAMS_ALIGN_INTERIM")) {
+        ASSERT_FALSE(framesReady());
+        EXPECT_TRUE(w.grab().save(out+"-interim.png"));
+    }
+    if (qEnvironmentVariableIsSet("GAMS_ALIGN_UNDO_EARLY")) {
+        ASSERT_FALSE(framesReady());
+        ASSERT_EQ(scene.brushes.size(),before.size());
+        ASSERT_LT((scene.brushes[0].low-before[0].low-QVector3D(1024,1024,128)).length(),.05f);
+        ASSERT_EQ(scene.brushes[count].low,before[count].low);
+        QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+        ASSERT_TRUE(QTest::qWaitFor(framesReady,60000));
+        EXPECT_EQ(studio->activeDraft()->document().originalBytes(),original);
+        ASSERT_EQ(scene.brushes.size(),before.size());
+        for (int i=0;i<=count;++i) {
+            ASSERT_EQ(scene.brushes[i].low,before[i].low);
+            ASSERT_EQ(scene.brushes[i].high,before[i].high);
+        }
+        return;
+    }
+    ASSERT_TRUE(QTest::qWaitFor(framesReady,60000));
+    QApplication::sendPostedEvents(nullptr,QEvent::UpdateRequest);
+    beat();
+    qInfo() << "alignment paint-ms" << commit.nsecsElapsed()/1.e6 << "pulse-max-ms" << longest/1.e6;
+    heartbeat.stop();
+    qInfo() << "alignment document" << QCryptographicHash::hash(
+        studio->activeDraft()->document().originalBytes(),QCryptographicHash::Sha256).toHex();
+    if (qEnvironmentVariableIsSet("GAMS_ALIGN_DETAIL") || qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+        EXPECT_TRUE(w.grab().save(out+"-committed.png"));
+    ASSERT_EQ(studio->activeDraft()->revision(),rev+1);
+    ASSERT_EQ(scene.brushes.size(),before.size());
+    for (int i=0;i<=count;++i) {
+        const auto delta = i==count ? QVector3D{} : QVector3D(1024,1024,128);
+        ASSERT_LT((scene.brushes[i].low-before[i].low-delta).length(),.05f) << i;
+        ASSERT_LT((scene.brushes[i].high-before[i].high-delta).length(),.05f) << i;
+    }
+    QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+    ASSERT_TRUE(QTest::qWaitFor([&]{
+        return studio->activeDraft()->document().originalBytes()==original;
+    },60000));
 }
 
 // Exercise the actual four panes, including the camera guides in the linked grids.

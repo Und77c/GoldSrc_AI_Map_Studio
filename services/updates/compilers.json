@@ -2,13 +2,13 @@
   {
     "name": "HLTools",
     "package": {
-      "bytes": 1188463,
-      "sha256": "b3e2a32560b0ef49b07a896d69a684e6e86a0f51c5b2eeb1529842a4e4ef49c4",
-      "url": "https://github.com/speedrun-16/hltools/releases/download/v1.26.0/hltools-windows-x64.zip"
+      "bytes": 1198975,
+      "sha256": "0516e69f7e68e113b1051cac5f19131d54d372f0d193f4e5aec7c3482c77b784",
+      "url": "https://github.com/speedrun-16/hltools/releases/download/v1.27.0/hltools-windows-x64.zip"
     },
-    "revision": 2,
-    "url": "https://github.com/speedrun-16/hltools/releases/tag/v1.26.0",
-    "version": "v1.26.0"
+    "revision": 3,
+    "url": "https://github.com/speedrun-16/hltools/releases/tag/v1.27.0",
+    "version": "v1.27.0"
   },
   {
     "name": "SDHLT",

@@ -38,7 +38,9 @@ For mountains, cliffs or rocks, choose a shape in the block tool and drag its bo
 
 ## Select tools and inputs
 
-To install SDHLT or HLTools, open **Help → Check for Updates** and choose **Install and use**. GAMS verifies the official Windows ZIP and tests all four stages before switching the current profile. Later versions of this managed toolset install automatically while automatic compiler updates are enabled in the update window. You can still select your own local tools below.
+Open **Compiler Settings → Update bundled compilers…** or **Help → Check for Updates**. Choose SDHLT or HLTools (x64 only). If the download stalls, choose **Download manually on GitHub**. Keep the window open and save the indicated ZIP to Downloads, or choose **Select downloaded ZIP…** for another location. GAMS checks the size, SHA-256, version and all four stages before switching the bundled default. A fallback version is labelled when GitHub cannot confirm the latest release.
+
+Custom paths stay in place. Choose **Install and use** in the Help update window to switch the current profile. Changing families resets individual stage overrides. You can turn off subsequent automatic updates in the same window.
 
 To switch to a compiler version already extracted on your computer, open **Compiler Settings → Update Compilers…**. Choose the family and the folder containing the executables, then click **Detect Compilers**. Review the version and path for each stage, click **Use this toolset**, then **Apply** or **OK** in Settings. This switches all four stages in the current game profile, including any with individually configured programs.
 
@@ -108,9 +110,9 @@ Enable automatic texture embedding and asset packaging in F9. Once the build pro
 
 ## Use bundled tools
 
-In Compiler Settings, select SDHLT or HLTools, click **Use bundled toolset** and apply the change. GAMS looks in `compiler-toolsets/sdhlt` or `compiler-toolsets/hltools` beside the application. An explicit executable path for a stage still takes priority. If CSG finds a required `sdhlt.wad` missing from the map’s WAD list, it can add the located file to the build copy without changing the source MAP.
+In Compiler Settings, select SDHLT or HLTools, click **Use bundled toolset** and apply the change. GAMS first checks the installed update, then looks in `compiler-toolsets/sdhlt` or `compiler-toolsets/hltools` beside the application. An explicit executable path for a stage still takes priority. If CSG finds a required `sdhlt.wad` missing from the map’s WAD list, it can add the located file to the build copy without changing the source MAP.
 
-For SDHLT ambient occlusion, add `-ao` before tuning the effect. Use `-aoscale` for range, `-aolevel` for sampling, `-aoopacity` for strength and `-aocolor` for the RGB tint. Use `-aostats` to log statistics. In HLTools 1.26.0, VIS recognizes `-maxdistance` but does not enforce the distance limit.
+For SDHLT ambient occlusion, add `-ao` before tuning the effect. Use `-aoscale` for range, `-aolevel` for sampling, `-aoopacity` for strength and `-aocolor` for the RGB tint. Use `-aostats` to log statistics. In HLTools 1.27.0, VIS recognizes `-maxdistance` but does not enforce the distance limit.
 
 ## Compile generated terrain in layers
 
@@ -164,7 +166,7 @@ Select two builds and choose **Compare world faces by texture…**. Changes are 
 
 Press Ctrl+F to find a switch. Each toolset column lists the stages in the F9 picker. ALL means all four stages. A dash means there is no entry here. For example, `-scale` changes geometry in CSG and brightness in RAD.
 
-Two entries are for reference only. The project supplies the RAD file for `-lights`, and HLTools 1.26.0 has no working distance limit for `-maxdistance`. Check your selected programs and build log for actual support.
+Two entries are for reference only. The project supplies the RAD file for `-lights`, and HLTools 1.27.0 has no working distance limit for `-maxdistance`. Check your selected programs and build log for actual support.
 
 ### General options
 
@@ -203,7 +205,7 @@ Two entries are for reference only. The project supplies the RAD file for `-ligh
 | `-nowadautodetect` | CSG | CSG | Keep unused WAD entries. The effect depends on the tool and texture mode. |
 | `-nowadtextures` | CSG | — | Embed the textures used by the map in the BSP. |
 | `-nullfile` | CSG | CSG | Read the list of items to convert to NULL. |
-| `-nullifytrigger` | — | CSG | Replace AAATRIGGER on trigger faces with NULL. |
+| `-nullifytrigger` | — | CSG | GAMS adds this flag once by default to replace AAATRIGGER faces with NULL. |
 | `-onlyents` | CSG | CSG | Set CSG to Update entities only. |
 | `-scale` | CSG | CSG | Scale the map geometry uniformly. |
 | `-skyclip` | CSG | — | Enable extra collision geometry for sky brushes. |
@@ -245,7 +247,7 @@ Two entries are for reference only. The project supplies the RAD file for `-ligh
 | `-connect` | VIS | — | Connect to a NetVIS host. Requires NetVIS support. |
 | `-fast` | VIS | VIS | Set VIS to Fast. |
 | `-full` | VIS | — | Set VIS to Full. |
-| `-maxdistance` | — | VIS | HLTools 1.26.0 recognizes this switch but does not yet enforce the distance limit. |
+| `-maxdistance` | — | VIS | HLTools 1.27.0 recognizes this switch but does not yet enforce the distance limit. |
 | `-maxdistance` | VIS | — | Limit the distance used to calculate visibility. |
 | `-nofixprt` | VIS | VIS | Skip rewriting the portal file for J.A.C.K. |
 | `-nofull` | — | VIS | Use normal visibility calculations. Also set VIS to Normal. |

@@ -59,7 +59,7 @@ F9 でテクスチャの埋め込みとリソースのパッケージ化を有�
 
 Ctrl+F で引数を検索できます。各列は F9 の一覧に表示される工程です。ALL は全 4 工程、ダッシュは該当項目なしを示します。`-scale` は CSG では形状の倍率、RAD では明るさの倍率です。
 
-次の 2 項目は説明のみです。`-lights` はプロジェクトの RAD ファイルを使います。HLTools 1.26.0 では `-maxdistance` による距離制限は未実装です。実際の対応状況はコンパイラの検出結果とビルドログで確認してください。
+次の 2 項目は説明のみです。`-lights` はプロジェクトの RAD ファイルを使います。HLTools 1.27.0 では `-maxdistance` による距離制限は未実装です。実際の対応状況はコンパイラの検出結果とビルドログで確認してください。
 
 ### 共通設定
 
@@ -98,7 +98,7 @@ Ctrl+F で引数を検索できます。各列は F9 の一覧に表示される
 | `-nowadautodetect` | CSG | CSG | 未使用の WAD 項目を残します。動作はツールとテクスチャモードによります。 |
 | `-nowadtextures` | CSG | — | 使用中のテクスチャを BSP に埋め込みます。 |
 | `-nullfile` | CSG | CSG | NULL に変換する項目の一覧を読み込みます。 |
-| `-nullifytrigger` | — | CSG | トリガー面の AAATRIGGER を NULL に置き換えます。 |
+| `-nullifytrigger` | — | CSG | GAMS は既定でこのオプションを一度だけ追加し、AAATRIGGER 面を NULL に置き換えます。 |
 | `-onlyents` | CSG | CSG | CSG をエンティティのみ更新に設定します。 |
 | `-scale` | CSG | CSG | マップ形状を均等に拡大・縮小します。 |
 | `-skyclip` | CSG | — | 空ブラシの追加衝突形状を生成します。 |
@@ -140,7 +140,7 @@ Ctrl+F で引数を検索できます。各列は F9 の一覧に表示される
 | `-connect` | VIS | — | NetVIS ホストに接続します。対応版のみ。 |
 | `-fast` | VIS | VIS | VIS を高速に設定します。 |
 | `-full` | VIS | — | VIS を完全に設定します。 |
-| `-maxdistance` | — | VIS | HLTools 1.26.0 はこのオプションを認識しますが、距離制限は未実装です。 |
+| `-maxdistance` | — | VIS | HLTools 1.27.0 はこのオプションを認識しますが、距離制限は未実装です。 |
 | `-maxdistance` | VIS | — | 可視性の計算距離を制限します。 |
 | `-nofixprt` | VIS | VIS | J.A.C.K. 用のポータルファイル書き換えを省略します。 |
 | `-nofull` | — | VIS | 通常の可視性計算を使います。VIS も通常に設定してください。 |

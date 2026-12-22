@@ -172,22 +172,24 @@ void MapEditor::createCurveControls(QVBoxLayout* props) {
         if (plan)
             commitShape();
     });
-    pointLinkButton = new QPushButton(uiText("点对点连接"));
+    pointLinkButton = new QPushButton(uiText("顶点对齐移动"));
     pointLinkButton->setObjectName("pointLinkButton");
     pointLinkButton->setCheckable(true);
     pointLinkButton->installEventFilter(this);
-    props->addWidget(pointLinkButton);
+    const int beforeSelection = props->indexOf(selection);
+    props->insertWidget(beforeSelection,pointLinkButton);
     pointLinkButton->hide();
-    pointLinkHelp = new QLabel;
-    pointLinkHelp->setWordWrap(true);
-    props->addWidget(pointLinkHelp);
-    pointLinkHelp->hide();
+    pointLinkDescription = new QLabel(uiText("选两个角点，让整组选中的物体一起移动到对齐的位置。"));
+    pointLinkDescription->setWordWrap(true);
+    pointLinkButton->setToolTip(pointLinkDescription->text());
+    props->insertWidget(beforeSelection+1,pointLinkDescription);
+    pointLinkDescription->hide();
     connect(pointLinkButton, &QPushButton::toggled, this, [this](bool picking) {
         pointLinkSource.reset();
         pointLinkHover.reset();
-        pointLinkHelp->setText(uiText("点选要移动的顶点（在选区内）。Esc 取消。"));
-        pointLinkHelp->setVisible(picking);
-        updateViews();
+        if (picking) updatePointLinkHelp();
+        else pointLinkPractice = false;
+        updateViews(true);
     });
     curveButton = new QPushButton;
     curveButton->setObjectName("selectedCurveButton");
@@ -290,6 +292,7 @@ void MapEditor::syncCurveControls(bool editing) {
     const bool canLink = editing && !solids.isEmpty();
     if (!canLink) pointLinkButton->setChecked(false);
     pointLinkButton->setVisible(canLink);
+    pointLinkDescription->setVisible(canLink);
     const bool eligible = editing && (solids.size()==1 || solids.size()==2);
     if (solids != curveControlsFor) {
         curveControlsFor.clear();

@@ -5,6 +5,7 @@
 #include <QRegion>
 #include <memory>
 #include <span>
+#include <vector>
 
 class QWindow;
 namespace gams {
@@ -45,6 +46,21 @@ class WalkGpu {
     // Call between frames when the owning editor replaces its document.
     void discardDocument();
     CoplanarFaces& coplanarFaces();
+    // One bounded static occlusion image per renderer. Point entities and
+    // animated model poses never contribute to these cached depths.
+    struct WireDepth {
+        QList<SceneBrush> source;
+        QHash<QString,QImage> textures;
+        std::vector<quint64> pixels;
+        QList<float> depths;
+        QSize size;
+        QVector3D eye;
+        float yaw{}, pitch{}, focal{}, farClip{};
+        int hidden{};
+        bool masked{}, filter{}, opacity{};
+        QList<int> animated;
+    };
+    WireDepth& wireDepth();
     std::shared_ptr<VulkanRayDevice> rayDevice();
     bool begin(QSize size, float focalRatio, bool filter, bool masked, int gridStep = 0, bool uvGrid = false);
     enum class BrushPass { Stream, Upload, Reuse, StreamSelection };

@@ -1,4 +1,5 @@
 #include "apps/desktop/brush_backend.h"
+#include "apps/desktop/brush_pick_index.h"
 #include "apps/desktop/coplanar_faces.h"
 #include "apps/desktop/view_bvh.h"
 #include "apps/desktop/view_pacing.h"
@@ -384,6 +385,7 @@ TEST(ViewPerformance, PointSamplingMatchesFullFrameAcrossAnimationAndOcclusion) 
     QImage ids, tile(8,8,QImage::Format_ARGB32);
     camera.pointIds = &ids;
     const QSize size(224,144);
+    BrushPickIndex index;
     for (int phase=0;phase<4;++phase) {
         camera.modelSeconds = camera.spriteSeconds = .3*phase;
         auto model = *models.get(draft.entityIdAt(1));
@@ -399,11 +401,16 @@ TEST(ViewPerformance, PointSamplingMatchesFullFrameAcrossAnimationAndOcclusion) 
         const int hidden = phase==2 ? ClipGroup : 0;
         scene.brushes.first().renderMode = phase==3 ? 2 : 0;
         scene.brushes.first().renderAmount = 110;
+        EXPECT_FALSE(index.canSample(scene.brushes));
+        index.prepare(scene.brushes);
+        ASSERT_TRUE(index.canSample(scene.brushes));
         camera.spatialCulling = false;
         ASSERT_FALSE(renderMap(scene,camera,size,textures,-1,-1,hidden,{},{},RenderStyle::Textured).isNull());
         camera.spatialCulling = true;
         auto check = [&](QPoint at) {
             EXPECT_EQ(pickMapPoint(scene,camera,size,at,textures,hidden,RenderStyle::Textured),
+                      int(ids.pixel(at))-1) << phase << " at " << at.x() << "," << at.y();
+            EXPECT_EQ(pickMapPoint(scene,camera,size,at,textures,hidden,RenderStyle::Textured,{},{},&index),
                       int(ids.pixel(at))-1) << phase << " at " << at.x() << "," << at.y();
         };
         check({112,72});
@@ -412,6 +419,9 @@ TEST(ViewPerformance, PointSamplingMatchesFullFrameAcrossAnimationAndOcclusion) 
         if (phase==0) EXPECT_EQ(ids.pixel(112,72),0u);
         if (phase==1 || phase==2) EXPECT_EQ(int(ids.pixel(112,72))-1,draft.entityIdAt(3));
     }
+    scene.brushes.first().low = scene.brushes.constFirst().high;
+    index.prepare(scene.brushes);
+    EXPECT_FALSE(index.canSample(scene.brushes));
 }
 
 TEST(ViewPerformance, PointSamplingMatchesVulkanFixtureWithCulling) {
@@ -942,6 +952,32 @@ TEST(ViewPerformance, VulkanBatchedSpriteIdsPreserveAllBytesAndHoles) {
     EXPECT_EQ(ids.pixel(48,32),0x01234567u);
 }
 
+TEST(ViewPerformance, VulkanSpriteStreamKeepsIdsAcrossMarkerPrefixAndThreshold) {
+    if (QGuiApplication::platformName() != "windows") GTEST_SKIP();
+    auto asset = std::make_shared<spr::Sprite>();
+    asset->format = 3;
+    asset->palette.fill(qRgb(40,80,170),256);
+    asset->frames.append({{}, {1,1},0,0,-1,0});
+    asset->bytes = QByteArray(1,char(0));
+    MapSprite sprite;
+    sprite.asset = asset;
+    WalkGpu gpu;
+    const QSize size(256,128);
+    for (int count : {2047,2048,2047,2048}) {
+        ASSERT_TRUE(gpu.begin(size,.5f,false,true));
+        ASSERT_TRUE(gpu.isVulkan());
+        gpu.marker(ScenePoint{7,{0,0,100},"light"},EditorCamera{},QMatrix4x4{},false);
+        for (int i=0; i<count; ++i)
+            ASSERT_TRUE(gpu.spriteOverlay(sprite,0,{4.*(i%64),4.*(i/64),4,4},10,255,false,true,false,0x12340000u+i));
+        QImage image(size,QImage::Format_RGB32), ids(size,QImage::Format_ARGB32);
+        QList<float> depth;
+        ASSERT_TRUE(gpu.resolve(image,depth,&ids));
+        for (int i=0; i<2048; ++i)
+            ASSERT_EQ(ids.pixel(4*(i%64)+1,4*(i/64)+1),i<count ? 0x12340000u+i : 0u) << i;
+        if (count==2048) gpu.discardDocument();
+    }
+}
+
 TEST(ViewPerformance, VulkanSpriteAtlasPreservesEdgesAndBlendOrder) {
     if (QGuiApplication::platformName() != "windows") GTEST_SKIP();
     auto asset = std::make_shared<spr::Sprite>();
@@ -1181,6 +1217,96 @@ TEST(ViewPerformance, VulkanParallelSpriteLayersPreserveEqualDepthSelectionAndCl
     }
 }
 
+TEST(ViewPerformance, VulkanShuffledSpriteDepthsMatchSerialBlendingAndPixelPicks) {
+    if (QGuiApplication::platformName() != "windows") GTEST_SKIP();
+    BrushScene scene;
+    for (int j=0; j<8192; ++j) {
+        // Repeated depths, alternating blend modes and differently timed copies of one SPR.
+        const float x = 128.f + (j*73%257)*.753f;
+        scene.points.append(ScenePoint{j+1,{x,(j%41-20)*4.f,(j%31-15)*4.f},
+                                       "env_sprite",j%3 ? 2 : 5,80+j%150});
+    }
+    MapModels models;
+    models.refreshBsp(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/synthetic.bsp"),
+        scene.points,{},[](int id,const char* key) -> QString {
+            if (!std::strcmp(key,"model")) return "beacon.spr";
+            if (!std::strcmp(key,"framerate")) return id%2 ? "5" : "10";
+            if (!std::strcmp(key,"scale")) return id%3 ? "0.22" : "0.35";
+            return {};
+        });
+    ASSERT_EQ(models.spriteTimelines(),2);
+    EditorCamera camera;
+    camera.models = &models;
+    camera.largeCache = camera.entityOpacity = true;
+    camera.pitch = camera.yaw = 0;
+    const QSize size(160,120);
+    WalkGpu gpu;
+    gpu.setDisplayBlending(true);
+    auto draw = [&](bool batch) {
+        camera.batchTextures = batch;
+        return renderMapGpu(gpu,scene,camera,size,{},509,-1,{},{},RenderStyle::Textured,true);
+    };
+    for (double seconds : {.15,.25}) {
+        camera.spriteSeconds = seconds;
+        const auto serial = draw(false);
+        ASSERT_TRUE(gpu.isVulkan());
+        ASSERT_EQ(serial.size(),size);
+        EXPECT_EQ(draw(true),serial);
+        QImage ids;
+        auto reference = camera;
+        reference.pointIds = &ids;
+        renderMap(scene,reference,size,{},-1,-1,0,{},{},RenderStyle::Textured,false);
+        ASSERT_EQ(ids.size(),size);
+        int hits = 0;
+        for (const QPoint pixel : {QPoint(80,60),QPoint(64,54),QPoint(94,72),QPoint(0,0)}) {
+            const int expected = int(ids.pixel(pixel))-1;
+            hits += expected>=0;
+            EXPECT_EQ(pickMapPoint(scene,camera,size,pixel,{},0,RenderStyle::Textured),expected);
+        }
+        EXPECT_GT(hits,0);
+        camera.yaw = 9;
+    }
+}
+
+TEST(ViewPerformance, DensePointSampleKeepsModelHitsAndDistantMarkers) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),dir.filePath("fan.mdl")));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/beacon.spr"),dir.filePath("signal.spr")));
+    BrushScene scene;
+    for (int i=0;i<8193;++i)
+        scene.points.append(ScenePoint{i+1,{-100,0,0},"env_sprite"});
+    scene.points.last() = ScenePoint{8193,{160,0,-36},"cycler"};
+    MapModels models;
+    models.refreshBsp(dir.filePath("synthetic.bsp"),scene.points,{},[](int id,const char* key) -> QString {
+        if (std::strcmp(key,"model")) return {};
+        return id==8193 ? "fan.mdl" : "signal.spr";
+    });
+    ASSERT_EQ(models.spriteCount(),8192);
+    ASSERT_TRUE(models.get(8193));
+    EditorCamera camera{{},0,0};
+    camera.models = &models;
+    camera.largeCache = camera.transparentToolTextures = true;
+    camera.modelSeconds = .25;
+    const QSize size(320,240);
+    for (int distance : {0,64}) {
+        camera.modelDistance = distance;
+        auto serial = camera;
+        serial.spatialCulling = false;
+        int hits = 0;
+        for (int y=76;y<=180;y+=4) {
+            const QPoint at(160,y);
+            const int expected = pickMapPoint(scene,serial,size,at,{},0,RenderStyle::Textured);
+            hits += expected==8193;
+            EXPECT_EQ(pickMapPoint(scene,camera,size,at,{},0,RenderStyle::Textured),expected);
+            const auto a = pickMapSurface(scene,serial,size,at,{},0,RenderStyle::Textured);
+            const auto b = pickMapSurface(scene,camera,size,at,{},0,RenderStyle::Textured);
+            ASSERT_EQ(bool(a),bool(b));
+            if (a) EXPECT_EQ(a->position,b->position);
+        }
+        EXPECT_GT(hits,0);
+    }
+}
+
 TEST(ViewPerformance, WirePickRejectsDistantFansBeforeTestingTriangles) {
     MapModels models;
     models.refreshBsp(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/synthetic.bsp"),
@@ -1235,6 +1361,160 @@ TEST(ViewPerformance, WirePickKeepsGrazingEdgesAndMatchesAnimatedTriangles) {
                 const auto reference = fan.hitDistance({},ray,limit,time,tolerance);
                 const auto actual = pick.intersects(fan,limit) ? fan.hitDistance({},ray,limit,time,tolerance) : limit;
                 EXPECT_EQ(actual,reference) << time << " " << i << " " << y;
+            }
+        }
+    }
+}
+
+TEST(ViewPerformance, WireBoxKeepsDistinctCornersAfterAnEdit) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"})").value());
+    ASSERT_TRUE(draft.addBox({96,-24,-24},{120,24,24},"BOX"));
+    auto scene = BrushScene::build(draft);
+    auto& box = scene.brushes.first();
+    // Two new positions share a lookup slot with an existing corner. The
+    // first eight vertices and the overflow edges must both deduplicate.
+    auto face = box.faces.first();
+    face.vertices = {{96,-24,-24},{96,0,0},{96,8,-12}};
+    box.faces.append(face);
+    std::reverse(face.vertices.begin(),face.vertices.end());
+    box.faces.append(face);
+    box.axisAlignedBox = true;
+    EditorCamera camera{{},0,0};
+    camera.profile = camera.largeCache = true;
+    WalkGpu gpu;
+    auto draw = [&] {
+        return renderMapGpu(gpu,scene,camera,{320,160},{},-1,-1,{},{},RenderStyle::Wireframe,true);
+    };
+    const auto result = draw();
+    ASSERT_FALSE(result.isNull());
+    EXPECT_EQ(gpu.stats().lines,15);
+    EXPECT_EQ(gpu.stats().geometryBytes,10*sizeof(BrushGpuVertex)+30*sizeof(quint32));
+    // Repeated faces force the independent large-brush hash table.
+    const auto faces = scene.brushes.first().faces;
+    scene.brushes.first().faces.append(faces);
+    EXPECT_EQ(result,draw());
+    EXPECT_EQ(gpu.stats().lines,15);
+}
+
+TEST(ViewPerformance, WireBlinkSkipsOnlyInvisibleRangesWithoutUploadingTheWorld) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"})").value());
+    for (int i=-2;i<=2;++i)
+        ASSERT_TRUE(draft.addBox({96,float(i*18-6),-8},{108,float(i*18+6),8},"BOX"));
+    auto scene = BrushScene::build(draft);
+    for (int i : {0,2,3,4}) {
+        auto& box = scene.brushes[i];
+        box.renderMode = 2;
+        box.renderEffect = 9;
+    }
+    EditorCamera camera{{},0,0};
+    camera.profile = camera.entityOpacity = camera.largeCache = true;
+    camera.targetLinks = {{{140,70,0},{140,-70,0}}};
+    WalkGpu gpu, reference;
+    const BrushKeys selection{{0,0},{0,1},{0,2},{0,4}};
+    auto draw = [&](WalkGpu& device,const BrushScene& input) {
+        return renderMapGpu(device,input,camera,{320,160},{},-1,-1,selection,{},RenderStyle::Wireframe,true);
+    };
+    for (int time : {10,0,10,16,10,0}) {
+        camera.animationFrame = time;
+        const auto result = draw(gpu,scene);
+        ASSERT_FALSE(result.isNull());
+        auto visible = scene;
+        for (auto& box : visible.brushes) {
+            if (box.renderEffect && time==10) box.renderAmount = 0;
+            box.renderEffect = 0;
+        }
+        EXPECT_EQ(result,draw(reference,visible));
+        EXPECT_EQ(gpu.stats().lines,time==10 ? 12 : 60);
+        if (time==0 || time==16) EXPECT_EQ(gpu.stats().geometryBytes,0);
+    }
+    gpu.discardDocument();
+    ASSERT_FALSE(draw(gpu,scene).isNull());
+    EXPECT_GT(gpu.stats().geometryBytes,0);
+}
+
+TEST(ViewPerformance, VulkanWireAnimatedCrowdWithLinksAndSelection) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    const int count = qEnvironmentVariableIntValue("GAMS_WIRE_CROWD");
+    const bool measure = count==4363 || count==17452;
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"})").value());
+    ASSERT_TRUE(draft.addBox({0,0,0},{12,12,12},"BOX"));
+    const auto original = BrushScene::build(draft).brushes.first();
+    BrushScene scene;
+    BrushKeys selection;
+    for (int i=0;i<(measure ? count : 8);++i) {
+        auto box = original;
+        const QVector3D delta(144+float(i%66)*16,float((i/66)%66-33)*16,float(i/4356)*48-96);
+        box.low += delta;
+        box.high += delta;
+        box.index = i;
+        for (auto& face : box.faces) {
+            face.distance += QVector3D::dotProduct(delta,face.inward);
+            for (auto& p : face.vertices) p += delta;
+        }
+        if (!i) {
+            box.renderMode = 2;
+            box.renderAmount = 180;
+            box.renderEffect = 1; // Pulses without ever becoming invisible.
+        }
+        scene.brushes.append(box);
+        selection.insert({0,i});
+    }
+    QTemporaryDir dir;
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/beacon.spr"),dir.filePath("signal.spr")));
+    const int poses = measure ? 60 : 2;
+    for (int i=0;i<poses;++i)
+        ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),
+                                dir.filePath(QString("fan%1.mdl").arg(i))));
+    scene.points.append({1,{135,56,20},"light"});
+    scene.points.append({2,{110,-36,8},"env_sprite"});
+    for (int i=0;i<(measure ? 70 : 4);++i)
+        scene.points.append({3+i,{240+float(i/10)*60,float(i%10-5)*58,-32},"cycler"});
+    if (measure) while (scene.points.size()<175)
+        scene.points.append({int(scene.points.size()+1),{480,float(scene.points.size()-120)*5,88},"light"});
+    MapModels models;
+    models.refreshBsp(dir.filePath("synthetic.bsp"),scene.points,{},[&](int id,const char* k) -> QString {
+        if (std::strcmp(k,"model") || id==1 || id>72) return {};
+        return id==2 ? "signal.spr" : QString("fan%1.mdl").arg((id-3)%poses);
+    });
+    ASSERT_TRUE(models.sprite(2) && models.get(3) && models.get(4));
+    EditorCamera camera{{},0,0};
+    camera.modelDistance = 0;
+    camera.models = &models;
+    camera.profile = camera.largeCache = camera.entityOpacity = true;
+    WalkGpu gpu, reference;
+    auto draw = [&](WalkGpu& target,bool batch) {
+        camera.batchTextures = batch;
+        return renderMapGpu(target,scene,camera,{671,368},{},4,-1,selection,{},RenderStyle::Wireframe,true);
+    };
+    for (int phase=0;phase<2;++phase) {
+        if (phase) camera.targetLinks = {{{700,300,26},{700,-320,-62}},{{600,-90,60},{500,100,-32},TargetLine::Outgoing}};
+        qint64 firstBytes = 0;
+        for (int i=-3;i<(measure ? 32 : 5);++i) {
+            camera.yaw = float((i+3)%11-5);
+            camera.modelSeconds = .04*(i+4);
+            camera.animationFrame = (i+4)/2;
+            QElapsedTimer timer;
+            timer.start();
+            const auto result = draw(gpu,true);
+            const auto ns = timer.nsecsElapsed();
+            ASSERT_FALSE(result.isNull());
+            ASSERT_TRUE(gpu.isVulkan());
+            const auto s = gpu.stats();
+            if (i==-3) firstBytes=s.modelBytes;
+            if (!measure) {
+                EXPECT_EQ(result,draw(reference,false));
+                if (i>=0) {
+                    EXPECT_EQ(s.geometryBytes,0);
+                    if (!phase) EXPECT_LT(s.modelBytes,firstBytes);
+                }
+            } else if (i>=0) {
+                const auto hash = QCryptographicHash::hash(
+                    QByteArrayView(reinterpret_cast<const char*>(result.constBits()),result.sizeInBytes()),
+                    QCryptographicHash::Sha256).toHex();
+                qInfo("crowd %d %d %lld %lld %lld %d %d %s",phase,i,ns,s.geometryBytes,s.modelBytes,
+                      s.lines,s.visibleModels,hash.constData());
             }
         }
     }
@@ -1531,6 +1811,46 @@ TEST(ViewPerformance, VulkanAnimatedPoseStaysResidentAfterLeadingMarkers) {
     EXPECT_EQ(draw(gpu,true,true),draw(reference,false,true));
     EXPECT_EQ(ids,expected);
     EXPECT_EQ(ids.pixel(240,160),2u);
+}
+
+TEST(ViewPerformance, VulkanParallelOverlapPreservesCutsAcrossWorkerBoundaries) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({32,-16,-8},{48,0,8},"A"));
+    ASSERT_TRUE(draft.addBox({32,-8,-8},{48,8,8},"B"));
+    ASSERT_TRUE(draft.addBox({128,64,0},{144,80,16},"A"));
+    const auto boxes = BrushScene::build(draft);
+    ASSERT_EQ(boxes.brushes.size(),3);
+    BrushScene scene;
+    scene.brushes.fill(boxes.brushes.at(2),4096);
+    // The cover trims the first panel. Its two identical neighbours fall
+    // in the next worker's range and must inherit that same partial cut.
+    scene.brushes[2046] = boxes.brushes.at(0);
+    for (int i=2047;i<=2049;++i) scene.brushes[i] = boxes.brushes.at(1);
+    for (int i=0;i<scene.brushes.size();++i) scene.brushes[i].index = i;
+    QImage tile(8,8,QImage::Format_ARGB32);
+    tile.fill(Qt::red);
+    QHash<QString,QImage> textures{{"A",tile},{"B",tile}};
+    EditorCamera camera;
+    QThreadPool pool;
+    pool.setMaxThreadCount(2);
+    CoplanarFaces parallel;
+    for (bool hole : {false,true,false}) {
+        textures["A"].setPixel(0,0,hole ? 0 : qRgb(255,0,0));
+        const auto serial = CoplanarFaces{}.visible(scene,camera,textures,0);
+        const auto actual = parallel.visible(scene,camera,textures,0,&pool);
+        EXPECT_EQ(actual.brushes.at(2047).faces.isSharedWith(scene.brushes.at(2047).faces),hole);
+        for (int i=2046;i<=2049;++i) {
+            const auto& faces = actual.brushes.at(i).faces;
+            const auto& expected = serial.brushes.at(i).faces;
+            ASSERT_EQ(faces.size(),expected.size());
+            for (int j=0;j<faces.size();++j) {
+                EXPECT_EQ(faces.at(j).texture,expected.at(j).texture);
+                EXPECT_EQ(faces.at(j).vertices,expected.at(j).vertices);
+            }
+            if (i>2047) EXPECT_TRUE(faces.isSharedWith(actual.brushes.at(2047).faces));
+        }
+        EXPECT_TRUE(actual.brushes.isSharedWith(parallel.visible(scene,camera,textures,0,&pool).brushes));
+    }
 }
 
 // Synthetic fixture only. Drive the train and lift here so no game process
@@ -1907,8 +2227,12 @@ TEST(ViewPerformance, VulkanAnimatedEndurance) {
     const QSize size(1920,1080);
     QWindow host;
     const bool direct = qEnvironmentVariableIsSet("GAMS_ENDURANCE_DIRECT");
-    const bool compare = !direct && qEnvironmentVariableIsSet("GAMS_ENDURANCE_COMPARE");
-    const bool exact = !direct && cycles>0 && qEnvironmentVariableIsSet("GAMS_ENDURANCE_EXACT");
+    const auto measure = qEnvironmentVariable("GAMS_ENDURANCE_MEASURE");
+    const bool framesOnly = measure == "frames";
+    const bool picksOnly = measure == "picks";
+    ASSERT_TRUE(measure.isEmpty() || framesOnly || picksOnly);
+    const bool compare = measure.isEmpty() && !direct && qEnvironmentVariableIsSet("GAMS_ENDURANCE_COMPARE");
+    const bool exact = measure.isEmpty() && !direct && cycles>0 && qEnvironmentVariableIsSet("GAMS_ENDURANCE_EXACT");
     WalkGpu unbatched;
     unbatched.setDisplayBlending(true);
     if (direct) {
@@ -1942,7 +2266,7 @@ TEST(ViewPerformance, VulkanAnimatedEndurance) {
         if (direct) ASSERT_TRUE(gpu.presented());
         else ASSERT_EQ(image.size(),size);
         if (stats.readbackBytes != (direct ? 0 : 4*size.width()*size.height())) ++fallbacks;
-        if (!direct && !step) {
+        if (measure.isEmpty() && !direct && !step) {
             if (n) EXPECT_EQ(image,reference);
             else reference = image;
         }
@@ -1950,12 +2274,12 @@ TEST(ViewPerformance, VulkanAnimatedEndurance) {
         int hit = -2;
         // Keep the timed soak free of artificial pauses from CPU hit tests
         // and full-frame hashing. Fixed-length runs collect those separately.
-        if (cycles>0 && !(step%12)) {
+        if (!framesOnly && cycles>0 && !(step%12)) {
             const auto before = timer.nsecsElapsed();
             hit = pickMapPoint(scene,camera,size,{960+step%23,540},{},0,RenderStyle::Textured);
             pickNs = timer.nsecsElapsed()-before;
         }
-        if (cycles>0 && !direct && !(step%32))
+        if (measure.isEmpty() && cycles>0 && !direct && !(step%32))
             qInfo("image,%d,%s",n,QCryptographicHash::hash(
                 QByteArrayView(reinterpret_cast<const char*>(image.constBits()),image.sizeInBytes()),
                 QCryptographicHash::Sha256).toHex().constData());

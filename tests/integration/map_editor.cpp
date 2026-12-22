@@ -1781,6 +1781,22 @@ TEST(MapEditor, StrokeExtensionDragsOverTenThousandBrushesInVulkan) {
     EXPECT_EQ(draft.document().originalBytes(),original);
 }
 
+TEST(MapEditor, StrokeExtensionReportsDraftChangeDuringValidation) {
+    Window window;
+    ASSERT_NO_FATAL_FAILURE(startMountainExtension(window));
+    auto& draft=*static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
+    auto* xy=window.findChild<QWidget*>("topView");
+    QTest::mousePress(xy,Qt::LeftButton,{},emptyFramePixel(xy,24,0));
+    QTest::mouseRelease(xy,Qt::LeftButton,{},emptyFramePixel(xy,136,0));
+    ASSERT_TRUE(strokeHint(window,"正在载入预览"));
+    QTest::keyClick(xy,Qt::Key_Return);
+    // Change the revision before the UI processes the worker's result.
+    ASSERT_TRUE(draft.addBox({-192,-32,0},{-128,32,64},"GRID"));
+    const auto updated=draft.document().originalBytes();
+    EXPECT_TRUE(QTest::qWaitFor([&]{return strokeHint(window,"草稿已改变，请重新选择固体");},5000));
+    EXPECT_EQ(draft.document().originalBytes(),updated);
+}
+
 TEST(MapEditor, StrokeExtensionOnlyCommitsLatestCheckedRelease) {
     Window window;
     ASSERT_NO_FATAL_FAILURE(startMountainExtension(window));
@@ -2485,6 +2501,14 @@ class StrokeExtensionPreview : public testing::Test {
     }
     void undo() { QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier); }
     void redo() { QTest::keyClick(top,Qt::Key_Y,Qt::ControlModifier); }
+    bool hasExtensionWarning() const {
+        const auto image=top->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        for (int y=0;y<image.height();++y) {
+            const auto* row=reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            if (std::count(row,row+image.width(),qRgb(78,36,32))>40) return true;
+        }
+        return false;
+    }
     void commit(int pieces) {
         ASSERT_EQ(draft->document().originalBytes(),original);
         QTest::keyClick(top,Qt::Key_Return);
@@ -2493,6 +2517,62 @@ class StrokeExtensionPreview : public testing::Test {
         EXPECT_EQ(draft->document().originalBytes(),original);
     }
 };
+
+TEST_F(StrokeExtensionPreview, WrongDirectionExplainsFailureUntilCorrected) {
+    dragPreview(top,at(0,0),at(-40,0));
+    EXPECT_TRUE(hasExtensionWarning());
+    EXPECT_TRUE(strokeHint(window,"第一段没有向外"));
+    if (const auto dir=qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"); !dir.isEmpty())
+        EXPECT_TRUE(top->grab().save(QDir(dir).filePath("stroke-direction.png")));
+    // Another tool hint can replace the text while the invalid stroke is still present.
+    for (auto* label : window.findChildren<QLabel*>())
+        if (label->text().contains("第一段没有向外")) label->setText("...");
+    QTest::keyClick(top,Qt::Key_Return);
+    EXPECT_TRUE(strokeHint(window,"第一段没有向外"));
+    QTest::mouseClick(top,Qt::RightButton,{},at(-40,0));
+    EXPECT_TRUE(hasExtensionWarning());
+    EXPECT_EQ(draft->document().originalBytes(),original);
+    dragPreview(top,at(-40,0),at(92,0));
+    EXPECT_FALSE(hasExtensionWarning());
+    EXPECT_FALSE(strokeHint(window,"第一段没有向外"));
+    commit(1);
+}
+
+TEST_F(StrokeExtensionPreview, ShortStrokeAndMissedEdgeGiveDifferentAdvice) {
+    QTest::mouseClick(top,Qt::LeftButton,{},at(0,0));
+    EXPECT_TRUE(strokeHint(window,"笔画太短"));
+    EXPECT_TRUE(hasExtensionWarning());
+    QTest::keyClick(top,Qt::Key_Escape);
+    EXPECT_FALSE(hasExtensionWarning());
+    dragPreview(top,at(44,0),at(92,0));
+    EXPECT_TRUE(strokeHint(window,"竖直外侧端面"));
+    EXPECT_TRUE(hasExtensionWarning());
+    QTest::keyClick(top,Qt::Key_Escape);
+    EXPECT_FALSE(hasExtensionWarning());
+    EXPECT_EQ(draft->document().originalBytes(),original);
+}
+
+TEST_F(StrokeExtensionPreview, ClosedPathExplainsWhyConfirmationIsBlocked) {
+    QTest::mousePress(top,Qt::LeftButton,{},at(0,0));
+    QTest::mouseMove(top,at(64,0));
+    QTest::mouseMove(top,at(64,40));
+    QTest::mouseRelease(top,Qt::LeftButton,{},at(0,0));
+    QTest::mouseClick(top,Qt::RightButton,{},at(64,40));
+    EXPECT_TRUE(strokeHint(window,"续建需要开放路径"));
+    EXPECT_TRUE(hasExtensionWarning());
+    EXPECT_EQ(draft->document().originalBytes(),original);
+}
+
+TEST_F(StrokeExtensionPreview, ChangedDraftCannotCommitOldPreview) {
+    dragPreview(top,at(0,0),at(92,0));
+    ASSERT_TRUE(strokeHint(window,"续建预览"));
+    ASSERT_TRUE(draft->addBox({-192,-32,0},{-128,32,64},"GRID"));
+    const auto updated=draft->document().originalBytes();
+    QTest::keyClick(top,Qt::Key_Return);
+    EXPECT_TRUE(strokeHint(window,"草稿已改变，请重新选择固体"));
+    EXPECT_TRUE(hasExtensionWarning());
+    EXPECT_EQ(draft->document().originalBytes(),updated);
+}
 
 TEST_F(StrokeExtensionPreview, ShortSidewaysSlipOnPressStillJoinsTheCap) {
     QTest::mousePress(top,Qt::LeftButton,{},at(0,0));
@@ -4168,6 +4248,129 @@ void hoverAt(QWidget* pane, QPoint at, Qt::KeyboardModifiers modifiers = {}) {
     const auto global = pane->mapToGlobal(at);
     QMouseEvent move(QEvent::MouseMove, QPointF(at), QPointF(global), Qt::NoButton, {}, modifiers);
     QApplication::sendEvent(pane, &move);
+}
+TEST(MapEditor, PointLinkPreviewFollowsHoverAcrossViewsWithoutEditing) {
+    Window w;
+    w.resize(1440,900);
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-112,-48,-16},{-80,16,0},"ROAD"));
+    ASSERT_TRUE(draft.addBox({-80,-48,-16},{-48,16,0},"ROAD"));
+    ASSERT_TRUE(draft.addBox({48,-16,16},{112,48,32},"CLIFF"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* link = editor->findChild<QPushButton*>("pointLinkButton");
+    auto* help = editor->findChild<QLabel*>("pointLinkHelp");
+    ASSERT_TRUE(top && camera && link && help);
+    auto at = [&](int x,int y){ return emptyFramePixel(top,x,y); };
+    auto hover = [&](QPoint pos) {
+        QMouseEvent move(QEvent::MouseMove,QPointF(pos),QPointF(top->mapToGlobal(pos)),
+                         Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(top,&move);
+    };
+    auto sample = [&](const QImage& im,int x,int y) {
+        return im.pixelColor(at(x,y)*im.devicePixelRatio());
+    };
+    const auto original = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    QTest::mouseClick(top,Qt::LeftButton,{},at(-96,-16));
+    QTest::mouseClick(top,Qt::LeftButton,Qt::ControlModifier,at(-64,-16));
+    ASSERT_EQ(link->text(),"顶点对齐移动");
+    link->click();
+    QApplication::processEvents();
+    ASSERT_TRUE(help->isVisible() && help->text().contains("1/2"));
+    EXPECT_EQ(sample(top->grab().toImage(),-48,16),QColor("#47baff"));
+    QTest::mouseClick(top,Qt::LeftButton,{},at(48,48));
+    EXPECT_TRUE(help->text().contains("没选到起点"));
+    QTest::mouseClick(top,Qt::LeftButton,{},at(-48,16));
+    EXPECT_TRUE(help->text().contains("2/2"));
+    QTest::mouseClick(top,Qt::LeftButton,{},at(-80,16));
+    EXPECT_TRUE(help->text().contains("没选到目标"));
+    const auto before = top->grab().toImage();
+    EXPECT_EQ(sample(before,48,48),QColor("#54ef9a"));
+    const auto cameraBefore = camera->grab().toImage();
+    hover(at(48,48));
+    EXPECT_TRUE(help->text().contains("96 32 32"));
+    const auto preview = top->grab().toImage();
+    for (int x : {-7,27}) {
+        const auto pixel = sample(preview,x,19);
+        EXPECT_GT(pixel.green(),sample(before,x,19).green());
+        EXPECT_NE(pixel,QColor("#54ef9a"));
+    }
+    EXPECT_NE(camera->grab().toImage(),cameraBefore);
+    if (const auto out = qEnvironmentVariable("GAMS_ALIGN_SHOTS"); !out.isEmpty())
+        EXPECT_TRUE(w.grab().save(out+"/preview.png"));
+    hover(at(48,-16));
+    EXPECT_TRUE(help->text().contains("96 -32 32"));
+    EXPECT_EQ(sample(top->grab().toImage(),-7,19),sample(before,-7,19));
+    hover(at(0,0));
+    EXPECT_FALSE(help->text().contains("位移"));
+    EXPECT_EQ(sample(top->grab().toImage(),27,19),sample(before,27,19));
+    hover(at(48,48));
+    EXPECT_EQ(draft.revision(),revision);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+    QTest::keyClick(top,Qt::Key_Escape);
+    EXPECT_FALSE(help->isVisible() || link->isChecked());
+    EXPECT_EQ(draft.revision(),revision);
+    link->click();
+    QTest::mouseClick(top,Qt::LeftButton,{},at(-48,16));
+    hover(at(48,48));
+    QTest::mouseClick(top,Qt::LeftButton,{},at(48,48));
+    EXPECT_EQ(draft.revision(),revision+1);
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(),3);
+    EXPECT_EQ(scene.brushes[0].low,QVector3D(-16,-16,16));
+    EXPECT_EQ(scene.brushes[1].high,QVector3D(48,48,32));
+    EXPECT_EQ(scene.brushes[2].low,QVector3D(48,-16,16));
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+TEST(MapEditor, PointLinkExplainsMissingAndCoincidentTargets) {
+    Window w;
+    w.resize(1440,900);
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-64,-32,0},{0,32,32},"LEFT"));
+    ASSERT_TRUE(draft.addBox({0,-32,0},{64,32,32},"RIGHT"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* link = editor->findChild<QPushButton*>("pointLinkButton");
+    auto* help = editor->findChild<QLabel*>("pointLinkHelp");
+    ASSERT_TRUE(top && link && help);
+    const auto revision = draft.revision();
+    QTest::mouseClick(top,Qt::LeftButton,{},emptyFramePixel(top,-32,0));
+    QContextMenuEvent context(QContextMenuEvent::Keyboard,top->rect().center(),top->mapToGlobal(top->rect().center()));
+    QApplication::sendEvent(top,&context);
+    auto* menu = editor->findChild<QMenu*>("selectionContextMenu");
+    ASSERT_TRUE(menu);
+    const auto actions = menu->actions();
+    const auto align = std::find_if(actions.begin(),actions.end(),[&](auto* a){ return a->text()==link->text(); });
+    ASSERT_NE(align,actions.end());
+    menu->setActiveAction(*align);
+    QTest::keyClick(menu,Qt::Key_Return);
+    ASSERT_TRUE(link->isChecked());
+    const auto corner = emptyFramePixel(top,0,32);
+    QTest::mouseClick(top,Qt::LeftButton,{},corner);
+    QTest::mouseClick(top,Qt::LeftButton,{},corner);
+    EXPECT_TRUE(help->text().contains("已经对齐"));
+    ASSERT_TRUE(link->isChecked());
+    QTest::mouseClick(top,Qt::RightButton,{},corner);
+    ASSERT_FALSE(link->isChecked());
+    QTest::mouseClick(top,Qt::LeftButton,Qt::ControlModifier,emptyFramePixel(top,32,0));
+    link->click();
+    QTest::mouseClick(top,Qt::LeftButton,{},corner);
+    EXPECT_TRUE(help->text().contains("没有可用的目标"));
+    QTest::keyClick(top,Qt::Key_Escape);
+    EXPECT_EQ(draft.revision(),revision);
 }
 TEST(MapEditor, PointLinkMovesAllSelectedBrushesToAnOutsideVertexInOneUndo) {
     Window w;

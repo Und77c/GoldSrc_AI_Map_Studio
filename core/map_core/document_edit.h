@@ -8,6 +8,8 @@ namespace gams {
 // Entries are independently parsed one-brush fragments keyed by the opening
 // brace offset in the final byte stream. Nonmatching fragments are ignored.
 Result<MapDocument> parseMapWithBrushes(QByteArray bytes, const QHash<qsizetype,MapDocument>& fragments);
+// Reuse byte-identical brushes at their new offsets after a local shape edit.
+Result<MapDocument> reparseMapBrushes(const MapDocument& source, QByteArray bytes, const MapReplacements& changes);
 // Reuse verified geometry when a single point entity's fields change.
 Result<MapDocument> reparseMapPoint(const MapDocument& source, int row, QByteArray bytes);
 // Insert a newline-delimited brush block before the owner's closing brace.

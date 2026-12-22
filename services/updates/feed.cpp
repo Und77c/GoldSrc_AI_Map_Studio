@@ -55,6 +55,69 @@ bool verifySignature(const QByteArray& payload, const QByteArray& signature, con
 #endif
 }
 
+namespace {
+QString repository(const QString& name) {
+    if (name == "SDHLT") return "seedee/SDHLT";
+    if (name == "HLTools") return "speedrun-16/hltools";
+    return {};
+}
+
+Release compilerAsset(const QString& name, const QString& tag, const QString& url, qint64 bytes,
+                      const QString& sha) {
+    const auto repo = repository(name);
+    static const QRegularExpression digest(R"(\A[a-f0-9]{64}\z)");
+    if (repo.isEmpty() || compilerVersion(tag).isNull() || bytes <= 0 || bytes > 64 * 1024 * 1024 ||
+        !digest.match(sha).hasMatch()) return {};
+    const auto filename = name == "SDHLT" ? "sdhlt-" + tag + ".zip" : QString("hltools-windows-x64.zip");
+    const auto base = "https://github.com/" + repo + "/releases/";
+    if (url != base + "download/" + tag + "/" + filename) return {};
+    return {name, tag, 0, QUrl(base + "tag/" + tag), sha.toLatin1(), bytes, QUrl(url)};
+}
+
+Release pinnedCompiler(const QJsonObject& obj) {
+    const auto package = obj.value("package").toObject();
+    auto release = compilerAsset(obj.value("name").toString(), obj.value("version").toString(),
+                                 package.value("url").toString(), package.value("bytes").toInteger(),
+                                 package.value("sha256").toString());
+    release.revision = obj.value("revision").toInt();
+    return release;
+}
+}
+
+QUrl compilerApi(const QString& name) {
+    const auto repo = repository(name);
+    return repo.isEmpty() ? QUrl{} : QUrl("https://api.github.com/repos/" + repo + "/releases/latest");
+}
+
+QVersionNumber compilerVersion(const QString& tag) {
+    static const QRegularExpression stable(R"(\Av[0-9]{1,8}(?:\.[0-9]{1,8}){1,3}\z)");
+    return stable.match(tag).hasMatch() ? QVersionNumber::fromString(tag.mid(1)).normalized() : QVersionNumber{};
+}
+
+QList<Release> pinnedCompilers(const QByteArray& json) {
+    QList<Release> releases;
+    for (const auto& entry : QJsonDocument::fromJson(json).array()) {
+        const auto release = pinnedCompiler(entry.toObject());
+        if (!release.packageUrl.isEmpty()) releases.append(release);
+    }
+    return releases;
+}
+
+Release githubCompiler(const QString& name, const QByteArray& json) {
+    const auto obj = QJsonDocument::fromJson(json).object();
+    if (obj.value("draft").toBool(true) || obj.value("prerelease").toBool(true)) return {};
+    const auto tag = obj.value("tag_name").toString();
+    for (const auto& item : obj.value("assets").toArray()) {
+        const auto asset = item.toObject();
+        const auto digest = asset.value("digest").toString();
+        if (asset.value("state") != "uploaded" || !digest.startsWith("sha256:")) continue;
+        const auto release = compilerAsset(name, tag, asset.value("browser_download_url").toString(),
+                                           asset.value("size").toInteger(), digest.mid(7));
+        if (!release.packageUrl.isEmpty() && asset.value("name") == release.packageUrl.fileName()) return release;
+    }
+    return {};
+}
+
 bool shouldNotify(int published, int installed, int seen) { return published > qMax(installed, seen); }
 
 Result<Feed> readFeed(const QByteArray& envelope) {
@@ -94,18 +157,8 @@ Result<Feed> readFeed(const QByteArray& envelope, const QByteArray& trustedModul
             !url.isValid() || url.scheme() != "https" || url.host().isEmpty() || !url.userInfo().isEmpty()) return invalid;
         names.insert(name);
         Release release{name, version, obj.value("revision").toInt(), url, {}, 0, {}};
-        const auto package = obj.value("package").toObject();
-        const auto repo = name == "SDHLT" ? QString("seedee/SDHLT") : QString("speedrun-16/hltools");
-        const auto filename = name == "SDHLT" ? "sdhlt-" + version + ".zip" : QString("hltools-windows-x64.zip");
-        const QUrl expected("https://github.com/" + repo + "/releases/download/" + version + "/" + filename);
-        const auto sum = package.value("sha256").toString();
-        const auto size = package.value("bytes").toInteger();
-        if ((name == "SDHLT" || name == "HLTools") && package.value("url").toString() == expected.toString() &&
-            sha.match(sum).hasMatch() && size > 0 && size <= 64 * 1024 * 1024) {
-            release.packageUrl = expected;
-            release.bytes = size;
-            release.sha256 = sum.toLatin1();
-        }
+        const auto asset = pinnedCompiler(obj);
+        if (!asset.packageUrl.isEmpty()) release = asset;
         feed.compilers.append(release);
     }
     return feed;

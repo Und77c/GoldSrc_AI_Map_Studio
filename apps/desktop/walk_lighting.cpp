@@ -162,6 +162,9 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
             channels.append({{}, "m", true, 0, tint});
         }
     }
+    // Without a light or an emissive texture, none of the geometry can
+    // cast a shadow. Avoid copying the entire world into each F5 session.
+    const bool needOccluders = !sources.isEmpty() || !emission.isEmpty();
     int lastEntity = -1;
     bool castsShadow = false;
     for (const auto& b : scene.brushes) {
@@ -175,7 +178,7 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
                 (castsShadow || cls == "func_detail" || cls == "func_group" || cls == "func_illusionary"))
                 staticEntities.insert(b.entity);
         }
-        if (!(b.displayGroups & (ClipGroup | HintGroup | TriggerGroup)) &&
+        if (needOccluders && !(b.displayGroups & (ClipGroup | HintGroup | TriggerGroup)) &&
             castsShadow)
             occluders.append(b);
         if (emission.isEmpty())

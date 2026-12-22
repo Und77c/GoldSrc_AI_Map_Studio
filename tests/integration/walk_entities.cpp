@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QtMath>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QTest>
 #include <QThread>
 #include <algorithm>
@@ -48,6 +49,786 @@ void room(MapDraft& d, const QString& activator, int& door, int& source, bool ro
     ASSERT_TRUE(link);
     ASSERT_TRUE(d.createPoint(d.revision(), {{"classname", "info_player_start"}, {"origin", "-96 0 36.02"}}));
 }
+// Loaded MAPs can contain brush classes outside the editor's quick-bind list.
+Result<int> addWalkZone(MapDraft& draft, const QString& classname) {
+    const auto owner = draft.convertBrush(0,1,"trigger_once");
+    if (!owner) return owner.error();
+    const int id = owner.value().first;
+    const auto changed = draft.apply(draft.revision(),{{PairAction::Set,id,draft.pairId(id,0),"classname",classname}});
+    if (!changed) return changed.error();
+    return id;
+}
+TEST(WalkEntities, PlainWorldSharesEditorBrushesWithoutChangingCollision) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-96,-96,-16},{96,96,0},"FLOOR"));
+    ASSERT_TRUE(d.addBox({32,-96,0},{40,96,96},"CLIPBOARD"));
+    ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","info_player_start"},{"origin","0 0 36"}}));
+    const auto editor = BrushScene::build(d);
+    WalkEntities world(d,editor);
+    ASSERT_TRUE(world.canCacheWorld());
+    EXPECT_TRUE(world.scene().brushes.isSharedWith(editor.brushes));
+    QVector3D pos{0,0,37}, velocity;
+    for (int i=0;i<100;++i) world.advance(pos,velocity,{1,0,0},false,.01f);
+    EXPECT_NEAR(pos.x(),16,.1);
+    EXPECT_TRUE(world.scene().brushes.isSharedWith(editor.brushes));
+    for (const auto* name : {"cLiP","NOCLIP","NULLNOCLIP","!water","CONTENTWATER","SKIP","MONSTERCLIP"}) {
+        SCOPED_TRACE(name);
+        auto mixed = editor;
+        mixed.brushes[1].faces[3].texture = name;
+        WalkEntities special(d,mixed);
+        EXPECT_FALSE(special.scene().brushes.isSharedWith(mixed.brushes));
+        EXPECT_FALSE(mixed.brushes.at(1).walkThrough);
+        EXPECT_EQ(special.scene().brushes.at(1).walkThrough,
+                  QStringList({"NOCLIP","NULLNOCLIP","!water","CONTENTWATER"}).contains(name));
+    }
+}
+TEST(WalkEntities, ReenteringStaticWorldUsesCurrentCollisionAndToolFaces) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-96,-96,-16},{96,96,0},"FLOOR"));
+    ASSERT_TRUE(draft.addBox({32,-96,0},{34,96,96},"WALL"));
+    auto scene = BrushScene::build(draft);
+    const auto floor = scene.brushes.constFirst();
+    for (int i=0;i<128;++i) scene.brushes.append(floor);
+    WalkEntities::WorldCache cache;
+    auto cross = [&](bool solid) {
+        WalkEntities world(draft,scene,{},WalkGame::CounterStrike,&cache);
+        EXPECT_EQ(world.scene().brushes.isSharedWith(scene.brushes),solid);
+        QVector3D pos{0,0,37}, speed;
+        for (int i=0;i<25;++i) world.advance(pos,speed,{1,0,0},false,.01f);
+        if (solid) EXPECT_NEAR(pos.x(),16,.1);
+        else EXPECT_GT(pos.x(),35);
+    };
+    cross(true);
+    cross(true);
+    scene.brushes[1].faces[0].texture = "NOCLIP";
+    cross(false);
+    scene.brushes[1].faces[0].texture = "WALL";
+    cross(true);
+}
+TEST(WalkEntities, WalkThroughHelpersAndBuyZoneToTriggerDoorButNotThroughClip) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    int door, source;
+    ASSERT_NO_FATAL_FAILURE(room(d,"trigger_once",door,source));
+    ASSERT_TRUE(d.addBox({-110,-48,0},{-58,48,96},"AAATRIGGER"));
+    ASSERT_TRUE(addWalkZone(d,"func_buyzone"));
+    ASSERT_TRUE(d.addBox({-76,-40,0},{-74,40,96},"HINT"));
+    ASSERT_TRUE(d.addBox({-68,-40,0},{-66,40,96},"aAaTrIgGeR"));
+    ASSERT_TRUE(d.addBox({72,-100,0},{80,100,96},"CLIP"));
+    const auto editor = BrushScene::build(d);
+    ASSERT_TRUE(editor.blocksCamera({-96,0,37}));
+    WalkEntities world(d,editor);
+    EXPECT_FALSE(world.scene().blocksCamera({-96,0,37}));
+    EXPECT_TRUE(world.scene().blocksCamera({0,0,37}));
+    QVector3D pos{-96,0,37}, velocity;
+    for (int i=0;i<250;++i) world.advance(pos,velocity,{1,0,0},false,.01f);
+    EXPECT_NEAR(pos.x(),56,.1);
+    EXPECT_TRUE(editor.blocksCamera({0,0,37}));
+}
+
+TEST(WalkEntities, WalkTeleportUsesFeetFacingAndCannotLoopOrLandInsideSolid) {
+    for (bool blocked : {false,true}) {
+        MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"FLOOR"));
+        for (int x : {0,128}) {
+            ASSERT_TRUE(d.addBox({double(x)-8,-48,0},{double(x)+8,48,88},"AAATRIGGER"));
+            const auto trigger = addWalkZone(d,"trigger_teleport");
+            ASSERT_TRUE(trigger);
+            ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,trigger.value(),0,"target",x ? "start" : "end"}}));
+        }
+        ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","info_teleport_destination"},{"targetname","end"},
+            {"origin","128 0 0"},{"angles","-10 90 0"}}));
+        ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","info_teleport_destination"},{"targetname","start"},
+            {"origin","0 0 0"}}));
+        if (blocked) ASSERT_TRUE(d.addBox({124,-8,0},{132,8,96},"CLIP"));
+        const auto editor = BrushScene::build(d);
+        WalkEntities world(d,editor);
+        EXPECT_EQ(editor.points.size(),2);
+        EXPECT_TRUE(world.scene().points.isEmpty());
+        QVector3D pos{-25,0,37}, velocity{250,0,0};
+        world.advance(pos,velocity,{1,0,0},false,.01f);
+        if (blocked) {
+            EXPECT_FALSE(world.lastTeleport());
+            EXPECT_LT(pos.x(),0);
+            continue;
+        }
+        ASSERT_TRUE(world.lastTeleport());
+        EXPECT_EQ(world.lastTeleport()->yaw,90);
+        EXPECT_EQ(world.lastTeleport()->pitch,10);
+        EXPECT_TRUE(velocity.isNull());
+        EXPECT_EQ(pos,QVector3D(128,0,37));
+        for (int i=0;i<30;++i) world.advance(pos,velocity,{},false,.01f);
+        EXPECT_EQ(pos.x(),128);
+        for (int i=0;i<25;++i) world.advance(pos,velocity,{1,0,0},false,.01f);
+        EXPECT_GT(pos.x(),152);
+        for (int i=0;i<50 && !world.lastTeleport();++i) world.advance(pos,velocity,{-1,0,0},false,.01f);
+        ASSERT_TRUE(world.lastTeleport());
+        EXPECT_EQ(pos.x(),0);
+    }
+}
+
+TEST(WalkEntities, WalkPushMovesWithoutInputAndRespectsWallsAndFlags) {
+    for (int flags : {0,1,2}) {
+        MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"FLOOR"));
+        ASSERT_TRUE(d.addBox({-64,-48,0},{96,48,100},"AAATRIGGER"));
+        const auto trigger = addWalkZone(d,"trigger_push");
+        ASSERT_TRUE(trigger);
+        ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,trigger.value(),0,"speed","200"},
+            {PairAction::Append,trigger.value(),0,"angles","0 0 0"},
+            {PairAction::Append,trigger.value(),0,"spawnflags",QString::number(flags)}}));
+        ASSERT_TRUE(d.addBox({80,-128,0},{88,128,128},"PLAYERCLIP"));
+        WalkEntities world(d,BrushScene::build(d));
+        QVector3D pos{0,0,37}, velocity;
+        for (int i=0;i<10;++i) world.advance(pos,velocity,{},false,.01f);
+        if (!flags) EXPECT_NEAR(pos.x(),20,.02);
+        if (flags==1) EXPECT_GT(pos.x(),0);
+        for (int i=0;i<100;++i) world.advance(pos,velocity,{},false,.01f);
+        if (!flags) EXPECT_NEAR(pos.x(),64,.1);
+        if (flags==1) EXPECT_LT(pos.x(),50);
+        if (flags==2) EXPECT_EQ(pos.x(),0);
+    }
+}
+
+TEST(WalkEntities, F5WalkIntoTeleportContinuesForwardInDestinationDirection) {
+    Window window;
+    window.show();
+    window.activateWindow();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(studio && camera);
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addBox({-192,-128,-16},{256,320,0},"FLOOR"));
+    ASSERT_TRUE(d.addBox({-8,-64,0},{8,64,100},"AAATRIGGER"));
+    const auto trigger = addWalkZone(d,"trigger_teleport");
+    ASSERT_TRUE(trigger);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,trigger.value(),0,"target","landing"}}));
+    ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","info_player_start"},{"origin","-96 0 37"}}));
+    ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","info_teleport_destination"},{"targetname","landing"},
+        {"origin","128 0 0"},{"angle","90"}}));
+    studio->refreshDraft();
+    editor->setPerspectivePose({-96,0,54},0,0,85);
+    const auto bytes = d.document().originalBytes();
+    const auto revision = d.revision();
+    camera->setFocus();
+    QTest::keyClick(camera,Qt::Key_F5);
+    ASSERT_TRUE(editor->walkingPosition());
+    QTest::keyPress(camera,Qt::Key_W);
+    const auto turned = QTest::qWaitFor([&] {
+        const auto pos = editor->walkingPosition();
+        return pos && std::abs(pos->x()-128)<2 && pos->y()>32;
+    },2500);
+    QTest::keyRelease(camera,Qt::Key_W);
+    EXPECT_TRUE(turned);
+    QTest::keyClick(camera,Qt::Key_Escape);
+    EXPECT_FALSE(editor->walkingPosition());
+    EXPECT_EQ(d.revision(),revision);
+    EXPECT_EQ(d.document().originalBytes(),bytes);
+}
+
+TEST(WalkEntities, F5DemoPushesToTeleportThenWalkingOpensGateAndStopsAtClip) {
+    Window window;
+    window.resize(1280,800);
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(window.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/walk-trigger.gams")));
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(camera);
+    const auto saveView = [&](const QString& phase) {
+        const auto path = qEnvironmentVariable("GAMS_TRIGGER_SHOTS");
+        if (!path.isEmpty()) EXPECT_TRUE(camera->grab().save(path+"/"+phase+".png"));
+    };
+    QString renderer;
+    editor->reportWalkRenderer = [&](const QString& name) { renderer = name; };
+    auto reset = qScopeGuard([&] { editor->reportWalkRenderer = {}; });
+    camera->setFocus();
+    QTest::keyClick(camera,Qt::Key_F5);
+    const auto at = [&](float y) {
+        const auto pos = editor->walkingPosition();
+        return pos && std::abs(pos->x()-128)<2 && std::abs(pos->y()-y)<2;
+    };
+    ASSERT_TRUE(QTest::qWaitFor([&] { return at(0); },2500));
+    QTest::qWait(100);
+    saveView("gate");
+    EXPECT_TRUE(renderer.contains("F5") && renderer.contains("Vulkan")) << renderer.toStdString();
+    QTest::keyPress(camera,Qt::Key_W);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return at(272); },3500));
+    QTest::qWait(150);
+    QTest::keyRelease(camera,Qt::Key_W);
+    EXPECT_TRUE(at(272));
+    saveView("clip");
+    QTest::keyClick(camera,Qt::Key_Escape);
+    EXPECT_FALSE(editor->walkingPosition());
+}
+
+TEST(WalkEntities, LadderClimbsHoldsDescendsAndJumpsOffWithoutHittingDecoration) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+    ASSERT_TRUE(d.addBox({0,-40,0},{8,40,128},"AAATRIGGER"));
+    ASSERT_TRUE(addWalkZone(d,"func_ladder"));
+    ASSERT_TRUE(d.addBox({0,-40,0},{6,40,128},"GRID"));
+    ASSERT_TRUE(addWalkZone(d,"func_illusionary"));
+    ASSERT_TRUE(d.addBox({8,-128,0},{256,128,128},"BRICK"));
+    const auto editor = BrushScene::build(d);
+    WalkEntities sim(d,editor);
+    ASSERT_EQ(sim.scene().brushes.size(),3);
+    EXPECT_TRUE(editor.blocksCamera({-10,0,48}));
+    EXPECT_FALSE(sim.scene().blocksCamera({-10,0,48}));
+    QVector3D pos{-64,0,37}, vel;
+    const auto run = [&](int ticks, float x) {
+        for (int i=0;i<ticks;++i) sim.advance(pos,vel,{x,0,0},false,.01f);
+    };
+    run(48,1);
+    ASSERT_TRUE(sim.climbing());
+    EXPECT_GT(pos.z(),64);
+    const auto midway = pos;
+    run(30,0);
+    EXPECT_EQ(pos,midway);
+    run(10,-1);
+    EXPECT_NEAR(pos.z(),midway.z()-20,.1);
+    run(90,1);
+    EXPECT_GT(pos.x(),32);
+    EXPECT_NEAR(pos.z(),164,.1);
+    EXPECT_FALSE(sim.climbing());
+    run(140,-1);
+    EXPECT_NEAR(pos.z(),36,.1);
+    EXPECT_LT(pos.x(),-20);
+    pos = {-10,0,72};
+    vel = {};
+    run(1,1);
+    ASSERT_TRUE(sim.climbing());
+    sim.advance(pos,vel,{1,0,0},true,.01f);
+    EXPECT_FALSE(sim.climbing());
+    EXPECT_LT(vel.x(),-100);
+    EXPECT_GT(vel.z(),0);
+    run(5,1);
+    EXPECT_FALSE(sim.climbing());
+}
+
+TEST(WalkEntities, LadderFlushWithSolidAcceptsContactAndMixedNoClipRemainsVisible) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+    ASSERT_TRUE(d.addBox({0,-32,0},{8,32,128},"AAATRIGGER"));
+    ASSERT_TRUE(addWalkZone(d,"func_ladder"));
+    ASSERT_TRUE(d.addBox({0,-128,0},{256,128,128},"GRID"));
+    ASSERT_TRUE(d.addBox({-66,-48,0},{-64,48,96},"PANEL"));
+    ASSERT_TRUE(d.paintFace(0,2,0,"NOCLIP"));
+    const auto scene = BrushScene::build(d);
+    WalkEntities sim(d,scene);
+    ASSERT_EQ(sim.scene().brushes.size(),3);
+    EXPECT_TRUE(scene.blocksCamera({-65,0,37}));
+    EXPECT_FALSE(sim.scene().blocksCamera({-65,0,37}));
+    QVector3D pos{-112,0,37}, vel;
+    for (int i=0;i<155;++i) sim.advance(pos,vel,{1,0,0},false,.01f);
+    EXPECT_GT(pos.x(),32);
+    EXPECT_NEAR(pos.z(),164,.1);
+}
+
+TEST(WalkEntities, LadderRespectsLowCeilingsAndSidewaysExit) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+    ASSERT_TRUE(d.addBox({-32,0,0},{32,8,144},"AAATRIGGER"));
+    ASSERT_TRUE(addWalkZone(d,"func_ladder"));
+    ASSERT_TRUE(d.addBox({-256,-128,120},{256,128,136},"CLIP"));
+    WalkEntities sim(d,BrushScene::build(d));
+    QVector3D pos{0,-10,37}, vel;
+    for (int i=0;i<80;++i) sim.advance(pos,vel,{0,1,0},false,.01f);
+    EXPECT_TRUE(sim.climbing());
+    EXPECT_NEAR(pos.z(),84,.1);
+    for (int i=0;i<70;++i) sim.advance(pos,vel,{1,0,0},false,.01f);
+    EXPECT_FALSE(sim.climbing());
+    EXPECT_GT(pos.x(),48);
+    EXPECT_NEAR(pos.z(),36,.1);
+}
+
+TEST(WalkEntities, LadderRouteSwitchPrefersFacingAndTogglesNamedPushWithoutUsingThroughWalls) {
+    for (bool wall : {false,true}) {
+        MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+        ASSERT_TRUE(d.addBox({-60,-64,0},{64,64,80},"AAATRIGGER"));
+        const auto push = addWalkZone(d,"trigger_push");
+        ASSERT_TRUE(push);
+        ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,push.value(),0,"spawnflags","2"},
+            {PairAction::Append,push.value(),0,"targetname","fan"},{PairAction::Append,push.value(),0,"speed","100"}}));
+        for (double x : {-32.,48.}) {
+            ASSERT_TRUE(d.addBox({x,-8,40},{x+4,8,64},"PANEL"));
+            const auto button = addWalkZone(d,"func_button");
+            ASSERT_TRUE(button);
+            ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,button.value(),0,"target",x>0?"fan":"none"}}));
+        }
+        if (wall) ASSERT_TRUE(d.addBox({24,-64,0},{32,64,80},"GRID"));
+        WalkEntities sim(d,BrushScene::build(d));
+        QVector3D pos{0,0,37}, vel;
+        sim.advance(pos,vel,{},false,.01f);
+        EXPECT_EQ(pos.x(),0);
+        EXPECT_EQ(sim.use({0,0,52},nullptr,{1,0,0}),!wall);
+        for (int i=0;i<5;++i) sim.advance(pos,vel,{},false,.01f);
+        EXPECT_NEAR(pos.x(),wall ? 0 : 5,.1);
+    }
+}
+
+TEST(WalkEntities, F5LadderRouteTeleportsClimbsAndRequiresUseToOpenGate) {
+    QSettings prefs(QSettings::defaultFormat(),QSettings::UserScope,"GAMS","CompilerStudio");
+    const QString lookKey = "editor/navigation/walkMouseLook";
+    const auto oldLook = prefs.value(lookKey);
+    const auto restoreLook = qScopeGuard([&] {
+        if (oldLook.isValid()) prefs.setValue(lookKey,oldLook);
+        else prefs.remove(lookKey);
+    });
+    prefs.setValue(lookKey,false);
+    Window window;
+    window.resize(1280,800);
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(window.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/walk-ladder.gams")));
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio && camera);
+    const auto bytes = studio->activeDraft()->document().originalBytes();
+    const auto saveView = [&](const QString& phase) {
+        QTest::qWait(100);
+        const auto path = qEnvironmentVariable("GAMS_LADDER_SHOTS");
+        if (!path.isEmpty()) EXPECT_TRUE(camera->grab().save(path+"/"+phase+".png"));
+    };
+    QString renderer;
+    editor->reportWalkRenderer = [&](const QString& name) { renderer = name; };
+    const auto reset = qScopeGuard([&] { editor->reportWalkRenderer = {}; });
+    camera->setFocus();
+    QTest::keyClick(camera,Qt::Key_F5);
+    const auto at = [&](float y, float z) {
+        const auto pos = editor->walkingPosition();
+        return pos && std::abs(pos->x()-128)<2 && std::abs(pos->y()-y)<2 && std::abs(pos->z()-z)<2;
+    };
+    ASSERT_TRUE(QTest::qWaitFor([&] { return at(0,36); },2500));
+    saveView("ladder");
+    EXPECT_TRUE(renderer.contains("F5") && renderer.contains("Vulkan")) << renderer.toStdString();
+    QTest::keyPress(camera,Qt::Key_W);
+    const bool reached = QTest::qWaitFor([&] { return at(256,164); },3500);
+    QTest::keyRelease(camera,Qt::Key_W);
+    ASSERT_TRUE(reached);
+    saveView("button");
+    EXPECT_TRUE(at(256,164));
+    QTest::keyClick(camera,Qt::Key_E);
+    QTest::qWait(450);
+    saveView("gate-open");
+    QTest::keyPress(camera,Qt::Key_W);
+    EXPECT_TRUE(QTest::qWaitFor([&] { return at(416,164); },2500));
+    QTest::keyRelease(camera,Qt::Key_W);
+    saveView("finish");
+    EXPECT_TRUE(at(416,164));
+    QTest::keyClick(camera,Qt::Key_Escape);
+    EXPECT_FALSE(editor->walkingPosition());
+    EXPECT_EQ(studio->activeDraft()->document().originalBytes(),bytes);
+}
+
+TEST(WalkEntities, WaterDepthDivingPitchBuoyancyAndClip) {
+    for (const auto& material : {"!POOL","CONTENTWATER","GRID"}) {
+        MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+        ASSERT_TRUE(d.addBox({-128,-128,0},{128,128,160},material));
+        if (QString(material)=="GRID") ASSERT_TRUE(addWalkZone(d,"func_water"));
+        ASSERT_TRUE(d.addBox({88,-128,0},{89,128,256},"CLIP"));
+        const auto original = BrushScene::build(d);
+        WalkEntities sim(d,original);
+        QVector3D pos{0,0,181}, vel;
+        sim.advance(pos,vel,{},false,.01f);
+        EXPECT_EQ(sim.waterLevel(),1);
+        pos.setZ(155);
+        sim.advance(pos,vel,{},false,.01f);
+        EXPECT_EQ(sim.waterLevel(),2);
+        for (int i=0; i<45; ++i) sim.advance(pos,vel,{},false,.01f,false,250,10,true);
+        EXPECT_EQ(sim.waterLevel(),3);
+        EXPECT_LT(pos.z(),110);
+        EXPECT_FALSE(sim.walker().hull.crouched);
+        const auto low = pos.z();
+        for (int i=0; i<20; ++i) sim.advance(pos,vel,{1,0,1},false,.01f);
+        EXPECT_GT(pos.z(),low+8);
+        for (int i=0; i<60; ++i) sim.advance(pos,vel,{1,0,0},false,.01f);
+        EXPECT_NEAR(pos.x(),72,.1);
+        for (int i=0; i<60; ++i) sim.advance(pos,vel,{},true,.01f);
+        EXPECT_EQ(sim.waterLevel(),2);
+        EXPECT_NEAR(vel.z(),0,.1f);
+        EXPECT_GT(pos.z(),140);
+        EXPECT_FALSE(sim.lastJump());
+        EXPECT_FALSE(sim.scene().blocksCamera(pos));
+    }
+}
+
+TEST(WalkEntities, WaterAirDamageAndSurfaceRecoveryAreSessionLocal) {
+    for (int skin : {-1,-3,-4,-5}) {
+        MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+        ASSERT_TRUE(d.addBox({-128,-128,0},{128,128,160},"GRID"));
+        auto zone = addWalkZone(d,"func_illusionary");
+        ASSERT_TRUE(zone);
+        ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,zone.value(),0,"skin",QString::number(skin)}}));
+        WalkEntities sim(d,BrushScene::build(d),{},WalkGame::HalfLife);
+        QVector3D pos{0,0,36.03f}, vel;
+        sim.advance(pos,vel,{},false,.01f);
+        EXPECT_EQ(sim.swimming(),skin!=-1);
+        EXPECT_EQ(sim.health(),skin==-5 ? 70 : skin==-4 ? 88 : 100);
+        if (skin!=-3) continue;
+        for (int i=0; i<1220; ++i) sim.advance(pos,vel,{},false,.01f);
+        EXPECT_EQ(sim.airSeconds(),0);
+        EXPECT_LT(sim.health(),100);
+        pos.setX(200);
+        for (int i=0; i<220; ++i) sim.advance(pos,vel,{},false,.01f);
+        EXPECT_EQ(sim.airSeconds(),12);
+        EXPECT_EQ(sim.health(),100);
+        EXPECT_EQ(sim.waterLevel(),0);
+    }
+}
+
+TEST(WalkEntities, WaterJumpClearsOnlyLowUnobstructedBank) {
+    for (int height : {160,220,0}) {
+        MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+        ASSERT_TRUE(d.addBox({-128,-128,0},{64,128,152},"!POOL"));
+        ASSERT_TRUE(d.addBox({64,-128,0},{256,128,double(height ? height : 160)},"GRID"));
+        if (!height) ASSERT_TRUE(d.addBox({-128,-128,202},{256,128,220},"CLIP"));
+        WalkEntities sim(d,BrushScene::build(d));
+        QVector3D pos{0,0,40}, vel;
+        for (int i=0; i<190; ++i) sim.advance(pos,vel,{1,0,0},true,.01f);
+        if (height==160) {
+            EXPECT_GT(pos.x(),64);
+            EXPECT_NEAR(pos.z(),196,.1);
+            EXPECT_EQ(sim.waterLevel(),0);
+            for (int i=0; i<30; ++i) sim.advance(pos,vel,{1,0,0},false,.01f);
+            EXPECT_GT(pos.x(),100);
+        } else EXPECT_NEAR(pos.x(),48,.1);
+        EXPECT_FALSE(sim.scene().blocksCamera(pos));
+    }
+}
+
+TEST(WalkEntities, WaterRouteSwitchDelaysTogglesDamageAndHonorsCooldown) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+    ASSERT_TRUE(d.addBox({-32,-48,0},{32,48,100},"AAATRIGGER"));
+    const auto hurt = addWalkZone(d,"trigger_hurt");
+    ASSERT_TRUE(hurt);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,hurt.value(),0,"targetname","burn"},
+        {PairAction::Append,hurt.value(),0,"dmg","20"},{PairAction::Append,hurt.value(),0,"spawnflags","2"}}));
+    ASSERT_TRUE(d.addBox({42,-24,38},{48,24,62},"GRID"));
+    const auto button = addWalkZone(d,"func_button");
+    ASSERT_TRUE(button);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,button.value(),0,"target","burn"},
+        {PairAction::Append,button.value(),0,"delay","0.1"},{PairAction::Append,button.value(),0,"wait","0.5"}}));
+    ASSERT_TRUE(d.addBox({-140,-48,0},{-100,48,100},"AAATRIGGER"));
+    auto heal = addWalkZone(d,"trigger_hurt");
+    ASSERT_TRUE(heal);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,heal.value(),0,"dmg","-30"}}));
+    WalkEntities sim(d,BrushScene::build(d));
+    QVector3D pos{0,0,37}, vel;
+    auto ticks = [&](int n){for (int i=0; i<n; ++i) sim.advance(pos,vel,{},false,.01f);};
+    ASSERT_TRUE(sim.use({0,0,50}));
+    ticks(8);
+    EXPECT_EQ(sim.health(),100);
+    EXPECT_FALSE(sim.use({0,0,50}));
+    ticks(6);
+    EXPECT_EQ(sim.health(),90);
+    ticks(50);
+    EXPECT_EQ(sim.health(),80);
+    ASSERT_TRUE(sim.use({0,0,50}));
+    ticks(65);
+    EXPECT_EQ(sim.health(),80);
+    pos.setX(-120);
+    ticks(1);
+    EXPECT_EQ(sim.health(),95);
+    ticks(60);
+    EXPECT_EQ(sim.health(),100);
+    sim.resetWalker(false);
+    EXPECT_EQ(sim.health(),100);
+}
+
+TEST(WalkEntities, WaterRouteDoorContactUseToggleAndConveyor) {
+    for (int flags : {0,288}) {
+        MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+        ASSERT_TRUE(d.addBox({48,-64,0},{56,64,120},"GRID"));
+        const auto door = addWalkZone(d,"func_door");
+        ASSERT_TRUE(door);
+        ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,door.value(),0,"angle","-1"},
+            {PairAction::Append,door.value(),0,"speed","300"},{PairAction::Append,door.value(),0,"target","belt"},
+            {PairAction::Append,door.value(),0,"wait","0.25"},{PairAction::Append,door.value(),0,"spawnflags",QString::number(flags)}}));
+        ASSERT_TRUE(d.addBox({64,-128,0},{256,128,8},"GRID"));
+        auto belt = addWalkZone(d,"func_conveyor");
+        ASSERT_TRUE(belt);
+        ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,belt.value(),0,"targetname","belt"},
+            {PairAction::Append,belt.value(),0,"angle","180"},{PairAction::Append,belt.value(),0,"speed","100"}}));
+        WalkEntities sim(d,BrushScene::build(d));
+        QVector3D pos{31.97f,0,36.03f}, vel;
+        auto ticks = [&](int n){for (int i=0;i<n;++i) sim.advance(pos,vel,{},false,.01f);};
+        ticks(45);
+        // The door probe spans 32 units. Its feet must clear the adjacent 8-unit belt.
+        EXPECT_EQ(sim.scene().blocksCamera({50,0,46}),flags!=0);
+        if (flags) {
+            ASSERT_TRUE(sim.use({32,0,56}));
+            ticks(130);
+            EXPECT_FALSE(sim.scene().blocksCamera({50,0,46}));
+        }
+        pos = {100,0,44.03f};
+        ticks(18);
+        EXPECT_NEAR(pos.x(),118,.1);
+        if (flags) ASSERT_TRUE(sim.use({32,0,120}));
+        ticks(66);
+        EXPECT_TRUE(sim.scene().blocksCamera({50,0,46}));
+    }
+}
+
+TEST(WalkEntities, WaterRouteGravityPersistsUntilNextVolumeOrRespawn) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+    ASSERT_TRUE(d.addBox({-32,-48,0},{32,48,300},"AAATRIGGER"));
+    const auto zone = addWalkZone(d,"trigger_gravity");
+    ASSERT_TRUE(zone);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,zone.value(),0,"gravity","0.25"}}));
+    WalkEntities sim(d,BrushScene::build(d));
+    QVector3D pos{0,0,210}, vel;
+    sim.advance(pos,vel,{},false,.05f);
+    EXPECT_NEAR(vel.z(),-10,.01);
+    pos.setX(110);
+    sim.advance(pos,vel,{},false,.05f);
+    EXPECT_NEAR(vel.z(),-20,.01);
+    sim.resetWalker(false);
+    sim.advance(pos,vel,{},false,.05f);
+    EXPECT_NEAR(vel.z(),-60,.01);
+}
+
+TEST(WalkEntities, WaterRouteRepeatTriggerTimesRelayChainAndWaitsToRestoreWall) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+    ASSERT_TRUE(d.addBox({-32,-48,0},{32,48,100},"AAATRIGGER"));
+    auto zone = addWalkZone(d,"trigger_multiple");
+    ASSERT_TRUE(zone);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,zone.value(),0,"target","first"},
+        {PairAction::Append,zone.value(),0,"wait","0.5"},{PairAction::Append,zone.value(),0,"delay","0.1"}}));
+    ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","trigger_relay"},{"targetname","first"},
+        {"origin","0 0 80"},{"target","second"},{"delay","0.1"}}));
+    ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","trigger_relay"},{"targetname","second"},
+        {"origin","0 0 64"},{"target","wall"},{"triggerstate","2"}}));
+    ASSERT_TRUE(d.addBox({96,-128,0},{104,128,128},"GRID"));
+    auto wall = addWalkZone(d,"func_wall_toggle");
+    ASSERT_TRUE(wall);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,wall.value(),0,"targetname","wall"}}));
+    const auto editor = BrushScene::build(d);
+    WalkEntities sim(d,editor);
+    QVector3D pos{0,0,37}, vel;
+    const QVector3D check{100,0,37};
+    auto ticks = [&](int n){for (int i=0;i<n;++i) sim.advance(pos,vel,{},false,.01f);};
+    ticks(18);
+    EXPECT_TRUE(sim.scene().blocksCamera(check));
+    ticks(5);
+    EXPECT_FALSE(sim.scene().blocksCamera(check));
+    EXPECT_TRUE(sim.scene().brushes.constLast().displayGroups & walkHiddenGroups);
+    ticks(33);
+    pos = check;
+    ticks(22);
+    EXPECT_FALSE(sim.scene().blocksCamera(check));
+    pos.setX(160);
+    ticks(2);
+    EXPECT_TRUE(sim.scene().blocksCamera(check));
+    EXPECT_FALSE(sim.scene().brushes.constLast().displayGroups & walkHiddenGroups);
+    EXPECT_TRUE(editor.blocksCamera(check));
+}
+
+TEST(WalkEntities, WaterRouteTouchButtonEnablesHurtOnceAndRespawnRestoresHealth) {
+    MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(d.addBox({-256,-128,-16},{256,128,0},"GRID"));
+    ASSERT_TRUE(d.addBox({-32,-48,0},{32,48,100},"AAATRIGGER"));
+    auto hurt = addWalkZone(d,"trigger_hurt");
+    ASSERT_TRUE(hurt);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,hurt.value(),0,"targetname","burn"},
+        {PairAction::Append,hurt.value(),0,"spawnflags","2"},{PairAction::Append,hurt.value(),0,"dmg","200"}}));
+    ASSERT_TRUE(d.addBox({16,-32,0},{24,32,96},"GRID"));
+    auto key = addWalkZone(d,"func_button");
+    ASSERT_TRUE(key);
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,key.value(),0,"target","burn"},
+        {PairAction::Append,key.value(),0,"spawnflags","256"},{PairAction::Append,key.value(),0,"wait","-1"}}));
+    WalkEntities sim(d,BrushScene::build(d));
+    QVector3D pos{-.03f,0,37}, vel;
+    sim.advance(pos,vel,{},false,.01f);
+    EXPECT_EQ(sim.health(),0);
+    sim.resetWalker(false);
+    EXPECT_EQ(sim.health(),100);
+    EXPECT_FALSE(sim.use({0,0,48}));
+}
+
+TEST(WalkEntities, F5WaterDiveSurfaceClimbUseDoorAndRideBelt) {
+    QSettings prefs(QSettings::defaultFormat(),QSettings::UserScope,"GAMS","CompilerStudio");
+    const QString backend = "editor/render/backend";
+    const auto oldBackend = prefs.value(backend);
+    const auto restoreBackend = qScopeGuard([&] {
+        if (oldBackend.isValid()) prefs.setValue(backend,oldBackend);
+        else prefs.remove(backend);
+    });
+    prefs.setValue(backend,"opengl");
+    const QString lookKey = "editor/navigation/walkMouseLook";
+    const auto oldLook = prefs.value(lookKey);
+    const auto restoreLook = qScopeGuard([&] {
+        if (oldLook.isValid()) prefs.setValue(lookKey,oldLook);
+        else prefs.remove(lookKey);
+    });
+    prefs.setValue(lookKey,false);
+    Window window;
+    window.resize(1280,800);
+    window.show();
+    window.activateWindow();
+    ASSERT_TRUE(window.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/walk-water.gams")));
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio && camera);
+    const auto bytes = studio->activeDraft()->document().originalBytes();
+    const auto saveView = [&](const QString& phase) {
+        QTest::qWait(100);
+        const auto path = qEnvironmentVariable("GAMS_WATER_SHOTS");
+        if (!path.isEmpty()) EXPECT_TRUE(camera->grab().save(path+"/"+phase+".png"));
+    };
+    QString renderer;
+    editor->reportWalkRenderer = [&](const QString& name) { renderer = name; };
+    const auto reset = qScopeGuard([&] { editor->reportWalkRenderer = {}; });
+    camera->setFocus();
+    QTest::keyClick(camera,Qt::Key_F5);
+    auto* hud = camera->findChild<QLabel*>("walkSpeedReadout");
+    ASSERT_TRUE(hud);
+    const auto at = [&](float x, float z) {
+        const auto pos = editor->walkingPosition();
+        return pos && std::abs(pos->x()-x)<2 && std::abs(pos->z()-z)<2;
+    };
+    QTest::keyPress(camera,Qt::Key_Control);
+    const bool submerged = QTest::qWaitFor([&]{return at(0,36);},3000);
+    QTest::keyRelease(camera,Qt::Key_Control);
+    ASSERT_TRUE(submerged);
+    saveView("dive");
+    EXPECT_TRUE(renderer.contains("F5") && renderer.contains("Vulkan")) << renderer.toStdString();
+    EXPECT_TRUE(hud->text().contains("90") || hud->text().contains("80")) << hud->text().toStdString();
+    QTest::keyPress(camera,Qt::Key_W);
+    QTest::keyPress(camera,Qt::Key_Space);
+    const bool ashore = QTest::qWaitFor([&]{return at(448,196);},5000);
+    QTest::keyRelease(camera,Qt::Key_Space);
+    QTest::keyRelease(camera,Qt::Key_W);
+    saveView("bank");
+    ASSERT_TRUE(ashore);
+    EXPECT_FALSE(hud->text().contains("HP"));
+    QTest::keyClick(camera,Qt::Key_E);
+    QTest::qWait(950);
+    saveView("door");
+    QTest::keyPress(camera,Qt::Key_W);
+    EXPECT_TRUE(QTest::qWaitFor([&]{
+        const auto pos = editor->walkingPosition();
+        return pos && pos->x()>492;
+    },1600));
+    QTest::keyRelease(camera,Qt::Key_W);
+    EXPECT_TRUE(QTest::qWaitFor([&]{return at(624,196);},2200));
+    saveView("finish");
+    QTest::keyClick(camera,Qt::Key_Escape);
+    EXPECT_FALSE(editor->walkingPosition());
+    EXPECT_EQ(studio->activeDraft()->document().originalBytes(),bytes);
+}
+
+TEST(WalkEntities, SmallStuckOffsetsRestoreWallSlideWithoutCrossingThinWalls) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-256,-256,-16},{256,256,0},"FLOOR"));
+    ASSERT_TRUE(draft.addBox({16,-256,0},{17,256,128},"WALL"));
+    const auto scene = BrushScene::build(draft);
+    for (const auto game : {WalkGame::CounterStrike,WalkGame::HalfLife}) {
+        for (bool crouched : {false,true}) {
+            WalkEntities sim(draft,scene,{},game);
+            sim.resetWalker(crouched);
+            const auto height = sim.walker().hull.halfHeight();
+            QVector3D pos{.0625f,0,height-.0625f}, vel{0,100,0};
+            ASSERT_TRUE(scene.blocksCamera(pos,sim.walker().hull));
+            sim.advance(pos,vel,{0,1,0},false,.01f,false,250,10,crouched);
+            EXPECT_FALSE(scene.blocksCamera(pos,sim.walker().hull));
+            EXPECT_TRUE(sim.walker().grounded);
+            EXPECT_LE(pos.x(),0);
+            EXPECT_GE(pos.x(),-.125f);
+            EXPECT_GT(pos.y(),.5f);
+            EXPECT_NEAR(pos.z(),height,.125f);
+        }
+    }
+    WalkerState player;
+    QVector3D pos{4,0,36.03125f}, vel{2000,0,0};
+    scene.advanceWalker(player,pos,vel,{1,0,0},false,.01f);
+    EXPECT_EQ(pos,QVector3D(4,0,36.03125f));
+    EXPECT_TRUE(vel.isNull());
+}
+
+TEST(WalkEntities, VelocityLimitPrecedesGroundFrictionAndInvalidAxesDoNotPoisonMotion) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-256,-256,-16},{256,256,0},"FLOOR"));
+    const auto scene = BrushScene::build(draft);
+    for (auto game : {WalkGame::CounterStrike,WalkGame::HalfLife}) {
+        WalkerState state{game};
+        QVector3D pos{0,0,36.03125f}, vel{3000,0,0};
+        scene.advanceWalker(state,pos,vel,{},false,.01f);
+        EXPECT_NEAR(vel.x(),1920.f,.001f);
+        EXPECT_NEAR(pos.x(),19.2f,.001f);
+        vel = {float(qQNaN()),100,0};
+        scene.advanceWalker(state,pos,vel,{},false,.01f);
+        EXPECT_FLOAT_EQ(vel.x(),0.f);
+        EXPECT_NEAR(vel.y(),96.f,.001f);
+        EXPECT_NEAR(pos.y(),.96f,.001f);
+    }
+}
+
+TEST(WalkEntities, SurfaceSwimUsesWaterDragAndClimbsALowBankWithoutJumpKey) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-128,-128,-16},{256,128,0},"FLOOR"));
+    ASSERT_TRUE(draft.addBox({-128,-128,0},{64,128,152},"!POOL"));
+    ASSERT_TRUE(draft.addBox({64,-128,0},{512,128,160},"BANK"));
+    for (auto game : {WalkGame::CounterStrike,WalkGame::HalfLife}) {
+        WalkEntities sim(draft,BrushScene::build(draft),{},game);
+        QVector3D pos{0,0,80}, vel{100,0,0};
+        sim.advance(pos,vel,{0,1,0},false,.01f,false,250);
+        EXPECT_NEAR(vel.x(),96.f,.001f);
+        EXPECT_NEAR(vel.y(),20.f,.001f);
+        pos = {44,0,148};
+        vel = {};
+        sim.advance(pos,vel,{1,0,0},false,.01f);
+        EXPECT_GT(vel.z(),200);
+        for (int i=0;i<100;++i) sim.advance(pos,vel,{1,0,0},false,.01f);
+        EXPECT_GT(pos.x(),64);
+        EXPECT_NEAR(pos.z(),196,.1);
+        EXPECT_FALSE(sim.scene().blocksCamera(pos));
+    }
+}
+
+TEST(WalkEntities, BankExitChecksFacingMomentumAndOverheadClearance) {
+    for (int scenario=0;scenario<5;++scenario) {
+        SCOPED_TRACE(scenario);
+        MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(draft.addBox({-128,-128,0},{64,128,152},"!POOL"));
+        ASSERT_TRUE(draft.addBox({64,-128,0},{256,128,160},"BANK"));
+        if (scenario==3) ASSERT_TRUE(draft.addBox({32,-128,222},{256,128,223},"CLIP"));
+        WalkEntities sim(draft,BrushScene::build(draft));
+        QVector3D pos{44,0,148}, vel;
+        if (scenario==1) vel.setX(-100);
+        if (scenario==2) vel.setZ(-181);
+        const QVector3D facing = scenario==0 ? QVector3D(0,1,0) : QVector3D(1,0,0);
+        sim.advance(pos,vel,{1,0,0},true,.01f,false,250,10,false,facing);
+        if (scenario==4) {
+            EXPECT_FLOAT_EQ(vel.z(),225);
+            sim.advance(pos,vel,{},false,.01f,false,250,10,false,{0,1,0});
+            EXPECT_FLOAT_EQ(vel.x(),50);
+            EXPECT_FLOAT_EQ(vel.y(),0);
+            sim.resetWalker(false);
+            pos = {0,0,100};
+            vel = {};
+            sim.advance(pos,vel,{},false,.01f);
+            EXPECT_FLOAT_EQ(vel.x(),0);
+            EXPECT_LT(vel.z(),0);
+        } else EXPECT_LE(vel.z(),100);
+        EXPECT_FALSE(sim.scene().blocksCamera(pos));
+    }
+}
+
 TEST(WalkEntities, ReplaysCs16DllDryMovementAt100Hz) {
     QFile csv(QStringLiteral(GAMS_SOURCE_DIR "/tests/reference/cs-pm-100hz.csv"));
     ASSERT_TRUE(csv.open(QIODevice::ReadOnly));
@@ -238,12 +1019,23 @@ TEST(WalkEntities, LargeSessionMatchesLinearSweepsAcrossThinWallsAndStanceChange
     ASSERT_TRUE(draft.addBox({-256,-256,-16},{256,256,0},"FLOOR"));
     for (int x : {80,-66,41,-39})
         ASSERT_TRUE(draft.addBox({float(x),-32,0},{float(x+1),32,160},"WALL"));
+    // Bounds alone have no playable faces and get filtered as helpers.
+    ASSERT_TRUE(draft.addBox({-512,512,0},{-511,544,128},"WALL"));
     auto scene = BrushScene::build(draft);
-    for (int i=0; i<1024; ++i) {
-        SceneBrush far{0,i+5};
-        far.low = {float(i-512),512,0};
-        far.high = far.low + QVector3D(1,32,128);
-        scene.brushes.append(far);
+    ASSERT_EQ(scene.brushes.size(),6);
+    const auto firstFar = scene.brushes.constLast();
+    ASSERT_TRUE(firstFar.axisAlignedBox);
+    for (int i=1; i<1024; ++i) {
+        auto far = firstFar;
+        far.index += i;
+        const QVector3D offset{float(i),0,0};
+        far.low += offset;
+        far.high += offset;
+        for (auto& face : far.faces) {
+            face.distance += QVector3D::dotProduct(face.inward,offset);
+            for (auto& vertex : face.vertices) vertex += offset;
+        }
+        scene.brushes.append(std::move(far));
     }
     for (float sign : {-1.f,1.f}) {
         WalkEntities world(draft,scene);
@@ -1278,6 +2070,34 @@ static void checkLightingThroughOpenings(RenderStyle style, WalkLighting::Shadow
 
 TEST(WalkEntities, VulkanWalkSkipsHiddenLightmapsAndRestoresThemThroughOpenings) {
     checkLightingThroughOpenings(RenderStyle::Shaded,WalkLighting::Shadows::Software);
+}
+
+TEST(WalkEntities, VulkanPreviewLightArraysMatchIndividualTiles) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"})").value());
+    for (int i=-5;i<=5;++i) for (int j=-3;j<=3;++j)
+        ASSERT_TRUE(draft.addBox({160.,i*24.,j*24.},{168.,i*24.+16,j*24.+16},"WALL"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname","light"},{"origin","100 40 24"}}));
+    const auto scene = BrushScene::build(draft);
+    for (bool ray : {false,true}) {
+        WalkLighting lit(draft,scene,{},ray ? WalkLighting::Shadows::Hardware : WalkLighting::Shadows::DirectLight);
+        WalkGpu grouped(BrushApi::Vulkan),separate(BrushApi::Vulkan);
+        EditorCamera camera{{},0,0};
+        camera.lighting = &lit;
+        camera.focalRatio = .5f;
+        camera.profile = true;
+        auto draw = [&](WalkGpu& gpu,bool cull) {
+            camera.spatialCulling = cull;
+            return renderMapGpu(gpu,scene,camera,{512,320},{},0,33,{},{},
+                ray ? RenderStyle::RayLighting : RenderStyle::LegacyLighting,true);
+        };
+        const auto full = draw(separate,false);
+        ASSERT_FALSE(full.isNull());
+        EXPECT_EQ(draw(grouped,true),full);
+        EXPECT_EQ(draw(grouped,true),full);
+        camera.yaw = 12;
+        EXPECT_EQ(draw(grouped,true),draw(separate,false));
+    }
 }
 
 TEST(WalkEntities, VulkanLightingPreviewsSkipOnlyFullyHiddenLightmaps) {

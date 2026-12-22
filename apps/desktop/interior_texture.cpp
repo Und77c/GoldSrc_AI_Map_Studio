@@ -13,70 +13,16 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
-#include <cmath>
 
 namespace gams {
 namespace {
-using Polygon = QList<QVector3D>;
-constexpr float tolerance = .001f;
-
-// Remove a convex neighbor's footprint from every remaining patch. Each
-// plane peels off a disjoint outside strip. A gap survives even when all
-// original corners happen to be covered by different solids.
-bool covered(const BrushSurface& face, const QList<const SceneBrush*>& neighbors) {
-    QList<const SceneBrush*> touching;
-    for (auto* b : neighbors) {
-        for (const auto& back : b->faces) {
-            if ((back.inward+face.inward).length()>.0001f || std::abs(back.distance+face.distance)>tolerance)
-                continue;
-            if (!std::all_of(face.vertices.begin(),face.vertices.end(),[&](auto p){
-                return std::abs(QVector3D::dotProduct(back.inward,p)-back.distance)<=tolerance;
-            })) continue;
-            if (jointCoversFace(face,*b)) return true;
-            touching.append(b);
-            break;
-        }
-    }
-    if (touching.size()<2 || touching.size()>64) return false;
-    QList<Polygon> patches{face.vertices};
-    for (auto* b : touching) {
-        QList<Polygon> next;
-        for (auto inside : std::as_const(patches)) {
-            for (const auto& plane : b->faces) {
-                if (inside.size()<3) break;
-                Polygon keep, outside;
-                const auto distance = [&](QVector3D p) {
-                    const float d=QVector3D::dotProduct(plane.inward,p)-plane.distance;
-                    return std::abs(d)<=tolerance ? 0.f : d;
-                };
-                auto a=inside.last();
-                auto da=distance(a);
-                for (auto p : std::as_const(inside)) {
-                    const auto dp=distance(p);
-                    if ((da<0)!=(dp<0)) {
-                        const auto cut=a+(p-a)*(da/(da-dp));
-                        keep.append(cut);
-                        outside.append(cut);
-                    }
-                    (dp<0 ? outside : keep).append(p);
-                    a=p;
-                    da=dp;
-                }
-                if (outside.size()>=3) next.append(std::move(outside));
-                if (next.size()>128) return false;
-                inside=std::move(keep);
-            }
-        }
-        if (next.isEmpty()) return true;
-        patches=std::move(next);
-    }
-    return false;
-}
+// The display bounds only shortlist candidates. They cannot prove contact.
+constexpr float boundsPadding = .001f;
 
 bool adjacent(const SceneBrush& a,const SceneBrush& b) {
     if (a.entity!=b.entity || a.index==b.index) return false;
     for (int k=0;k<3;++k)
-        if (a.high[k]<b.low[k]-tolerance || b.high[k]<a.low[k]-tolerance) return false;
+        if (a.high[k]<b.low[k]-boundsPadding || b.high[k]<a.low[k]-boundsPadding) return false;
     return true;
 }
 
@@ -112,16 +58,12 @@ BrushKeys mountainSelection(const MapDraft& draft,const BrushScene& scene,const 
         const auto& piece=*pending.takeLast();
         for (auto* other : std::as_const(candidates)) {
             if (!adjacent(piece,*other) || result.contains({owner,other->index})) continue;
-            for (const auto& face : piece.faces) {
-                if (!jointCoversFace(face,*other)) continue;
-                if (!std::any_of(other->faces.begin(),other->faces.end(),[&](const auto& back) {
-                    return (back.inward+face.inward).length()<.0001f && jointCoversFace(back,piece);
-                })) continue;
-                result.insert({owner,other->index});
-                if (result.size()>2048) return result;
-                pending.append(other);
-                break;
-            }
+            const auto& a=brushes[piece.index];
+            const auto& b=brushes[other->index];
+            if (fullyCoveredBrushFaces(a,{&b}).isEmpty() || fullyCoveredBrushFaces(b,{&a}).isEmpty()) continue;
+            result.insert({owner,other->index});
+            if (result.size()>2048) return result;
+            pending.append(other);
         }
     }
     return result;
@@ -220,14 +162,16 @@ void InteriorTexture::preview() {
         if (selection.contains({b.entity,b.index}) && isOpaqueJointBrush(b) && !b.renderMode &&
             !(b.displayGroups & TriggerGroup))
             pieces.append(&b);
+    const auto& draft=*editor.studio.activeDraft();
     int count=0, total=0;
     for (auto* b : std::as_const(pieces)) {
-        QList<const SceneBrush*> neighbors;
-        for (auto* other : std::as_const(pieces)) if (adjacent(*b,*other)) neighbors.append(other);
+        const auto& brushes=draft.document().entities()[draft.rowOfEntity(b->entity)].brushes;
+        QList<const MapBrush*> neighbors;
+        for (auto* other : std::as_const(pieces))
+            if (adjacent(*b,*other)) neighbors.append(&brushes[other->index]);
         total+=int(b->faces.size());
-        for (int i=0;i<b->faces.size();++i) {
+        for (int i : fullyCoveredBrushFaces(brushes[b->index],std::move(neighbors))) {
             const auto& face=b->faces[i];
-            if (!covered(face,neighbors)) continue;
             ++count;
             if (face.texture.compare(target,Qt::CaseInsensitive)==0) continue;
             if (!target.isEmpty()) edits.append({{b->entity,b->index,i},target,{}});

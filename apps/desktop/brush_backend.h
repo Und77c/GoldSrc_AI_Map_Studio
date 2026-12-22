@@ -47,6 +47,7 @@ inline bool needsMipmaps(const QImage& rgba) {
 // used by the editor's sky, transparency and selection compositing.
 class BrushBackend {
   public:
+    static constexpr size_t retainedWireLimit = 96u << 20;
     virtual ~BrushBackend() = default;
     virtual std::shared_ptr<VulkanRayDevice> rayDevice() { return {}; }
     virtual void configurePresentation(QWindow*, const QRect&, const QRegion&, const QImage&) {}
@@ -73,6 +74,9 @@ class BrushBackend {
     virtual qsizetype lastReadbackBytes() const { return 0; }
     virtual bool updateLightTexture(unsigned, const WalkLightmap&) { return false; }
     virtual unsigned uploadSpriteCell(unsigned, int, const QImage&) { return 0; }
+    // Swap only the two static MAP layouts, never the streamed actor buffers.
+    virtual bool exchangeWorld(bool /*outgoingWire*/) { return false; }
+    virtual void dropOtherWorld() {}
 };
 std::unique_ptr<BrushBackend> makeVulkanBrushBackend();
 std::shared_ptr<VulkanRayDevice> createViewportRayDevice(const std::shared_ptr<QVulkanInstance>& instance,

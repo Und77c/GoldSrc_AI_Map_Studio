@@ -1,6 +1,7 @@
 #include "ui_language.h"
 #include "assistant_questions.h"
 #include "game_fgd_profiles.h"
+#include "fgd_class_field.h"
 #include "map_editor.h"
 #include "door_lesson.h"
 #include "resource_file_dialog.h"
@@ -311,6 +312,20 @@ QString displayOrigin(const QString& raw) {
     return parts.join(' ');
 }
 
+class PropertyChoice final : public QComboBox {
+  public:
+    PropertyChoice(QTableWidget& table, const QPersistentModelIndex& cell) : table(table), cell(cell) {}
+    void showPopup() override {
+        // A cell widget can receive the click before the table changes its current row.
+        if (!cell.isValid() || table.cellWidget(cell.row(), cell.column()) != this) return;
+        table.setCurrentCell(cell.row(), cell.column());
+        QComboBox::showPopup();
+    }
+  private:
+    QTableWidget& table;
+    QPersistentModelIndex cell;
+};
+
 class PropertyDisplay final : public QStyledItemDelegate {
   public:
     PropertyDisplay(const FgdCatalog& schema, const QComboBox& classes) : schema(schema), classes(classes) {}
@@ -421,11 +436,6 @@ void Window::showMapProperties(int id) {
     }
     choices.removeDuplicates();
     classes.addItems(choices);
-    for (int row = 0; row < classes.count(); ++row) {
-        const auto found = studio.catalog().classes().constFind(classes.itemText(row).toLower());
-        if (found != studio.catalog().classes().cend())
-            classes.setItemData(row, found->description, Qt::ToolTipRole);
-    }
     classes.setEnabled(!world);
     QPushButton smart(uiText("智能")), help(uiText("帮助"));
     QPushButton browseAsset;
@@ -434,7 +444,7 @@ void Window::showMapProperties(int id) {
     smart.setCheckable(true);
     smart.setChecked(!world);
     heading.addWidget(&classLabel);
-    heading.addWidget(&classes, 1);
+    heading.addWidget(fgdClassField(classes, studio.catalog()), 1);
     heading.addWidget(&browseAsset);
     heading.addWidget(&smart);
     heading.addWidget(&help);
@@ -485,6 +495,30 @@ void Window::showMapProperties(int id) {
         append(draft->display(pairs[i].key), value, pair);
     }
     propertyList.addWidget(&table);
+    auto* fieldSource = fgdSourceLabel("objectFieldSource");
+    const auto refreshFieldSource = [&] {
+        const auto* item = table.item(table.currentRow(), 0);
+        const QString key = item ? item->text().trimmed() : QString{};
+        const auto& catalog = studio.catalog();
+        const auto name = classes.currentText();
+        QString path, text;
+        if (key.compare("classname", Qt::CaseInsensitive) == 0) {
+            const auto cls = catalog.classes().constFind(name.toLower());
+            if (cls != catalog.classes().cend()) path = cls->sourceFile;
+        } else if (const auto* field = catalog.field(name, key)) {
+            if (field->ambiguous)
+                text = uiText("FGD 定义冲突，仅显示原值。");
+            else
+                path = field->sourceFile;
+        }
+        if (!path.isEmpty())
+            text = "FGD · " + QFileInfo(path).fileName();
+        else if (text.isEmpty() && !key.isEmpty())
+            text = uiText("当前 FGD 没有此字段定义。");
+        fieldSource->setText(text);
+        fieldSource->setToolTip(path);
+    };
+    connect(&table, &QTableWidget::currentCellChanged, bindings.get(), refreshFieldSource);
     auto rowFor = [&](QString key) {
         for (int row = 0; row < table.rowCount(); ++row)
             if (table.item(row, 0)->text().compare(key, Qt::CaseInsensitive) == 0)
@@ -695,7 +729,8 @@ void Window::showMapProperties(int id) {
             if (table.cellWidget(row, 1)) table.removeCellWidget(row, 1);
             return;
         }
-        auto* box = new QComboBox;
+        const QPersistentModelIndex target(table.model()->index(row, 1));
+        auto* box = new PropertyChoice(table, target);
         box->setAccessibleName(field->label.isEmpty() ? key->text() : field->label);
         box->setToolTip(value->toolTip());
         for (const auto& option : field->options)
@@ -714,7 +749,6 @@ void Window::showMapProperties(int id) {
             }
         }
         syncChoice(*box, value->text());
-        const QPersistentModelIndex target(table.model()->index(row, 1));
         table.setCellWidget(row, 1, box);
         connect(box, &QComboBox::activated, bindings.get(), [&, box, target](int index) {
             if (index < 0 || !target.isValid() || table.cellWidget(target.row(), 1) != box) return;
@@ -766,6 +800,7 @@ void Window::showMapProperties(int id) {
     });
     connect(&table, &QTableWidget::itemChanged, bindings.get(), [&](QTableWidgetItem* item) {
         if (item->column() == 0) {
+            if (item->row() == table.currentRow()) refreshFieldSource();
             refreshPickerButton(item->row());
             refreshChoiceEditor(item->row());
             refreshSound();
@@ -794,6 +829,7 @@ void Window::showMapProperties(int id) {
     });
     QHBoxLayout actions;
     fields.addLayout(&actions);
+    fields.addWidget(fieldSource);
     QPushButton add(uiText("添加属性")), remove(uiText("移除所选属性"));
     QComboBox schema;
     schema.setEditable(true);
@@ -820,12 +856,12 @@ void Window::showMapProperties(int id) {
         const auto type = resourceType("model");
         browseAsset.setVisible((model || sprite) && (type == "studio" || type == "sprite"));
         browseAsset.setText(model ? uiText("选择模型…") : uiText("选择精灵…"));
-        classes.setToolTip(classes.currentData(Qt::ToolTipRole).toString());
         labels.smart = smart.isChecked();
         table.horizontalHeader()->setVisible(!labels.smart);
         const QSignalBlocker block(table);
         schema.clear();
         const auto cls = studio.catalog().classes().constFind(classes.currentText().toLower());
+        classes.setToolTip(cls == studio.catalog().classes().cend() ? QString() : cls->description);
         if (cls != studio.catalog().classes().cend())
             schema.addItems(cls->fields.keys());
         schema.setCurrentIndex(-1);
@@ -850,6 +886,7 @@ void Window::showMapProperties(int id) {
             refreshPickerButton(row);
         }
         table.viewport()->update();
+        refreshFieldSource();
         refreshSound();
         syncYaw();
     };
@@ -1081,7 +1118,8 @@ void Window::showMapProperties(int id) {
     if (assistant)
         assistant->guideProperties(id, table, schema, add, *buttons.button(QDialogButtonBox::Ok), fixTip);
     const int extraRows = qBound(0, table.rowCount() - 5, 10);
-    const QSize preferred(560, 390 + extraRows * table.verticalHeader()->defaultSectionSize());
+    const QSize preferred(560, 390 + fieldSource->fontMetrics().height() + fields.spacing()
+                                  + extraRows * table.verticalHeader()->defaultSectionSize());
     dialog.resize(preferred.boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
     dialog.exec();
     bindings.reset();

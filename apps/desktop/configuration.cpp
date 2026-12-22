@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "release_updates.h"
 #ifdef GAMS_GEMINI_ASSISTANT
 #include "gemini_settings.h"
 #endif
@@ -7,6 +8,7 @@
 #include "map_editor.h"
 #include "game_textures.h"
 #include "game_fgd_profiles.h"
+#include "fgd_class_field.h"
 #include "installed_game_models.h"
 #include <QApplication>
 #include <QDialogButtonBox>
@@ -373,6 +375,17 @@ std::function<bool()> miscPage(QVBoxLayout* page, PreferenceEdits& edits) {
     auto* backup = group(page, uiText("备份"));
     backup->setContentsMargins(19, 9, 19, 17);
     backup->setSpacing(3);
+    auto* mapRow = row(backup, uiText("MAP 备份保留数量"));
+    auto* wadRow = row(backup, uiText("WAD 备份保留数量"));
+    auto* mapKeep = edits.integer(mapRow, "editor/backup/mapKeep", 5, 0, 10000, uiText(" 份"));
+    auto* wadKeep = edits.integer(wadRow, "editor/backup/wadKeep", 5, 0, 10000, uiText(" 份"));
+    const auto width = qMax(144, qMax(mapRow->itemAt(0)->widget()->sizeHint().width(),
+                                     wadRow->itemAt(0)->widget()->sizeHint().width()));
+    for (auto* line : {mapRow,wadRow}) line->itemAt(0)->widget()->setMinimumWidth(width);
+    auto* note = new QLabel(uiText("每个文件单独计数。保存成功后清理最早的备份，0 表示无限制。"));
+    note->setWordWrap(true);
+    backup->addWidget(note);
+    backup->addSpacing(6);
     edits.toggle(backup, uiText("保存副本时备份源 MAP"), "editor/backup/onSave");
     auto* enabled = edits.toggle(backup, uiText("启用自动保存"), "editor/backup/enabled");
     auto* options = group(backup, "");
@@ -396,8 +409,8 @@ std::function<bool()> miscPage(QVBoxLayout* page, PreferenceEdits& edits) {
     for (auto* line : {interval, keep}) line->itemAt(0)->widget()->setMinimumWidth(labelWidth);
     auto* minutes = edits.integer(interval, "editor/backup/minutes", 5, 1, 1440, uiText(" 分钟"));
     auto* copies = edits.integer(keep, "editor/backup/keep", 5, 0, 10000, uiText(" 文件"));
-    const int fieldWidth = qMax(minutes->sizeHint().width(), copies->sizeHint().width());
-    for (auto* field : {minutes, copies}) field->setMinimumWidth(fieldWidth);
+    const int fieldWidth = qMax(mapKeep->sizeHint().width(),qMax(minutes->sizeHint().width(), copies->sizeHint().width()));
+    for (auto* field : {minutes, copies, mapKeep, wadKeep}) field->setMinimumWidth(fieldWidth);
     unlimited->addSpacing(labelWidth + keep->spacing());
     unlimited->addWidget(new QLabel(uiText("0 表示无限制")));
     unlimited->addStretch();
@@ -580,7 +593,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     auto* rotation = row(opts, uiText("3D 旋转步长"));
     rotation->itemAt(0)->widget()->setMinimumWidth(210);
     edits.integer(rotation, "editor/grid/rotationStep", 15, 1, 180, uiText(" 度"));
-    auto* zoom = row(opts, uiText("实体名开始显示的缩放比例"));
+    auto* zoom = row(opts, uiText("实体名和方向开始显示的缩放比例"));
     auto* nameZoom = edits.integer(zoom,"editor/grid/entityNameZoom",10,0,200,"%");
     nameZoom->setSpecialValueText(uiText("始终显示"));
     auto* grid = group(two, uiText("网格"));
@@ -852,6 +865,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     point->setCurrentText(settings.value("editor/defaultPointClass", point->currentText()).toString());
     auto* editorBrush = editor->findChild<QComboBox*>("editorBrushClass");
     auto* brush = choices(*editorBrush);
+    brush->setObjectName("configurationBrushClass");
     brush->setCurrentText(settings.value("editor/defaultBrushClass", brush->currentText()).toString());
     auto* textureFormat = new QComboBox;
     textureFormat->addItem("WAD3");
@@ -863,8 +877,8 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     formats->addWidget(mapType, 1, 1);
     formats->addWidget(new QLabel(uiText("默认点实体类")), 2, 0);
     formats->addWidget(new QLabel(uiText("默认固体实体类")), 2, 1);
-    formats->addWidget(point, 3, 0);
-    formats->addWidget(brush, 3, 1);
+    formats->addWidget(fgdClassField(*point,studio.catalog()), 3, 0);
+    formats->addWidget(fgdClassField(*brush,studio.catalog()), 3, 1);
     edits.toggle(defs, uiText("反转模型的俯仰（SQB）"), "editor/models/invertPitch");
     defs->addStretch();
     auto* active = check(defs, uiText("启用此配置的地图编译"), true, settings.value("editor/game/enabled",true).toBool());
@@ -977,6 +991,13 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     connect(mainFamily, &QComboBox::currentIndexChanged, &dialog, showCompanions);
     connect(architecture, &QComboBox::currentIndexChanged, &dialog, showCompanions);
     showCompanions();
+    auto* online = new QPushButton(uiText("更新内置编译器…"));
+    online->setObjectName("updateBundledCompilers");
+    mainTools->addWidget(online);
+    connect(online, &QPushButton::clicked, &dialog, [&] {
+        showCompilerUpdates(&dialog);
+        showCompanions();
+    });
     auto* update = new QPushButton(uiText("更新编译器…"));
     update->setObjectName("updateCompiler");
     mainTools->addWidget(update);
@@ -1072,6 +1093,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         updateFiles();
         const auto savedPoint = saved.value("point").toString();
         copyChoices(*point, *editorPoint);
+        refreshFgdSources(*point,studio.catalog());
         if (!savedPoint.isEmpty() && point->findText(savedPoint) < 0)
             point->addItem(savedPoint);
         point->setCurrentText(savedPoint);
@@ -1218,6 +1240,8 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         point->setCurrentText(preferredPoint);
         const auto preferredBrush = brush->currentText();
         copyChoices(*brush, *editorBrush);
+        refreshFgdSources(*point,studio.catalog());
+        refreshFgdSources(*brush,studio.catalog());
         brush->setCurrentText(preferredBrush);
         savedFiles = paths;
         settings.setValue("editor/game/fgds", paths);

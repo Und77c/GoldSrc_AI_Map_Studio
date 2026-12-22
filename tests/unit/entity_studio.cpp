@@ -253,6 +253,25 @@ TEST(Fgd, ConcatenationRequiresAnotherValueAndKeepsExplicitEmptyDefaults) {
     EXPECT_TRUE(x->defaultValue && x->defaultValue->isEmpty());
     EXPECT_FALSE(y->defaultValue);
 }
+TEST(Fgd, FieldSourceSurvivesSameNamedBaseAndCaptionTranslation) {
+    QTemporaryDir dir;
+    const auto base = dir.filePath("base.fgd"), game = dir.filePath("game.fgd");
+    const auto captions = dir.filePath("captions.fgd");
+    ASSERT_TRUE(put(base, "@BaseClass = Light [shared(string)]"));
+    ASSERT_TRUE(put(game, "@include \"base.fgd\"\n@PointClass base(Light) = light [local(string) : \"Original\"]"));
+    ASSERT_TRUE(put(captions, "@PointClass = light [local(string) : \"Caption\"]"));
+    const auto result = FgdCatalog::readFiles({game}, {{game, captions}});
+    ASSERT_TRUE(result);
+    const auto* inherited = result.value().field("light", "shared");
+    const auto* local = result.value().field("light", "local");
+    ASSERT_TRUE(inherited && local);
+    EXPECT_EQ(inherited->sourceFile, QFileInfo(base).canonicalFilePath());
+    EXPECT_EQ(local->sourceFile, QFileInfo(game).canonicalFilePath());
+    EXPECT_EQ(local->label, "Caption");
+    const auto memory = FgdCatalog::parse("@PointClass = test [key(string)]");
+    ASSERT_TRUE(memory && memory.value().field("test", "key"));
+    EXPECT_TRUE(memory.value().field("test", "key")->sourceFile.isEmpty());
+}
 TEST(Fgd, RelativeIncludeCycleAndMalformedInput) {
     QTemporaryDir dir;
     const auto root = dir.filePath("root.fgd"), base = dir.filePath("base.fgd");

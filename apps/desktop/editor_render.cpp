@@ -1,4 +1,5 @@
 #include "editor_render.h"
+#include "qa_trace.h"
 #include <map>
 #include "editor_sky.h"
 #include "missing_texture.h"
@@ -8,7 +9,7 @@
 #include "coplanar_faces.h"
 #include "map_models.h"
 #include "model_pick.h"
-#include "view_bvh.h"
+#include "brush_pick_index.h"
 #include <QtMath>
 #include <QPainter>
 #include <QElapsedTimer>
@@ -17,6 +18,7 @@
 #include <QtConcurrentMap>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <span>
@@ -29,6 +31,23 @@ QVector3D EditorCamera::forward() const {
 QVector3D EditorCamera::right() const {
     const auto y = qDegreesToRadians(yaw);
     return {std::sin(y), -std::cos(y), 0};
+}
+int animatedRenderAmount(int base, int effect, int animationFrame) {
+    if (animationFrame < 0 || effect < 1 || effect > 13)
+        return base;
+    const double t = animationFrame * 0.1;
+    if (effect <= 4) { // Narrow/wide pulse at two speeds.
+        const double wave = std::sin(t * (effect % 2 ? 2.0 : 8.0));
+        return std::clamp(base + qRound((effect <= 2 ? 16 : 64) * wave), 0, 255);
+    }
+    if (effect <= 8) {
+        const int change = qRound(t * (effect % 2 ? 25.0 : 100.0));
+        return std::clamp(base + (effect <= 6 ? -change : change), 0, 255);
+    }
+    if (effect <= 11)
+        return std::sin(t * (effect == 9 ? 4.0 : effect == 10 ? 16.0 : 28.0)) >= 0 ? base : 0;
+    const double rate = effect == 12 ? 3.0 : 9.0;
+    return std::sin(t * rate) + std::sin(t * rate * 1.71) >= -0.35 ? base : 0;
 }
 static constexpr float teleportArrowLength = 28.f, teleportArrowHeadHalfWidth = 3.5f;
 std::array<QVector3D, 9> teleportArrowTriangles(const ScenePoint& point, const EditorCamera& camera) {
@@ -94,13 +113,34 @@ bool clipSegmentDepth(QVector3D& a, QVector3D& b, float farClip) {
     return true;
 }
 
-void drawVisibleLink(QImage& image, const QList<float>& depth, Pixel a, Pixel b, QRgb color, int radius) {
+// Only link pixels need hidden-surface tests in an otherwise unfilled wire frame.
+// Bounded storage even when thousands of links overlap at one destination.
+struct LinkMask {
+    int stride;
+    std::vector<quint64> bits;
+    QRect bounds;
+    explicit LinkMask(QSize size) : stride((size.width()+63)/64), bits(size_t(stride)*size.height()) {}
+    void add(int x, int y) {
+        bits[y*stride+x/64] |= quint64(1) << (x%64);
+        bounds |= QRect(x,y,1,1);
+    }
+    int next(int y, int x, int last) const {
+        if (x>last) return x;
+        const auto* row = bits.data()+y*stride;
+        int word = x/64;
+        auto set = row[word] & (~quint64(0) << (x%64));
+        while (!set && word<last/64) set = row[++word];
+        return word*64 + std::countr_zero(set);
+    }
+};
+template<class Visit>
+void visitLinkPixels(QSize size, Pixel a, Pixel b, QRgb color, int radius, Visit visit) {
     // Step along the longer screen axis and interpolate reciprocal depth at pixel centers.
     const bool steep = std::abs(b.y-a.y) > std::abs(b.x-a.x);
     if (steep) { std::swap(a.x,a.y); std::swap(b.x,b.y); }
     if (a.x > b.x) std::swap(a,b);
-    const int width = steep ? image.height() : image.width();
-    const int height = steep ? image.width() : image.height();
+    const int width = steep ? size.height() : size.width();
+    const int height = steep ? size.width() : size.height();
     const double start = std::max(0., std::floor(a.x));
     const double end = std::min(double(width-1), std::floor(b.x));
     if (start > end) return;
@@ -112,7 +152,7 @@ void drawVisibleLink(QImage& image, const QList<float>& depth, Pixel a, Pixel b,
         for (int j=int(std::floor(minor))-radius;j<=int(std::floor(minor))+radius;++j) {
             if (j<0 || j>=height) continue;
             const int x = steep ? j : i, y = steep ? i : j;
-            if (inv >= depth[y*image.width()+x]) image.setPixel(x,y,color);
+            visit(x,y,inv,color);
         }
     }
 }
@@ -320,7 +360,8 @@ struct BrushTriangle {
 template<bool depthOnly = false>
 void triangle(QImage& image, QList<float>& depth, Pixel a, Pixel b, Pixel c, const QImage* tex, QRgb flat,
               float light, SelectionTint tint, const EditorCamera& camera, bool surface = false, int alpha = 255,
-              bool sky = false, const WalkLightmap* lighting = nullptr, int pointId = -1, const RasterBand* band = nullptr) {
+              bool sky = false, const WalkLightmap* lighting = nullptr, int pointId = -1, const RasterBand* band = nullptr,
+              const LinkMask* links = nullptr) {
     const bool skyPass = sky && camera.dynamicSky;
     const auto forward = skyPass ? camera.forward() : QVector3D{};
     const auto skyRight = skyPass ? camera.right() : QVector3D{};
@@ -335,6 +376,12 @@ void triangle(QImage& image, QList<float>& depth, Pixel a, Pixel b, Pixel c, con
     int right = std::min(image.width() - 1, int(std::ceil(std::max({a.x, b.x, c.x}))));
     int top = std::max(0, int(std::floor(std::min({a.y, b.y, c.y}))));
     int bottom = std::min(image.height() - 1, int(std::ceil(std::max({a.y, b.y, c.y}))));
+    if (links) {
+        left = std::max(left,links->bounds.left());
+        right = std::min(right,links->bounds.right());
+        top = std::max(top,links->bounds.top());
+        bottom = std::min(bottom,links->bounds.bottom());
+    }
     if (left > right || top > bottom) return;
     const int stride = image.width();
     const TextureSampler sampler(tex);
@@ -399,7 +446,11 @@ void triangle(QImage& image, QList<float>& depth, Pixel a, Pixel b, Pixel c, con
             }
             return;
         }
-        for (int x = first; x <= last; ++x) {
+        auto next = [&](int x) {
+            if constexpr (depthOnly) return links ? links->next(y,x,last) : x;
+            else return x;
+        };
+        for (int x = next(first); x <= last; x = next(x+1)) {
             const double dx = x + 0.5 - c.x, dy = y + 0.5 - c.y;
             const double i = ((b.y - c.y) * dx + (c.x - b.x) * dy) / det;
             const double j = ((c.y - a.y) * dx + (a.x - c.x) * dy) / det, k = 1 - i - j;
@@ -409,6 +460,12 @@ void triangle(QImage& image, QList<float>& depth, Pixel a, Pixel b, Pixel c, con
             auto& old = depths[y * stride + x];
             if (z <= old)
                 continue;
+            if constexpr (depthOnly) {
+                if (!camera.masked || !tex || !tex->hasAlphaChannel()) {
+                    old = z;
+                    continue;
+                }
+            }
             const double s = (i * a.u + j * b.u + k * c.u) / z, t = (i * a.v + j * b.v + k * c.v) / z;
             QRgb color = flat;
             if (sampler.width && sampler.height) {
@@ -498,7 +555,9 @@ void triangle(QImage& image, QList<float>& depth, Pixel a, Pixel b, Pixel c, con
             if (ids) ids[x] = pointId + 1;
         }
     };
-    if (band) {
+    if (links) {
+        for (int y=top;y<=bottom;++y) drawRow(y);
+    } else if (band) {
         for (int y = std::max(top, band->first); y < std::min(bottom + 1, band->end); ++y) drawRow(y);
     } else {
         drawScanlines(top, bottom, right - left + 1, drawRow);
@@ -551,14 +610,16 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                  const QHash<QString, QImage>& textures, int entity, int brush, int hiddenGroups,
                  const BrushKeys& selection, QVector3D selectionDelta, RenderStyle style,
                  bool highlightSelection, const QList<FaceKey>* selectedFaces, bool showFaceMask,
-                 QPoint pixel = {}, MapSurfaceHit* hit = nullptr, WalkGpu* gpu = nullptr, std::stop_token stop = {}, bool samplePoint = false) {
+                 QPoint pixel = {}, MapSurfaceHit* hit = nullptr, WalkGpu* gpu = nullptr, std::stop_token stop = {},
+                 bool samplePoint = false, const BrushPickIndex* pickIndex = nullptr) {
     const bool resolvePlanes = (style==RenderStyle::Textured || style==RenderStyle::Shaded) &&
         !camera.lighting && !camera.surfacePreview && !camera.previewBrush && !selectedFaces &&
         selectionDelta.isNull() && (!gpu || !gpu->bspMarkers()) && !textures.isEmpty();
     BrushScene clippedScene;
     const bool clipWorld = resolvePlanes && !hit && !samplePoint;
     if (clipWorld) {
-        clippedScene = gpu ? gpu->coplanarFaces().visible(original,camera,textures,hiddenGroups)
+        clippedScene = gpu ? gpu->coplanarFaces().visible(original,camera,textures,hiddenGroups,
+                                                          gpu->isVulkan() ? &rasterPool() : nullptr)
                            : CoplanarFaces{}.visible(original,camera,textures,hiddenGroups);
     }
     const auto& scene = clipWorld ? clippedScene : original;
@@ -568,6 +629,9 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     if (grid || smoothing) camera.dynamicSky = false;
     if (grid) camera.uvGrid = true;
     if (smoothing) {
+#ifdef GAMS_QA_TRACE
+        QaSpan grouping(&QaPaint::smoothingMs,"smoothing_groups");
+#endif
         if (!camera.smoothingGroups) camera.smoothingGroups = &localGroups;
         camera.smoothingGroups->update(scene.brushes);
     }
@@ -603,7 +667,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     auto& depth = vulkan ? gpu->overlayDepth() : localDepth;
     const bool drawLinks = !hit && !samplePoint && !camera.targetLinks.isEmpty();
     QList<float> wireLinkDepth;
-    if (drawLinks && style == RenderStyle::Wireframe)
+    if (drawLinks && !gpu && style == RenderStyle::Wireframe)
         wireLinkDepth.fill(0, qsizetype(size.width()) * size.height());
     // Vulkan owns its readback image and can also present without a CPU copy.
     if (!vulkan) {
@@ -634,7 +698,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     // Allow a pixel around the viewport for wireframe strokes.
     const float horizontal = (viewport.width() * .5f + 1) / lens;
     const float vertical = (viewport.height() * .5f + 1) / lens;
-    const std::array<QVector3D, 4> sides{f * horizontal + r, f * horizontal - r,
+    std::array<QVector3D, 4> sides{f * horizontal + r, f * horizontal - r,
                                          f * vertical + up, f * vertical - up};
     QPainter wire;
     if (!gpu && style == RenderStyle::Wireframe)
@@ -654,33 +718,43 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                      float(v.plane.x()) * inv,
                      float(v.plane.y()) * inv};
     };
+    auto visitLinks = [&](auto visit) {
+        for (const auto& link : camera.targetLinks) {
+            auto a = view(link.from), b = view(link.to);
+            const bool reverse = a.z()>b.z();
+            if (!clipSegmentDepth(a,b,camera.farClip)) continue;
+            if (reverse) std::swap(a,b); // Depth clipping sorts by distance, not by trigger direction.
+            auto start = project({a,{},{}}), end = project({b,{},{}});
+            const bool focused = link.kind!=TargetLine::Overview;
+            visitLinkPixels(size,start,end,link.color(),focused && camera.targetLinks.size()<=64 ? 1 : 0,visit);
+            if (!focused) continue;
+            if (auto arrow = TargetLine::arrow({start.x,start.y},{end.x,end.y})) {
+                const auto inv = float(std::lerp(start.inv,end.inv,arrow->fraction));
+                auto wingPixel = [inv](QPointF p) { return Pixel{p.x(),p.y(),inv,0,0}; };
+                for (auto wing : {arrow->left,arrow->right})
+                    visitLinkPixels(size,wingPixel(arrow->tip),wingPixel(wing),link.color(),1,visit);
+            }
+        }
+    };
+    auto paintLinks = [&](const QList<float>& occlusion) {
+        visitLinks([&](int x,int y,double inv,QRgb color) {
+            if (inv >= occlusion[y*size.width()+x]) image.setPixel(x,y,color);
+        });
+    };
+    std::optional<LinkMask> linkMask;
     // Wireframe surfaces have no filled color. Keep their occlusion separate from marker picking.
-    auto wireOccluder = [&](std::span<const Vertex> poly, const QImage* texture) {
+    auto wireOccluder = [&](std::span<const Vertex> poly, const QImage* texture, const RasterBand* layer = nullptr) {
         if (wireLinkDepth.isEmpty()) return;
         const auto first = project(poly.front());
         for (size_t i = 2; i < poly.size(); ++i)
             triangle<true>(image, wireLinkDepth, first, project(poly[i-1]), project(poly[i]), texture, 0, 1,
-                           SelectionTint::None, camera);
+                           SelectionTint::None, camera, false, 255, false, nullptr, -1, layer,
+                           linkMask ? &*linkMask : nullptr);
     };
     auto opacity = [&](const auto& object) {
         if (!camera.entityOpacity || !object.renderMode)
             return 255;
-        const int base = object.renderAmount, effect = object.renderEffect;
-        if (camera.animationFrame < 0 || effect < 1 || effect > 13)
-            return base;
-        const double t = camera.animationFrame * 0.1;
-        if (effect <= 4) { // Narrow/wide pulse at two speeds.
-            const double wave = std::sin(t * (effect % 2 ? 2.0 : 8.0));
-            return std::clamp(base + qRound((effect <= 2 ? 16 : 64) * wave), 0, 255);
-        }
-        if (effect <= 8) {
-            const int change = qRound(t * (effect % 2 ? 25.0 : 100.0));
-            return std::clamp(base + (effect <= 6 ? -change : change), 0, 255);
-        }
-        if (effect <= 11)
-            return std::sin(t * (effect == 9 ? 4.0 : effect == 10 ? 16.0 : 28.0)) >= 0 ? base : 0;
-        const double rate = effect == 12 ? 3.0 : 9.0;
-        return std::sin(t * rate) + std::sin(t * rate * 1.71) >= -0.35 ? base : 0;
+        return animatedRenderAmount(object.renderAmount,object.renderEffect,camera.animationFrame);
     };
     BrushKeys overlayBrushes;
     // Marquees normally arrive in document order. Share that array and only
@@ -697,6 +771,8 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     if (gpu && !gpu->begin(size, camera.focalRatio, camera.filter, camera.masked, camera.gridStep, camera.uvGrid))
         return {};
     const bool gpuWire = gpu && style == RenderStyle::Wireframe;
+    if (gpu && (!gpuWire || !drawLinks) && !gpu->wireDepth().size.isEmpty())
+        gpu->wireDepth() = {};
     const bool nativeSky = gpu && camera.dynamicSky && gpu->configureSky(camera, size);
     // Stream selected faces with the same depth, filtering and blend order
     // as their unselected neighbours. Only UV guides need the resolved depth.
@@ -723,13 +799,18 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         pass = gpu->prepareStaticBrushes(scene, camera, textures, style, hiddenGroups, bspSelection ? entity : -1,
                                          camera.cacheDenseWorld || (rangeSelection && selection.size()>=2048));
     if (gpuWire) {
-        // Wire selection stays in index ranges. Moving objects and animated
-        // visibility must never reuse positions from a previous frame.
-        if (pass != WalkGpu::BrushPass::Reuse)
+        // Retain blinking edges even on an initially invisible frame. The
+        // resident draw list applies visibility before selection highlighting.
+        if (pass != WalkGpu::BrushPass::Reuse) {
+#ifdef GAMS_QA_TRACE
+            QaSpan mesh(&QaPaint::geometryMs,"wire_geometry");
+#endif
             for (const auto& solid : scene.brushes) {
-                if ((solid.displayGroups & hiddenGroups) || !opacity(solid)) continue;
+                if (solid.displayGroups & hiddenGroups) continue;
+                if (!opacity(solid) && !(pass==WalkGpu::BrushPass::Upload && solid.hasAnimatedOpacity())) continue;
                 gpu->wireBrush(solid,hiddenGroups);
             }
+        }
         if (highlightSelection) gpu->stationaryHighlight(selection,entity,brush);
     }
     const bool liveTerrain = vulkan && pass==WalkGpu::BrushPass::Stream && style==RenderStyle::Textured &&
@@ -752,10 +833,15 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         int pieces = -1;
     };
     struct ProjectedSprite {
-        const MapSprite* sprite;
         QRectF bounds;
-        int frame;
+        int timeline;
+        bool additive;
     };
+    struct SpriteFrame {
+        const MapSprite* source{};
+        int index{};
+    };
+    std::vector<SpriteFrame> frames;
     std::vector<ProjectedSprite> projectedSprites;
     QList<Translucent> transparent;
     std::vector<QRegion> visiblePieces;
@@ -828,10 +914,21 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         for (size_t start=0; start<kept; start+=batchSize) {
             const auto count = std::min(batchSize,kept-start);
             const auto begin = trace ? phases.nsecsElapsed() : 0;
+#ifdef GAMS_QA_TRACE
+            std::optional<QaSpan> sampling;
+            if (previewLighting) sampling.emplace(&QaPaint::lightSampleMs,"light_sample");
+#endif
             camera.lighting->sampleSurfaces(std::span(lightmaps).subspan(start,count),
                                             coverage && !previewLighting && lanes>1);
+#ifdef GAMS_QA_TRACE
+            sampling.reset();
+            std::optional<QaSpan> submission;
+            if (previewLighting) submission.emplace(&QaPaint::lightUploadMs,"light_submit");
+#endif
             const auto sampled = trace ? phases.nsecsElapsed() : 0;
-            if (coverage && !previewLighting && count>=8) gpu->groupLightmaps(queue,start,count);
+            // Preview and walk lightmaps use the same per-layer UV and clamp rules.
+            // Pack equal-sized tiles before creating individual Vulkan resources.
+            if (coverage && count>=8) gpu->groupLightmaps(queue,start,count);
             for (size_t i=start; i<start+count; ++i) {
                 const auto& face = litFaces[i];
                 const auto& map = lightmaps[i].result;
@@ -871,8 +968,36 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         }
         return false;
     };
+    // A diagonal link can have a screen-sized bounding rectangle while
+    // occupying very few pixels. Project a conservative box before visiting
+    // its faces. Keep near-plane straddlers for exact clipping.
+    auto touchesLink = [&](QVector3D center,QVector3D half) {
+        auto extent = [&](QVector3D axis) {
+            return std::abs(axis.x())*half.x()+std::abs(axis.y())*half.y()+std::abs(axis.z())*half.z();
+        };
+        const auto z = QVector3D::dotProduct(f,center);
+        const auto dz = extent(f);
+        if (z+dz<.99f || (camera.farClip>0 && z-dz>camera.farClip+.01f)) return false;
+        if (z-dz<1 || lens<=0) return true;
+        const auto nearScale = lens/(z-dz), farScale = lens/(z+dz);
+        auto span = [&](QVector3D axis,float origin) {
+            const auto c = QVector3D::dotProduct(axis,center), d = extent(axis);
+            const auto low = origin+(c-d)*(c<d ? nearScale : farScale);
+            const auto high = origin+(c+d)*(c>-d ? nearScale : farScale);
+            return std::pair{low-2,high+2};
+        };
+        const auto [left,right] = span(r,centerX);
+        const auto [top,bottom] = span(-up,centerY);
+        const auto& box = linkMask->bounds;
+        if (right<box.left() || left>box.right() || bottom<box.top() || top>box.bottom()) return false;
+        const int x0 = int(std::max(float(box.left()),left)), x1 = int(std::min(float(box.right()),right));
+        const int y0 = int(std::max(float(box.top()),top)), y1 = int(std::min(float(box.bottom()),bottom));
+        for (int y=y0;y<=y1;++y)
+            if (linkMask->next(y,x0,x1)<=x1) return true;
+        return false;
+    };
     auto processBrush = [&](WalkQueue& queue, const SceneBrush& solid, int alpha, int onlyFace,
-                            const QRect* piece = nullptr, bool* replay = nullptr) {
+                            const QRect* piece = nullptr, bool* replay = nullptr, const RasterBand* layer = nullptr) {
         auto* mask = coverage ? &*queue.coverage : nullptr;
         auto& litFaces = queue.faces;
         auto& lightmaps = queue.lightmaps;
@@ -887,7 +1012,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             const auto timer = qScopeGuard([&] { if (trace) queue.timings.brush += phases.nsecsElapsed()-start; });
             const auto center = (solid.low + solid.high) * .5f + delta - camera.eye;
             const auto half = (solid.high - solid.low) * .5f;
-            if (outsideView(center,half)) return;
+            if (outsideView(center,half) || (linkMask && !touchesLink(center,half))) return;
             if (coverage && gpu && alpha==255 && !deferredOnly && onlyFace<0 &&
                 mask->hiddenBrush(center,half,r,up,f)) return;
         }
@@ -925,7 +1050,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                 QVector3D::dotProduct(face.inward, camera.eye - delta) > face.distance + 0.01f)
                 continue;
             const auto name = face.texture.toUpper();
-            if (hiddenGroups && (hiddenGroups & textureDisplayGroup(name)))
+            if (hiddenMapTexture(hiddenGroups,name))
                 continue;
             int normalAxis = 0;
             for (int axis = 1; axis < 3; ++axis)
@@ -951,7 +1076,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                 if (translucentTool || gpuFaces || !markersOnly) continue;
             }
             const bool maskedSelection = marked && selectedFaces && showFaceMask;
-            if (wire.isActive())
+            if (!gpuWire && wire.isActive())
                 wire.setPen(marked && !selectedFaces ? QColor("#ff4545") : QColor("#a4c5d4"));
             if (toolTransparency && onlyFace < 0 && (translucentTool || alpha < 255)) {
                 if (face.vertices.size() < 3) continue;
@@ -1036,8 +1161,9 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             if (style == RenderStyle::Wireframe) {
                 if (!wireLinkDepth.isEmpty()) {
                     const auto tex = textures.constFind(name);
-                    wireOccluder({poly.constData(),size_t(poly.size())}, tex == textures.cend() ? nullptr : &tex.value());
+                    wireOccluder({poly.constData(),size_t(poly.size())}, tex == textures.cend() ? nullptr : &tex.value(),layer);
                 }
+                if (gpuWire) continue;
                 QPolygonF outline;
                 for (const auto& vertex : poly) {
                     const auto at = project(vertex);
@@ -1215,7 +1341,14 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                       centerY - k * p.y() - frame.origin.y() * step,
                       frame.size.width() * step, frame.size.height() * step);
     };
+#ifdef GAMS_QA_TRACE
+    std::optional<QaSpan> linkTime;
+#endif
     if (gpuWire) {
+#ifdef GAMS_QA_TRACE
+        std::optional<QaSpan> modelTime;
+        if (QaPaint::current) modelTime.emplace(&QaPaint::modelMs,"wire_models");
+#endif
         QMatrix4x4 matrix;
         auto row = [&](QVector3D axis) { return QVector4D(axis,-QVector3D::dotProduct(axis,camera.eye)); };
         matrix.setRow(0,row(r));
@@ -1235,11 +1368,38 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             else if (!markerClipped(point,p.z()))
                 gpu->marker(point,camera,matrix,selected);
         }
+#ifdef GAMS_QA_TRACE
+        modelTime.reset();
+#endif
         depth.clear();
         if (!gpu->resolve(image,depth)) return {};
-        return image;
+        if (!drawLinks || image.isNull()) return image;
+
+        // Vulkan draws the complete wire scene. Reuse the clipped faces below
+        // for link occlusion only, including alpha holes and both sides of walls.
+#ifdef GAMS_QA_TRACE
+        std::optional<QaSpan> maskTime;
+        if (auto* qa = QaPaint::current) {
+            qa->linkCount = int(camera.targetLinks.size());
+            linkTime.emplace(&QaPaint::linkMs,"wire_occlusion");
+            maskTime.emplace(&QaPaint::maskMs,"wire_link_mask");
+        }
+#endif
+        linkMask.emplace(size);
+        visitLinks([&](int x,int y,double,QRgb) { linkMask->add(x,y); });
+        const auto bounds = linkMask->bounds;
+        if (bounds.isEmpty()) return image;
+        // Allocate after checking for a matching static depth image.
+        worldSpace = false;
+        sides = {f*((centerX-bounds.left()+1)/lens)+r, f*((bounds.right()+2-centerX)/lens)-r,
+                 f*((bounds.bottom()+2-centerY)/lens)+up, f*((centerY-bounds.top()+1)/lens)-up};
     }
-    auto drawPoint = [&](const ScenePoint& point, int alpha, const MapSprite* sprite = nullptr) {
+    std::vector<quint8> rejected;
+    auto inModelRange = [&](const ScenePoint& point) {
+        return !camera.modelDistance || (point.position-camera.eye).length()<=camera.modelDistance;
+    };
+    auto drawPoint = [&](const ScenePoint& point, int alpha, const MapSprite* sprite = nullptr,
+                         const RasterBand* modelLayer = nullptr) {
         if (!alpha)
             return;
         const auto p = view(point.position);
@@ -1256,7 +1416,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                 wire.drawRect(bounds);
                 if (wireLinkDepth.isEmpty()) return;
             }
-            const QRect visible = bounds.intersected(QRectF(image.rect())).toAlignedRect();
+            const QRect visible = bounds.intersected(QRectF(linkMask ? linkMask->bounds : image.rect())).toAlignedRect();
             if (visible.isEmpty()) return;
             flushTriangles();
             const float inv = 1 / p.z();
@@ -1266,10 +1426,11 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                 if (v < 0 || v >= frame.size.height()) continue;
                 auto* row = reinterpret_cast<QRgb*>(image.scanLine(y));
                 auto* ids = camera.pointIds ? reinterpret_cast<quint32*>(camera.pointIds->scanLine(y)) : nullptr;
-                for (int x = visible.left(); x <= visible.right(); ++x) {
+                auto next = [&](int x) { return linkMask ? linkMask->next(y,x,visible.right()) : x; };
+                for (int x = next(visible.left()); x <= visible.right(); x = next(x+1)) {
                     const int u = int(std::floor((x + .5 - x0) / step));
                     if (u < 0 || u >= frame.size.width()) continue;
-                    auto& z = (wire.isActive() ? wireLinkDepth : depth)[y * image.width() + x];
+                    auto& z = (wire.isActive() || gpuWire ? wireLinkDepth : depth)[y * image.width() + x];
                     if (inv <= z) continue;
                     const int index = pixels[v * frame.size.width() + u];
                     if (asset.format == 3 && index == 255) continue;
@@ -1277,7 +1438,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                     QRgb color = asset.palette[asset.format == 2 ? 255 : index];
                     const bool additive = asset.format == 1 || point.renderMode == 5;
                     if (!a || (additive && !(color & 0xffffff))) continue;
-                    if (wire.isActive()) { z = inv; continue; }
+                    if (wire.isActive() || gpuWire) { z = inv; continue; }
                     if (highlightSelection && selectedPoint)
                         color = qRgb((qRed(color) + 510) / 3, qGreen(color) / 3, qBlue(color) / 3);
                     const auto back = row[x];
@@ -1294,13 +1455,20 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             return;
         }
         const auto* model = camera.models ? camera.models->get(point.entity) : nullptr;
-        if (model &&
-            (!camera.modelDistance || (point.position - camera.eye).length() <= camera.modelDistance)) {
+        if (model && inModelRange(point)) {
             // Studio geometry may surround the eye even when its origin is behind it.
             // Clip the posed triangles below, just as the GPU clips opaque models.
-            if (narrow && !modelRay.intersects(*model,sampleEnd)) return;
-            flushTriangles();
-            if (wire.isActive()) {
+            if (narrow && rejected.empty() && !modelRay.intersects(*model,sampleEnd)) return;
+            if (gpuWire) {
+                const auto box = model->localPoseBounds(camera.modelSeconds);
+                const auto center = model->transform.map((box.min+box.max)*.5f)-camera.eye;
+                const auto local = (box.max-box.min)*.5f;
+                QVector3D half;
+                for (int i=0;i<3;++i) for (int j=0;j<3;++j)
+                    half[i] += std::abs(model->transform(i,j))*local[j];
+                if (outsideView(center,half) || !touchesLink(center,half)) return;
+            } else flushTriangles();
+            if (!gpuWire && wire.isActive()) {
                 wire.setPen(selectedPoint ? QColor("#ff4545") : QColor("#a4c5d4"));
             }
             model->faces(
@@ -1321,8 +1489,9 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                     }
                     if (poly.size() < 3)
                         return;
-                    if (wire.isActive()) {
-                        wireOccluder(poly,tex);
+                    if (gpuWire || wire.isActive()) {
+                        wireOccluder(poly,tex,modelLayer);
+                        if (gpuWire) return;
                         QPolygonF polygon;
                         for (const auto& v : poly) {
                             auto at = project(v);
@@ -1362,6 +1531,10 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             face = clipDepth(face, 1, true);
             if (!face.isEmpty() && camera.farClip > 0)
                 face = clipDepth(face, camera.farClip, false);
+            if (gpuWire) {
+                if (face.size()>=3) wireOccluder({face.constData(),size_t(face.size())},nullptr);
+                return;
+            }
             if (gpu && gpuBlend && face.size() >= 3) {
                 const auto bounds = screenBounds(face);
                 if (!bounds.isEmpty()) {
@@ -1395,6 +1568,107 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                                entityDirectionColor, SelectionTint::None);
         }
     };
+    if (gpuWire) {
+        const auto bounds = linkMask->bounds;
+        auto& cache = gpu->wireDepth();
+        const auto pixels = qsizetype(size.width())*size.height();
+        // One blinking entity must not invalidate every static wall. Store
+        // only depth independent of animation, then add live occluders below.
+        const char* disabled = !camera.largeCache ? "cache_disabled" : pixels>(4<<20) ? "viewport_limit" :
+            camera.previewBrush ? "preview" : camera.transparentToolTextures || camera.dynamicSky ? "material_mode" :
+            stop.stop_requested() ? "cancelled" : nullptr;
+        const char* miss = disabled ? disabled : cache.size.isEmpty() ? "cold" :
+            cache.size!=size ? "resize" : cache.eye!=camera.eye || cache.yaw!=camera.yaw ||
+            cache.pitch!=camera.pitch || cache.focal!=camera.focalRatio || cache.farClip!=camera.farClip ? "camera" :
+            cache.hidden!=hiddenGroups || cache.masked!=camera.masked || cache.filter!=camera.filter ||
+            cache.opacity!=camera.entityOpacity ? "visibility" :
+            !cache.source.isSharedWith(scene.brushes) ? "scene" :
+            !cache.textures.isSharedWith(textures) ? "textures" :
+            cache.pixels!=linkMask->bits ? "mask" : nullptr;
+        const bool same = !miss;
+        const bool hitDepth = same && !cache.depths.isEmpty();
+        if (hitDepth) wireLinkDepth = cache.depths;
+        else wireLinkDepth.fill(0,pixels);
+        const bool storeDepth = same && !hitDepth;
+        if (!same) {
+            cache = {};
+            if (!disabled)
+                cache = {scene.brushes,textures,linkMask->bits,{},size,camera.eye,camera.yaw,camera.pitch,
+                         camera.focalRatio,camera.farClip,hiddenGroups,camera.masked,camera.filter,camera.entityOpacity};
+        }
+        if (storeDepth && camera.entityOpacity) {
+            cache.animated.clear();
+            for (int i=0;i<scene.brushes.size();++i)
+                if (scene.brushes.at(i).hasAnimatedOpacity()) cache.animated.append(i);
+        }
+#ifdef GAMS_QA_TRACE
+        if (auto* qa = QaPaint::current) {
+            qa->linkHit = hitDepth;
+            qa->depthReason = miss ? miss : hitDepth ? "hit" : "build";
+            qa->movingOccluders = same ? int(cache.animated.size()) : -1;
+        }
+#endif
+        std::vector<const ScenePoint*> models;
+        auto occlude = [&](qsizetype n,size_t count) {
+            if (!n && !count) return;
+            const int workers = int(std::min<qsizetype>({rasterPool().maxThreadCount(),
+                std::max(n/512,qsizetype(count/4)),
+                1+(4<<20)/pixels}));
+            if (workers<2 || (!count && (bounds.height()<8 || bounds.width()<8))) {
+                for (qsizetype j=0;j<n;++j) {
+                    const auto& b = scene.brushes.at(j);
+                    if (!storeDepth || !camera.entityOpacity || !b.hasAnimatedOpacity()) drawBrush(b,opacity(b));
+                }
+                for (size_t j=0;j<count;++j) drawPoint(*models[j],opacity(*models[j]));
+            } else {
+                std::vector<float> extra(pixels*(workers-1));
+                RasterBand target{image.bits(),wireLinkDepth.data(),nullptr,0,size.height()};
+                QtConcurrent::blockingMap(&rasterPool(),bandIndices.begin(),bandIndices.begin()+workers,[&](int i) {
+                    WalkQueue queue;
+                    auto layer = target;
+                    if (i) layer.depths = extra.data()+(i-1)*pixels;
+                    for (auto j=n*i/workers;j<n*(i+1)/workers;++j) {
+                        const auto& solid = scene.brushes.at(j);
+                        if (storeDepth && camera.entityOpacity && solid.hasAnimatedOpacity()) continue;
+                        processBrush(queue,solid,opacity(solid),-1,nullptr,nullptr,&layer);
+                    }
+                    for (size_t j=i;j<count;j+=workers)
+                        drawPoint(*models[j],opacity(*models[j]),nullptr,&layer);
+                });
+                for (int y=bounds.top();y<=bounds.bottom();++y) {
+                    for (int x=linkMask->next(y,bounds.left(),bounds.right());x<=bounds.right();
+                         x=linkMask->next(y,x+1,bounds.right())) {
+                        const auto index = y*size.width()+x;
+                        for (int i=0;i<workers-1;++i)
+                            target.depths[index] = std::max(target.depths[index],extra[i*pixels+index]);
+                    }
+                }
+            }
+        };
+        if (storeDepth) {
+#ifdef GAMS_QA_TRACE
+            QaSpan buildTime(&QaPaint::staticDepthMs,"static_link_depth");
+#endif
+            occlude(scene.brushes.size(),0);
+            if (!stop.stop_requested()) cache.depths = wireLinkDepth;
+        }
+#ifdef GAMS_QA_TRACE
+        QaSpan liveTime(&QaPaint::liveDepthMs,same ? "live_link_depth" : "combined_link_depth");
+#endif
+        if (same) for (int j : std::as_const(cache.animated)) {
+            const auto& b = scene.brushes.at(j);
+            drawBrush(b,opacity(b));
+        }
+        for (const auto& point : scene.points) {
+            const auto* sprite = camera.models ? camera.models->sprite(point.entity) : nullptr;
+            if (!sprite && camera.models && camera.models->get(point.entity) && inModelRange(point))
+                models.push_back(&point);
+            else drawPoint(point,opacity(point),sprite);
+        }
+        occlude(same ? 0 : scene.brushes.size(),models.size());
+        paintLinks(wireLinkDepth);
+        return image;
+    }
     QList<const SceneBrush*> softwareBrushes;
     auto submitBrush = [&](const SceneBrush& solid) {
         if (narrow && solid.low != solid.high &&
@@ -1650,10 +1924,33 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     });
     const auto farFirst = [](const auto& a,const auto& b) { return a.depth>b.depth; };
     std::vector<const ScenePoint*> skippedSprites;
+    // Only reject definite misses in parallel. The caller still draws every
+    // candidate in document order, including depth ties and transparent holes.
+    if (narrow && camera.models && scene.points.size()>=8192 &&
+        camera.models->spriteCount()>=2048 && rasterPool().maxThreadCount()>1) {
+        const auto count = scene.points.size();
+        const int bands = int(std::min<qsizetype>(rasterPool().maxThreadCount(),count/2048));
+        rejected.resize(count);
+        QtConcurrent::blockingMap(&rasterPool(),bandIndices.begin(),bandIndices.begin()+bands,[&](int band) {
+            ModelPickRay ray(camera.eye,sampleRay,camera.modelSeconds);
+            const auto start = qint64(count)*band/bands, end = qint64(count)*(band+1)/bands;
+            for (auto i=start; i<end; ++i) {
+                const auto& point = scene.points.at(i);
+                if (const auto* sprite = camera.models->sprite(point.entity)) {
+                    rejected[i] = !spriteBounds(*sprite,view(point.position)).intersects(QRectF(0,0,1,1));
+                } else if (const auto* model = camera.models->get(point.entity); model && inModelRange(point)) {
+                    // A distant model draws as a marker and needs the normal marker test.
+                    rejected[i] = !ray.intersects(*model,sampleEnd);
+                }
+            }
+        });
+    }
     auto collectPointLayers = [&](QList<Translucent>& layers,bool projectSprites,bool parallelLayers) {
-        std::vector<int> frames;
+        const auto beforePoints = trace ? phases.nsecsElapsed() : 0;
+        // Only asset and rate are shared. Each instance keeps its own
+        // projected bounds (including scale) and blend mode.
         if (projectSprites && camera.models) {
-            frames.assign(camera.models->spriteTimelines(),-1);
+            frames.assign(camera.models->spriteTimelines(),{});
             projectedSprites.reserve(camera.models->spriteCount());
             layers.reserve(layers.size()+camera.models->spriteCount());
         }
@@ -1662,6 +1959,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             else markSubmitted(point);
         };
         for (const auto& point : scene.points) {
+            if (!rejected.empty() && rejected[&point-scene.points.constData()]) continue;
             if (!parallelLayers && onGpu(point)) continue;
             const int alpha = opacity(point);
             const auto* sprite = camera.models && (projectSprites || narrow || alpha == 255)
@@ -1672,24 +1970,23 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             }
             if (alpha < 255 || sprite) {
                 const auto p = view(point.position);
-                // A one-pixel pick only needs the transparent layers covering that pixel.
-                if (narrow && sprite && !spriteBounds(*sprite,p).intersects(QRectF(0,0,1,1))) continue;
+                if (narrow && rejected.empty() && sprite &&
+                    !spriteBounds(*sprite,p).intersects(QRectF(0,0,1,1))) continue;
                 Translucent layer{nullptr,&point,p.z(),alpha};
                 if (projectSprites && sprite) {
-                    auto& index = frames[sprite->timeline];
-                    if (index < 0) {
-                        index = sprite->frameAt(camera.spriteSeconds);
-                        if (parallelActors && parallelLayers) gpu->prepareSprite(*sprite,index);
+                    auto& frame = frames[sprite->timeline];
+                    if (!frame.source) {
+                        frame = {sprite,sprite->frameAt(camera.spriteSeconds)};
+                        if (parallelActors && parallelLayers) gpu->prepareSprite(*sprite,frame.index);
                     }
-                    const auto bounds = spriteBounds(*sprite,p,index);
+                    const auto bounds = spriteBounds(*sprite,p,frame.index);
                     if (!bounds.intersects(QRectF(QPointF(),size))) {
                         skip(point);
                         continue;
                     }
-                    // Keep the sort key small and reuse this exact animated
-                    // projection when submitting the sorted layer.
                     layer.projectedSprite = int(projectedSprites.size());
-                    projectedSprites.push_back({sprite,bounds,index});
+                    projectedSprites.push_back({bounds,sprite->timeline,
+                                                sprite->asset->format==1 || point.renderMode==5});
                 }
                 layers.append(layer);
             } else if (!parallelLayers)
@@ -1710,7 +2007,12 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                 std::reverse(start,it);
             }
         } else std::stable_sort(first,end,farFirst);
-        if (trace) sortNs += phases.nsecsElapsed()-beforeSort;
+        if (trace) {
+            sortNs += phases.nsecsElapsed()-beforeSort;
+            if (parallelLayers)
+                qInfo("sprite_layers count=%lld project_us=%lld sort_us=%lld",
+                      qlonglong(layers.size()),(beforeSort-beforePoints)/1000,sortNs/1000);
+        }
     };
     // With live terrain the opaque pass and projection only read the same
     // point array. Use a separate list while the main thread visits brushes.
@@ -1726,10 +2028,11 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         if (pointLayers.size()<2048 || pointLayers.size()>65536) return;
         for (const auto& layer : std::as_const(pointLayers)) {
             if (layer.projectedSprite<0) return;
-            const auto& [sprite,bounds,index] = projectedSprites[layer.projectedSprite];
+            const auto& [bounds,timeline,additive] = projectedSprites[layer.projectedSprite];
+            const auto& [sprite,index] = frames[timeline];
             const auto& point = *layer.point;
             if (!gpu->stageSprite(*sprite,index,bounds,layer.depth,layer.alpha,
-                                  sprite->asset->format==1 || point.renderMode==5,
+                                  additive,
                                   highlightSelection && point.entity==entity)) return;
         }
         gpu->batchStagedSprites();
@@ -1738,6 +2041,10 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     const auto joinProjection = qScopeGuard([&] {
         if (projection.isStarted()) projection.waitForFinished();
     });
+#ifdef GAMS_QA_TRACE
+    std::optional<QaSpan> collect;
+    if (gpu && QaPaint::current) collect.emplace(&QaPaint::geometryMs,"brush_geometry");
+#endif
     if (pass == WalkGpu::BrushPass::Reuse) {
         if (const auto changed = gpu->changedWorldBrushes(); !changed.empty()) {
             worldSpace = true;
@@ -1745,12 +2052,65 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             worldSpace = false;
         }
         for (auto i : gpu->compositedBrushes()) submitBrush(scene.brushes[i]);
+    } else if (worldSpace && rangeSelection && !gpuWire && !camera.lighting && !selectedFaces && selection.size()>=2048 &&
+               (style==RenderStyle::Shaded || style==RenderStyle::Textured ||
+                style==RenderStyle::Flat || smoothing || grid) &&
+               !hiddenGroups && !camera.dynamicSky &&
+               !camera.previewBrush && gpu->compositedBrushes().isEmpty() &&
+               std::none_of(scene.brushes.cbegin(),scene.brushes.cend(),
+                            [](const SceneBrush& solid) { return solid.renderMode!=0; })) {
+        // A static, opaque Vulkan upload needs no per-face screen clipping,
+        // selection lookup or transparency pass. Keep the resolved coplanar
+        // polygons and the same faceSpan layout and highlight ranges.
+        QString material;
+        const QImage* imageData=nullptr;
+        auto& vertices=batch.scratch;
+        const bool useTexture = style==RenderStyle::Textured || style==RenderStyle::Shaded;
+        for (const auto& solid : scene.brushes) {
+            if (stop.stop_requested()) return {};
+            const auto base = style==RenderStyle::Flat
+                ? QColor::fromHsv(int((201u+43u*solid.entity+137u*solid.index)%360u),177,215).rgb()
+                : qRgb(151,171,179);
+            const float uvScale = grid ? 16.f/solid.lightmapStep : 1.f;
+            int index=0;
+            for (const auto& face : solid.faces) {
+                const FaceKey key{solid.entity,solid.index,index++};
+                if (face.vertices.size()<3) continue;
+                if (useTexture && (material.isNull() || material!=face.texture)) {
+                    material=face.texture;
+                    auto it=textures.constFind(material.toUpper());
+                    imageData=it==textures.cend() ? nullptr : &it.value();
+                }
+                int axis=0;
+                for (int j=1;j<3;++j)
+                    if (std::abs(face.inward[j])>std::abs(face.inward[axis])) axis=j;
+                vertices.resizeForOverwrite(face.vertices.size());
+                auto* dest=vertices.data();
+                for (const auto p : face.vertices)
+                    *dest++={p,{(QVector3D::dotProduct(p,face.u)+face.shift.x())*uvScale,
+                                (QVector3D::dotProduct(p,face.v)+face.shift.y())*uvScale},
+                               {p[(axis+1)%3],p[(axis+2)%3]}};
+                const float light=smoothing ? 1.f : .65f+.32f*QVector3D::dotProduct(-face.inward,QVector3D(-.3f,-.4f,.86f));
+                const auto color = smoothing ?
+                    QColor::fromHsv(int((43u+137u*camera.smoothingGroups->group(key))%360u),170,230).rgb() : base;
+                gpu->faceSpan({vertices.constData(),size_t(vertices.size())},key,imageData,
+                              color,light,nullptr,SelectionTint::None,false);
+            }
+        }
+        if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE")) qInfo("selection opaque upload");
+    } else if (narrow && pickIndex && pickIndex->canSample(scene.brushes)) {
+        std::vector<int> candidates;
+        pickIndex->query(camera.eye,sampleRay,sampleEnd,candidates);
+        for (int i : candidates) submitBrush(scene.brushes.at(i));
     } else if (!parallelWalk() && !streamSelection()) {
         for (const auto& solid : scene.brushes) {
             if (stop.stop_requested()) return {};
             submitBrush(solid);
         }
     }
+#ifdef GAMS_QA_TRACE
+    collect.reset();
+#endif
     if (camera.previewBrush) {
         worldSpace = vulkan && pass!=WalkGpu::BrushPass::Stream;
         drawBrush(*camera.previewBrush,255);
@@ -1783,6 +2143,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     if (earlyProjection && !parallelLayers) {
         projection.waitForFinished();
         projectedSprites.clear();
+        frames.clear();
     }
     auto collectBrushLayers = [&] {
         worldSpace = false;
@@ -1860,10 +2221,11 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                 const bool selected = highlightSelection && (point.entity == entity ||
                     (!selection.isEmpty() && selection.contains({point.entity,-1})));
                 if (item.projectedSprite >= 0) {
-                    const auto& [sprite,bounds,index] = projectedSprites[item.projectedSprite];
+                    const auto& [bounds,timeline,additive] = projectedSprites[item.projectedSprite];
+                    const auto& [sprite,index] = frames[timeline];
                     const auto start = trace ? phases.nsecsElapsed() : 0;
                     const bool queued = gpu->spriteOverlay(*sprite,index,bounds,item.depth,
-                                                          item.alpha,sprite->asset->format == 1 || point.renderMode == 5,
+                                                          item.alpha,additive,
                                                           camera.batchTextures,selected,
                                                           camera.pointIds ? quint32(point.entity)+1 : 0,
                                                           projectedSprites.size()>=2048);
@@ -1960,35 +2322,22 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     if (drawLinks) {
         if (!wireLinkDepth.isEmpty())
             for (qsizetype i = 0; i < depth.size(); ++i) depth[i] = std::max(depth[i], wireLinkDepth[i]);
-        for (const auto& link : camera.targetLinks) {
-            auto a = view(link.from), b = view(link.to);
-            const bool reverse = a.z()>b.z();
-            if (!clipSegmentDepth(a,b,camera.farClip)) continue;
-            if (reverse) std::swap(a,b); // Depth clipping sorts by distance, not by trigger direction.
-            auto start = project({a,{},{}}), end = project({b,{},{}});
-            const bool focused = link.kind!=TargetLine::Overview;
-            drawVisibleLink(image,depth,start,end,link.color(),focused && camera.targetLinks.size()<=64 ? 1 : 0);
-            if (!focused) continue;
-            if (auto arrow = TargetLine::arrow({start.x,start.y},{end.x,end.y})) {
-                const auto inv = float(std::lerp(start.inv,end.inv,arrow->fraction));
-                auto wingPixel = [inv](QPointF p) { return Pixel{p.x(),p.y(),inv,0,0}; };
-                for (auto wing : {arrow->left,arrow->right})
-                    drawVisibleLink(image,depth,wingPixel(arrow->tip),wingPixel(wing),link.color(),1);
-            }
-        }
+        paintLinks(depth);
     }
     return image;
 }
 
+bool supportsGpuWire(const BrushScene& scene, const EditorCamera& camera, QVector3D delta, const QList<FaceKey>* faces) {
+    return !faces && delta.isNull() && !camera.surfacePreview && !camera.lighting &&
+           (!scene.brushes.isEmpty() || !scene.points.isEmpty());
+}
 QImage renderMapGpu(WalkGpu& gpu, const BrushScene& scene, const EditorCamera& camera, QSize size,
                         const QHash<QString, QImage>& textures, int entity, int brush, const BrushKeys& selection,
                         QVector3D delta, RenderStyle style, bool highlight, int hiddenGroups, const QList<FaceKey>* faces, bool faceMask) {
     if (style == RenderStyle::Wireframe) {
-        // Face masks, links and live geometry previews use the painter's
+        // Face masks and live geometry previews use the painter's
         // depth-aware guides. Preserve those paths and software point IDs.
-        if (!gpu.isVulkan() || faces || !delta.isNull() ||
-            camera.surfacePreview || camera.lighting || !camera.targetLinks.isEmpty() ||
-            (scene.brushes.isEmpty() && scene.points.isEmpty())) return {};
+        if (!gpu.isVulkan() || !supportsGpuWire(scene,camera,delta,faces)) return {};
         auto wireCamera = camera;
         wireCamera.pointIds = nullptr;
         wireCamera.cacheStaticBrushes = true;
@@ -2025,12 +2374,12 @@ QVector3D MapSurfaceHit::placementOrigin(QVector3D low, QVector3D high) const {
 
 int pickMapPoint(const BrushScene& scene, EditorCamera camera, QSize viewport, QPoint pixel,
                  const QHash<QString, QImage>& textures, int hiddenGroups, RenderStyle style,
-                 const BrushKeys& moved, QVector3D offset) {
+                 const BrushKeys& moved, QVector3D offset, const BrushPickIndex* index) {
     QImage id;
     camera.pointIds = &id;
     if (!QRect(QPoint(), viewport).contains(pixel)) return -1;
     rasterizeMap(scene, camera, viewport, textures, -1, -1, hiddenGroups, moved, offset, style, false,
-                 nullptr, false, pixel, nullptr, nullptr, {}, true);
+                 nullptr, false, pixel, nullptr, nullptr, {}, true, index);
     return id.isNull() ? -1 : int(id.pixel(0, 0)) - 1;
 }
 

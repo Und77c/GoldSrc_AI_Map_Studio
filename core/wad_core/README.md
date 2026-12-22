@@ -1,5 +1,11 @@
 # WAD3 纹理读取与浏览
 
+## GAMS 图片包
+
+继续添加图片时，合并模式按不区分大小写的名称查找已有条目，只有整个纹理条目逐字节一致才跳过。同名异图会中止合并。默认追加模式仍拒绝重名。[合并专项](../../docs/qa/wad-merge-1221.md)
+
+[ImagePack](image_pack.cpp) 重建 WAD3 目录，逐项复制索引图像、四级 mip 和调色板，遇到重名、无效条目或超限时停止。12 字节头之后、首个纹理之前保留 16 字节版本标记和 32 字节 SHA-256，摘要覆盖自身字段以外的包内容。纹理目录仍只列出图片。标记和摘要用于识别格式并发现内容变化，无法证明作者身份，也不授予覆盖文件的权限。[专项验证](../../docs/qa/map-wad-1221.md)
+
 `decodeMip` 校验 BSP 内嵌的单个 miptex，和 `Archive::image` 共用四级索引图像解码及 256 色调色板。名称以 `{` 开头的贴图默认将索引 255 设为透明。单元测试 `Wad.ImageImportRoundTripsMaskedPixelsAndAllMips` 比较两条路径的像素，并覆盖调色板截断和非法层级。
 
 游戏配置页用 `Archive::previewableCount` 统计可预览条目。它与 `Archive::open` 共用文件大小、目录、图像和调色板检查，统计后丢弃数据，省去整包 SHA256 计算。编辑器加载和重新打开快照时仍计算完整 SHA256。Windows 优先使用系统 CNG，计算失败时使用 Qt。见[大批量 WAD 实测](../../docs/qa/wad-performance-2026-12-12.md)。

@@ -1,5 +1,6 @@
 #include "assistant_questions.h"
 #include "mountain_join.h"
+#include "tutorial_lessons.h"
 #include "ui_language.h"
 #ifdef GAMS_GEMINI_ASSISTANT
 #include "gemini_settings.h"
@@ -172,6 +173,11 @@ void AssistantQuestions::setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMe
     option("mapGuides","制图专题",0)->setMenu(guides);
     option("mapCourses","选课",1)->setMenu(courses);
     option("mapBasics","基础操作",2)->setMenu(findChild<QAction*>("questionBasics")->menu());
+    auto* library = option("mapSourceLessons", "THE303 与 TWHL 教程", 6, 2);
+    connect(library, &QPushButton::clicked, this, [this] { showTutorialLessons(this); });
+    auto* guide = option("mapOperations", "功能说明与演示", 10);
+    connect(guide, &QPushButton::clicked, this, &AssistantQuestions::showOperationGuide);
+    option("mapExamples", "案例跟练", 11)->setEnabled(false);
     selectionButton = option("mapSelectionAction", "", 8, 2);
     selectionButton->setMinimumHeight(34);
     selectionButton->setStyleSheet("QPushButton { border: 1px solid palette(highlight); border-radius: 3px; }"
@@ -240,10 +246,17 @@ void AssistantQuestions::refreshMapOptions() {
     const int section = categories->currentIndex();
     const bool brush = worldBrush;
     const bool entity = section == Selection && !brush && !multiple && hasSelection;
-    selectionButton->setVisible(section == Selection && selectionAction != SelectionAction::None);
-    const auto show = [this](const char* name, bool visible) {
-        mapOptions->findChild<QPushButton*>(name)->setVisible(visible);
+    // Showing each button can activate the grid and its parent layouts.
+    // Only lay out the completed set, preserving an already disabled layout.
+    auto* grid = mapOptions->layout();
+    const bool enabled = grid->isEnabled();
+    const auto show = [this,grid](const char* name, bool visible) {
+        auto* button = mapOptions->findChild<QPushButton*>(name);
+        if (button->isHidden() != visible) return;
+        grid->setEnabled(false);
+        button->setVisible(visible);
     };
+    show("mapSelectionAction", section == Selection && selectionAction != SelectionAction::None);
     show("mapInspect", section == Selection && !brush);
     show("mapTrace", entity);
     show("mapRelated", entity && !mapOptions->findChild<QPushButton*>("mapRelated")->text().isEmpty());
@@ -259,6 +272,13 @@ void AssistantQuestions::refreshMapOptions() {
     show("mapGuides", section == Learn);
     show("mapCourses", section == Learn);
     show("mapBasics", section == Learn && language == "zh-CN");
+    show("mapSourceLessons", section == Learn && language == "zh-CN");
+    show("mapOperations", language == "zh-CN" && !walking);
+    show("mapExamples", language == "zh-CN" && !walking && mapOptions->findChild<QPushButton*>("mapExamples")->isEnabled());
+    if (enabled && !grid->isEnabled()) {
+        grid->setEnabled(true);
+        grid->invalidate();
+    }
 }
 
 bool AssistantQuestions::inChat() const {

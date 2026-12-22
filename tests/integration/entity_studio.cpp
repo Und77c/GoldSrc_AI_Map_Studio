@@ -1,10 +1,14 @@
 #include "apps/desktop/window.h"
+#include "apps/desktop/game_fgd_profiles.h"
 #include "core/map_core/source.h"
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QScopeGuard>
+#include <QScrollBar>
 #include <QTemporaryDir>
 #include <QTest>
 #include <gtest/gtest.h>
@@ -151,8 +155,19 @@ TEST(StudioDesktop, FgdVirtualDefaultsTemplateCaptureAndReplacementCancellation)
         auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         if (!dlg)
             return;
-        if (auto* classes = dlg->findChild<QComboBox*>("templateClass"))
+        if (auto* classes = dlg->findChild<QComboBox*>("templateClass")) {
             templateFound = classes->currentData().toString() == "relay";
+            auto* source = dlg->findChild<QLabel*>("templateClassSource");
+            EXPECT_TRUE(source && source->text().contains("source.fgd"));
+            EXPECT_TRUE(source && source->toolTip().contains(QFileInfo(schema).canonicalFilePath()));
+            EXPECT_FALSE(classes->currentText().contains(".fgd"));
+            EXPECT_TRUE(classes->currentData(Qt::ToolTipRole).toString().isEmpty());
+            classes->setCurrentText("info_target");
+            EXPECT_TRUE(source && source->isHidden() && source->toolTip().isEmpty());
+            classes->setCurrentIndex(classes->findData("relay"));
+            EXPECT_TRUE(source && source->text().contains("source.fgd"));
+            EXPECT_EQ(classes->currentData().toString(), "relay");
+        }
         dlg->accept();
     });
     create->click();
@@ -169,6 +184,84 @@ TEST(StudioDesktop, FgdVirtualDefaultsTemplateCaptureAndReplacementCancellation)
     });
     EXPECT_FALSE(studio.openMap(path));
     EXPECT_EQ(studio.draft()->revision(), 1);
+    EXPECT_EQ(hashFile(path).value(), studio.draft()->original().sha256());
+}
+TEST(StudioDesktop, TemplateClassMenuShowsTenNamesAndSelectedFgd) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("template.map");
+    const QByteArray input = "{\"classname\" \"worldspawn\"}\n";
+    ASSERT_TRUE(fixtureFile(path, input));
+    EntityStudio studio;
+    studio.show();
+    ASSERT_TRUE(studio.openMap(path));
+    const auto zhlt = QStringLiteral(GAMS_SOURCE_DIR "/resources/fgd-locales/zhlt.zh-CN.fgd");
+    ASSERT_TRUE(studio.importFgds({csFgdChinese}, {zhlt}));
+    auto* create = studio.findChild<QPushButton*>("mapTemplate");
+    ASSERT_TRUE(create && create->isEnabled());
+    const auto shots = qEnvironmentVariable("GAMS_TEMPLATE_SHOTS");
+    bool selected = false;
+    QTimer::singleShot(0, &studio, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        auto* combo = dialog->findChild<QComboBox*>("templateClass");
+        auto* source = dialog->findChild<QLabel*>("templateClassSource");
+        auto* preview = dialog->findChild<QLabel*>("templatePreview");
+        ASSERT_TRUE(combo && source && preview);
+        ASSERT_GT(combo->count(), 10);
+        EXPECT_EQ(combo->maxVisibleItems(), 10);
+        for (int row = 0; row < combo->count(); ++row) {
+            EXPECT_FALSE(combo->itemText(row).contains(".fgd", Qt::CaseInsensitive));
+            EXPECT_TRUE(combo->itemData(row, Qt::ToolTipRole).toString().isEmpty());
+        }
+        combo->setCurrentText("ambient_generic");
+        EXPECT_TRUE(source->text().contains("counter-strike.zh-CN.fgd"));
+        EXPECT_EQ(preview->text(), "classname = ambient_generic");
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(dialog));
+        if (!shots.isEmpty())
+            EXPECT_TRUE(dialog->grab().save(QDir(shots).filePath("ambient.png")));
+        combo->setCurrentText("info_overview_point");
+        EXPECT_TRUE(source->text().contains("zhlt.zh-CN.fgd"));
+        EXPECT_TRUE(source->toolTip().contains(QFileInfo(zhlt).canonicalFilePath()));
+        QTest::mouseClick(combo, Qt::LeftButton, {}, QPoint(combo->width() - 9, combo->height() / 2));
+        auto* view = combo->view();
+        const auto hide = qScopeGuard([&] { combo->hidePopup(); });
+        ASSERT_TRUE(QTest::qWaitForWindowExposed(view->window()));
+        QTest::qWait(QApplication::doubleClickInterval() + 50);
+        EXPECT_TRUE(view->verticalScrollBar()->isVisible());
+        EXPECT_LE(view->viewport()->height(), 10 * view->sizeHintForRow(0) + 2);
+        view->scrollToBottom();
+        EXPECT_GT(view->verticalScrollBar()->value(), 0);
+        const auto row = combo->findText("game_counter_set");
+        ASSERT_GE(row, 0);
+        const auto index = combo->model()->index(row, 0);
+        view->scrollTo(index, QAbstractItemView::PositionAtCenter);
+        const auto center = view->visualRect(index).center();
+        ASSERT_EQ(view->indexAt(center), index);
+        QTest::mouseMove(view->viewport(), center);
+        QApplication::processEvents();
+        EXPECT_TRUE(source->text().contains("zhlt.zh-CN.fgd"));
+        if (!shots.isEmpty())
+            EXPECT_TRUE(view->window()->grab().save(QDir(shots).filePath("menu.png")));
+        QTest::mouseClick(view->viewport(), Qt::LeftButton, {}, center);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return !view->isVisible() && source->isVisible(); }, 1500));
+        EXPECT_EQ(combo->currentText(), "game_counter_set");
+        EXPECT_EQ(preview->text(), "classname = game_counter_set");
+        EXPECT_TRUE(source->text().contains("counter-strike.zh-CN.fgd"));
+        EXPECT_TRUE(source->toolTip().contains(csFgdChinese));
+        if (!shots.isEmpty())
+            EXPECT_TRUE(dialog->grab().save(QDir(shots).filePath("selected.png")));
+        selected = true;
+        dialog->accept();
+    });
+    create->click();
+    ASSERT_TRUE(selected);
+    ASSERT_EQ(studio.draft()->document().entities().size(), 2);
+    const auto& created = studio.draft()->document().entities().last();
+    ASSERT_EQ(created.pairs.size(), 1);
+    EXPECT_EQ(studio.draft()->display(created.pairs[0].key), "classname");
+    EXPECT_EQ(studio.draft()->display(created.pairs[0].value), "game_counter_set");
+    EXPECT_EQ(studio.draft()->original().originalBytes(), input);
     EXPECT_EQ(hashFile(path).value(), studio.draft()->original().sha256());
 }
 TEST(StudioDesktop, TenThousandEntriesSearchLastId) {

@@ -94,6 +94,9 @@ TEST_F(CompilerBuild, ToolWadIsAutomaticInStagedCopiesAndReplayForSdhltAndHltool
             EXPECT_EQ(read(req.project.map),input);
             EXPECT_EQ(read(result.directory+"/sdhlt.wad"),read(toolWad));
             const auto manifest = QJsonDocument::fromJson(read(result.directory+"/manifest.json")).object();
+            const auto argv = manifest["stages"].toArray().first().toObject()["argv"].toArray();
+            EXPECT_EQ(argv.toVariantList().count(QStringLiteral("-nullifytrigger")),
+                      family == Family::UnifiedHLTools ? 1 : 0);
             EXPECT_EQ(manifest["map_revision"].toObject().contains("automatic_compiler_wad"),!input.contains("sdhlt.wad"));
             auto replay = req;
             replay.snapshotBuild = result.directory;
@@ -102,6 +105,16 @@ TEST_F(CompilerBuild, ToolWadIsAutomaticInStagedCopiesAndReplayForSdhltAndHltool
             const auto repeated = build(replay,*backend);
             ASSERT_EQ(repeated.status,"succeeded") << read(repeated.directory+"/build.log").toStdString();
             EXPECT_EQ(read(repeated.directory+"/level.map"),staged);
+            if (family == Family::UnifiedHLTools && input == data) {
+                auto oldStage = replay.expectedStages.first().toObject();
+                const QJsonArray oldArgs{"csg", "level.map"};
+                oldStage["argv"] = oldArgs;
+                replay.expectedStages[0] = oldStage;
+                const auto legacy = build(replay, *backend);
+                ASSERT_EQ(legacy.status, "succeeded") << read(legacy.directory+"/build.log").toStdString();
+                const auto record = QJsonDocument::fromJson(read(legacy.directory+"/manifest.json")).object();
+                EXPECT_EQ(record["stages"].toArray().first().toObject()["argv"].toArray(), oldArgs);
+            }
         }
     }
     req.toolDirectory = root.path();
@@ -111,6 +124,47 @@ TEST_F(CompilerBuild, ToolWadIsAutomaticInStagedCopiesAndReplayForSdhltAndHltool
     const auto plain = build(req,adapter);
     ASSERT_EQ(plain.status,"succeeded");
     EXPECT_FALSE(QFileInfo::exists(plain.directory+"/sdhlt.wad"));
+}
+TEST_F(CompilerBuild, ToolWadAndTriggerFollowCsgOverrideAndRespectMapWad) {
+    const auto mock = adapter.resolveProgram(Stage::CSG, MOCK_DIR);
+    ASSERT_TRUE(QDir(root.path()).mkpath("tools"));
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_FIXTURE_DIR "/wad/workshop.wad"), root.filePath("tools/sdhlt.wad")));
+    const auto mapWad = root.filePath("sdhlt.wad");
+    ASSERT_TRUE(QFile::copy(req.project.wads.first(), mapWad));
+    req.project.wads = {mapWad};
+    req.single = Stage::CSG;
+    ASSERT_TRUE(writeFile(req.project.map, "{\n\"classname\" \"worldspawn\"\n\"wad\" \"sdhlt.wad\"\n}\n"));
+    for (const auto family : {Family::UnifiedHLTools, Family::SDHLT}) {
+        const auto program = adapterFor(family)->candidates(Stage::CSG).first();
+        ASSERT_TRUE(QFile::copy(mock, root.filePath("tools/" + program)));
+        req.stageBackends[Stage::CSG] = {family, root.filePath("tools")};
+        const auto result = build(req, adapter);
+        ASSERT_EQ(result.status, "succeeded") << read(result.directory+"/build.log").toStdString();
+        EXPECT_EQ(read(result.directory+"/sdhlt.wad"), read(mapWad));
+        const auto record = QJsonDocument::fromJson(read(result.directory+"/manifest.json")).object();
+        const auto argv = record["stages"].toArray().first().toObject()["argv"].toArray();
+        EXPECT_EQ(argv.contains("-nullifytrigger"), family == Family::UnifiedHLTools);
+    }
+}
+TEST_F(CompilerBuild, LargeProgressLogKeepsLastDiagnosticAndLineCount) {
+    req.single = Stage::CSG;
+    ASSERT_TRUE(writeFile(req.project.map, data + "// many-lines-csg\n"));
+    QElapsedTimer timer;
+    timer.start();
+    auto result = build(req, adapter);
+    qInfo("mock_log_30k_ms=%lld", qlonglong(timer.elapsed()));
+    ASSERT_EQ(result.status, "succeeded");
+    const auto log = read(result.directory + "/build.log");
+    EXPECT_EQ(log.count("Working 42%"), 30000);
+    const auto lines = log.split('\n');
+    bool found = false;
+    for (const auto& item : result.report.items) {
+        if (!item.description.contains("last diagnostic")) continue;
+        found = true;
+        const int row = item.location.section(':', 1).toInt();
+        EXPECT_TRUE(lines.value(row - 1).contains("Warning: last diagnostic"));
+    }
+    EXPECT_TRUE(found);
 }
 TEST_F(CompilerBuild, ProgressCarriageReturnsPreserveRawLogAndDiagnosticLineNumbers) {
     req.single = Stage::CSG;

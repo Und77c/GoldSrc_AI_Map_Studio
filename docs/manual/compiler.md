@@ -29,13 +29,19 @@
 
 ## 选工具和输入
 
-**在线安装 SDHLT 或 HLTools**　在「帮助 → 检查更新…」点所需家族的「安装并使用」。校验和四阶段检测都成功后，当前游戏配置会切换到这套工具。默认自动更新已由 GAMS 安装且仍在使用的工具组，取消更新页的勾选即可关闭。手动管理的工具也可以继续使用下方的本地目录流程。
+**更新内置 SDHLT 或 HLTools**　打开「编译 → 编译器设置… → 更新内置编译器…」或「帮助 → 检查更新…」，点对应的「更新内置」。GAMS 会从 GitHub 获取正式版 Windows ZIP。x86 版 GAMS 只提供 SDHLT。
+
+**下载慢或连接失败**　点「打开 GitHub 手动下载」，在项目发布页下载窗口提示的 ZIP。保持更新窗口打开，保存到系统“下载”目录即可自动接收。已下载到其他目录或改过文件名时，点「选择已下载的 ZIP…」。请保留压缩包原样。无法确认最新版时，窗口会标明可校验的已知版本。
+
+**安装后**　GAMS 检查文件大小、SHA-256、版本和四个阶段，通过后立即切换内置版本。原包留在程序目录。所有使用内置工具的配置下次编译时跟随新版。手动指定的工具继续有效。需要改用另一套工具时，在「帮助 → 检查更新…」点「安装并使用」。切换工具家族会重置原有单阶段指定。此处也可关闭后续自动更新。
 
 **切换到本机已有的新版编译器**　打开「编译 → 编译器设置… → 更新编译器…」。选择新版所属的工具组和解压后的程序目录，点「检测编译器」。核对列出的四个版本及程序路径，点「使用此工具组」，最后点「应用」或「确定」。这会让当前游戏配置的四个阶段一起切换，包括以前单独指定过程序的阶段。若只想换一个阶段，请用下方的高级设置。
 
-**使用内置工具组**　选择 SDHLT 或 HLTools，点「使用内置工具组」并应用。GAMS 从程序旁的 `compiler-toolsets/sdhlt` 或 `compiler-toolsets/hltools` 取用相应程序。跟随主工具组的阶段会清除单独指定的执行文件。独立选择工具组的阶段保留原设置。HLTools 的官方示例使用 `sdhlt.wad`。随 SDHLT 打包时，GAMS 会把它放入共享工具纹理目录。 [HLTools 官方示例](https://github.com/speedrun-16/hltools#bsp-port) · [SDHLT 官方 WAD](https://github.com/seedee/SDHLT/blob/master/tools/sdhlt.wad)
+**使用内置工具组**　选择 SDHLT 或 HLTools，点「使用内置工具组」并应用。GAMS 优先取用已验证的更新版本。找不到完整的对应工具时，再检查程序旁的 `compiler-toolsets/sdhlt` 或 `compiler-toolsets/hltools`。跟随主工具组的阶段会清除单独指定的执行文件。独立选择工具组的阶段保留原设置。HLTools 的官方示例使用 `sdhlt.wad`。随 SDHLT 打包时，GAMS 会把它放入共享工具纹理目录。 [HLTools 官方示例](https://github.com/speedrun-16/hltools#bsp-port) · [SDHLT 官方 WAD](https://github.com/seedee/SDHLT/blob/master/tools/sdhlt.wad)
 
-使用 SDHLT 或 HLTools 跑 CSG 时，若地图没有列出 `sdhlt.wad`，GAMS 会把找到的文件追加到本次编译副本的 WAD 列表。原 MAP 的 WAD 列表保持原样。已列出的同名 WAD 沿用原来解析到的文件和顺序。
+SDHLT 和 HLTools 共用 `compiler-toolsets/shared/sdhlt.wad`。找不到时先查内置 SDHLT，再查当前工具包。若地图没有列出 `sdhlt.wad`，GAMS 会把找到的文件追加到本次编译副本的 WAD 列表。原 MAP 的 WAD 列表保持原样。已列出的同名 WAD 沿用原来解析到的文件和顺序。
+
+用 HLTools 执行 CSG 时，GAMS 默认加上 `-nullifytrigger`，与 SDHLT 一样把触发器的 `AAATRIGGER` 表面转成 `NULL`。专家模式手动添加过也只传一次。
 
 在地图页按 **F2 → 游戏配置 → 编译器**，或在 **F9** 窗口点「编译器设置…」。在「主工具组」选择与本机程序对应的工具组、架构和目录。
 
@@ -124,9 +130,9 @@ F9 普通模式的「纹理发光（RAD）…」可直接给本图纹理选颜�
 
 ## SDHLT 常用参数
 
-在 F9 或 Shift+F9 选用 SDHLT 后，普通模式可从阶段下拉框选择 CSG、BSP、VIS 或 RAD。专家模式会跟随上方选中的命令。列表包含 SDHLT 1.3.1 和 HLTools 1.26.0 的四阶段命令帮助所列开关。混用时，每个阶段显示自己工具组的列表。
+在 F9 或 Shift+F9 选用 SDHLT 后，普通模式可从阶段下拉框选择 CSG、BSP、VIS 或 RAD。专家模式会跟随上方选中的命令。列表包含 SDHLT 1.3.1 和 HLTools 1.27.0 的四阶段命令帮助所列开关。混用时，每个阶段显示自己工具组的列表。
 
-选项会按参数类型提供数字框、下拉选择或文本框。文件名带空格时会自动加双引号。部分选项如 `-wadinclude` 和 `-waddir` 可多次添加。`-onlyents`、VIS 的 `-fast`、SDHLT VIS 的 `-full` 和 RAD 的 `-extra` 会直接切换阶段模式。RAD 的 `-fast` 单独写入 RAD 附加参数。`-lights` 使用工程指定的 RAD 文件。HLTools 1.26.0 的 `-maxdistance` 会显示上游的支持状态。
+选项会按参数类型提供数字框、下拉选择或文本框。文件名带空格时会自动加双引号。部分选项如 `-wadinclude` 和 `-waddir` 可多次添加。`-onlyents`、VIS 的 `-fast`、SDHLT VIS 的 `-full` 和 RAD 的 `-extra` 会直接切换阶段模式。RAD 的 `-fast` 单独写入 RAD 附加参数。`-lights` 使用工程指定的 RAD 文件。HLTools 1.27.0 的 `-maxdistance` 会显示上游的支持状态。
 
 已经保存的附加参数可以在同一窗口检查和修改。切换工具组后，GAMS 会用新的程序检查实际命令。
 
@@ -324,7 +330,7 @@ HLTools 报告「地图泄漏」后，双击该条目可定位。某些地图的
 
 在 F9 或 Shift+F9 中先选阶段，再选参数。两列分别列出工具组下拉框中的适用阶段。ALL 表示四个阶段，— 表示该工具组未在此处列出。相同名称可能有不同含义，例如 CSG 的 `-scale` 缩放几何，RAD 的 `-scale` 调整亮度。
 
-`-lights` 从工程读取 RAD 文件。HLTools 1.26.0 的 `-maxdistance` 仅供查看。这两项不能用「添加参数」插入。表中说明来自 GAMS 的参数列表，实际支持情况以本机工具检测和编译日志为准。
+`-lights` 从工程读取 RAD 文件。HLTools 1.27.0 的 `-maxdistance` 仅供查看。这两项不能用「添加参数」插入。表中说明来自 GAMS 的参数列表，实际支持情况以本机工具检测和编译日志为准。
 
 ### 通用参数
 
@@ -363,7 +369,7 @@ HLTools 报告「地图泄漏」后，双击该条目可定位。某些地图的
 | `-nowadautodetect` | CSG | CSG | 保留 WAD 配置中的未使用条目。具体效果取决于工具和纹理模式。 |
 | `-nowadtextures` | CSG | — | 把所用纹理嵌入 BSP。 |
 | `-nullfile` | CSG | CSG | 读取需要转成 NULL 的项目列表。 |
-| `-nullifytrigger` | — | CSG | 把触发器的 AAATRIGGER 表面改成 NULL。 |
+| `-nullifytrigger` | — | CSG | GAMS 默认添加一次，把触发器的 AAATRIGGER 表面改成 NULL。 |
 | `-onlyents` | CSG | CSG | 将 CSG 模式设为「仅更新实体」。 |
 | `-scale` | CSG | CSG | 按比例缩放地图几何。 |
 | `-skyclip` | CSG | — | 开启天空笔刷的额外碰撞。 |
@@ -405,7 +411,7 @@ HLTools 报告「地图泄漏」后，双击该条目可定位。某些地图的
 | `-connect` | VIS | — | 连接 NetVIS 主机。仅支持 NetVIS 的版本使用。 |
 | `-fast` | VIS | VIS | 将 VIS 模式设为「快速」。 |
 | `-full` | VIS | — | 将 VIS 模式设为「完整」。 |
-| `-maxdistance` | — | VIS | HLTools 1.26.0 识别此开关，但尚未实现距离限制。 |
+| `-maxdistance` | — | VIS | HLTools 1.27.0 识别此开关，但尚未实现距离限制。 |
 | `-maxdistance` | VIS | — | 限制可见性计算距离。 |
 | `-nofixprt` | VIS | VIS | 跳过为 J.A.C.K. 改写门户文件。 |
 | `-nofull` | — | VIS | 使用普通可见性计算。请同时把 VIS 模式设为「正常」。 |

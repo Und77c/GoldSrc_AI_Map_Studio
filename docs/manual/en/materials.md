@@ -9,11 +9,13 @@
 
 The two NULL modes act on the brush you click. **Apply NULL to Clicked Face** changes just that face. **Apply NULL to Other Faces of This Brush** leaves that face intact and changes all other faces on the same brush.
 
-Press Shift+T, choose Add Image, then select a PNG, JPEG or BMP up to 32 megapixels. Check the preview and any changes to size, colors or transparency. Each side is rounded to a multiple of 16 within 16–512 pixels. Choose Convert and add to save the WAD and select the texture.
+Press Shift+T, choose Add Image, then select a PNG, JPEG or BMP up to 32 megapixels. Check the preview and any changes to size, colors or transparency. Each side is rounded to a multiple of 16 within 16–512 pixels. Choose Convert and add to select the texture.
 
 Auto-detect checks the filename prefix and transparency. You can also choose a type yourself. Regular textures use up to 256 colors. Water (`!`) reserves two colors for underwater fog color and density. Try a seamless 128 × 128 tile. Masked textures (`{`) use 255 colors plus transparency. Use a transparent PNG or select Masked texture and enable pure blue removal (RGB 0, 0, 255). After resizing, pixels with alpha below 128 disappear. The rest are opaque. The checkerboard shows cutouts.
 
-In Surface Properties, the current-texture list shows recently applied textures first, followed by other textures used in this map. Choose a WAD to limit the list to that package. Imported images are stored in a WAD under `gams_textures` in the selected directory.
+In Surface Properties, the current-texture list shows recently applied textures first, followed by other textures used in this map. Choose a WAD to limit the list to that package.
+
+Saving `123.map` combines imported images into `123.wad` beside the map. Ctrl+S saves your changes. GAMS backs up the MAP and the verified custom WAD separately when each changes. Other WADs and damaged packs cannot be overwritten. Keep the MAP and WAD together when moving them.
 
 For example, put `demo.rmf` beside `art.wad`, with models under `demo/models/` and sounds under `demo/sound/`. Open the RMF, or select the enclosing directory under **View → Load Map Asset Directory**. Press Alt+F3 to see missing paths and the entities that reference them. If part of a WAD is damaged, its readable textures can still be previewed.
 

@@ -82,6 +82,55 @@ TEST_F(SnapshotBuild, SnapshotPublicationNeverReplacesAnExistingSnapshot) {
     EXPECT_TRUE(workspace.exists("staged"));
 }
 
+TEST_F(SnapshotBuild, PreviewIsBoundedButVerifiesMapPastTheVisiblePrefix) {
+    const auto input = original + "//" + QByteArray(1024 * 1024, 'a') + "\n";
+    ASSERT_TRUE(writeFile(req.project.map, input));
+    QTemporaryDir temp(root.filePath("preview-XXXXXX"));
+    const QDir dir(temp.path());
+    QList<Error> problems;
+    const auto capture = freezeInputs(req.project, {}, dir, {}, problems);
+    ASSERT_TRUE(capture);
+    const auto& id = capture.value().snapshot.id;
+    QByteArray preview;
+    ASSERT_TRUE(verifySnapshot(dir, id, &preview));
+    EXPECT_EQ(preview.size(), 1024 * 1024);
+    EXPECT_TRUE(preview == input.first(preview.size()));
+    QFile file(dir.filePath("snapshot/level.map"));
+    ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+    ASSERT_TRUE(file.seek(file.size() - 2));
+    ASSERT_EQ(file.write("z"), 1);
+    file.close();
+    preview.clear();
+    EXPECT_FALSE(verifySnapshot(dir, id, &preview));
+    EXPECT_TRUE(preview.isEmpty());
+}
+TEST_F(SnapshotBuild, LargeWadSnapshotAndWorkingCopyRejectChangedBytes) {
+    QFile wad(req.project.wads.first());
+    ASSERT_TRUE(wad.open(QIODevice::ReadWrite));
+    const auto size = qEnvironmentVariableIsSet("GAMS_STRESS_WAD") ? 64 * 1024 * 1024 : 128 * 1024;
+    ASSERT_TRUE(wad.resize(size));
+    wad.close();
+    QTemporaryDir workspace(root.filePath("copy-XXXXXX"));
+    QDir dir(workspace.path());
+    QList<Error> problems;
+    QElapsedTimer timer;
+    timer.start();
+    const auto frozen = freezeInputs(req.project, {}, dir, {}, problems);
+    const auto capture = timer.nsecsElapsed();
+    ASSERT_TRUE(frozen);
+    ASSERT_TRUE(problems.isEmpty());
+    const auto& snapshot = frozen.value().snapshot;
+    ASSERT_TRUE(materializeSnapshot(snapshot, dir));
+    qInfo("wad_%d_capture_us=%lld stage_us=%lld", size, qlonglong(capture/1000),
+          qlonglong((timer.nsecsElapsed()-capture)/1000));
+    EXPECT_EQ(hashFile(wad.fileName()).value(), hashFile(dir.filePath("brick.wad")).value());
+    QFile changed(dir.filePath("snapshot/brick.wad"));
+    ASSERT_TRUE(changed.open(QIODevice::ReadWrite));
+    ASSERT_TRUE(changed.seek(size - 1));
+    ASSERT_EQ(changed.write("x"), 1);
+    changed.close();
+    EXPECT_FALSE(verifySnapshot(dir, snapshot.id));
+}
 TEST_F(SnapshotBuild, BuildingRevisionDoesNotFollowFurtherDraftEdits) {
     advance("checkpoint_a");
     req.draft = BuildMapRevision::capture(*draft);

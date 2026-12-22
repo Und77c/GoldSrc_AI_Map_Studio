@@ -1,4 +1,5 @@
 #include "services/updates/compiler_install.h"
+#include "services/compiler/bundled.h"
 #include <QtCore/private/qzipwriter_p.h>
 #include <QBuffer>
 #include <QCryptographicHash>
@@ -106,4 +107,62 @@ TEST_F(CompilerInstall, RejectsUnsafeArchiveNamesAndCancellation) {
     EXPECT_FALSE(installCompilerArchive(clean, release, root.path(), adapter));
     EXPECT_TRUE(QDir(root.path()).isEmpty());
 }
+}
+
+TEST_F(CompilerInstall, ManualZipSwitchesBundledDefaultOnlyAfterVerification) {
+    const auto base = compilerInstallRoot(root.path());
+    const auto original = base + "/hltools";
+    ASSERT_TRUE(QDir().mkpath(original));
+    ASSERT_TRUE(QFile::copy(MOCK_PROGRAM, original + "/hltools.exe"));
+    auto adapter = adapterFor(Family::UnifiedHLTools);
+    release.name = "HLTools";
+    const auto data = zip({{"bin/hltools.exe", program}, {"bin/release-help", "test"}});
+    QFile file(root.filePath("browser (1).zip"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_EQ(file.write(data), data.size());
+    file.close();
+    auto prepared = importCompiler(file.fileName(), release, base, adapter);
+    ASSERT_TRUE(prepared) << prepared.error().message.toStdString();
+    const auto bundled = [&] { return bundledCompilerDirectory(adapter->family(), ToolArchitecture::Auto, root.path()); };
+    EXPECT_EQ(bundled(), original);
+    ASSERT_TRUE(publishCompiler(prepared.value(), release, base, *adapter));
+    EXPECT_EQ(bundled(), prepared.value().directory);
+    EXPECT_EQ(activeToolset(adapter->family(), base).version, release.version);
+    EXPECT_TRUE(QFile::exists(original + "/hltools.exe"));
+    EXPECT_EQ(adapter->resolveProgram(Stage::CSG, original), original + "/hltools.exe");
+    EXPECT_TRUE(bundledCompilerDirectory(Family::SDHLT, ToolArchitecture::Auto, root.path()).isEmpty());
+    release.version = "v0.9.0";
+    EXPECT_FALSE(publishCompiler(prepared.value(), release, base, *adapter));
+    ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+    ASSERT_EQ(file.write("X"), 1);
+    file.close();
+    EXPECT_FALSE(importCompiler(file.fileName(), release, base, adapter));
+    EXPECT_EQ(bundled(), prepared.value().directory);
+    ASSERT_TRUE(QFile::remove(bundled() + "/hltools.exe"));
+    EXPECT_EQ(bundled(), original);
+}
+
+TEST_F(CompilerInstall, SdhltDefaultUsesNewResourcesAndRejectsEscapingMarker) {
+    const auto base = compilerInstallRoot(root.path());
+    auto adapter = adapterFor(Family::SDHLT);
+    release.name = "SDHLT";
+    QList<QPair<QString,QByteArray>> files{{"tools/sdhlt.wad", "fixture"}};
+    for (int i = 0; i < 4; ++i) files.append({"tools/Win64/" + adapter->candidates(Stage(i)).first(), program});
+    const auto data = zip(files);
+    auto tools = installCompilerArchive(data, release, base, adapter);
+    ASSERT_TRUE(tools);
+    ASSERT_TRUE(publishCompiler(tools.value(), release, base, *adapter));
+    const auto directory = bundledCompilerDirectory(adapter->family(), ToolArchitecture::Auto, root.path());
+    EXPECT_EQ(directory, tools.value().directory);
+    EXPECT_FALSE(findCompilerResource(compilerResourceDirectories(directory, {}, {}), {"sdhlt.wad"}).isEmpty());
+    const auto shared = QDir(base).filePath("shared");
+    const auto installedWad = findSdhltToolWad(directory, {}, shared);
+    ASSERT_FALSE(installedWad.isEmpty());
+    EXPECT_EQ(findSdhltToolWad(root.filePath("hltools"), {}, shared), installedWad);
+    QFile marker(toolsetMarker(adapter->family(), base));
+    ASSERT_TRUE(marker.open(QIODevice::WriteOnly));
+    marker.write(R"({"directory":"toolset-abcdef/../../outside","version":"v1.0.0"})");
+    marker.close();
+    EXPECT_TRUE(activeToolset(adapter->family(), base).directory.isEmpty());
+    EXPECT_TRUE(findSdhltToolWad(root.filePath("hltools"), {}, shared).isEmpty());
 }

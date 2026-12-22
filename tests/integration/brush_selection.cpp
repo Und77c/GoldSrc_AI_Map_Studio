@@ -1,4 +1,6 @@
 #include "apps/desktop/brush_selection.h"
+#include "apps/desktop/qa_trace.h"
+#include "apps/desktop/vertex_lookup.h"
 #include "core/map_core/document_edit.h"
 #include "core/map_core/map_copy.h"
 #include <QTemporaryDir>
@@ -634,7 +636,7 @@ TEST(BrushSelection, StressGridDragNudgeAndDuplicate) {
                 QMetaObject::invokeMethod(dialog,"accept",Qt::QueuedConnection);
             });
             choose.start(10);
-            QTest::keyClick(top,Qt::Key_S,Qt::ControlModifier);
+            QTest::keyClick(top,Qt::Key_S,Qt::ControlModifier|Qt::ShiftModifier);
             QApplication::processEvents();
             elapsed("saveReturn");
             ASSERT_TRUE(QTest::qWaitFor([&] { return QFileInfo::exists(output) || (!pending() && !opened); },30000));
@@ -2311,6 +2313,576 @@ TEST(BrushSelection, GridBoundaryFollowsWorkspaceSizeInAllThreePlanes) {
         }
     }
 }
+TEST(BrushSelection, VertexLookupPreservesOrderAcrossCellBoundariesAndTolerances) {
+    QList<QVector3D> expected;
+    VertexLookup lookup;
+    auto pick = [](auto a,auto b) { return (a-b).lengthSquared()<.0001f; };
+    auto reshape = [](auto a,auto b) { return (a-b).lengthSquared()<=.008f*.008f; };
+    for (int i=-70;i<=70;++i) {
+        const QVector3D point(i+.499f, -.501f, .501f);
+        for (const auto v : {point,point+QVector3D(.002f,.002f,-.002f),point+QVector3D(.1f,0,0)}) {
+            lookup.appendUnique(v,pick);
+            if (std::none_of(expected.cbegin(),expected.cend(),[&](auto q){return pick(q,v);}))
+                expected.append(v);
+        }
+        EXPECT_TRUE(lookup.contains(point+QVector3D(.009f,0,0),pick));
+        EXPECT_FALSE(lookup.contains(point+QVector3D(.009f,0,0),reshape));
+        EXPECT_TRUE(lookup.contains(point+QVector3D(.005f,0,0),reshape));
+    }
+    EXPECT_EQ(std::move(lookup).takePoints(),expected);
+}
+TEST(BrushSelection, SelectedCornerAndMidpointStayAboveTheOtherBrushAtBothDepths) {
+    Window w;
+    w.resize(1600,960);
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-48,-32,-64},{48,32,-32},"LOW"));
+    ASSERT_TRUE(draft.addBox({-48,-32,32},{48,32,64},"HIGH"));
+    studio->refreshDraft();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* tool = editor->findChild<QComboBox*>("editorTool");
+    ASSERT_TRUE(top && tool);
+    tool->setCurrentIndex(0);
+    QApplication::processEvents();
+    editor->frame();
+    QTest::mousePress(top,Qt::LeftButton,{},QPoint(4,4));
+    QTest::mouseRelease(top,Qt::LeftButton,{},top->rect().bottomRight()-QPoint(4,4));
+    tool->setCurrentIndex(4);
+    QApplication::processEvents();
+    editor->frame();
+    const auto scale = std::clamp(.82f*std::min(top->width()/256.f,top->height()/128.f),.01f,2.f);
+    const QPoint corner(qRound(top->width()*.5+48*scale),qRound(top->height()*.5+32*scale));
+    const QPoint midpoint(qRound(top->width()*.5),corner.y());
+    const auto color = [&](QPoint pt) {
+        const auto image = top->grab().toImage();
+        return image.pixel(pt*image.devicePixelRatio());
+    };
+    const auto original = draft.document().originalBytes();
+    const auto red = qRgb(246,84,82);
+    for (const auto pt : {corner,midpoint}) {
+        const auto unselected = color(pt);
+        ASSERT_NE(unselected,red);
+        for (auto modifier : {Qt::AltModifier,Qt::NoModifier,Qt::ShiftModifier}) {
+            SCOPED_TRACE(int(modifier));
+            QTest::mousePress(top,Qt::LeftButton,modifier,pt);
+            EXPECT_EQ(color(pt),red);
+            QTest::mouseRelease(top,Qt::LeftButton,modifier,pt);
+            EXPECT_EQ(color(pt),red);
+            QTest::mouseClick(top,Qt::LeftButton,modifier|Qt::ControlModifier,pt);
+            EXPECT_EQ(color(pt),unselected);
+        }
+    }
+    QTest::mouseClick(top,Qt::LeftButton,Qt::AltModifier,corner);
+    QTest::keyClick(top,Qt::Key_Escape);
+    EXPECT_NE(color(corner),red);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+// Opt-in full-map stress run. See docs/qa/vertex-stress-1220.md for the
+// synthetic 66-column grid. A fresh process is used for each input view.
+TEST(BrushSelection, FullMapVertexDragFromGridAndPerspective) {
+    const auto grid = qEnvironmentVariable("GAMS_VERTEX_STRESS");
+    if (grid.isEmpty()) GTEST_SKIP() << "Requires the synthetic vertex stress grid";
+    const bool perspective = qEnvironmentVariable("GAMS_VERTEX_VIEW")=="3D";
+    const int side = qEnvironmentVariableIntValue("GAMS_VERTEX_SIDE");
+    ASSERT_TRUE(side==0 || side==8 || side==16 || side==32 || side==67);
+    QString renderer;
+    Window w;
+    w.resize(1600,960);
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    editor->reportWalkRenderer = [&](const QString& name) { renderer = name; };
+    w.show();
+    QApplication::processEvents();
+    ASSERT_TRUE(studio->openMap(grid));
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    auto* tool = editor->findChild<QComboBox*>("editorTool");
+    auto* step = editor->findChild<QComboBox*>("editorGrid");
+    ASSERT_TRUE(top && camera && tool && step);
+    auto& draft = *studio->activeDraft();
+    const auto bytes = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    const auto before = editor->brushScene().brushes;
+    ASSERT_EQ(before.size(),4363);
+    const auto origin = before.first().low;
+    ASSERT_EQ(origin,QVector3D(-3328,-2816,0));
+    const int expected = side==67 ? int(before.size()) : side ? side*side : 1;
+    tool->setCurrentIndex(0);
+    step->setCurrentText("64");
+    editor->frame();
+    QTest::qWait(100);
+    QTest::mousePress(top,Qt::LeftButton,{},QPoint(4,4));
+    QTest::mouseRelease(top,Qt::LeftButton,{},top->rect().bottomRight()-QPoint(4,4));
+    QTest::qWait(100);
+    const auto labels = editor->findChildren<QLabel*>();
+    ASSERT_TRUE(std::any_of(labels.cbegin(),labels.cend(),[](const auto* label) {
+        return label->text().contains("4363");
+    }));
+    tool->setCurrentIndex(4);
+    QApplication::processEvents();
+    editor->frame();
+    constexpr float distance = 1792;
+    editor->setPerspectivePose(origin+QVector3D(0,-distance,distance),90,-45,90);
+    QTest::qWait(250);
+    ASSERT_TRUE(renderer.contains("Vulkan"));
+    ASSERT_EQ(step->currentText(),"64");
+    const auto scale = .82*std::min(top->width()/2096.,top->height()/2128.);
+    const QPointF first((top->width()-2096*scale)*.5,(top->height()+2128*scale)*.5);
+    if (side) {
+        const QPoint from(4,top->height()-4);
+        const auto to = side==67 ? QPoint(top->width()-4,4)
+                                 : (first+QPointF(1,-1)*((side*32-8)*scale)).toPoint();
+        QTest::mousePress(top,Qt::LeftButton,{},from);
+        QElapsedTimer marquee;
+        marquee.start();
+        QTest::mouseRelease(top,Qt::LeftButton,{},to);
+        QApplication::processEvents();
+        qInfo() << "marquee-us" << marquee.nsecsElapsed()/1000;
+    }
+    auto* pane = perspective ? camera : top;
+    const QPointF start = perspective ? QPointF(pane->width()*.5,pane->height()*.5) : first;
+    const auto pixels = perspective ? pane->width()*.5/(distance*std::sqrt(2.)) : scale;
+    const auto modifiers = perspective ? Qt::NoModifier : Qt::AltModifier;
+    auto send = [&](QEvent::Type type,QPointF point) {
+        QMouseEvent mouse(type,point,pane->mapToGlobal(point),
+                          type==QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type==QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,modifiers);
+        QApplication::sendEvent(pane,&mouse);
+    };
+    struct PaintClock final : QObject {
+        QElapsedTimer clock;
+        QList<qint64> paints;
+        bool eventFilter(QObject*,QEvent* event) override {
+            if (event->type()==QEvent::Paint) paints.append(clock.nsecsElapsed()/1000);
+            return false;
+        }
+    } timer;
+    qInfo() << "stress" << renderer << "top" << top->size() << "camera" << camera->size()
+            << "vertices" << (side ? expected*8 : 1) << "start" << start << "pixels" << pixels;
+    if (!side && qEnvironmentVariableIsSet("GAMS_VERTEX_REPICK")) {
+        // Dense overlapping markers. Leaving a corner must expose the same
+        // neighbours as before the first pick, even after a cancelled drag.
+        const auto clean = pane->grab().toImage();
+        const auto other = start+QPointF(512*pixels,0);
+        const auto region = QRect((start*clean.devicePixelRatio()).toPoint(),QSize(1,1))
+                                .adjusted(-10,-10,10,10);
+        for (int i=0;i<3;++i) {
+            send(QEvent::MouseButtonPress,start);
+            send(QEvent::MouseButtonRelease,start);
+            EXPECT_EQ(pane->grab().toImage().pixel(region.center()),qRgb(246,84,82));
+            send(QEvent::MouseButtonPress,other);
+            EXPECT_EQ(pane->grab().toImage().copy(region),clean.copy(region));
+            send(QEvent::MouseMove,other-QPointF(64*pixels,0));
+            QApplication::processEvents();
+            QTest::keyClick(pane,Qt::Key_Escape);
+            send(QEvent::MouseButtonRelease,other);
+            EXPECT_EQ(pane->grab().toImage().copy(region),clean.copy(region));
+            ASSERT_EQ(draft.revision(),revision);
+        }
+    }
+    timer.clock.start();
+    send(QEvent::MouseButtonPress,start);
+    const auto press = timer.clock.nsecsElapsed()/1000;
+    QApplication::processEvents();
+    qInfo() << "press-us" << press << timer.clock.nsecsElapsed()/1000;
+    struct Sample { qint64 event, total; };
+    QList<Sample> samples;
+    QPointF stop;
+    pane->installEventFilter(&timer);
+    timer.clock.restart();
+    for (int units : {64,128,192,256,192,128,64,128,192,256,192,128}) {
+        stop = start-QPointF(units*pixels,0);
+        ASSERT_TRUE(QRectF(pane->rect()).contains(stop));
+        const auto begin = timer.clock.nsecsElapsed()/1000;
+        send(QEvent::MouseMove,stop);
+        const auto handled = timer.clock.nsecsElapsed()/1000;
+        QApplication::processEvents();
+        samples.append({handled-begin,timer.clock.nsecsElapsed()/1000-begin});
+        ASSERT_EQ(draft.revision(),revision);
+    }
+    pane->removeEventFilter(&timer);
+    for (const auto& s : std::as_const(samples)) qInfo() << "move-us" << s.event << s.total;
+    for (int i=1;i<timer.paints.size();++i) qInfo() << "paint-gap-us" << timer.paints[i]-timer.paints[i-1];
+    EXPECT_GE(timer.paints.size(),samples.size());
+    const auto pixel = (stop*pane->devicePixelRatioF()).toPoint();
+    // An extra run with no capture measures a drop immediately after
+    // painting. The regular comparison still checks the preview centre.
+    if (!qEnvironmentVariableIsSet("GAMS_VERTEX_NO_GRAB")) {
+        const auto preview = pane->grab().toImage();
+        const auto center = preview.pixel(pixel);
+        const int radius = qFloor(3*preview.devicePixelRatio());
+        const auto area = QRect(pixel,pixel).adjusted(-radius,-radius,radius,radius).intersected(preview.rect());
+        int red = 0;
+        for (int y=area.top();y<=area.bottom();++y)
+            for (int x=area.left();x<=area.right();++x)
+                if (preview.pixel(x,y)==qRgb(246,84,82)) ++red;
+        qInfo() << "marker" << center << "red-pixels" << red;
+        EXPECT_EQ(center,qRgb(246,84,82));
+        EXPECT_GT(red,0);
+        const auto imagePath = qEnvironmentVariable("GAMS_VERTEX_STRESS_IMAGE");
+        if (!imagePath.isEmpty()) EXPECT_TRUE(preview.save(imagePath));
+    }
+    const int hold = qBound(0,qEnvironmentVariableIntValue("GAMS_VERTEX_HOLD_MS"),1000);
+    if (hold) QTest::qWait(hold);
+    ASSERT_EQ(draft.revision(),revision);
+    timer.clock.restart();
+    send(QEvent::MouseButtonRelease,stop);
+    const auto release = timer.clock.nsecsElapsed()/1000;
+    QApplication::processEvents();
+    qInfo() << "release-us" << release << timer.clock.nsecsElapsed()/1000;
+    ASSERT_EQ(draft.revision(),revision+1);
+    timer.clock.restart();
+    const auto firstPaint = pane->grab().toImage();
+    qInfo() << "repaint-us" << timer.clock.nsecsElapsed()/1000;
+    EXPECT_EQ(firstPaint.pixel(pixel),qRgb(246,84,82));
+    const auto dropImage = qEnvironmentVariable("GAMS_VERTEX_DROP_IMAGE");
+    if (!dropImage.isEmpty()) EXPECT_TRUE(firstPaint.save(dropImage));
+    const auto& after = editor->brushScene().brushes;
+    ASSERT_EQ(after.size(),before.size());
+    int changed = 0;
+    for (int i=0;i<after.size();++i) {
+        const bool moving = side ? i%66<side && i/66<side : i==0;
+        const auto delta = moving ? QVector3D(-128,0,0) : QVector3D{};
+        ASSERT_EQ(after[i].low,before[i].low+delta) << i;
+        ASSERT_EQ(after[i].high,before[i].high+(side ? delta : QVector3D{})) << i;
+        if (after[i].low!=before[i].low) ++changed;
+    }
+    EXPECT_EQ(changed,expected);
+    qInfo() << "changed" << changed << draft.document().sha256();
+    if (side==67) {
+        // Start a second whole-map drag from the new revision, outside
+        // the timed run. Cancelling must discard only this preview.
+        const auto committed = draft.document().originalBytes();
+        timer.clock.restart();
+        send(QEvent::MouseButtonPress,stop);
+        send(QEvent::MouseMove,start);
+        QApplication::processEvents();
+        qInfo() << "restart-us" << timer.clock.nsecsElapsed()/1000;
+        const auto again = pane->grab().toImage();
+        EXPECT_EQ(again.pixel((start*again.devicePixelRatio()).toPoint()),qRgb(246,84,82));
+        if (hold) QTest::qWait(hold);
+        EXPECT_EQ(draft.revision(),revision+1);
+        QTest::keyClick(pane,Qt::Key_Escape);
+        send(QEvent::MouseButtonRelease,start);
+        EXPECT_EQ(draft.revision(),revision+1);
+        EXPECT_EQ(draft.document().originalBytes(),committed);
+        if (qEnvironmentVariableIsSet("GAMS_VERTEX_RELEASE_JUMP")) {
+            // Re-select all corners. The final pointer position arrives
+            // only in the release event, after painting another offset.
+            const QPoint from(4,top->height()-4);
+            QTest::mousePress(top,Qt::LeftButton,{},from);
+            QTest::mouseRelease(top,Qt::LeftButton,{},QPoint(top->width()-4,4));
+            QApplication::processEvents();
+            send(QEvent::MouseButtonPress,stop);
+            send(QEvent::MouseMove,start);
+            QApplication::processEvents();
+            if (hold) QTest::qWait(hold);
+            ASSERT_EQ(draft.revision(),revision+1);
+            const auto end = start-QPointF(64*pixels,0);
+            timer.clock.restart();
+            send(QEvent::MouseButtonRelease,end);
+            QApplication::processEvents();
+            qInfo() << "jump-us" << timer.clock.nsecsElapsed()/1000;
+            ASSERT_EQ(draft.revision(),revision+2);
+            const auto released = pane->grab().toImage();
+            EXPECT_EQ(released.pixel((end*released.devicePixelRatio()).toPoint()),qRgb(246,84,82));
+            const auto& moved = editor->brushScene().brushes;
+            ASSERT_EQ(moved.size(),before.size());
+            for (qsizetype i=0;i<moved.size();++i) {
+                ASSERT_EQ(moved[i].low,before[i].low-QVector3D(64,0,0)) << i;
+                ASSERT_EQ(moved[i].high,before[i].high-QVector3D(64,0,0)) << i;
+            }
+            editor->undo(false);
+            EXPECT_EQ(draft.document().originalBytes(),committed);
+        }
+    }
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),bytes);
+}
+
+TEST(BrushSelection, VertexViewsKeepSharedGeometryWhileZoomingAndPicking) {
+    const auto grid = qEnvironmentVariable("GAMS_VERTEX_GRID");
+    QString renderer;
+    Window w;
+    w.resize(1600,960);
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    editor->reportWalkRenderer = [&](const QString& value) { renderer = value; };
+    w.show();
+    QApplication::processEvents();
+    if (grid.isEmpty()) {
+        ASSERT_TRUE(studio->activeDraft()->addBox({-96,-32,0},{-32,32,64},"GRID"));
+        ASSERT_TRUE(studio->activeDraft()->addBox({32,-32,0},{96,32,64},"GRID"));
+        studio->refreshDraft();
+    } else {
+        ASSERT_TRUE(studio->openMap(grid));
+    }
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* tool = editor->findChild<QComboBox*>("editorTool");
+    ASSERT_TRUE(top && tool);
+    tool->setCurrentIndex(0);
+    editor->frame();
+    top->setFocus();
+    QTest::qWait(80);
+    const auto revision = studio->activeDraft()->revision();
+    const auto count = editor->brushScene().brushes.size();
+    const bool wallOwner = !grid.isEmpty() && qEnvironmentVariableIsSet("GAMS_VERTEX_OWNER");
+    const auto& owners = studio->activeDraft()->document().entities();
+    if (wallOwner) {
+        ASSERT_EQ(owners.size(),2);
+        ASSERT_EQ(count,owners.last().brushes.size());
+    } else ASSERT_EQ(count,owners.first().brushes.size());
+    const bool focusSingle = !grid.isEmpty() && qEnvironmentVariableIsSet("GAMS_FOCUS_SINGLE") &&
+                             qEnvironmentVariableIsSet("GAMS_VERTEX_DRAG");
+    if (!focusSingle) {
+        QTest::mousePress(top,Qt::LeftButton,{},QPoint(4,4));
+        QTest::mouseRelease(top,Qt::LeftButton,{},top->rect().bottomRight()-QPoint(4,4));
+        QTest::qWait(80);
+    }
+    if (!grid.isEmpty() && !focusSingle) {
+        const auto labels = editor->findChildren<QLabel*>();
+        ASSERT_TRUE(std::any_of(labels.cbegin(),labels.cend(),[&](const auto* label) {
+            return label->text().contains(QString::number(count));
+        }));
+    }
+    const auto shared = editor->brushScene().brushes;
+    QElapsedTimer clock;
+    clock.start();
+    tool->setCurrentIndex(4);
+    const auto switchUs = clock.nsecsElapsed()/1000;
+    QApplication::processEvents();
+    qInfo() << "vertex-entry-us" << clock.nsecsElapsed()/1000 << "switch" << switchUs
+            << "brushes" << count << renderer << top->size();
+    if (QApplication::platformName()=="windows") ASSERT_TRUE(renderer.contains("Vulkan"));
+    auto digest = [](const QImage& image) {
+        return QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(image.constBits()),
+                                                      image.sizeInBytes()),QCryptographicHash::Sha256).toHex();
+    };
+    // At high DPI the wrapped tool help can resize the grid. Fit the same
+    // geometry to its final dimensions before comparing two stationary frames.
+    QApplication::processEvents();
+    editor->frame();
+    QTest::qWait(250);
+    const auto first = top->grab().toImage();
+    auto marker = [](const QImage& image, QRgb color) {
+        for (int y=0;y<image.height();++y)
+            for (int x=0;x<image.width();++x)
+                if (image.pixel(x,y)==color) return QPoint(x,y)/image.devicePixelRatio();
+        return QPoint();
+    };
+    auto hit = marker(first,qRgb(255,219,73));
+    // At overview scale the white corners can cover every yellow midpoint.
+    if (!grid.isEmpty()) {
+        const auto low = shared.first().low;
+        QVector3D high = low;
+        for (const auto& brush : shared)
+            for (int axis=0;axis<3;++axis) high[axis]=std::max(high[axis],brush.high[axis]);
+        const auto span = high-low;
+        const auto scale = .82f*std::min(top->width()/span.x(),top->height()/span.y());
+        hit = QPoint(qRound((top->width()-span.x()*scale)*.5), qRound((top->height()+span.y()*scale)*.5));
+    }
+    ASSERT_FALSE(hit.isNull());
+    EXPECT_TRUE(shared.isSharedWith(editor->brushScene().brushes));
+    if (!grid.isEmpty() && qEnvironmentVariableIsSet("GAMS_VERTEX_DRAG")) {
+        // The 66-column fixture has a vertical edge near the middle. Shift
+        // grabs both endpoints. Time real widget events including all panes.
+        ASSERT_EQ(count,4363);
+        constexpr int index = 33*66+33;
+        const auto low = shared.first().low;
+        QVector3D high = low;
+        for (const auto& brush : shared)
+            for (int axis=0;axis<3;++axis) high[axis]=std::max(high[axis],brush.high[axis]);
+        const auto span = high-low;
+        const auto scale = .82f*std::min(top->width()/span.x(),top->height()/span.y())*std::pow(1.25f,10.f);
+        const QPointF middle(top->width()*.5,top->height()*.5);
+        QWheelEvent zoom(middle,top->mapToGlobal(middle),{},QPoint(0,1200),
+                         Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QApplication::sendEvent(top,&zoom);
+        auto* step = editor->findChild<QComboBox*>("editorGrid");
+        ASSERT_TRUE(step);
+        step->setCurrentText("8");
+        editor->setPerspectivePose({-3600,-3100,490},37,-18,85);
+        QTest::qWait(250);
+        const auto bytes = studio->activeDraft()->document().originalBytes();
+        const auto corner = shared.at(index).low;
+        const auto diff = corner-(low+high)*.5f;
+        const auto start = (middle+QPointF(diff.x(),-diff.y())*scale).toPoint();
+#ifdef GAMS_QA_TRACE
+        auto* traceCamera = editor->findChild<QWidget*>("cameraView");
+        ASSERT_TRUE(traceCamera);
+        QaTrace dragTrace(traceCamera);
+        if (qEnvironmentVariableIsSet("GAMS_MEASURE_DETAILED_TRACE")) {
+            ASSERT_TRUE(dragTrace.start(QaTrace::directory()));
+            qInfo().noquote() << "drag_path" << dragTrace.filePath();
+        }
+#endif
+#ifdef GAMS_QA_TRACE
+        if (qEnvironmentVariableIsSet("GAMS_FOCUS_SINGLE")) {
+            ASSERT_TRUE(qEnvironmentVariableIsSet("GAMS_MEASURE_DETAILED_TRACE"));
+            tool->setCurrentIndex(0);
+            QTest::keyClick(top,Qt::Key_Escape);
+            QTest::mouseClick(top,Qt::LeftButton,{},start+QPoint(1,-1));
+            tool->setCurrentIndex(4);
+            QTest::qWait(200);
+            auto* picker = traceCamera->findChild<QComboBox*>("viewportModePicker");
+            ASSERT_TRUE(picker);
+            for (int i=0;i<12;++i) {
+                clock.restart();
+                editor->setPerspectivePose({-3600,-3100,490},float(37+i),-18,85);
+                for (auto id : {"topView","frontView","sideView"}) editor->findChild<QWidget*>(id)->repaint();
+                qInfo() << "single-grid-us" << clock.nsecsElapsed()/1000 << digest(top->grab().toImage());
+            }
+            for (int mode : {9,10,9,10}) {
+                clock.restart();
+                picker->activated(picker->findData(mode));
+                traceCamera->repaint();
+                qInfo() << "light-switch-us" << mode << clock.nsecsElapsed()/1000;
+                QTest::qWait(450);
+                traceCamera->repaint();
+            }
+            dragTrace.stop();
+            QFile recorded(dragTrace.filePath());
+            ASSERT_TRUE(recorded.open(QIODevice::ReadOnly));
+            const auto data = recorded.readAll();
+            EXPECT_TRUE(data.contains("\"selected\":1,"));
+            EXPECT_TRUE(data.contains("light_setup_ms"));
+            EXPECT_TRUE(data.contains("grid_reason"));
+            EXPECT_TRUE(data.contains("light_state\":\"ready"));
+            return;
+        }
+#endif
+        QTest::mousePress(top,Qt::LeftButton,Qt::ShiftModifier,start);
+        QApplication::processEvents();
+        QPoint stop;
+        for (int i=1;i<=12;++i) {
+            stop = start-QPoint(qRound(8*i*scale),0);
+            QMouseEvent move(QEvent::MouseMove,stop,top->mapToGlobal(stop),Qt::NoButton,
+                             Qt::LeftButton,Qt::ShiftModifier);
+            clock.restart();
+            QApplication::sendEvent(top,&move);
+            const auto eventUs = clock.nsecsElapsed()/1000;
+            QApplication::processEvents();
+            qInfo() << "drag-us" << clock.nsecsElapsed()/1000 << "event" << eventUs << i;
+            EXPECT_EQ(studio->activeDraft()->revision(),revision);
+            if (i==6 || i==12) {
+                const auto preview = top->grab().toImage();
+                EXPECT_EQ(preview.pixel(stop*preview.devicePixelRatio()),qRgb(246,84,82));
+                qInfo() << "drag-image" << i << digest(preview);
+            }
+        }
+        clock.restart();
+        QTest::mouseRelease(top,Qt::LeftButton,Qt::ShiftModifier,stop);
+        const auto releaseUs = clock.nsecsElapsed()/1000;
+        QApplication::processEvents();
+        qInfo() << "commit-us" << clock.nsecsElapsed()/1000 << "event" << releaseUs;
+        ASSERT_EQ(studio->activeDraft()->revision(),revision+1);
+        ASSERT_EQ(editor->brushScene().brushes.size(),count);
+        EXPECT_EQ(editor->brushScene().brushes.at(index).low,corner-QVector3D(96,0,0));
+        qInfo() << "drag-result" << studio->activeDraft()->document().sha256() << digest(top->grab().toImage());
+        for (const auto& item : editor->brushScene().brushes)
+            ASSERT_EQ(item.sourceDigest,studio->activeDraft()->document().sha256());
+#ifdef GAMS_QA_TRACE
+        if (qEnvironmentVariableIsSet("GAMS_MEASURE_DETAILED_TRACE")) {
+            dragTrace.stop();
+            QFile recorded(dragTrace.filePath());
+            ASSERT_TRUE(recorded.open(QIODevice::ReadOnly));
+            const auto data = recorded.readAll();
+            EXPECT_TRUE(data.contains("vertex_hit") && data.contains("vertex_reshape"));
+            EXPECT_TRUE(data.contains("rewrite_brush_spans") && data.contains("publish_undo_history"));
+            EXPECT_TRUE(data.contains(wallOwner ? "local_entities" : "local_world") && data.contains("install_vertex_scene"));
+            EXPECT_TRUE(data.contains("changed_brushes") && data.contains("face_count_changes"));
+        }
+#endif
+        // At -96 another column coincides with the dropped edge. Move it
+        // again and cancel. Neither the new spot nor its red marker survives.
+        const auto committed = studio->activeDraft()->document().originalBytes();
+        const auto next = stop+QPoint(0,qRound(24*scale));
+        QTest::mousePress(top,Qt::LeftButton,Qt::ShiftModifier,stop);
+        QMouseEvent move(QEvent::MouseMove,next,top->mapToGlobal(next),Qt::NoButton,
+                         Qt::LeftButton,Qt::ShiftModifier);
+        QApplication::sendEvent(top,&move);
+        const auto again = top->grab().toImage();
+        EXPECT_EQ(again.pixel(next*again.devicePixelRatio()),qRgb(246,84,82));
+        EXPECT_NE(again.pixel(stop*again.devicePixelRatio()),qRgb(246,84,82));
+        QTest::keyClick(top,Qt::Key_Escape);
+        QTest::mouseRelease(top,Qt::LeftButton,Qt::ShiftModifier,next);
+        EXPECT_TRUE(marker(top->grab().toImage(),qRgb(246,84,82)).isNull());
+        EXPECT_EQ(studio->activeDraft()->document().originalBytes(),committed);
+        EXPECT_EQ(studio->activeDraft()->revision(),revision+1);
+        editor->undo(false);
+        EXPECT_EQ(studio->activeDraft()->document().originalBytes(),bytes);
+        return;
+    }
+    const auto center = top->rect().center();
+    const int steps = grid.isEmpty() ? 1 : 12;
+    for (int i=0;i<2*steps;++i) {
+        QWheelEvent wheel(center,top->mapToGlobal(center),{},QPoint(0,i<steps ? 120 : -120),
+                          Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        clock.restart();
+        QApplication::sendEvent(top,&wheel);
+        const auto image = top->grab().toImage();
+        const auto us = clock.nsecsElapsed()/1000;
+        qInfo() << "vertex-zoom-us" << us << i << digest(image);
+    }
+    editor->frame();
+    QTest::qWait(250); // Let the 150 ms navigation detail timer restore the stationary grid.
+    const auto restored = top->grab().toImage();
+    EXPECT_EQ(first,restored);
+    if (!grid.isEmpty()) {
+        auto* camera = editor->findChild<QWidget*>("cameraView");
+        ASSERT_TRUE(camera);
+        for (int i=0;i<12;++i) {
+            clock.restart();
+            editor->setPerspectivePose({-3600,-3100,490},31+i,-18,85);
+            const auto image = camera->grab().toImage();
+            const auto us = clock.nsecsElapsed()/1000;
+            qInfo() << "vertex-camera-us" << us << i << digest(image);
+        }
+    }
+    const auto beforePick = editor->brushScene().brushes;
+    // Even at overview scale the picked corner must be visible at the click.
+    for (int i=0;i<(grid.isEmpty() ? 1 : 20);++i) {
+        clock.restart();
+        QTest::mouseClick(top,Qt::LeftButton,{},hit);
+        qInfo() << "vertex-pick-us" << clock.nsecsElapsed()/1000;
+    }
+    EXPECT_TRUE(beforePick.isSharedWith(editor->brushScene().brushes));
+    clock.restart();
+    const auto picked = top->grab().toImage();
+    qInfo() << "vertex-picked-paint-us" << clock.nsecsElapsed()/1000;
+    if (!grid.isEmpty()) EXPECT_EQ(picked.pixel(hit*picked.devicePixelRatio()),qRgb(246,84,82));
+    if (auto out=qEnvironmentVariable("GAMS_VERTEX_IMAGES"); !out.isEmpty()) {
+        qInfo() << "vertex-hit" << hit << top->size();
+        ASSERT_TRUE(first.save(out+"-first.png"));
+        ASSERT_TRUE(restored.save(out+"-restored.png"));
+        ASSERT_TRUE(picked.save(out+"-picked.png"));
+    }
+    EXPECT_FALSE(marker(picked,qRgb(246,84,82)).isNull());
+    qInfo() << "vertex-images" << digest(first) << digest(picked);
+    if (!grid.isEmpty() && top->height()<250) {
+        QWheelEvent wheel(hit,top->mapToGlobal(hit),{},QPoint(0,120*9),
+                          Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QApplication::sendEvent(top,&wheel);
+        EXPECT_FALSE(marker(top->grab().toImage(),qRgb(246,84,82)).isNull());
+        editor->frame();
+    }
+    // In the two-box fixture the first yellow edge and the top-left
+    // quadrant select the same projected points. Include the second box.
+    const auto end = grid.isEmpty() ? top->rect().bottomRight()-QPoint(4,4) : center;
+    QTest::mousePress(top,Qt::LeftButton,{},QPoint(4,4));
+    clock.restart();
+    QTest::mouseRelease(top,Qt::LeftButton,{},end);
+    const auto releaseUs = clock.nsecsElapsed()/1000;
+    const auto region = top->grab().toImage();
+    const auto regionUs = clock.nsecsElapsed()/1000;
+    EXPECT_FALSE(marker(region,qRgb(246,84,82)).isNull());
+    EXPECT_NE(region,picked);
+    qInfo() << "vertex-region-us" << regionUs << releaseUs << digest(region);
+    EXPECT_EQ(studio->activeDraft()->revision(),revision);
+}
 TEST(BrushSelection, AppliedViewOptionsControlGridDragMarqueeAndVertexNudge) {
     Window w;
     w.resize(1240, 800);
@@ -2334,6 +2906,16 @@ TEST(BrushSelection, AppliedViewOptionsControlGridDragMarqueeAndVertexNudge) {
     auto xy = [&](int x, int y) {
         return QPoint(qRound(top->width()*.5 + (x-35)*scale),qRound(top->height()*.5 - (y-37)*scale));
     };
+    // In a small high-DPI pane one grid step may be shorter than Qt's
+    // drag threshold. Keep the same world coordinates and zoom in first.
+    if ((xy(51,37)-xy(35,37)).manhattanLength()<QApplication::startDragDistance()) {
+        const QPointF center(top->width()*.5,top->height()*.5);
+        QWheelEvent wheel(center,top->mapToGlobal(center),{},QPoint(0,240),
+                          Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);
+        QApplication::sendEvent(top,&wheel);
+        scale *= 1.25f*1.25f;
+    }
+    ASSERT_GE((xy(51,37)-xy(35,37)).manhattanLength(),QApplication::startDragDistance());
     const auto unselected = camera->grab().toImage();
     QTest::mouseClick(top,Qt::LeftButton,{},xy(35,37));
     ASSERT_NE(camera->grab().toImage(),unselected);

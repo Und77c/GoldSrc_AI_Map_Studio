@@ -1,4 +1,5 @@
 #include "map_workspace.h"
+#include "qa_trace.h"
 #include "ui_language.h"
 #include "bsp_page.h"
 #include "bsp_assets.h"
@@ -367,6 +368,9 @@ void MapWorkspace::display(QMainWindow* document) {
     setWindowTitle(document->windowTitle());
     setWindowModified(activeDocument() && activeDocument()->mapDirty);
     layout->revealDocument();
+#ifdef GAMS_QA_TRACE
+    if (QaTrace::forWidget(this)) QaTrace::follow(this,document,layout->allViews());
+#endif
     area->setActiveSubWindow(layout->mapWindow());
     // Paste is bound to a map viewport. A tab click must be enough to receive Ctrl+V.
     if (fromBsp && activeDocument()) {

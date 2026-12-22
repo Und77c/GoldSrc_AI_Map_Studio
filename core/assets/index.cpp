@@ -24,6 +24,9 @@ bool safe(QString s) {
            !s.contains(QChar(0));
 }
 QString kind(const QString& p) { return QFileInfo(p).suffix().toUpper(); }
+QString mapText(QByteArrayView raw) {
+    return raw.isValidUtf8() ? QString::fromUtf8(raw) : QString::fromLocal8Bit(raw);
+}
 QString leaf(QString p) { return p.replace('\\', '/').section('/', -1); }
 QString entityModelProblem(const mdl::Model& model) {
     if (model.parts.isEmpty() && !model.textures.isEmpty())
@@ -231,6 +234,15 @@ struct Builder {
         auto hits = lookup("sound/" + soundName);
         if (hits.isEmpty())
             hits = lookup(soundName);
+        if (!hits.isEmpty() && hits.first().problem.isEmpty()) {
+            const int id = hits.first().file;
+            if (!expanded.contains(id)) {
+                expanded.insert(id);
+                const auto valid = validateWave(out.files[id].path);
+                if (!valid) out.files[id].issue = valid.error().message;
+                hits.first() = candidate(id);
+            }
+        }
         add(stage, "WAV", soundName, site, hits, safe(soundName) ? QString() : "Invalid");
     }
     void modelRef(QString stage, QString value, QString site, int modelCount = -1) {
@@ -341,7 +353,7 @@ struct Builder {
             int j = 0;
             for (const auto& field : e.pairs) {
                 auto key = QString::fromLatin1(doc.view(field.key)),
-                     value = QString::fromLatin1(doc.view(field.value));
+                     value = mapText(doc.view(field.value));
                 auto site = QString("entity %1 (%2) · pair %3 · byte %4")
                                 .arg(i)
                                 .arg(classname)
@@ -421,7 +433,10 @@ struct Builder {
             ++out.deferredFiles;
             if (remaining >= 0) remaining -= file.bytes;
         }
-        if (remaining >= 0) {
+        // A live map only needs evidence for its dependencies. Standalone folder
+        // browsing and archived builds retain their full fingerprint policy.
+        const bool liveMap = out.buildId.isEmpty() && (!out.mapHash.isEmpty() || !out.bspHash.isEmpty());
+        if (!liveMap && remaining >= 0) {
             for (int i = 0; i < out.files.size(); ++i) fingerprint(i);
             out.deferredFiles = 0;
         } else if (!out.buildId.isEmpty()) {
@@ -609,8 +624,7 @@ QList<Error> checkEntityResources(const MapDocument& map, const QStringList& roo
             if (map.view(pair.key) == "classname") { cls = QString::fromLatin1(map.view(pair.value)); break; }
         for (const auto& pair : entity.pairs) {
             const QString key = QString::fromLatin1(map.view(pair.key));
-            const auto raw = map.view(pair.value);
-            QString value = raw.isValidUtf8() ? QString::fromUtf8(raw) : QString::fromLocal8Bit(raw);
+            QString value = mapText(map.view(pair.value));
             value.replace('\\', '/');
             const auto sound = soundReference(fgd, cls, key, value);
             if (sound.isEmpty() && (!assetField(fgd, cls, key) || (kind(value) != "MDL" && kind(value) != "SPR"))) continue;

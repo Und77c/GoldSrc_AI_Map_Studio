@@ -9,6 +9,7 @@
 #include <QThreadPool>
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 
 namespace gams {
@@ -20,9 +21,23 @@ void FaceSmoothingGroups::update(const QList<SceneBrush>& brushes) {
     auto corner = [](QVector3D p) -> Corner {
         return {qRound64(double(p.x()) * 64), qRound64(double(p.y()) * 64), qRound64(double(p.z()) * 64)};
     };
-    struct Neighbor { int face; QVector3D normal; };
-    std::map<std::tuple<int, Corner, Corner>, std::vector<Neighbor>> edges;
+    // Keep every incident face (including non-manifold edges). The bucket
+    // only narrows the search; equality still uses both snapped endpoints.
+    struct Neighbor { Corner a, b; int entity, face, next; QVector3D normal; };
+    size_t faces = 0, count = 0;
+    for (const auto& brush : brushes) {
+        faces += brush.faces.size();
+        for (const auto& face : brush.faces) count += face.vertices.size();
+    }
+    std::vector<int> heads(std::bit_ceil(count),-1);
+    std::vector<Neighbor> edges;
+    edges.reserve(count);
     std::vector<int> parents;
+    parents.reserve(faces);
+    const auto hashCorner = [](const Corner& c) {
+        return quint64(c[0])*0x9e3779b185ebca87ULL + quint64(c[1])*0xc2b2ae3d27d4eb4fULL +
+               quint64(c[2])*0x165667b19e3779f9ULL;
+    };
     auto root = [&](int face) {
         while (parents[face] != face) {
             parents[face] = parents[parents[face]];
@@ -36,18 +51,22 @@ void FaceSmoothingGroups::update(const QList<SceneBrush>& brushes) {
             const auto& face = brush.faces[i];
             const int id = int(parents.size());
             parents.push_back(id);
-            groups[{brush.entity, brush.index, i}] = id;
+            groups.insert_or_assign(groups.end(),FaceKey{brush.entity,brush.index,i},id);
             for (qsizetype j = 0; j < face.vertices.size(); ++j) {
                 auto a = corner(face.vertices[j]), b = corner(face.vertices[(j + 1) % face.vertices.size()]);
                 if (a == b) continue;
                 if (b < a) std::swap(a, b);
-                auto& touching = edges[{brush.entity, a, b}];
-                for (const auto& neighbor : touching) {
+                const auto hash = hashCorner(a) ^ std::rotl(hashCorner(b),23) ^ quint64(brush.entity);
+                auto& head = heads[(hash ^ (hash >> 32)) & (heads.size()-1)];
+                for (int n = head; n >= 0; n = edges[n].next) {
+                    const auto& neighbor = edges[n];
+                    if (neighbor.entity!=brush.entity || neighbor.a!=a || neighbor.b!=b) continue;
                     if (QVector3D::dotProduct(neighbor.normal, face.inward) < cos45) continue;
                     const int x = root(id), y = root(neighbor.face);
                     parents[std::max(x,y)] = std::min(x,y);
                 }
-                touching.push_back({id, face.inward});
+                edges.push_back({a,b,brush.entity,id,head,face.inward});
+                head = int(edges.size()-1);
             }
         }
     }

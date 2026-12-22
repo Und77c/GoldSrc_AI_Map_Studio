@@ -4,10 +4,15 @@
 #include <QSemaphore>
 #include <thread>
 #include <future>
-#include "view_bvh.h"
+#include "brush_pick_index.h"
+#include "point_link_preview.h"
 #include "model_pick.h"
 #include "wire_raster.h"
+#include "vertex_lookup.h"
+#include "vertex_stamps.h"
+#include "brush_batch.h"
 #include "view_profiler.h"
+#include "qa_trace.h"
 #include "view_pacing.h"
 #include <QWindow>
 #include <QBackingStore>
@@ -17,6 +22,7 @@
 #include "carve_review.h"
 #include "interior_texture.h"
 #include "entity_guide.h"
+#include "fgd_class_field.h"
 #include "door_lesson.h"
 #include "assistant_questions.h"
 #include "tool_practice.h"
@@ -224,6 +230,7 @@ struct SelectionWatcher final : QFutureWatcher<PreparedSelection> {
     QList<int> subset;
     bool canContinue() const { return moveWorld || !subset.isEmpty(); }
     int renderPass{};
+    bool preparedLink{};
     // GUI thread only. A drag is its own undo step. Consecutive arrow
     // repeats can still be folded into a single nudge.
     struct Motion {
@@ -389,6 +396,8 @@ QStringList displayGroupNames(int mask) {
 }
 struct MeshHandle {
     QVector3D a, b;
+    // References into the corner prefix for small convex solids.
+    quint8 start{255}, end{255};
     bool edge() const { return (a-b).lengthSquared() > 0.0001f; }
     QVector3D center() const { return (a+b)*0.5f; }
 };
@@ -412,7 +421,7 @@ QList<MeshHandle> meshHandles(const SceneBrush& solid) {
             const QPair<int,int> key{std::min(a,b), std::max(a,b)};
             if (a == b || seen.contains(key) || key.second >= corners.size()) continue;
             seen.insert(key);
-            handles.append({corners[a], corners[b]});
+            handles.append({corners[a], corners[b],quint8(std::min(a,255)),quint8(std::min(b,255))});
         }
     }
     return handles;
@@ -564,6 +573,24 @@ struct SelectionGrid {
             return QPointF(size.width()*.5+(point[h]-center[h])*scale,
                            size.height()*.5-(point[v]-center[v])*scale);
         };
+        // This slice has one opaque colour. Include the square stroke caps,
+        // vertex handles and centre cross before discarding any overdraw.
+        auto filled = [&](QRectF box, const SceneBrush& solid) {
+            if (box.width()*box.height()>512) return false;
+            const double pad = vertices ? 2. : 1.5;
+            box.adjust(-pad,-pad,pad,pad);
+            if (selecting) {
+                const auto center = project((solid.low+solid.high)*.5f);
+                box |= QRectF(center-QPointF(4.5,4.5),QSizeF(9,9));
+            }
+            const auto rect = QRectF(box.topLeft()*ratio,box.bottomRight()*ratio)
+                .intersected(QRectF(marks.rect())).toAlignedRect();
+            for (int y=rect.top();y<=rect.bottom();++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(marks.constScanLine(y));
+                for (int x=rect.left();x<=rect.right();++x) if (!row[x]) return false;
+            }
+            return true;
+        };
         for (const auto& b : brushes) {
             if (canceled && canceled->load(std::memory_order_relaxed)) return;
             if (b.displayGroups & hidden) continue;
@@ -574,6 +601,7 @@ struct SelectionGrid {
             const auto box = QRectF(project(b.low),project(b.high)).normalized();
             bounds |= box;
             if (!visible.intersects(box.adjusted(-1,-1,1,1))) continue;
+            if (keys.size()>=boundsPreviewThreshold && filled(box,b)) continue;
             paintGridSolid(p,b,box,{.color=red,.selected=true,.selecting=selecting,
                            .large=keys.size()>=boundsPreviewThreshold,.vertices=vertices},project);
         }
@@ -644,6 +672,32 @@ struct WorldFrame {
 } // namespace
 
 struct MapEditor::SelectionRefresh {
+    std::shared_ptr<const PointLinkSet> delayed;
+    std::shared_ptr<SelectionRefresh> pictures;
+    QFuture<PreparedSelection> drawing;
+    void prepareDestination(const BrushScene& scene,const MapDraft& draft,
+                            std::shared_ptr<const PointLinkSet> source,QThreadPool* pool) {
+        delayed=std::move(source);
+        pictures=std::make_shared<SelectionRefresh>();
+        pictures->keys=keys;
+        pictures->world=true;
+        pictures->grids=std::move(grids);
+        pictures->frame=std::move(frame);
+        auto index=QtConcurrent::run([&] { indexWorld(scene,draft); });
+        measure(scene);
+        index.waitForFinished();
+        // Work on an immutable revision. The editor can commit and then
+        // immediately undo while the Vulkan renderer still owns this copy.
+        drawing=QtConcurrent::run(pool,[views=pictures,scene,snapshot=draft.forkForBrushEdit()]
+                                  (QPromise<PreparedSelection>& task) {
+            if (task.isCanceled()) return;
+            QElapsedTimer timer;
+            timer.start();
+            views->render(scene,*snapshot,false,false,task);
+            if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+                qInfo("selection views_ms=%lld",timer.elapsed());
+        });
+    }
     decltype(renderedBrushBounds) boxes;
     std::shared_ptr<BrushMeshCache> cache;
     void indexWorld(const BrushScene& geometry,const MapDraft& draft) {
@@ -700,8 +754,11 @@ struct MapEditor::SelectionRefresh {
     }
 };
 class MapViewport final : public QWidget {
+    friend class MapEditor;
   public:
     MapViewport(MapEditor& editor, View view) : QWidget(&editor), e(editor), kind(view) {
+        settleLink.setSingleShot(true);
+        connect(&settleLink,&QTimer::timeout,this,&MapViewport::prepareLink);
         candidates = rendererCandidates(e.viewRenderer);
         setObjectName(QStringList{"cameraView", "topView", "frontView", "sideView"}[view]);
         setAttribute(Qt::WA_OpaquePaintEvent);
@@ -768,6 +825,17 @@ class MapViewport final : public QWidget {
         });
         repaintTimer.setSingleShot(true);
         repaintTimer.setTimerType(Qt::PreciseTimer);
+        vertexSettle.setSingleShot(true);
+        vertexSettle.setTimerType(Qt::PreciseTimer);
+        // Wait one input frame. Starting a full MAP rewrite for each
+        // intermediate position competes with the four viewport paints.
+        vertexSettle.setInterval(16);
+        connect(&vertexSettle,&QTimer::timeout,this,[this] {
+            if (dragging!=Qt::LeftButton || e.tool->currentIndex()!=Vertex ||
+                e.handles.isEmpty() || e.handleDelta.isNull() || !e.shapePreview || e.pendingShape) return;
+            const auto& motion = vertexGeometry().classify(e.handles);
+            if (motion.rigid) startVertexPreparation(motion.affected,e.handleDelta);
+        });
         linkedGridTimer.setSingleShot(true);
         linkedGridTimer.setTimerType(Qt::PreciseTimer);
         connect(&linkedGridTimer, &QTimer::timeout, this, [this] { requestFrame(); });
@@ -816,6 +884,7 @@ class MapViewport final : public QWidget {
         return std::min(.01f,fit);
     }
     EditorCamera camera, beforeWalk;
+    std::optional<QPair<int,int>> hollowFloor;
     float lookDistance{96.f};
     View projection() const { return kind; }
     QPoint gridPixel(QVector3D world) const { return screen(world).toPoint(); }
@@ -973,6 +1042,7 @@ class MapViewport final : public QWidget {
         if (!holdingSelection()) cameraBackdrop = {};
     }
     void clearGridImages(bool modelsOnly = false) {
+        clearDestination();
         invalidateCameraBackdrop();
         // Keep the last reference to the previous, large CPU projections
         // off the input thread when installing a prepared replacement.
@@ -1007,6 +1077,7 @@ class MapViewport final : public QWidget {
         wireLabels.clear();
     }
     std::optional<WorldFrame> worldFrame() const {
+        const auto* profiler = ViewProfiler::on(this);
         const bool software = !walkGpu && (e.viewRenderer==ViewRenderer::Software || candidates.isEmpty());
         if (kind!=Perspective || !isVisible() || walking || lastFrame.isNull() || e.supersample ||
             (!software && (!walkGpu || !walkGpu->isVulkan() || walkGpu->presented() || directPresent)) ||
@@ -1164,6 +1235,7 @@ class MapViewport final : public QWidget {
     }
     void prepareGridWire() {
         selectionGrid.reset();
+        if (e.selectionRefresh && e.selectionRefresh->world && e.selectionRefresh->delayed) return;
         if (kind == Perspective || !isVisible() || e.scene.brushes.size() <= 256) return;
         if (wireSource.isSharedWith(e.scene.brushes) && wireLabels.isSharedWith(e.scene.entityLabels) &&
             wireHidden == e.viewportHiddenGroups() && wireGroupColors == e.groupColors) return;
@@ -1209,6 +1281,7 @@ class MapViewport final : public QWidget {
         if (underMouse()) updateHoverCursor(mapFromGlobal(QCursor::pos()), QApplication::keyboardModifiers());
     }
     void cancelMouseGesture() {
+        cancelVertexPreparation();
         if (scaleDrag) {
             e.hint->setText(scaleDrag->previousHint);
             scaleDrag.reset();
@@ -1238,6 +1311,7 @@ class MapViewport final : public QWidget {
         item->setEnabled(available);
         item->setSelectable(available);
         item->setToolTip(ViewportLayout::rayToolTip(available));
+        if (!available) otherLights.reset();
         if (!available && previewLights && previewLights->shadows == WalkLighting::Shadows::HardwareOnly)
             previewLights.reset();
         if (!available && renderStyle() == RenderStyle::RayLighting)
@@ -1252,6 +1326,9 @@ class MapViewport final : public QWidget {
         if (mode == ViewportLayout::rayMode && !e.workspace->rayAvailable())
             mode = ViewportLayout::traditionalMode;
         if (property("viewMode").toInt() != mode) {
+#ifdef GAMS_QA_TRACE
+            if (auto* log = QaTrace::forWidget(this)) log->action("view_mode",mode);
+#endif
             retireSelectionRenderer();
             clearGridImages();
             // Keep the last 3D lighting preview when comparing it with ordinary textures.
@@ -1259,7 +1336,7 @@ class MapViewport final : public QWidget {
                 (previewLights && !previewLights->rad.isEmpty() &&
                  !previewLights->lighting.matchesEmissionFile(previewLights->rad)))
                 previewLights.reset();
-            smoothingGroups = {};
+            // Smoothing depends on scene geometry, independent of the active view style.
             interruptMouseGesture();
             unsetCursor();
         }
@@ -1362,6 +1439,9 @@ class MapViewport final : public QWidget {
     }
     bool allowPresentation() const { return !presentationBlocker(); }
     void paintWalkBadge(QPainter& p) const {
+        if (!navigation.flying && simulation->waterLevel()==3)
+            p.fillRect(rect(),QColor(5,92,157,66));
+        if (walkNavigation.isVisible()) return;
         const auto title = ViewportLayout::modeTitle(property("viewMode").toInt()) +
                            uiText(" · 行走    ") + position(camera.eye);
         const QRect badge(7,6,p.fontMetrics().horizontalAdvance(title)+14,22);
@@ -1376,7 +1456,8 @@ class MapViewport final : public QWidget {
         if (walking) {
             const int bottom = std::max({28,walkSpeedReadout.geometry().bottom()+1,
                 walkFpsReadout.geometry().bottom()+1,walkNavigation.geometry().bottom()+1});
-            pixels.setHeight(std::min(pixels.height(),qCeil(bottom*ratio)));
+            // The compositor extends the last plain row over the rest of the view.
+            pixels.setHeight(std::min(pixels.height(),qCeil(bottom*ratio)+2));
         }
         QImage overlay(pixels,QImage::Format_RGBA8888_Premultiplied);
         if (overlay.isNull()) return {};
@@ -1392,7 +1473,17 @@ class MapViewport final : public QWidget {
         painter.end();
         return overlay;
     }
+    // One F5 clock drives motion, animated surfaces and still views. Keep
+    // lower user limits (including power saving) on the capped path.
+    bool walkPacesRendering() const {
+        return walking && (!e.maxFps || e.maxFps>=1000/walkStepMs);
+    }
     void configureAnimation() {
+        if (walkPacesRendering()) {
+            animationTimer.stop();
+            if (!animationClock.isValid()) animationClock.start();
+            return;
+        }
         if (kind == Perspective && (e.textureAnimation || e.animateModels || e.dynamicSky || e.models.animatedSprites)) {
             if (!animationClock.isValid()) animationClock.start();
             const bool vulkan = !candidates.isEmpty() && candidates.first() == BrushApi::Vulkan;
@@ -1413,7 +1504,9 @@ class MapViewport final : public QWidget {
         } else animationTimer.stop();
     }
     void configureRendering() {
-        stopPresentation();
+        // The same perspective pane is resized in place by F5. Keep its
+        // native child alive until the next frame rechecks presentation.
+        if (!switchingWalk || kind != Perspective) stopPresentation();
         directPresent = userPreferences::store().value("editor/render/directPresent",false).toBool();
         detailTimer.stop();
         zoomLayers.clear();
@@ -1421,8 +1514,7 @@ class MapViewport final : public QWidget {
         configureAnimation();
         lastPixels = {};
         pickFrame.reset();
-        // With no frame cap, show each new 100 Hz movement step when rendering keeps up.
-        timer.setInterval(e.maxFps ? (1000 + e.maxFps - 1) / e.maxFps : walkStepMs);
+        timer.setInterval(e.maxFps && !walkPacesRendering() ? (1000 + e.maxFps - 1) / e.maxFps : walkStepMs);
         requestFrame();
     }
     bool navigationPending{};
@@ -1484,7 +1576,7 @@ class MapViewport final : public QWidget {
     const BrushScene& prepareWalk(const MapDraft& draft) {
         return simulation.emplace(draft, e.isolatedGroup.isEmpty() && e.hiddenEntities.isEmpty() && e.hiddenBrushes.isEmpty() &&
             !e.layers.groups.values().contains(false) && !e.cordonEnabled ? e.scene :
-            BrushScene::build(draft, &e.studio.catalog()), e.previewRadPath, e.walkControls.game).scene();
+            BrushScene::build(draft, &e.studio.catalog()), e.previewRadPath, e.walkControls.game, &walkWorld).scene();
     }
     // Give the event loop a turn between the updated grid and an expensive
     // 3D upload. Direct presentation has no backing image to draw meanwhile.
@@ -1494,6 +1586,15 @@ class MapViewport final : public QWidget {
             selectionFrame.start(16);
     }
     void requestFrame(bool boundsOnly = false) {
+        if (e.pointLinkButton && !e.pointLinkButton->isChecked()) {
+            discardLink();
+            pointLinkData.reset();
+            linkMarkers.clear();
+            linkSurface.clear();
+        }
+        if (!walking) walkWorld.invalidateIfChanged(e.scene);
+        if (vertexMesh && e.tool->currentIndex()!=Vertex) vertexMesh.reset();
+        if (vertexDrag && e.tool->currentIndex()!=Vertex) vertexDrag.reset();
         // A new grid drag can start before the previous commit's 3D upload.
         // Keep its live outline responsive and refresh after a short pause.
         if (boundsOnly && selectionFrame.isActive() && !e.regionPoints.isEmpty() &&
@@ -1501,10 +1602,7 @@ class MapViewport final : public QWidget {
             selectionFrame.start(detailTimer.interval());
         if (!boundsOnly) selectionFrame.stop();
         if (!boundsOnly) sceneFrameDirty = true;
-        if (!pickSource.isEmpty() && !pickSource.isSharedWith(e.brushScene().brushes)) {
-            pickSource = {};
-            pickTree = {};
-        }
+        pickIndex.discardIfStale(e.brushScene().brushes);
         if (inPerspectivePick && !e.maxFps && walkGpu && walkGpu->isVulkan() && isVisible()) {
             // Coalesce selection changes in this mouse event. A normal Qt
             // UpdateRequest can sit behind three expensive grid paints.
@@ -1522,16 +1620,20 @@ class MapViewport final : public QWidget {
         // Project binding clears the console. Report the first frame of a
         // replacement document even when the renderer itself is reused.
         reportedRenderer.clear();
+        reportedWalking = false;
+        walkWorld = {};
         stopPresentation();
         retireSelectionRenderer();
         if (walkGpu) walkGpu->discardDocument();
         directionGuides.reset();
+        vertexMesh.reset();
+        vertexDrag.reset();
         gridDirections.reset();
         pickFrame.reset();
-        pickTree = {};
-        pickSource = {};
+        pickIndex = {};
         clearGridImages();
         previewLights.reset();
+        otherLights.reset();
         smoothingGroups = {};
         lastFrame = {};
         lastPixels = {};
@@ -1539,22 +1641,25 @@ class MapViewport final : public QWidget {
     void resetRenderer() {
         retireSelectionRenderer();
         previewLights.reset();
+        otherLights.reset();
         walkGpu.reset();
         candidates = rendererCandidates(e.viewRenderer);
         reportedRenderer.clear();
+        reportedWalking = false;
         configureRendering();
         if (kind == Perspective) requestFrame();
     }
+    bool switchingWalk{};
     void walk(bool active) {
         detailTimer.stop();
         zoomLayers.clear();
         flyTimer.stop();
         walking = active;
+        walkTurnPending = false;
         navigation.flying = false;
         walkNavigation.setVisible(active);
         // The editor and walker share the same renderer and uploaded textures.
         if (!walkGpu) candidates = rendererCandidates(e.viewRenderer);
-        reportedRenderer.clear();
         configureRendering();
         modePicker.setVisible(!active);
         velocity = {};
@@ -1568,12 +1673,6 @@ class MapViewport final : public QWidget {
         clearNavigationInput();
         if (dragging == Qt::RightButton) dragging = Qt::NoButton;
         if (active) {
-            for (const auto& p : simulation->scene().points)
-                if (p.classname.startsWith("info_player_") && !simulation->scene().blocksCamera(p.position)) {
-                    camera.eye = p.position;
-                    camera.pitch = 0;
-                    break;
-                }
             navigation.automatic = {camera.eye, camera.yaw, camera.pitch};
             if (navigation.spawn && navigation.available(simulation->scene(), *navigation.spawn)) {
                 camera.eye = navigation.spawn->origin;
@@ -1961,7 +2060,7 @@ class MapViewport final : public QWidget {
     std::optional<std::array<MoveArrow,3>> moveArrows() const {
         if (rotation || kind != Perspective || walking || e.tool->currentIndex() != Select || e.placing() ||
             e.entity < 0 || !e.solids.isEmpty()) return {};
-        for (const auto& point : e.scene.points) {
+        for (const auto& point : e.brushScene().points) {
             if (point.entity != e.entity) continue;
             if (point.classname.compare("cycler", Qt::CaseInsensitive) &&
                 point.classname.compare("env_sprite", Qt::CaseInsensitive)) return {};
@@ -2104,8 +2203,9 @@ class MapViewport final : public QWidget {
     }
     void useWalkTarget() {
         QString feedback;
-        if (simulation->use(camera.eye, &feedback)) {
+        if (simulation->use(camera.eye, &feedback, camera.forward())) {
             e.hint->setText(feedback.isEmpty() ? uiText("按钮已触发。Esc 返回四视图。") : feedback);
+            showNavigation(e.hint->text());
             requestFrame();
         }
     }
@@ -2134,6 +2234,7 @@ class MapViewport final : public QWidget {
     }
     std::optional<BrushKeys> pendingMarquee;
     QRectF pendingRectangle;
+    WalkEntities::WorldCache walkWorld;
     std::optional<WalkEntities> simulation;
     FaceSmoothingGroups smoothingGroups;
     struct PreviewLights {
@@ -2144,8 +2245,10 @@ class MapViewport final : public QWidget {
         QList<SceneBrush> brushes;
         QHash<QString, QImage> materials;
         WalkLighting lighting;
+        double workerMs{};
     };
-    std::unique_ptr<PreviewLights> previewLights;
+    std::shared_ptr<PreviewLights> previewLights, otherLights;
+    QFutureWatcher<std::shared_ptr<PreviewLights>>* lightJob{};
     bool rayPreviewFailed() const {
         return previewLights && previewLights->shadows == WalkLighting::Shadows::HardwareOnly &&
                (previewLights->lighting.hardwareFailed() || !walkGpu || !walkGpu->rayDevice());
@@ -2156,11 +2259,73 @@ class MapViewport final : public QWidget {
         const auto& materials = e.materials->renderImages();
         const auto shadows = style == RenderStyle::RayLighting
             ? WalkLighting::Shadows::HardwareOnly : WalkLighting::Shadows::DirectLight;
-        if (!previewLights || previewLights->document != draft->documentId() ||
-            previewLights->revision != draft->revision() || previewLights->rad != e.previewRadPath ||
-            previewLights->shadows != shadows || !previewLights->brushes.isSharedWith(shown.brushes) ||
-            !previewLights->materials.isSharedWith(materials) ||
+        auto matches = [&](const std::shared_ptr<PreviewLights>& item) {
+            return item && item->document==draft->documentId() && item->revision==draft->revision() &&
+                   item->rad==e.previewRadPath && item->brushes.isSharedWith(shown.brushes) &&
+                   item->materials.isSharedWith(materials);
+        };
+#ifdef GAMS_QA_TRACE
+        QaSpan timed(&QaPaint::lightSetupMs,"preview_lights");
+        auto* qa = QaPaint::current;
+        if (qa) qa->lightState = "reuse";
+#endif
+        const bool background = &shown==&e.scene && shown.brushes.size()>=2048 &&
+                                !e.liveTextureLights && !walking && QThread::idealThreadCount()>2;
+        if (!matches(otherLights) || !background) otherLights.reset();
+        if (otherLights && otherLights->shadows==shadows &&
+            (otherLights->rad.isEmpty() || otherLights->lighting.matchesEmissionFile(otherLights->rad)))
+            previewLights.swap(otherLights);
+        if (!matches(previewLights) || previewLights->shadows!=shadows ||
             (e.liveTextureLights && !previewLights->lighting.updatePreviewEmission(*e.liveTextureLights))) {
+            if (background) {
+                if (lightJob && lightJob->isFinished()) {
+                    auto ready = lightJob->result();
+                    lightJob->deleteLater();
+                    lightJob = nullptr;
+                    // A map switch or another edit may have overtaken the worker.
+                    if (matches(ready) && ready->shadows==shadows &&
+                        (ready->rad.isEmpty() || ready->lighting.matchesEmissionFile(ready->rad))) {
+                        if (shadows==WalkLighting::Shadows::HardwareOnly)
+                            ready->lighting.attachPreviewDevice(viewportRayDevice());
+                        if (matches(previewLights) && previewLights->shadows!=shadows)
+                            otherLights = std::move(previewLights);
+                        previewLights = std::move(ready);
+#ifdef GAMS_QA_TRACE
+                        if (qa) {
+                            qa->lightState = "ready";
+                            qa->lightWorkerMs = previewLights->workerMs;
+                        }
+#endif
+                        return &previewLights->lighting;
+                    }
+                }
+                if (!lightJob) {
+                    lightJob = new QFutureWatcher<std::shared_ptr<PreviewLights>>(this);
+                    connect(lightJob,&QFutureWatcherBase::finished,this,[this] {
+                        if (renderStyle()==RenderStyle::LegacyLighting || renderStyle()==RenderStyle::RayLighting)
+                            requestFrame();
+                    });
+                    // The worker owns only immutable snapshots. All QRhi and
+                    // ray queue submissions stay on the viewport thread.
+                    lightJob->setFuture(QtConcurrent::run([copy=draft->forkForBrushEdit(),snapshot=shown,
+                                                           rad=e.previewRadPath,shadows,materials] {
+                        QElapsedTimer clock;
+                        clock.start();
+                        auto result = std::shared_ptr<PreviewLights>(new PreviewLights{copy->documentId(),
+                            copy->revision(),rad,shadows,snapshot.brushes,materials,
+                            WalkLighting(*copy,snapshot,rad,shadows,{},nullptr,&materials)});
+                        result->workerMs = clock.nsecsElapsed()/1.e6;
+                        return result;
+                    }));
+                }
+#ifdef GAMS_QA_TRACE
+                if (qa) qa->lightState = "preparing";
+#endif
+                return nullptr;
+            }
+#ifdef GAMS_QA_TRACE
+            if (qa) qa->lightState = "synchronous";
+#endif
             std::shared_ptr<VulkanRayDevice> device;
             if (shadows == WalkLighting::Shadows::HardwareOnly) device = viewportRayDevice();
             previewLights.reset(new PreviewLights{draft->documentId(), draft->revision(), e.previewRadPath, shadows,
@@ -2174,7 +2339,7 @@ class MapViewport final : public QWidget {
     qint64 simulatedMs{};
     QTimer timer;
     QTimer repaintTimer, animationTimer, flyTimer, selectionFrame{this};
-    QTimer detailTimer, linkedGridTimer;
+    QTimer detailTimer, linkedGridTimer, vertexSettle;
     std::unique_ptr<WalkGpu> walkGpu;
     std::shared_ptr<SelectionRenderer> selectionRenderer;
     void retireSelectionRenderer() {
@@ -2182,9 +2347,7 @@ class MapViewport final : public QWidget {
             selectionEditPool()->start([old=std::move(selectionRenderer)] {});
     }
     QSize lastGpuSize;
-    ViewProfiler* profiler{};
-    ViewBvh pickTree;
-    QList<SceneBrush> pickSource;
+    BrushPickIndex pickIndex;
     std::vector<int> pickCandidates;
     const bool traceInteraction = qEnvironmentVariableIsSet("GAMS_INTERACTION_TRACE") ||
                                   qEnvironmentVariableIsSet("GAMS_PRESENT_TRACE");
@@ -2197,6 +2360,8 @@ class MapViewport final : public QWidget {
     int traceIndex{};
     QList<BrushApi> candidates;
     QString reportedRenderer;
+    bool reportedWalking{};
+    bool walkTurnPending{};
     // The guide moves every camera frame. The map beneath it changes only on a grid or scene update.
     std::optional<EditorCamera> heldCamera;
     QSize heldSize;
@@ -2374,7 +2539,7 @@ class MapViewport final : public QWidget {
     }
     void moveEvent(QMoveEvent* event) override {
         QWidget::moveEvent(event);
-        if (property("vulkanPresented").toBool()) {
+        if (!switchingWalk && property("vulkanPresented").toBool()) {
             stopPresentation();
             update();
         }
@@ -2389,6 +2554,13 @@ class MapViewport final : public QWidget {
     int horizontal() const { return kind == Side ? 1 : 0; }
     int vertical() const { return kind == Top ? 1 : 2; }
     int gridSize() const { return e.grid->currentText().toInt(); }
+    // Worker painters must never query QWidget geometry or editor state.
+    auto gridProjection() const {
+        return [viewport=size(),h=horizontal(),v=vertical(),center=gridCenter,zoom=scale](QVector3D p) {
+            return QPointF(viewport.width()*.5+(p[h]-center[h])*zoom,
+                           viewport.height()*.5-(p[v]-center[v])*zoom);
+        };
+    }
     QPointF screen(QVector3D p) const {
         return {width() * 0.5 + (p[horizontal()] - gridCenter[horizontal()]) * scale,
                 height() * 0.5 - (p[vertical()] - gridCenter[vertical()]) * scale};
@@ -2795,7 +2967,7 @@ class MapViewport final : public QWidget {
                 return;
             }
         }
-        for (const auto& point : e.scene.points) {
+        for (const auto& point : e.brushScene().points) {
             if (point.entity != e.entity) continue;
             const auto destination = point.position + e.selectionDelta;
             const auto center = handleScreen(destination);
@@ -2968,11 +3140,16 @@ class MapViewport final : public QWidget {
         camera.yaw = target.yaw;
         camera.pitch = target.pitch;
         if (!navigation.flying) walkFallLimit = std::min(walkFallLimit, walkOrigin.z() - 4096);
-        simulatedMs = elapsed.elapsed();
+        // V keeps the same viewpoint. Let the next step draw the changed
+        // HUD without inserting an extra frame or restarting the clock.
+        const auto now = elapsed.elapsed();
+        const bool samePose = action==WalkAction::ToggleFlight && walkPacesRendering() &&
+                              now-simulatedMs<walkStepMs;
+        if (!samePose) simulatedMs = now;
         updateWalkSpeed();
         showNavigation(message);
         showWalkHint();
-        cameraMoved();
+        if (!samePose) cameraMoved();
     }
     void walkMenu() {
         walkPaused = true;
@@ -3025,10 +3202,16 @@ class MapViewport final : public QWidget {
         }
         const int speed = qRound(std::hypot(velocity.x(), velocity.y()));
         const auto& jump = simulation->lastJump();
-        const QString text = uiText("水平速度  %1 u/s\n起跳速度  %2\n跳跃距离  %3")
+        QString text = uiText("水平速度  %1 u/s\n起跳速度  %2\n跳跃距离  %3")
             .arg(speed)
             .arg(jump ? QStringLiteral("%1 u/s").arg(qRound(jump->takeoffSpeed)) : QStringLiteral("—"),
                  jump ? QStringLiteral("%1 u").arg(jump->distance, 0, 'f', 1) : QStringLiteral("—"));
+        if (simulation->swimming()) {
+            text = uiText("游泳  %1 u/s\n生命  %2    氧气  %3 秒\n跳跃键上浮 · 蹲伏键下潜")
+                .arg(qRound(velocity.length())).arg(simulation->health()).arg(simulation->airSeconds());
+        } else if (simulation->health()<100) {
+            text += QStringLiteral("\nHP  %1").arg(simulation->health());
+        }
         if (walkSpeedReadout.text() == text) return;
         walkSpeedReadout.setText(text);
         walkSpeedReadout.adjustSize();
@@ -3070,8 +3253,10 @@ class MapViewport final : public QWidget {
         bool moved = false;
         // Fixed 100 Hz movement keeps air acceleration independent of redraw frequency.
         simulatedMs = std::max(simulatedMs, now - 1000);
+        const auto previousStep = simulatedMs;
         while (now - simulatedMs >= walkStepMs) {
-            auto dir = forward * (held(WalkControls::Forward) - held(WalkControls::Back)) +
+            const auto heading = !navigation.flying && simulation->swimming() ? camera.forward() : forward;
+            auto dir = heading * (held(WalkControls::Forward) - held(WalkControls::Back)) +
                        camera.right() * (held(WalkControls::Right) - held(WalkControls::Left));
             if (navigation.flying) {
                 dir.setZ(dir.z() + held(WalkControls::Jump) - held(WalkControls::Crouch));
@@ -3088,7 +3273,23 @@ class MapViewport final : public QWidget {
             const int nextDuck = wheelAfterRelease(WalkControls::Crouch, simulation->walker().duckHeld);
             moved |= simulation->advance(walkOrigin, velocity, dir, held(WalkControls::Jump) && !nextJump, walkStepMs / 1000.f,
                                          held(WalkControls::Slow), e.walkControls.maxSpeed, e.walkControls.airAcceleration,
-                                         held(WalkControls::Crouch) && !nextDuck);
+                                         held(WalkControls::Crouch) && !nextDuck, forward);
+            if (simulation->health()==0) {
+                navigateWalk(WalkAction::Respawn);
+                if (simulation->health()==0) {
+                    e.preview();
+                    return;
+                }
+                showNavigation(uiText("生命耗尽，已回到出生点。"));
+                return;
+            }
+            if (const auto& arrival = simulation->lastTeleport()) {
+                camera.yaw = arrival->yaw;
+                camera.pitch = arrival->pitch;
+                forward = camera.forward();
+                forward.setZ(0);
+                forward.normalize();
+            }
             taps.clear();
             if (nextJump) taps.insert(nextJump);
             if (nextDuck) taps.insert(nextDuck);
@@ -3101,8 +3302,12 @@ class MapViewport final : public QWidget {
             return;
         }
         updateWalkSpeed();
+        if (simulatedMs!=previousStep && std::exchange(walkTurnPending,false)) moved = true;
         if (moved) cameraMoved();
-        if (!e.maxFps) {
+        if (walkPacesRendering()) {
+            // A stationary player still gets a fresh frame. Early wakes do
+            // nothing and late wakes render only the last simulated pose.
+            if (!moved && simulatedMs!=previousStep) requestFrame();
             // Wake for the next simulation step. A tick just before its deadline
             // would otherwise skip a picture and leave a 20 ms gap.
             timer.start(int(std::clamp<qint64>(simulatedMs + walkStepMs - elapsed.elapsed(), 1, walkStepMs)));
@@ -3116,7 +3321,7 @@ class MapViewport final : public QWidget {
         return requested.width() > maximum.width() || requested.height() > maximum.height()
             ? requested.scaled(maximum, Qt::KeepAspectRatio) : requested;
     }
-    EditorCamera sceneCamera() const {
+    EditorCamera sceneCamera(bool plainWalk = false) const {
         auto view = camera;
         view.masked = e.maskedTextures;
         view.entityOpacity = e.entityOpacity;
@@ -3124,7 +3329,7 @@ class MapViewport final : public QWidget {
         view.models = &e.models;
         // Point entities (including a player start) must not evict the static
         // terrain. WalkGpu handles animated and translucent faces separately.
-        view.cacheDenseWorld = !walking && e.scene.brushes.size()>=32768;
+        view.cacheDenseWorld = (!walking || plainWalk) && e.scene.brushes.size()>=32768;
         view.modelDistance = e.modelDistance;
         return view;
     }
@@ -3216,7 +3421,16 @@ class MapViewport final : public QWidget {
         painter.drawImage(padded.topLeft(), *image);
         return bounds;
     }
-    static void drawDirectionArrow(QPainter& p, const QLineF& line) {
+    double gridDetailOpacity(double fade) const {
+        if (!e.entityNameZoom) return 1.;
+        const auto percent = scale*100.f;
+        return std::clamp((double(percent)/e.entityNameZoom-1.)*fade,0.,1.);
+    }
+    double gridEntityOpacity(bool priority, const QRectF& bounds) const {
+        const auto size = std::max(bounds.width(),bounds.height());
+        return gridDetailOpacity(priority ? 2. : std::clamp(size/24.,.5,1.));
+    }
+    static void drawDirectionArrow(QPainter& p, const QLineF& line, double opacity = 1.) {
         const auto length = line.length();
         if (length < 1) return;
         const auto direction = (line.p2() - line.p1()) / length;
@@ -3224,16 +3438,19 @@ class MapViewport final : public QWidget {
         const auto base = line.p2() - direction * headLength;
         const QPointF side(-direction.y() * headLength * .5, direction.x() * headLength * .5);
         const QPointF head[]{base - side, line.p2(), base + side};
-        p.setPen(QPen(QColor(entityDirectionColor), 2));
+        QColor ink(entityDirectionColor);
+        ink.setAlphaF(float(opacity));
+        p.setPen(QPen(ink, 2));
         p.drawLine(line);
         p.drawPolyline(head, 3);
     }
-    void drawGridDirection(QPainter& p, QPointF center, QVector3D forward) const {
+    void drawGridDirection(QPainter& p, QPointF center, QVector3D forward, double opacity) const {
+        if (opacity<=0.) return;
         const QPointF facing(forward[horizontal()], -forward[vertical()]);
         const auto length = std::hypot(facing.x(), facing.y());
         if (length <= .001) return;
         const auto direction = facing / length;
-        drawDirectionArrow(p, QLineF(center + direction * 6, center + direction * 24));
+        drawDirectionArrow(p, QLineF(center + direction * 6, center + direction * 24), opacity);
     }
     struct DirectionGuides {
         QUuid document;
@@ -3270,11 +3487,12 @@ class MapViewport final : public QWidget {
         View plane;
         QVector3D center;
         float scale;
+        double opacity;
         QSize viewport;
         QImage image;
     };
     std::optional<GridDirections> gridDirections;
-    bool drawDenseDirections(QPainter& p, const EditorCamera& projection, const DirectionGuides& guides) {
+    bool drawDenseDirections(QPainter& p, const EditorCamera& projection, const DirectionGuides& guides, double opacity) {
         const auto& arrows = guides.arrows;
         const auto viewport = size();
         const auto ratio = devicePixelRatioF();
@@ -3288,16 +3506,16 @@ class MapViewport final : public QWidget {
             if (arrows.size()<denseOutlineThreshold || pixels>(4ll<<20)) return false;
             if (!gridDirections || !gridDirections->arrows.isSharedWith(arrows) ||
                 gridDirections->plane!=kind || gridDirections->center!=gridCenter ||
-                gridDirections->scale!=scale || gridDirections->viewport!=viewport ||
+                gridDirections->scale!=scale || gridDirections->opacity!=opacity || gridDirections->viewport!=viewport ||
                 gridDirections->image.devicePixelRatio()!=ratio) {
                 QImage image(extent,QImage::Format_ARGB32_Premultiplied);
                 if (image.isNull()) return false;
                 image.setDevicePixelRatio(ratio);
                 image.fill(Qt::transparent);
                 QPainter layer(&image);
-                for (const auto& arrow : arrows) drawGridDirection(layer,screen(arrow.first),arrow.second);
+                for (const auto& arrow : arrows) drawGridDirection(layer,screen(arrow.first),arrow.second,opacity);
                 layer.end();
-                gridDirections.emplace(GridDirections{arrows,kind,gridCenter,scale,viewport,std::move(image)});
+                gridDirections.emplace(GridDirections{arrows,kind,gridCenter,scale,opacity,viewport,std::move(image)});
             }
             p.drawImage(QPoint(),gridDirections->image);
             return true;
@@ -3343,12 +3561,13 @@ class MapViewport final : public QWidget {
         if (!reuse) cached.reset();
         if (!cached || kind==Perspective || cached->arrows.size()<denseOutlineThreshold) gridDirections.reset();
         if (!draft || (e.solids.isEmpty() && e.entity < 0)) return;
+        const auto opacity = kind==Perspective ? 1. : gridDetailOpacity(2.);
         const auto& catalog = e.studio.catalog();
         const auto projection = sceneCamera();
         const auto draw = [&](QVector3D center, QVector3D forward) {
             if (forward.isNull()) return;
             if (kind != Perspective) {
-                drawGridDirection(p, screen(center), forward);
+                drawGridDirection(p, screen(center), forward, opacity);
             } else drawPerspectiveDirection(p,projection,size(),center,forward);
         };
         if (e.solids.isEmpty()) {
@@ -3363,6 +3582,7 @@ class MapViewport final : public QWidget {
                         drawSoundCircle(p, *range, screen(origin), scale);
                 }
             }
+            if (opacity<=0.) return;
             if (point != shown.points.cend() && rotationCurrent()) {
                 const auto forward = pointRotation().apply({1,0,0});
                 draw(point->position, QVector3D(forward[0],forward[1],forward[2]));
@@ -3382,9 +3602,10 @@ class MapViewport final : public QWidget {
             return;
         }
 
+        if (opacity<=0.) return;
         const auto hidden = e.viewportHiddenGroups();
         if (reuse && currentDirectionGuides(*draft)) {
-            if (drawDenseDirections(p,projection,*cached)) return;
+            if (drawDenseDirections(p,projection,*cached,opacity)) return;
             for (const auto& arrow : std::as_const(cached->arrows)) draw(arrow.first,arrow.second);
             return;
         }
@@ -3474,6 +3695,11 @@ class MapViewport final : public QWidget {
         // in a single word, and adjacent polygon edges reuse the last endpoint.
         QSet<quint64> edges, centers;
         QHash<quint64,quint32> vertices;
+        // Neighbouring faces repeatedly ask for the same endpoints and edges.
+        // On a collision consult the full tables, preserving exact MAP order.
+        struct RecentVertex { quint64 key; quint32 id; };
+        std::array<RecentVertex,128> recentVertices{};
+        std::array<quint64,128> recentEdges{};
         auto packed = [](XY v) {
             auto bits = [](float x) { return x==0 ? quint32(0) : std::bit_cast<quint32>(x); };
             return (quint64(bits(v.first))<<32) | bits(v.second);
@@ -3510,15 +3736,25 @@ class MapViewport final : public QWidget {
             const auto center = projected((solid.low + solid.high) * .5f);
             if (first(centers,packed(center))) run.centers.append({center.first, center.second});
             auto vertex = [&](const XY& xy) {
-                auto& index = vertices[packed(xy)];
+                const auto key=packed(xy);
+                const auto hash=quint32(key)*31u+quint32(key>>32);
+                auto& slot=recentVertices[(hash*2654435761u)>>25];
+                if (runs.size()==1 && slot.id && slot.key==key) return slot.id;
+                auto& index = vertices[key];
                 if (!index) {
                     run.vertices.append({xy.first,xy.second});
                     index = quint32(run.vertices.size());
                 }
+                slot={key,index};
                 return index;
             };
             auto edge = [&](quint32 a, quint32 b) {
-                if (a==b || !first(edges,(quint64(std::min(a,b))<<32)|std::max(a,b))) return;
+                if (a==b) return;
+                const auto key=(quint64(std::min(a,b))<<32)|std::max(a,b);
+                auto& slot=recentEdges[(std::min(a,b)*37u+std::max(a,b))%recentEdges.size()];
+                if (runs.size()==1 && slot==key) return;
+                slot=key;
+                if (!first(edges,key)) return;
                 const auto& from = run.vertices.at(a-1);
                 const auto& to = run.vertices.at(b-1);
                 const bool forward = from.x()<to.x() || (from.x()==to.x() && from.y()<to.y());
@@ -3952,6 +4188,9 @@ class MapViewport final : public QWidget {
         return true;
     }
     void drawGridPaper(QPainter& p) {
+#ifdef GAMS_QA_TRACE
+        QaSpan paper(&QaPaint::gridMs,"grid_paper");
+#endif
         p.fillRect(rect(), QColor("#1c2127"));
         const auto underlay = e.layers.underlays.constFind(kind);
         if (underlay != e.layers.underlays.cend() && underlay->brightness > 0) {
@@ -4005,11 +4244,16 @@ class MapViewport final : public QWidget {
         gridClock.start();
         if (traceFrames) setProperty("gridSceneDraws",property("gridSceneDraws").toInt()+1);
         drawGridPaper(p);
+#ifdef GAMS_QA_TRACE
+        auto* qa = QaPaint::current;
+        const auto geoStart = qa ? qa->now() : 0;
+        if (qa) qa->stage("grid_geometry");
+#endif
         const QColor entityColor("#cc8aff");
         const QColor selectionColor = e.tool->currentIndex() == Select ? QColor("#ff4545") : QColor("#ffc36c");
         QMap<int, QRectF> labelBounds;
         // Zoom is measured in logical pixels per map unit, independently for each pane.
-        const bool labels = e.showEntityNames && (e.entityNameZoom==0 || scale*100.f>e.entityNameZoom);
+        const bool labels = e.showEntityNames && gridDetailOpacity(1.)>0.;
         QRectF lessonBounds;
         std::optional<QPointF> lessonPoint;
         QPolygonF lessonFace;
@@ -4117,6 +4361,85 @@ class MapViewport final : public QWidget {
         const auto modelWires = marks && !alternate && ready->selecting && !labels &&
             !detailTimer.isActive() ? ready->modelWires : MovedModelWires{};
         if (ready && (!marks || !completeWorld)) selectionGrid.reset();
+        // A shape preview keeps the same brush keys during a vertex drag.
+        // Cache just the fixed wire strokes, leaving labels, grid, point
+        // entities and the moving solids live.
+        QPainter fixed;
+        QList<const SceneBrush*> movingBrushes;
+        auto* strokes = vertexDrag && !painted && !ghost && lesson==LessonTarget{} &&
+            delta.isNull() && selectedKeys==e.solids && !detailTimer.isActive()
+            ? &vertexDrag->strokes : nullptr;
+        if (strokes && strokes->isNull()) {
+            const auto ratio = p.device()->devicePixelRatioF();
+            *strokes = QImage(size()*ratio,QImage::Format_ARGB32_Premultiplied);
+            if (strokes->isNull()) strokes = nullptr;
+            else {
+                strokes->setDevicePixelRatio(ratio);
+                strokes->fill(Qt::transparent);
+                fixed.begin(strokes);
+            }
+        }
+        // Keep the original order of opaque strokes. The UI thread still
+        // collects exact label and selection bounds, including point keys.
+        bool layered = false;
+        const bool vertexLayer = e.tool->currentIndex()==Vertex;
+        const bool centers = e.tool->currentIndex()==Select;
+        const bool groupColors = e.groupColors, vertices = e.drawVertices;
+        const bool navigating = detailTimer.isActive();
+        const auto* fixedDrag = strokes ? &*vertexDrag : nullptr;
+        const auto transform = p.deviceTransform();
+        if (!painted && (!strokes || fixed.isActive()) && !ghost && delta.isNull() && e.selectionDelta.isNull() &&
+            transform.type()<=QTransform::TxScale && transform.m11()==devicePixelRatioF() &&
+            transform.m22()==transform.m11() && transform.dx()==std::floor(transform.dx()) &&
+            transform.dy()==std::floor(transform.dy()) &&
+            (selectedKeys.size()>=2048 || (vertexLayer && shown.brushes.size()>=2048 &&
+                (!selectedKeys.isEmpty() || selectedBrush>=0))) && !e.cutLine && lesson==LessonTarget{} &&
+            !e.viewportHiddenGroups() && (vertexLayer || cachedWire || (selectedKeys.size()>=shown.brushes.size() &&
+            allSelected(shown.brushes,selectedKeys)))) {
+            const auto project = gridProjection();
+            const bool large = selectedKeys.size()>=boundsPreviewThreshold;
+            // A nearly complete marquee also contains unselected solids.
+            // Paint them in source order. Live drag members are composited
+            // after the fixed layer by the same code as the serial path.
+            layered = drawOpaqueLayers(strokes ? fixed : p,shown.brushes.size(),[&](QPainter& layer,qsizetype first,qsizetype end) {
+                std::optional<QRectF> lastBox;
+                for (auto i=first;i<end;++i) {
+                    const auto& solid = shown.brushes[i];
+                    const auto key = qMakePair(solid.entity,solid.index);
+                    const bool selected = (solid.entity==selectedEntity && solid.index==selectedBrush) ||
+                                          selectedKeys.contains(key);
+                    if (cachedWire && !selected) continue;
+                    const auto box = QRectF(project(solid.low),project(solid.high)).normalized();
+                    if (!visible.intersects(box.adjusted(-1,-1,1,1))) continue;
+                    if (fixedDrag && (fixedDrag->affected.contains(key) ||
+                        (solid.axisAlignedBox && box.width()<=10 && box.height()<=10 &&
+                         fixedDrag->keys.contains(key)))) continue;
+                    auto color = selectionColor;
+                    if (!selected) {
+                        lastBox.reset();
+                        color = shown.entityLabels.contains(solid.entity) ? entityColor :
+                            groupColors && solid.displayGroups ? QColor::fromHsv((solid.displayGroups*43)%360,150,220)
+                                                              : QColor(149,186,202);
+                    }
+                    const GridStroke stroke{color,selected,centers,large,vertices,
+                        navigating && !selected && !vertices && box.width()<=3 && box.height()<=3};
+                    // Rows of boxes can project to identical front or side
+                    // outlines. Compare exact coordinates, never rounded pixels.
+                    if (solid.axisAlignedBox && selected) {
+                        if (lastBox && lastBox->x()==box.x() && lastBox->y()==box.y() &&
+                            lastBox->width()==box.width() && lastBox->height()==box.height()) continue;
+                        lastBox = box;
+                    }
+                    paintGridSolid(layer,solid,box,stroke,project);
+                }
+            });
+        }
+#ifdef GAMS_QA_TRACE
+        if (qa) {
+            qa->layered = layered;
+            qa->fixedStrokes = strokes!=nullptr;
+        }
+#endif
         if (!painted) for (const auto& solid : shown.brushes) {
             if (solid.displayGroups & e.viewportHiddenGroups())
                 continue;
@@ -4147,15 +4470,52 @@ class MapViewport final : public QWidget {
                 }
             } else if (e.groupColors && solid.displayGroups)
                 outline = QColor::fromHsv((solid.displayGroups * 43) % 360, 150, 220);
-            if (cachedWire && !selected) continue;
+            if ((layered && !strokes) || (cachedWire && !selected)) continue;
+            if (strokes) {
+                const auto key = qMakePair(solid.entity,solid.index);
+                const bool active = vertexDrag->affected.contains(key);
+                // Opaque corner and midpoint handles cover the outline of
+                // a tiny stationary or rigidly translated box. Keep the wire
+                // for deformations and neighbours without vertex handles.
+                if ((!active || vertexDrag->rigid) && solid.axisAlignedBox &&
+                    bounds.width()<=10 && bounds.height()<=10 && vertexDrag->keys.contains(key)) continue;
+                if (active) {
+                    movingBrushes.append(&solid);
+                    continue;
+                }
+                if (layered || !fixed.isActive()) continue;
+            }
             const auto color = selected ? selectionColor : outline;
             const bool tinyOutline = detailTimer.isActive() && !selected && !e.drawVertices &&
                                      bounds.width() <= 3 && bounds.height() <= 3;
-            paintGridSolid(p,solid,bounds,{color,selected,e.tool->currentIndex()==Select,
+            paintGridSolid(strokes ? fixed : p,solid,bounds,{color,selected,e.tool->currentIndex()==Select,
                            selectedKeys.size()>=boundsPreviewThreshold,e.drawVertices,tinyOutline},
                            [&](QVector3D v) { return screen(v+offset); });
         }
+        if (strokes) {
+            if (fixed.isActive()) fixed.end();
+            p.drawImage(QPoint(),*strokes);
+            for (const auto* solid : movingBrushes) {
+                const auto bounds = QRectF(screen(solid->low),screen(solid->high)).normalized();
+                paintGridSolid(p,*solid,bounds,{selectionColor,true,false,
+                               selectedKeys.size()>=boundsPreviewThreshold,e.drawVertices,false},
+                               [&](QVector3D v) { return screen(v); });
+            }
+        }
         const auto brushMs = gridClock.elapsed();
+#ifdef GAMS_QA_TRACE
+        const auto geoEnd = qa ? qa->now() : 0;
+        if (qa) {
+            qa->geometryMs += (geoEnd-geoStart)/1000.;
+            qa->stage("grid_points");
+        }
+        const auto measuredPoints = qScopeGuard([&] {
+            if (qa) {
+                qa->pointsMs += (qa->now()-geoEnd)/1000.;
+                qa->stage("grid_overlay");
+            }
+        });
+#endif
         if (modelViewSize!=size() || modelViewCenter!=gridCenter) {
             visibleModelImages.clear();
             modelViewCenter = gridCenter;
@@ -4222,7 +4582,11 @@ class MapViewport final : public QWidget {
                 p.fillRect(QRectF(marker.center(), cell), QColor(pointMarkerLight));
             }
             p.drawRect(marker);
-            if (teleport) drawGridDirection(p, xy, entity.forward);
+            if (teleport) {
+                const bool priority = entity.entity==e.entity || e.entityLinks.destinations.contains(entity.entity) ||
+                                      e.entityLinks.origins.contains(entity.entity);
+                drawGridDirection(p, xy, entity.forward, gridEntityOpacity(priority,bounds));
+            }
             if (labels && bounds.intersects(rect())) labelBounds.insert(entity.entity, bounds);
         }
         const auto pointMs = gridClock.elapsed();
@@ -4239,10 +4603,7 @@ class MapViewport final : public QWidget {
         const auto drawLabel = [&](int id, const QRectF& bounds) {
             const bool destination = e.entityLinks.destinations.contains(id);
             const bool origin = e.entityLinks.origins.contains(id);
-            const bool priority = id==e.entity || destination || origin;
-            const auto size = std::max(bounds.width(),bounds.height());
-            const double fade = priority ? 2. : std::clamp(size/24.,.5,1.);
-            const double opacity = e.entityNameZoom ? std::clamp((scale*100./e.entityNameZoom-1.)*fade,0.,1.) : 1.;
+            const double opacity = gridEntityOpacity(id==e.entity || destination || origin,bounds);
             if (opacity<=0.) return;
             const auto name = shown.entityLabels.value(id);
             auto cached = gridLabels.find(name);
@@ -4316,7 +4677,7 @@ class MapViewport final : public QWidget {
                       stats.recordMs, stats.finishMs, stats.gpuMs, stats.visibilityMs, stats.rebuilds, stats.pipelines, stats.modelBytes);
             }
             if (traceLoad && paintClock.elapsed() >= 2)
-                qInfo("pane kind=%d paint_us=%lld",int(kind),paintClock.nsecsElapsed()/1000);
+                qInfo("pane kind=%d paint_us=%lld size=%dx%d",int(kind),paintClock.nsecsElapsed()/1000,width(),height());
         });
         navigationPending = false;
         const bool wasPresented = walkGpu && walkGpu->presented();
@@ -4327,7 +4688,37 @@ class MapViewport final : public QWidget {
         if (wasPresented && (!walkGpu || !walkGpu->presented())) update();
     }
     void paintContents(QPainter& p) {
+#ifdef GAMS_QA_TRACE
+        QaPaint trace(this,kind!=Perspective);
+        if (trace.session) {
+            static constexpr const char* tools[] = {"select","box","entity","clip","vertex","face",
+                                                     "sample","decal","path","magnify","camera"};
+            static constexpr const char* styles[] = {"shaded","textured","flat","wire","lightmap_grid",
+                                                      "smoothing_groups","legacy_lighting","ray_lighting"};
+            const auto index = e.tool->currentIndex();
+            trace.tool = index>=0 && index<int(std::size(tools)) ? tools[index] : "unknown";
+            trace.style = kind==Perspective ? styles[int(renderStyle())] : "grid";
+            trace.walking = walking;
+            trace.animated = e.animateModels;
+            trace.links = !walking && e.drawLinks;
+            trace.selected = int(e.solids.size());
+            trace.vertices = int(e.selectedVertices.size());
+            trace.eye = camera.eye;
+            trace.yaw = camera.yaw;
+            trace.pitch = camera.pitch;
+            trace.fpsLimit = e.maxFps;
+            trace.brushes = int(e.scene.brushes.size());
+            trace.points = int(e.scene.points.size());
+            if (trace.grid) trace.state = "grid";
+        }
+#endif
         syncScrollbars();
+        {
+#ifdef GAMS_QA_TRACE
+            QaSpan prep(&QaPaint::selectionMs,"selection_prepare");
+#endif
+            prepareVertexDrag(p);
+        }
         const auto* editing = static_cast<SelectionWatcher*>(e.pendingSelection.data());
         if (editing && editing->deletingAll && !editing->isCanceled()) {
             if (kind==Perspective) p.fillRect(rect(),QColor("#1c2127"));
@@ -4342,6 +4733,7 @@ class MapViewport final : public QWidget {
             e.pendingShape && e.pendingShape->selectionPreview() ? e.pendingShape->resultSelection() : e.solids;
         if (!walking && !e.placing() && !e.pendingShape && !e.regionPoints.isEmpty())
             selectedKeys = e.regionRenderKeys;
+        const bool refining=showDestination(shown,selectedKeys);
         const auto delta = e.pasteSolids && !bulkPaste ? e.pasteOffset.value_or(QVector3D{}) : QVector3D{};
         const int selectedEntity = e.pasteSolids || (e.pendingShape && e.pendingShape->selectionPreview()) ? -1 : ghost ? ghost->entity : e.entity,
                   selectedBrush = e.pasteSolids ? -1 : ghost ? ghost->index : e.brush;
@@ -4352,38 +4744,59 @@ class MapViewport final : public QWidget {
                                     !e.selectionDelta.isNull()));
         if (kind == Perspective) {
             const QSize renderSize = frameSize();
-            const int minInterval = e.maxFps ? (1000 + e.maxFps - 1) / e.maxFps : 0;
+            // The step clock already paces F5. A second elapsed-time gate
+            // would reject the tick after a slightly late Vulkan frame.
+            const int minInterval = e.maxFps && !walkPacesRendering() ? (1000 + e.maxFps - 1) / e.maxFps : 0;
             const bool displayed = walkGpu && walkGpu->presented() && allowPresentation() && lastPixels == renderSize;
             // Bounds are painted on top of the image. They never enter the
             // scene pass. A camera, texture, selection or animation update
             // requests a normal frame and invalidates reuse.
             // Closing a progress dialog can expose the same viewport twice.
-            const bool largeSelection = pointOverlay || (bulkPaste && e.pasteOffset) || selectedKeys.size()>=boundsPreviewThreshold ||
+            const bool largeSelection = pointOverlay || e.pointLinkButton->isChecked() ||
+                (bulkPaste && e.pasteOffset) || selectedKeys.size()>=boundsPreviewThreshold ||
                 (e.dragSelection && !e.solids.isEmpty() &&
                  (e.handlePreview || !e.selectionDelta.isNull() || (editing && editing->hasStretch())));
-            const bool reuse = !walking && !lastFrame.isNull() && (holdingSelection() ||
+            const bool reuseWalk = walkPacesRendering() && !sceneFrameDirty &&
+                (displayed || (!lastFrame.isNull() && lastPixels==renderSize*(e.supersample ? 2 : 1)));
+            const bool reuse = reuseWalk || (refining && !lastFrame.isNull()) || (!walking && !lastFrame.isNull() && (holdingSelection() ||
                 (lastPixels==renderSize*(e.supersample ? 2 : 1) &&
-                 (e.preparingSelection || selectionFrame.isActive() || (largeSelection && !sceneFrameDirty))));
+                 (e.preparingSelection || selectionFrame.isActive() || (largeSelection && !sceneFrameDirty)))));
             if (!reuse && ((lastFrame.isNull() && !displayed) || !minInterval || frameClock.elapsed() >= minInterval)) {
                 sceneFrameDirty = false;
                 repaintTimer.stop();
                 camera.spriteSeconds = e.models.animatedSprites ? animationClock.elapsed()/1000.0 : 0;
                 camera.modelSeconds = e.animateModels ? animationClock.elapsed()/1000.0 : 0;
                 camera.animationFrame = e.textureAnimation ? int((animationClock.elapsed() / 100) % 2520) : -1;
-                auto viewCamera = sceneCamera();
-                viewCamera.profile = traceInteraction || traceFrames || (profiler && profiler->active());
-                if (!walking && e.drawLinks) viewCamera.targetLinks = e.entityLinks.visible;
                 // Only a fixed, unlit walk can use the world-space buffer. Moving
                 // doors, light styles and emissive surfaces keep their live pass.
                 const bool fixedWalk = walking && simulation->canCacheWorld();
+                // WalkEntities shares a nonempty list only for a plain world.
+                // With no tool faces, the unfiltered editor mesh is also the F5 mesh.
+                const bool plainWalk = fixedWalk && !shown.brushes.isEmpty() &&
+                    shown.brushes.isSharedWith(e.scene.brushes);
+                const int hiddenGroups = walking ? (plainWalk ? 0 : walkHiddenGroups) : e.viewportHiddenGroups();
+                auto viewCamera = sceneCamera(plainWalk);
+                auto* profiler = ViewProfiler::on(this);
+                viewCamera.profile = traceInteraction || traceFrames || (profiler && profiler->active());
+#ifdef GAMS_QA_TRACE
+                viewCamera.profile |= trace.perspective;
+#endif
+                if (!walking && e.drawLinks) viewCamera.targetLinks = e.entityLinks.visible;
+                // Keep streaming the committed geometry while the same
+                // vertex view is active. Navigation invalidates vertexDrag
+                // and restores the normal static world cache.
+                const bool vertexDrop = vertexDrag && vertexDrag->committed && e.handles.isEmpty() &&
+                    vertexDrag->rigid && vertexDrag->affected.size()>=512;
                 viewCamera.cacheStaticBrushes = e.staticBrushCacheEnabled && (!walking || fixedWalk) &&
-                                               !e.shapePreview && !showRock;
+                                               !e.shapePreview && !showRock && !vertexDrop;
                 if (!walking && !e.surfacePreview.empty()) viewCamera.surfacePreview = &e.surfacePreview;
                 if (walking && !e.liveTextureLights && !fixedWalk) viewCamera.lighting = &simulation->lighting();
                 else if (renderStyle() == RenderStyle::LegacyLighting || renderStyle() == RenderStyle::RayLighting)
                     viewCamera.lighting = lightsForView(shown, renderStyle());
                 else if (renderStyle() == RenderStyle::SmoothingGroups)
                     viewCamera.smoothingGroups = &smoothingGroups;
+                const bool waitingForLight = !walking && !viewCamera.lighting && lightJob &&
+                    (renderStyle()==RenderStyle::LegacyLighting || renderStyle()==RenderStyle::RayLighting);
                 viewCamera.gridStep = e.grid3d && !walking ? gridSize() : 0;
                 viewCamera.uvGrid = e.uvGrid && !walking;
                 viewCamera.dynamicSky = e.dynamicSky;
@@ -4401,9 +4814,16 @@ class MapViewport final : public QWidget {
                 }
                 const auto pixels = e.supersample ? renderSize * 2 : renderSize;
                 // The frame budget includes drawing time.
+#ifdef GAMS_QA_TRACE
+                trace.stage("render");
+                if (trace.perspective) trace.renderStart = trace.now();
+#endif
                 frameClock.start();
                 const auto* faces = !walking && e.tool->currentIndex() == FacePaint ? &e.textureFaces : nullptr;
-                const bool tryGpu = e.viewRenderer != ViewRenderer::Software;
+                // A transient wire preview is not a device failure. Keep Vulkan
+                // and its resident geometry available for the next normal frame.
+                const bool tryGpu = e.viewRenderer != ViewRenderer::Software &&
+                    (renderStyle()!=RenderStyle::Wireframe || supportsGpuWire(shown,viewCamera,delta,faces));
                 QImage frame;
                 QImage pointIds;
                 bool presented = false;
@@ -4469,7 +4889,7 @@ class MapViewport final : public QWidget {
                     }
                     frame = renderMapGpu(*walkGpu, renderCamera.previewBrush ? e.scene : shown, renderCamera, pixels, e.materials->renderImages(),
                                              selectedEntity, selectedBrush, ghost ? BrushKeys{} : selectedKeys,
-                                             delta, renderStyle(), selectionVisible, walking ? 0 : e.viewportHiddenGroups(),
+                                             delta, waitingForLight ? RenderStyle::Shaded : renderStyle(), selectionVisible, hiddenGroups,
                                              faces, !e.hideFaceMask);
                     presented = walkGpu->presented();
                     tracePresentation(presented ? "direct" : blocked ? blocked :
@@ -4494,21 +4914,27 @@ class MapViewport final : public QWidget {
                     setProperty("presentationReadBytes", qlonglong(walkGpu->lastReadbackBytes()));
                 QString renderer = (presented || !frame.isNull()) ? walkGpu->device() :
                     tryGpu ? uiText("显卡加速不可用，使用软件绘制") : uiText("软件绘制");
+                if (waitingForLight) renderer += uiText(" · 正在准备光照");
                 if (renderStyle() == RenderStyle::Wireframe && (presented || !frame.isNull()))
                     renderer += QStringLiteral(" · ") + uiText("3D 线框");
                 if (renderStyle() == RenderStyle::RayLighting && viewCamera.lighting &&
                     viewCamera.lighting->hardwareShadows())
                     renderer += uiText(" · Vulkan 硬件光追");
-                if (renderer != reportedRenderer) {
+                // The console shows one mode at a time, even when both use the same device.
+                if (reportedWalking != bool(walking) || renderer != reportedRenderer) {
+                    reportedWalking = bool(walking);
                     reportedRenderer = renderer;
                     if (e.reportWalkRenderer)
                         e.reportWalkRenderer((walking ? uiText("F5 绘制方式 · ") : uiText("3D 绘制方式 · ")) + renderer);
                 }
+#ifdef GAMS_QA_TRACE
+                if (trace.perspective && trace.session && tryGpu && !presented && frame.isNull()) trace.session->error("vulkan_fallback");
+#endif
                 if (!presented && frame.isNull()) frame = renderMap(shown, viewCamera, pixels, e.materials->renderImages(),
-                                      selectedEntity, selectedBrush, walking ? 0 : e.viewportHiddenGroups(),
+                                      selectedEntity, selectedBrush, hiddenGroups,
                                       ghost ? BrushKeys{} : selectedKeys, delta, renderStyle(), selectionVisible,
                                       faces, !e.hideFaceMask);
-                if (renderStyle() == RenderStyle::RayLighting && rayPreviewFailed()) {
+                if (!waitingForLight && renderStyle() == RenderStyle::RayLighting && rayPreviewFailed()) {
                     // Finish painting before changing picker state and invalidating preview caches.
                     QTimer::singleShot(0, this, [this] {
                         if (!e.workspace->rayAvailable() || !rayPreviewFailed()) return;
@@ -4517,9 +4943,21 @@ class MapViewport final : public QWidget {
                             e.reportWalkRenderer(uiText("硬件光追不可用，已切换到传统光照预览。"));
                     });
                 }
-                if (viewCamera.profile && (presented || !frame.isNull()) && walkGpu &&
-                    walkGpu->isVulkan()) {
-                    auto sample = walkGpu->stats();
+#ifdef GAMS_QA_TRACE
+                trace.stage("overlay");
+                if (trace.perspective && trace.session && !presented && frame.isNull()) {
+                    trace.state = "failed";
+                    trace.session->error("map_frame_empty");
+                }
+#endif
+                if (viewCamera.profile && (presented || !frame.isNull())) {
+                    const bool vulkanFrame = tryGpu && walkGpu && walkGpu->isVulkan();
+                    auto sample = vulkanFrame ? walkGpu->stats() : ViewFrameStats{};
+                    if (!vulkanFrame) {
+                        sample.device = renderer;
+                        sample.size = frame.size();
+                        sample.recordMs = sample.finishMs = -1;
+                    }
                     if ((sample.geometryBytes || sample.textureUploads) && qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
                         qInfo("upload frame_us=%lld record_us=%.0f finish_us=%.0f geometry=%lld textures=%lld",
                               frameClock.nsecsElapsed()/1000, sample.recordMs*1000, sample.finishMs*1000,
@@ -4533,6 +4971,15 @@ class MapViewport final : public QWidget {
                     sample.pickMs = lastPickMs;
                     sample.distance = int(viewCamera.farClip);
                     sample.modelDistance = viewCamera.modelDistance;
+#ifdef GAMS_QA_TRACE
+                    if (trace.perspective) {
+                        trace.state = vulkanFrame ? "vulkan" : "software";
+                        trace.direct = presented;
+                        trace.stats = sample;
+                        trace.brushes = int(shown.brushes.size());
+                        trace.points = int(shown.points.size());
+                    }
+#endif
                     lastPickMs = -1;
                     if (profiler) profiler->sample(sample,int(shown.brushes.size()),int(shown.points.size()));
                     if (traceFrames && (++traceIndex == 20 || traceIndex == 800))
@@ -4607,7 +5054,14 @@ class MapViewport final : public QWidget {
             // that fresh image so the first linked camera tick does not
             // rebuild all three large projections on the input thread.
             const bool selectedPoint = selectedBrush < 0 && selectedKeys.isEmpty() && selectedEntity>=0 && e.gridModels;
-            const bool primeBackdrop = pointOverlay || (&shown == &e.scene && selectedBrush < 0 &&
+            // Retain the exact, ordered projection including selection colour.
+            // Camera-only motion changes guides, not the vertex editing plane.
+            const bool vertexBackdrop = e.tool->currentIndex()==Vertex && &shown==&e.scene &&
+                shown.brushes.size()>=512 && (selectedBrush>=0 || !selectedKeys.isEmpty()) &&
+                !ghost && !e.pendingShape && !e.cutLine && !e.pasteSolids && !e.handlePreview &&
+                !e.scalePreview && e.selectionDelta.isNull() && e.handles.isEmpty() &&
+                selectedKeys.size()<boundsPreviewThreshold && !vertexDrag;
+            const bool primeBackdrop = vertexBackdrop || pointOverlay || e.pointLinkButton->isChecked() || (&shown == &e.scene && selectedBrush < 0 &&
                 (selectedPoint || (shown.brushes.size() > 256 &&
                  ((e.drawCamera && !e.followCamera) || selectedKeys.size() >= denseOutlineThreshold))) &&
                 !ghost && e.selectionDelta.isNull());
@@ -4617,16 +5071,30 @@ class MapViewport final : public QWidget {
                 (e.handlePreview || !e.selectionDelta.isNull()) && !sceneFrameDirty &&
                 backdropScale==scale && backdropCenter==gridCenter && !e.pasteSolids && &shown==&e.scene;
             const bool reuseBackdrop = guideOnly || draggingDense || detailTimer.isActive() || e.preparingSelection ||
-                ((pointOverlay || (primeBackdrop && selectedPoint)) && !sceneFrameDirty &&
+                ((vertexBackdrop || pointOverlay || (primeBackdrop && selectedPoint)) && !sceneFrameDirty &&
                  backdropScale==scale && backdropCenter==gridCenter) ||
-                (primeBackdrop && selectedKeys.size() >= boundsPreviewThreshold && !sceneFrameDirty);
+                (primeBackdrop && selectedKeys.size() >= boundsPreviewThreshold && !sceneFrameDirty) ||
+                (e.pointLinkButton->isChecked() && !sceneFrameDirty && backdropScale==scale && backdropCenter==gridCenter);
+#ifdef GAMS_QA_TRACE
+            trace.gridReason = cameraBackdrop.isNull() ? "cold" : cameraBackdrop.size()!=pixelSize ||
+                cameraBackdrop.devicePixelRatio()!=ratio ? "resize" : backdropScale!=scale ? "zoom" :
+                backdropCenter!=gridCenter ? "pan" : sceneFrameDirty ? "scene_dirty" :
+                !primeBackdrop ? "live" : backdropLesson!=lesson ? "lesson" :
+                cameraBackdropFont!=p.font() ? "font" : "redraw";
+#endif
             if (!reuseBackdrop) sceneFrameDirty = false;
             const bool held = holdingSelection() && !cameraBackdrop.isNull();
             const auto* job = static_cast<SelectionWatcher*>(e.pendingSelection.data());
             const bool movingWorld = job && job->moveWorld && job->preview && &shown==&e.scene &&
                 lesson==LessonTarget{} && !e.viewportHiddenGroups() && wireSource.isSharedWith(shown.brushes) &&
                 !pendingWire;
-            if (movingWorld) {
+            if (refining) {
+                drawGridPaper(p);
+                p.drawImage(QPoint(),fixedLinkMask);
+                p.drawImage(QPoint(),movedLinkMask);
+                if (e.selectionBounds)
+                    selectedBounds=QRectF(screen(e.selectionBounds->low),screen(e.selectionBounds->high)).normalized();
+            } else if (movingWorld) {
                 // Keep grid lines fixed and translate the actual wire layer.
                 // A zoom can expose geometry outside the old screenshot.
                 drawGridPaper(p);
@@ -4694,9 +5162,12 @@ class MapViewport final : public QWidget {
                     sceneFrameDirty = false;
                 }
             }
-            if (!movingWorld && cameraBackdrop.isNull()) {
+            if (!movingWorld && !refining && cameraBackdrop.isNull()) {
                 drawGridScene(p, shown, lesson, selectedEntity, selectedBrush, selectedKeys, ghost, delta, selectedBounds);
-            } else if (!movingWorld && !held) {
+            } else if (!movingWorld && !refining && !held) {
+#ifdef GAMS_QA_TRACE
+                trace.cachedGrid = trace.geometryMs==0;
+#endif
                 p.drawPixmap(QPoint(), cameraBackdrop);
                 selectedBounds = backdropSelection;
             }
@@ -4789,7 +5260,7 @@ class MapViewport final : public QWidget {
                 if (!e.handlePreview || e.handleMode == HandleMode::Scale)
                     drawBounds(p, *e.boundsPreview, e.pendingPrimitiveAxis || e.tool->currentIndex() == Select);
             }
-            else if (e.selectionBounds && e.tool->currentIndex() == Select)
+            else if (e.selectionBounds && e.tool->currentIndex() == Select && !e.pointLinkButton->isChecked())
                 drawBounds(p, displayedBounds(job), true);
             else if (const auto* b = e.selectedSolid(); b && e.tool->currentIndex() == Box)
                 drawBounds(p, {b->low, b->high}, false);
@@ -4797,48 +5268,27 @@ class MapViewport final : public QWidget {
                 drawPreviewEdges(p);
         }
         if (kind == Perspective) {
+            if (refining) p.drawImage(QPoint(),movedLinkMask);
             drawRotationRings(p);
             drawTransformHandles(p);
         }
-        if (!walking && e.pointLinkButton && e.pointLinkButton->isChecked()) {
-            const auto source = e.pointLinkSource ? handleScreen(*e.pointLinkSource) : std::nullopt;
-            const auto hover = e.pointLinkHover ? handleScreen(*e.pointLinkHover) : std::nullopt;
-            p.setBrush(Qt::NoBrush);
-            p.setPen(QPen(QColor("#50dbff"), 2));
-            if (source) p.drawEllipse(*source, 5, 5);
-            if (source && hover) {
-                p.setPen(QPen(QColor("#50dbff"), 1, Qt::DashLine));
-                p.drawLine(*source, *hover);
-            }
-            if (hover) {
-                p.setPen(QPen(Qt::yellow, 2));
-                p.drawRect(QRectF(*hover-QPointF(5,5), QSizeF(10,10)));
-            }
-        }
-        if (!walking && !e.pasteSolids && !e.pastePointStamp && !ghost)
+        if (!walking && e.pointLinkButton && e.pointLinkButton->isChecked()) drawPointLink(p);
+        if (!walking && !e.pasteSolids && !e.pastePointStamp && !ghost) {
+#ifdef GAMS_QA_TRACE
+            QaSpan guides(&QaPaint::selectionMs,"selection_guides");
+#endif
             drawSelectionGuides(p, shown);
+        }
         if (!walking && e.tool->currentIndex() == Vertex) {
-            const auto& vertices = e.handles.isEmpty() ? e.selectedVertices : e.handles;
-            for (const auto& solid : e.scene.brushes) {
-                if (!e.solids.contains({solid.entity, solid.index})) continue;
-                auto markers = meshHandles(solid);
-                for (const auto& h : markers) {
-                    if (!h.edge()) continue;
-                    auto a = handleScreen(h.a + (hasVertex(vertices,h.a) ? e.handleDelta : QVector3D{}));
-                    auto b = handleScreen(h.b + (hasVertex(vertices,h.b) ? e.handleDelta : QVector3D{}));
-                    if (a && b) { p.setPen(QColor("#dddddd")); p.drawLine(*a,*b); }
-                }
-                // Draw corners last so overlapping handles agree with picking priority.
-                for (auto it = markers.crbegin(); it != markers.crend(); ++it) {
-                    const bool a = hasVertex(vertices,it->a), b = hasVertex(vertices,it->b);
-                    const auto xy = handleScreen(it->center() + ((int(a)+int(b))*0.5f)*e.handleDelta);
-                    if (!xy) continue;
-                    p.setPen(QColor("#332e26"));
-                    p.setBrush(a && b ? QColor("#f65452") : it->edge() ? QColor("#ffdb49") : Qt::white);
-                    p.drawRect(QRectF(*xy-QPointF(3.5,3.5), QSizeF(7,7)));
-                }
-                p.setBrush(Qt::NoBrush);
-            }
+#ifdef GAMS_QA_TRACE
+            trace.stage("vertex_handles");
+            const auto handlesStart = trace.now();
+#endif
+            drawVertexHandles(p);
+#ifdef GAMS_QA_TRACE
+            trace.handlesMs = (trace.now()-handlesStart)/1000.;
+            trace.stage("overlay");
+#endif
         }
         if (!walking && kind != Perspective && e.problemSolo && e.problemTarget && !ghost &&
             &shown == &e.scene && shown.brushes.size() == 1) {
@@ -4869,6 +5319,15 @@ class MapViewport final : public QWidget {
         if (!walking) {
             if (e.ruler && e.ruler->isChecked())
                 e.ruler->draw(p, [this](QVector3D v) { return handleScreen(v); });
+            if (kind==Top && e.stroke && e.extensionSelected() && !e.extensionWarning.isEmpty()) {
+                const auto area=rect().adjusted(14,10,-14-(e.viewScrollbars ? scrollY.width() : 0),
+                                               -10-(e.viewScrollbars ? scrollX.height() : 0));
+                const int flags=Qt::AlignBottom | Qt::TextWordWrap;
+                const auto box=p.boundingRect(area,flags,e.extensionWarning);
+                p.fillRect(box.adjusted(-7,-4,7,4),QColor(78,36,32));
+                p.setPen(QColor("#ffded7"));
+                p.drawText(area,flags,e.extensionWarning);
+            }
             return;
         }
         paintWalkBadge(p);
@@ -4976,7 +5435,7 @@ class MapViewport final : public QWidget {
                 hits.append(hit);
             }
         }
-        for (const auto& point : e.scene.points) {
+        for (const auto& point : e.brushScene().points) {
             if (!e.scene.entityLabels.contains(point.entity)) continue;
             GridHit hit{{point.entity,-1}, interior, -std::numeric_limits<double>::infinity(), true, {}};
             if (e.ruler->isChecked()) {
@@ -5076,7 +5535,7 @@ class MapViewport final : public QWidget {
     }
     void beginPointDrag(int id) {
         if (id < 0 || e.entity != id || !e.solids.isEmpty()) return;
-        for (const auto& point : e.scene.points) {
+        for (const auto& point : e.brushScene().points) {
             if (point.entity != id) continue;
             pressedObject = {id, -1};
             dragAnchor = point.position;
@@ -5213,16 +5672,8 @@ class MapViewport final : public QWidget {
         const auto& brushes = e.brushScene().brushes;
         const bool indexed = camera.spatialCulling && brushes.size() >= 128;
         if (indexed) {
-            if (!pickSource.isSharedWith(brushes)) {
-                pickSource = brushes;
-                pickTree.build(int(brushes.size()),[&](int i) {
-                    return ViewBounds{brushes[i].low,brushes[i].high};
-                });
-            }
-            pickCandidates.clear();
-            pickTree.query([&](const auto& box) { return box.ray(camera.eye,ray,nearest); },
-                           [&](int i) { pickCandidates.push_back(i); });
-            std::sort(pickCandidates.begin(), pickCandidates.end());
+            pickIndex.prepare(brushes);
+            pickIndex.query(camera.eye,ray,nearest,pickCandidates);
         }
         const auto count = indexed ? qsizetype(pickCandidates.size()) : brushes.size();
         for (qsizetype i=0; i<count; ++i) {
@@ -5375,7 +5826,7 @@ class MapViewport final : public QWidget {
                 auto active = sceneCamera();
                 if (!e.surfacePreview.empty()) active.surfacePreview = &e.surfacePreview;
                 id = pickMapPoint(e.scene, active, pixels, at, e.materials->renderImages(),
-                                  e.viewportHiddenGroups(),renderStyle());
+                                  e.viewportHiddenGroups(),renderStyle(),{},{},&pickIndex);
             } else if (pickFrame && pickFrame->pointIds.valid(at))
                 id = int(pickFrame->pointIds.pixel(at)) - 1;
             if (id) paintedPoint = *id;
@@ -5383,12 +5834,12 @@ class MapViewport final : public QWidget {
                 auto camera = pickFrame->camera;
                 camera.surfacePreview = pickFrame->surfaces.empty() ? nullptr : &pickFrame->surfaces;
                 paintedPoint = pickMapPoint(pickFrame->scene, camera, lastPixels, at, pickFrame->textures,
-                    pickFrame->hiddenGroups, pickFrame->style, pickFrame->moved, pickFrame->offset);
+                    pickFrame->hiddenGroups, pickFrame->style, pickFrame->moved, pickFrame->offset, &pickIndex);
             }
         }
         if (traceInteraction) idMs = pickClock.nsecsElapsed()/1.e6 - lastPickMs;
         ModelPickRay modelRay(camera.eye,ray,camera.modelSeconds,wireTolerance);
-        for (const auto& p : e.scene.points) {
+        for (const auto& p : e.brushScene().points) {
             if (p.entity == paintedPoint) { entity = p.entity; brush = -1; break; }
             if(e.entityOpacity && p.renderMode && !p.renderAmount) continue;
             const auto delta = p.position - camera.eye;
@@ -5468,17 +5919,852 @@ class MapViewport final : public QWidget {
             }
         }
     }
-    std::optional<QPointF> handleScreen(QVector3D point) const {
-        if (kind != Perspective)
-            return screen(point);
-        const auto v = point - camera.eye;
+    struct VertexMesh {
+        struct Group {
+            QVector3D low, high;
+            QList<MeshHandle> markers;
+            QPair<int,int> key;
+            qsizetype sourceIndex;
+        };
+        struct Motion {
+            QList<QVector3D> handles;
+            QList<qsizetype> active;
+            BrushKeys affected;
+            bool rigid{};
+        };
+        Motion motion;
+        QList<SceneBrush> source;
+        BrushKeys selection;
+        QList<Group> groups;
+        // Fractional pixel phases are cached lazily, separately for each
+        // simultaneous writer. Serial drawing reuses the first cache.
+        std::array<VertexStamps,8> stamps;
+        bool coversAllCorners(const QList<QVector3D>& handles) const {
+            // A full marquee normally lists the corners in brush order.
+            // A rebuilt face can start at a different corner, so check the
+            // small block as a set. Shared corners fall back to VertexLookup.
+            if (groups.size()<512 || groups.size()!=selection.size() || handles.size()<groups.size()*4)
+                return false;
+            qsizetype begin = 0;
+            for (const auto& group : groups) {
+                const auto first = group.markers.cbegin();
+                const auto last = std::find_if(first,group.markers.cend(),[](const auto& h) { return h.edge(); });
+                const auto count = last-first;
+                if (!count || count>16 || begin+count>handles.size()) return false;
+                const auto* block = handles.constData()+begin;
+                for (auto it=first;it!=last;++it)
+                    if (std::find(block,block+count,it->a)==block+count) return false;
+                begin += count;
+            }
+            return begin==handles.size();
+        }
+        const Motion& classify(const QList<QVector3D>& handles) {
+            if (motion.handles.isSharedWith(handles)) return motion;
+            motion = {};
+            motion.handles = handles;
+            if (handles.isEmpty()) return motion;
+            if (coversAllCorners(handles)) {
+                motion.rigid = true;
+                motion.affected = selection;
+                motion.active.reserve(groups.size());
+                for (qsizetype i=0;i<groups.size();++i) motion.active.append(i);
+                return motion;
+            }
+            const VertexLookup selected(handles);
+            motion.rigid = true;
+            for (qsizetype i=0;i<groups.size();++i) {
+                const auto& group = groups.at(i);
+                bool any = false, all = true;
+                // meshHandles puts all corners before the first edge. The
+                // edit tolerance is slightly smaller than the pick radius.
+                for (const auto& h : group.markers) {
+                    if (h.edge()) break;
+                    if (all && selected.contains(h.a,[](auto a,auto b) {
+                        return (a-b).lengthSquared()<=.008f*.008f;
+                    })) {
+                        any = true;
+                    } else {
+                        all = false;
+                        any |= selected.contains(h.a,nearVertex);
+                    }
+                    if (any && !all) break;
+                }
+                if (!any) continue;
+                motion.active.append(i);
+                motion.affected.insert(group.key);
+                motion.rigid &= all;
+            }
+            return motion;
+        }
+    };
+    std::optional<VertexMesh> vertexMesh;
+    VertexMesh& vertexGeometry() const {
+        // Like direction guides, all panes share one immutable world-space mesh.
+        // Reading a non-const QList here would detach it from the grid and Vulkan caches.
+        auto& mesh = e.views.first()->vertexMesh;
+        QList<qsizetype> changed;
+        if (mesh && !mesh->source.isSharedWith(e.scene.brushes) && mesh->selection==e.solids &&
+            mesh->source.size()==e.scene.brushes.size()) {
+            // A local edit preserves brush order. Reuse only the meshes that
+            // the scene builder verified against the new document bytes.
+            qsizetype group = 0;
+            for (qsizetype i=0;i<mesh->source.size();++i) {
+                const auto& old = mesh->source.at(i);
+                const auto& solid = e.scene.brushes.at(i);
+                if (old.entity!=solid.entity || old.index!=solid.index) {
+                    group = -1;
+                    break;
+                }
+                if (!mesh->selection.contains({solid.entity,solid.index})) continue;
+                if (!old.faces.isSharedWith(solid.faces)) changed.append(group);
+                ++group;
+            }
+            if (group==mesh->groups.size()) {
+                mesh->source = e.scene.brushes;
+                mesh->motion = {};
+            }
+        }
+        if (!mesh || !mesh->source.isSharedWith(e.scene.brushes) || mesh->selection!=e.solids) {
+            changed.clear();
+            auto& next = mesh.emplace();
+            next.source = e.scene.brushes;
+            next.selection = e.solids;
+            next.groups.reserve(e.solids.size());
+            for (const auto& solid : std::as_const(next.source))
+                if (next.selection.contains({solid.entity,solid.index})) {
+                    changed.append(next.groups.size());
+                    next.groups.append({solid.low,solid.high,{},{solid.entity,solid.index},
+                                        &solid-next.source.constData()});
+                }
+        }
+        if (!changed.isEmpty()) {
+            // Allocate before dispatch. Workers fill disjoint groups and
+            // never detach a shared scene or access a widget.
+            auto* output = mesh->groups.data();
+            const auto* source = mesh->source.constData();
+            const auto* indices = changed.constData();
+            prepareBrushBatch(changed.size(),[=](qsizetype begin,qsizetype end,int) -> Result<bool> {
+                for (auto i=begin;i<end;++i) {
+                    auto& group = output[indices[i]];
+                    const auto& solid = source[group.sourceIndex];
+                    group.low = solid.low;
+                    group.high = solid.high;
+                    group.markers = meshHandles(solid);
+                }
+                return true;
+            });
+        }
+        return *mesh;
+    }
+    struct VertexOptions {
+        bool strict, weld, uvLock, merge;
+        bool operator==(const VertexOptions&) const = default;
+    };
+    VertexOptions vertexOptions() const {
+        return {e.strictVertices,e.weldVertices,e.vertexUvLock,e.mergeCoplanar};
+    }
+    struct VertexPreparation {
+        std::shared_ptr<MapDraft> draft;
+        BrushScene source, prepared;
+        BrushKeys moving;
+        QVector3D delta;
+        VertexOptions options;
+        std::atomic_bool cancelled{};
+
+        Result<bool> run() {
+            return BrushReshape::commitVertexTranslation(*draft,source,moving,delta,
+                options.strict,options.weld,options.uvLock,options.merge,prepared,&cancelled);
+        }
+    };
+    std::shared_ptr<VertexPreparation> vertexPreparation;
+    QFuture<Result<bool>> vertexResult;
+    void cancelVertexPreparation() {
+        vertexSettle.stop();
+        if (!vertexPreparation) return;
+        vertexPreparation->cancelled.store(true,std::memory_order_relaxed);
+        // A completed but superseded mesh can own thousands of polygons.
+        // Drop the last reference away from the mouse handler.
+        if (vertexResult.isFinished())
+            selectionEditPool()->start([old=std::move(vertexPreparation)] {});
+        else vertexPreparation.reset();
+        vertexResult = {};
+    }
+    void startVertexPreparation(const BrushKeys& moving, QVector3D delta) {
+        auto* draft = e.studio.activeDraft();
+        if (!draft || draft->revision()!=gestureRevision || draft->documentId()!=gestureDocument ||
+            moving.size()<512 || QThread::idealThreadCount()<6) return;
+        // One coordinator outside the global pool. Only immutable input and
+        // a private draft cross threads. No widget or live history callback.
+        auto job = std::make_shared<VertexPreparation>();
+        job->draft = draft->forkForBrushEdit();
+        job->source = e.scene;
+        job->moving = moving;
+        job->delta = delta;
+        job->options = vertexOptions();
+        vertexPreparation = job;
+        vertexResult = QtConcurrent::run(selectionEditPool(),[job] { return job->run(); });
+    }
+    Result<bool> publishVertexTranslation(MapDraft& draft,const BrushKeys& moving,QVector3D delta,
+                                          BrushScene& prepared) {
+        if (vertexPreparation && vertexPreparation->delta==delta &&
+            vertexPreparation->options==vertexOptions() && vertexPreparation->moving==moving &&
+            vertexPreparation->source.brushes.isSharedWith(e.scene.brushes)) {
+            auto job = std::move(vertexPreparation);
+            const auto checked = vertexResult.takeResult();
+            if (!checked || !checked.value()) return checked;
+            auto result = draft.commitBrushEdit(gestureRevision,*job->draft);
+            if (result && result.value()) prepared = std::move(job->prepared);
+            return result;
+        }
+        cancelVertexPreparation();
+        return BrushReshape::commitVertexTranslation(draft,e.scene,moving,delta,
+            e.strictVertices,e.weldVertices,e.vertexUvLock,e.mergeCoplanar,prepared);
+    }
+    bool translateVertexPreview(QVector3D delta, bool releasing) {
+        if (e.handles.size()<64 || delta.isNull()) return false;
+        auto& mesh = vertexGeometry();
+        const auto& motion = mesh.classify(e.handles);
+        if (!motion.rigid || motion.active.size()<32) return false;
+        // A translation preserves all planes and corners. Derive positions
+        // from the immutable source on every step to avoid rounding drift.
+        for (auto i : motion.active) {
+            const auto& group = mesh.groups.at(i);
+            for (int axis=0;axis<3;++axis)
+                if (!std::isfinite(delta[axis]) || group.low[axis]+delta[axis]<-32768 ||
+                    group.high[axis]+delta[axis]>32768) return false;
+        }
+        // A final unsampled position goes straight to validation. The
+        // existing preview will be replaced before another paint.
+        if (releasing && e.shapePreview && !e.pendingShape) return true;
+        if (!releasing && motion.affected.size()>=512) vertexSettle.start();
+        if (!e.shapePreview || e.pendingShape) {
+            e.pendingShape.reset();
+            e.shapePreview = e.scene;
+            e.hint->setText(uiText("顶点与边预览 · 松开应用，Esc 取消。"));
+        }
+        // Detach the outer list once. Each selected group owns a distinct
+        // output brush, including its lazily detached faces and vertices.
+        auto* out = e.shapePreview->brushes.data();
+        const auto* groups = mesh.groups.constData();
+        const auto* source = mesh.source.constData();
+        const auto* active = motion.active.constData();
+        const bool lock = e.vertexUvLock;
+        const auto translate = [=](qsizetype i) {
+            const auto index = groups[i].sourceIndex;
+            const auto& original = source[index];
+            auto& moved = out[index];
+            moved.low = original.low+delta;
+            moved.high = original.high+delta;
+            for (qsizetype j=0;j<original.bevels.size();++j) {
+                const auto& plane = original.bevels[j];
+                moved.bevels[j].distance = plane.distance+QVector3D::dotProduct(plane.inward,delta);
+            }
+            for (qsizetype j=0;j<original.faces.size();++j) {
+                const auto& src = original.faces[j];
+                auto& face = moved.faces[j];
+                face.distance = src.distance+QVector3D::dotProduct(src.inward,delta);
+                face.shift = src.shift;
+                if (lock)
+                    face.shift -= QPointF(QVector3D::dotProduct(src.u,delta),QVector3D::dotProduct(src.v,delta));
+                auto* vertices = face.vertices.data();
+                for (qsizetype k=0;k<src.vertices.size();++k) vertices[k] = src.vertices[k]+delta;
+            }
+        };
+        prepareBrushBatch(motion.active.size(),[=](qsizetype begin,qsizetype end,int) -> Result<bool> {
+            for (auto i=begin;i<end;++i) translate(active[i]);
+            return true;
+        });
+        e.updateViews();
+        return true;
+    }
+    void stageVertexDrag() {
+#ifdef GAMS_QA_TRACE
+        QaOperation measure(this,"vertex_reshape");
+#endif
+        e.showShape(BrushReshape::dragSelection(*e.studio.activeDraft(),e.scene,e.solids,e.handles,
+                    e.handleDelta,e.strictVertices,e.weldVertices,e.vertexUvLock,e.mergeCoplanar));
+    }
+    // Only the handles and wire strokes are cached. The changed surfaces
+    // still go through the regular live mesh and Vulkan preview.
+    struct VertexDrag {
+        QList<QVector3D> handles;
+        QList<SceneBrush> source;
+        BrushKeys keys, affected;
+        QList<qsizetype> active;
+        struct Projection {
+            View view;
+            QSize size;
+            QTransform transform;
+            QVector3D center, eye;
+            float zoom, yaw, pitch, focal, farClip;
+            int hidden;
+            bool vertices, colors;
+            bool operator==(const Projection&) const = default;
+        } projection;
+        QImage markers, strokes, movingMarkers;
+        QPointF movingOrigin;
+        QVector3D projectedDelta;
+        bool rigid{};
+        bool droppedOnNeighbour{};
+        bool committed{};
+        // When the selection changes on the same projection, the old
+        // backdrop excluded these groups. Repair it before compositing.
+        std::optional<QList<qsizetype>> repair;
+
+        // An axis-aligned box is uniquely determined by its two extremes.
+        // Only reuse its translated marker layer if the committed geometry
+        // proves the same displacement for every moving box.
+        std::optional<QVector3D> boxTranslation(const VertexDrag& next) const {
+            if (!rigid || !next.rigid || movingMarkers.isNull() || active!=next.active ||
+                affected!=next.affected || handles.isEmpty() || next.handles.isEmpty()) return {};
+            const auto delta = next.handles.first()-handles.first();
+            for (qsizetype i=0;i<source.size();++i) {
+                const auto& a = source[i];
+                if (!affected.contains({a.entity,a.index})) continue;
+                const auto& b = next.source[i];
+                if (!a.axisAlignedBox || !b.axisAlignedBox ||
+                    a.low+delta!=b.low || a.high+delta!=b.high) return {};
+            }
+            return delta;
+        }
+        bool unchangedBackdrop(const QList<SceneBrush>& next) const {
+            if (source.size()!=next.size()) return false;
+            for (qsizetype i=0;i<next.size();++i) {
+                const auto& a = source[i];
+                const auto& b = next[i];
+                if (a.entity!=b.entity || a.index!=b.index || a.displayGroups!=b.displayGroups) return false;
+                if (!a.faces.isSharedWith(b.faces) && !affected.contains({a.entity,a.index})) return false;
+            }
+            return true;
+        }
+    };
+    std::optional<VertexDrag> vertexDrag;
+    void prepareVertexDrag(QPainter& p) {
+        const auto& handles = e.handles.isEmpty() ? e.selectedVertices : e.handles;
+        if (walking || e.solids.size()<denseOutlineThreshold ||
+            e.tool->currentIndex()!=Vertex || p.testRenderHint(QPainter::Antialiasing)) {
+            vertexDrag.reset();
+            return;
+        }
+        auto transform = p.deviceTransform();
+        // Layers are pane-local. Only the subpixel phase matters when a
+        // backing-store paint and a QWidget grab use different origins.
+        if (transform.type()<=QTransform::TxScale)
+            transform.setMatrix(transform.m11(),0,0,0,transform.m22(),0,
+                transform.dx()-std::floor(transform.dx()),transform.dy()-std::floor(transform.dy()),1);
+        const VertexDrag::Projection projection{kind,size(),transform,gridCenter,camera.eye,scale,
+            camera.yaw,camera.pitch,camera.focalRatio,camera.farClip,e.viewportHiddenGroups(),e.drawVertices,e.groupColors};
+        const bool sameView = vertexDrag && vertexDrag->keys==e.solids && vertexDrag->projection==projection;
+        if (sameView && (!vertexDrag->droppedOnNeighbour || e.handles.isEmpty()) &&
+            vertexDrag->handles.isSharedWith(handles) &&
+            vertexDrag->source.isSharedWith(e.scene.brushes)) return;
+        // Release installs the moved points and a new revision. Check every
+        // other brush and the final hit set (a weld can add another brush).
+        const bool reuse = sameView && !handles.isEmpty() && e.handles.isEmpty() && e.studio.activeDraft() &&
+            e.studio.activeDraft()->revisionReason()=="reshape_selection" &&
+            !vertexDrag->source.isSharedWith(e.scene.brushes) && vertexDrag->unchangedBackdrop(e.scene.brushes);
+        auto previous = std::move(vertexDrag);
+        auto& cache = vertexDrag.emplace();
+        cache.projection = projection;
+        cache.handles = handles;
+        cache.source = e.scene.brushes;
+        cache.keys = e.solids;
+        const auto& motion = vertexGeometry().classify(handles);
+        cache.active = motion.active;
+        cache.affected = motion.affected;
+        cache.rigid = motion.rigid;
+        if (sameView && previous->source.isSharedWith(cache.source) && !previous->droppedOnNeighbour &&
+            !previous->repair && !previous->markers.isNull() &&
+            previous->active.size()+cache.active.size()<=64) {
+            cache.markers = std::move(previous->markers);
+            cache.repair = std::move(previous->active);
+        } else if (reuse && !previous->repair && cache.affected.contains(previous->affected)) {
+            // A newly coincident neighbour hasn't moved yet. Its old outline
+            // is still correct under the red point, but must leave the fixed
+            // layer if another drag begins here.
+            cache.committed = true;
+            cache.droppedOnNeighbour = cache.affected.size()!=previous->affected.size();
+            cache.markers = std::move(previous->markers);
+            cache.strokes = std::move(previous->strokes);
+            if (const auto offset = previous->boxTranslation(cache)) {
+                if (kind!=Perspective) {
+                    cache.movingOrigin = previous->movingOrigin-(screen(*offset)-screen(QVector3D{}));
+                    cache.movingMarkers = std::move(previous->movingMarkers);
+                } else if (previous->projectedDelta==*offset) {
+                    // A perspective overlay is reusable only at the exact
+                    // position already projected, never as a shifted image.
+                    cache.movingMarkers = std::move(previous->movingMarkers);
+                }
+            }
+        }
+    }
+    bool outsideGrid(const VertexMesh::Group& group, const QRectF& area) const {
+        if (kind==Perspective) return false;
+        const auto lo = screen(group.low), hi = screen(group.high);
+        return hi.x()<area.left() || lo.x()>area.right() || lo.y()<area.top() || hi.y()>area.bottom();
+    }
+    auto handleProjection() const {
         const auto f = camera.forward(), r = camera.right(), up = QVector3D::crossProduct(r, f);
-        const float depth = QVector3D::dotProduct(v, f);
-        if (depth < 1 || (camera.farClip > 0 && depth > camera.farClip))
-            return {};
-        const float scaleAtPoint = width() * camera.focalRatio / depth;
-        return QPointF(width() * 0.5 + QVector3D::dotProduct(v, r) * scaleAtPoint,
-                       height() * 0.5 - QVector3D::dotProduct(v, up) * scaleAtPoint);
+        const auto viewport = size();
+        return [grid=gridProjection(),f,r,up,viewport,perspective=kind==Perspective,eye=camera.eye,
+                farClip=camera.farClip,focal=camera.focalRatio](QVector3D point) -> std::optional<QPointF> {
+            if (!perspective) return grid(point);
+            const auto v = point - eye;
+            const float depth = QVector3D::dotProduct(v, f);
+            if (depth < 1 || (farClip > 0 && depth > farClip)) return {};
+            const float scaleAtPoint = viewport.width() * focal / depth;
+            return QPointF(viewport.width() * 0.5 + QVector3D::dotProduct(v, r) * scaleAtPoint,
+                           viewport.height() * 0.5 - QVector3D::dotProduct(v, up) * scaleAtPoint);
+        };
+    }
+    void drawVertexHandles(QPainter& p) {
+        const auto& selection = e.handles.isEmpty() ? e.selectedVertices : e.handles;
+        auto& mesh = vertexGeometry();
+        const auto& motion = mesh.classify(selection);
+        const VertexLookup vertices(motion.rigid ? QList<QVector3D>{} : selection);
+        const auto& groups = mesh.groups;
+        const auto visible = QRectF(rect()).adjusted(-5,-5,5,5);
+        const QPen edge(QColor(221,221,221)), border(QColor(51,46,38));
+        const std::array<QColor,3> colors{Qt::white,QColor(255,219,73),QColor(246,84,82)};
+        struct Overlay {
+            QImage image;
+            std::optional<WireRaster> lines, squares;
+            QVarLengthArray<QLineF,32> strokes;
+            QList<QPointF> selected;
+            size_t lane{};
+        };
+        Overlay main;
+        auto& layer = main.image;
+        auto& selected = main.selected;
+        const bool perspective = kind==Perspective;
+        const auto viewport = size();
+        const auto delta = e.handleDelta;
+        const auto transform = p.deviceTransform();
+        const auto ratio = transform.m11();
+        const bool dense = groups.size()>=denseOutlineThreshold && !p.testRenderHint(QPainter::Antialiasing);
+        const bool scaled = transform.type()==QTransform::TxScale && ratio==transform.m22() &&
+                            VertexStamps::supports(ratio);
+        // Allow a full stamp for handles straddling a pane edge. Clip once
+        // when compositing instead of starting a Qt painter for each one.
+        const int margin = scaled ? qCeil(10*ratio)+2 : 0;
+        QPointF offset;
+        if (dense && (scaled || transform.type()<=QTransform::TxTranslate) &&
+            width()*ratio+2*margin<=32766 && height()*ratio+2*margin<=32766) {
+            // Keep the layer aligned to physical pixels even when the pane starts
+            // at a fractional device coordinate on the window backing store.
+            offset = {margin+transform.dx()-std::floor(transform.dx()),margin+transform.dy()-std::floor(transform.dy())};
+            layer = QImage(qCeil(width()*ratio+offset.x())+margin,qCeil(height()*ratio+offset.y())+margin,
+                           QImage::Format_ARGB32_Premultiplied);
+            if (!layer.isNull()) {
+                layer.setDevicePixelRatio(ratio);
+                layer.fill(Qt::transparent);
+                if (!scaled) {
+                    main.lines.emplace(layer,edge.color().rgba());
+                    main.squares.emplace(layer,border.color().rgba());
+                }
+            }
+        }
+        const auto project = handleProjection();
+        const bool moving = !delta.isNull();
+        p.save();
+        p.setPen(border);
+        auto marker = [&](Overlay& out, QPointF xy, int color) {
+            if (!out.image.isNull()) {
+                const auto point = xy*ratio+offset;
+                if (out.squares ? out.squares->handle(point,colors[color].rgba())
+                                : mesh.stamps[out.lane].draw(out.image,point,border.color().rgba(),colors[color].rgba())) return;
+                QPainter clipped(&out.image);
+                clipped.translate(offset/ratio);
+                clipped.setPen(border);
+                clipped.setBrush(colors[color]);
+                clipped.drawRect(QRectF(xy-QPointF(3.5,3.5),QSizeF(7,7)));
+            } else {
+                p.setBrush(colors[color]);
+                p.drawRect(QRectF(xy-QPointF(3.5,3.5),QSizeF(7,7)));
+            }
+        };
+        selected.reserve(motion.active.size()*20);
+        const auto drawGroup = [&](Overlay& out, const VertexMesh::Group& group, bool active) {
+            auto& strokes = out.strokes;
+            if (!perspective && (!active || !moving)) {
+                const auto lo = *project(group.low), hi = *project(group.high);
+                if (hi.x()<visible.left() || lo.x()>visible.right() ||
+                    lo.y()<visible.top() || hi.y()>visible.bottom()) return;
+            }
+            const bool whole = active && motion.rigid;
+            // Each box has 24 edge endpoints but only eight distinct corners.
+            // Project them once. A clipped endpoint must stay clipped, even
+            // when the edge midpoint is visible.
+            std::array<std::optional<QPointF>,16> corners;
+            int count = 0;
+            if (!active && perspective) {
+                for (const auto& h : group.markers) {
+                    if (h.start!=255 || count==int(corners.size())) break;
+                    corners[count++] = project(h.a);
+                }
+            }
+            strokes.clear();
+            for (const auto& h : group.markers) {
+                if (!h.edge()) continue;
+                const auto a = h.start<count ? corners[h.start] :
+                    project(active && moving && (whole || vertices.contains(h.a,nearVertex)) ? h.a+delta : h.a);
+                const auto b = h.end<count ? corners[h.end] :
+                    project(active && moving && (whole || vertices.contains(h.b,nearVertex)) ? h.b+delta : h.b);
+                if (!a || !b) continue;
+                if (!out.image.isNull()) {
+                    if ((a->x()<-2 && b->x()<-2) || (a->x()>viewport.width()+2 && b->x()>viewport.width()+2) ||
+                        (a->y()<-2 && b->y()<-2) || (a->y()>viewport.height()+2 && b->y()>viewport.height()+2)) continue;
+                    // A five-unit segment is fully under its opaque endpoint
+                    // squares. In 2D its midpoint divides a ten-unit edge in half.
+                    const auto span = std::max(std::abs(a->x()-b->x()),std::abs(a->y()-b->y()));
+                    if ((scaled || whole) && span<=(perspective ? 5. : 10.)) continue;
+                    // An unclipped 8x8 opaque stamp covers at least three
+                    // pixels on each side of its centre. Skip a short edge
+                    // only when both endpoint stamps are guaranteed to fit.
+                    if (!active && out.squares && span<=5. &&
+                        a->x()>=5 && b->x()>=5 && a->y()>=5 && b->y()>=5 &&
+                        a->x()<viewport.width()-5 && b->x()<viewport.width()-5 &&
+                        a->y()<viewport.height()-5 && b->y()<viewport.height()-5) continue;
+                    if (out.lines && (*a==*b || out.lines->line(*a+offset,*b+offset))) continue;
+                }
+                strokes.append(QLineF(*a,*b));
+            }
+            if (!strokes.isEmpty()) {
+                if (out.image.isNull()) {
+                    p.setPen(edge);
+                    p.drawLines(strokes.constData(),int(strokes.size()));
+                    p.setPen(border);
+                } else {
+                    QPainter clipped(&out.image);
+                    clipped.translate(offset/ratio);
+                    clipped.setPen(edge);
+                    clipped.drawLines(strokes.constData(),int(strokes.size()));
+                }
+            }
+            for (auto it=group.markers.crbegin(); it!=group.markers.crend(); ++it) {
+                const bool a = whole || (active && !selection.isEmpty() && vertices.contains(it->a,nearVertex));
+                const bool b = whole || (active && !selection.isEmpty() && vertices.contains(it->b,nearVertex));
+                const auto index = &*it-group.markers.constData();
+                const auto xy = index<count ? corners[index] :
+                    project(it->center() + ((int(a)+int(b))*0.5f)*delta);
+                if (!xy || !visible.contains(*xy)) continue;
+                if (a && b) out.selected.append(*xy);
+                else marker(out,*xy,it->edge() ? 1 : 0);
+            }
+        };
+        if (vertexDrag && !layer.isNull()) {
+            auto& cache = *vertexDrag;
+            if (cache.repair && cache.markers.size()!=layer.size()) {
+                cache.markers = {};
+                cache.repair.reset();
+            }
+            if (cache.repair) {
+                // Only the old and new active brushes enter or leave the
+                // fixed layer. Include their neighbours in original paint
+                // order, but replace pixels only inside the damaged area.
+                // In perspective a midpoint can survive a depth clip even
+                // when neither end does, so include every projected handle.
+                const auto footprint = [&](qsizetype i) {
+                    const auto& group = groups[i];
+                    QRectF bounds;
+                    if (kind!=Perspective) {
+                        bounds = QRectF(screen(group.low),screen(group.high)).normalized().adjusted(-6,-6,6,6);
+                    } else {
+                        for (const auto& h : group.markers)
+                            if (const auto xy = project(h.center()))
+                                bounds |= QRectF(*xy-QPointF(6,6),QSizeF(12,12));
+                    }
+                    bounds &= visible;
+                    if (bounds.isEmpty()) return QRect{};
+                    return QRectF(bounds.topLeft()*ratio+offset,bounds.size()*ratio)
+                        .toAlignedRect().intersected(layer.rect());
+                };
+                QRect dirty;
+                for (auto i : std::as_const(*cache.repair)) dirty |= footprint(i);
+                for (auto i : std::as_const(cache.active)) dirty |= footprint(i);
+                cache.repair.reset();
+                if (!dirty.isEmpty()) {
+                    for (qsizetype i=0;i<groups.size();++i)
+                        if (footprint(i).intersects(dirty) && !cache.affected.contains(groups[i].key))
+                            drawGroup(main,groups[i],false);
+                    for (int y=dirty.top();y<=dirty.bottom();++y)
+                        std::copy_n(layer.constScanLine(y)+4*dirty.x(),4*dirty.width(),
+                                    cache.markers.scanLine(y)+4*dirty.x());
+                    layer.fill(Qt::transparent);
+                }
+            }
+            if (cache.markers.isNull()) {
+                // Split only the fixed, opaque overlay. Keep groups
+                // contiguous so later brushes still cover earlier handles.
+                const auto& excluded = std::as_const(cache.affected);
+                const auto lanes = groups.size()-cache.active.size()>=2048
+                    ? std::min<qint64>({qint64(mesh.stamps.size()),QThreadPool::globalInstance()->maxThreadCount(),
+                                        groups.size()/1024,(16ll<<20)/layer.sizeInBytes()}) : 0;
+                std::vector<Overlay> parts(lanes>=2 ? lanes : 0);
+                for (auto& part : parts) {
+                    part.image = QImage(layer.size(),layer.format());
+                    if (part.image.isNull()) {
+                        parts.clear();
+                        break;
+                    }
+                }
+                if (parts.empty()) {
+                    for (const auto& group : groups)
+                        if (!cache.affected.contains(group.key)) drawGroup(main,group,false);
+                } else {
+                    QtConcurrent::blockingMap(parts,[&](Overlay& part) {
+                        const auto i = &part-parts.data();
+                        part.lane = size_t(i);
+                        part.image.setDevicePixelRatio(ratio);
+                        part.image.fill(Qt::transparent);
+                        if (!scaled) {
+                            part.lines.emplace(part.image,edge.color().rgba());
+                            part.squares.emplace(part.image,border.color().rgba());
+                        }
+                        for (auto j=groups.size()*i/lanes;j<groups.size()*(i+1)/lanes;++j)
+                            if (excluded.isEmpty() || !excluded.contains(groups[j].key)) drawGroup(part,groups[j],false);
+                    });
+                    QPainter composite(&layer);
+                    for (const auto& part : parts) composite.drawImage(QPoint(),part.image);
+                }
+                if (cache.active.isEmpty()) {
+                    cache.markers = std::move(layer);
+                    p.drawImage(-offset/ratio,cache.markers);
+                    p.restore();
+                    return;
+                }
+                cache.markers = layer.copy();
+                if (!cache.markers.isNull()) layer.fill(Qt::transparent);
+            }
+            p.drawImage(-offset/ratio,cache.markers);
+            if (motion.rigid && !cache.movingMarkers.isNull() &&
+                (kind!=Perspective || cache.projectedDelta==e.handleDelta)) {
+                const auto shift = kind==Perspective ? QPointF{} : screen(e.handleDelta)-cache.movingOrigin;
+                p.drawImage(shift-offset/ratio,cache.movingMarkers);
+                p.restore();
+                return;
+            }
+            for (auto i : std::as_const(cache.active)) drawGroup(main,groups[i],true);
+        } else {
+            for (const auto& group : groups)
+                drawGroup(main,group,!motion.rigid || motion.affected.contains(group.key));
+        }
+        const bool combined = !layer.isNull() && VertexStamps::drawSelection(
+            layer,offset,selected,border.color().rgba(),colors[2].rgba());
+        if (!combined)
+            for (auto xy : std::as_const(selected)) marker(main,xy,2);
+        if (!layer.isNull()) p.drawImage(-offset/ratio,layer);
+        if (!combined && selected.size()>1) {
+            // Another selected outline must never cover a selected centre.
+            p.setPen(QPen(colors[2],4,Qt::SolidLine,Qt::SquareCap));
+            p.drawPoints(selected.constData(),int(selected.size()));
+        }
+        if (combined && vertexDrag && motion.rigid &&
+            !vertexDrag->markers.isNull() && !vertexDrag->droppedOnNeighbour) {
+            // Orthographic motion is a screen translation. Cache only when
+            // the entire moving layer fits, so nothing is lost on re-entry.
+            const auto safe = QRectF(rect()).adjusted(5,5,-5,-5);
+            if (kind==Perspective) {
+                vertexDrag->projectedDelta = e.handleDelta;
+                vertexDrag->movingMarkers = std::move(layer);
+            } else if (std::all_of(motion.active.cbegin(),motion.active.cend(),[&](auto i) {
+                const auto& group = groups[i];
+                return safe.contains(screen(group.low+e.handleDelta)) &&
+                       safe.contains(screen(group.high+e.handleDelta));
+            })) {
+                vertexDrag->movingMarkers = std::move(layer);
+                vertexDrag->movingOrigin = screen(e.handleDelta);
+            }
+        }
+        p.restore();
+    }
+    std::optional<QPointF> handleScreen(QVector3D point) const {
+        if (kind!=Perspective) return screen(point);
+        return handleProjection()(point);
+    }
+    std::shared_ptr<const PointLinkSet> pointLinkData;
+    // Keep the destination visible while the exact wires and Vulkan frame
+    // are rebuilt. Once committed, hit tests use the validated meshes.
+    std::shared_ptr<const PointLinkSet> clickSource;
+    QPointer<QFutureWatcherBase> rebuilding;
+    std::optional<pointLink::Layer> linkDestination;
+    QImage movedLinkMask, fixedLinkMask;
+    PointLinkProjection linkProjection() const {
+        return {size(),devicePixelRatioF(),horizontal(),vertical(),scale,
+            gridCenter,camera.eye,camera.yaw,camera.pitch,camera.focalRatio,camera.farClip,kind==Perspective,e.entityOpacity};
+    }
+    void clearDestination() {
+        linkDestination.reset();
+        movedLinkMask={};
+        fixedLinkMask={};
+        rebuilding.clear();
+    }
+    bool showDestination(const BrushScene& shown,const BrushKeys& markedKeys) {
+        if (!linkDestination) return false;
+        const auto projection=linkProjection();
+        const bool checking=e.pendingSelection && rebuilding==e.pendingSelection.data();
+        if (!rebuilding || walking || &shown!=&e.scene || (e.pendingSelection && !checking) || e.placing() ||
+            e.pointLinkButton->isChecked() || e.tool->currentIndex()!=Select ||
+            (checking ? e.selectionDelta!=linkDestination->delta : !e.selectionDelta.isNull()) ||
+            markedKeys!=linkDestination->data->keys ||
+            e.viewportHiddenGroups()!=linkDestination->data->hidden ||
+            (kind==Perspective && linkDestination->view!=projection)) {
+            linkDestination.reset();
+            return false;
+        }
+        if (linkDestination->view!=projection) {
+            linkDestination->view=projection;
+            movedLinkMask={};
+        }
+        if (movedLinkMask.isNull()) {
+            auto layer=*linkDestination;
+            const double pixels=double(projection.size.width())*projection.size.height();
+            if (pixels<=0) return false;
+            layer.view.ratio=std::min(projection.ratio,std::sqrt((4.*1024*1024)/pixels));
+            movedLinkMask=layer.overview();
+            if (kind!=Perspective) {
+                auto rest=layer;
+                rest.kind=pointLink::Kind::Target;
+                rest.delta={};
+                fixedLinkMask=rest.overview(qRgb(149,186,202));
+            }
+        }
+        return !movedLinkMask.isNull();
+    }
+    // A settled target may be inspected for some time before confirmation.
+    // Keep the prospective revision and its four views completely private.
+    // At most one such job runs, even when another target replaces it.
+    struct LinkPreparation {
+        QUuid document;
+        quint64 revision;
+        bool lock;
+        QVector3D delta;
+        std::shared_ptr<const PointLinkSet> source;
+        std::shared_ptr<MapDraft> draft;
+        std::shared_ptr<MapEditor::SelectionRefresh> refresh;
+        QFuture<PreparedSelection> future;
+    };
+    std::shared_ptr<LinkPreparation> pendingLink, confirmingLink;
+    QTimer settleLink;
+    void discardLink() {
+        settleLink.stop();
+        if (!pendingLink) return;
+        if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+            qInfo("alignment discard finished=%d",int(pendingLink->future.isFinished()));
+        pendingLink->future.cancel();
+        if (pendingLink->future.isFinished()) pendingLink->refresh->drawing.cancel();
+        selectionEditPool()->start([old=std::move(pendingLink)] {});
+    }
+    void prepareLink() {
+        auto* live=e.studio.activeDraft();
+        if (!live || !e.pointLinkButton->isChecked() || !e.pointLinkHover || !e.pointLinkSource ||
+            *e.pointLinkHover==*e.pointLinkSource || e.pendingSelection || e.solids.size()<32768 ||
+            !e.regionPoints.isEmpty() || !e.hiddenBrushes.isEmpty() || !e.hiddenEntities.isEmpty() ||
+            !e.isolatedGroup.isEmpty() || e.problemSolo || e.cordonEnabled || !e.layers.memberships.isEmpty() ||
+            live->document().entities().size()!=1 || live->firstValue(live->entityIdAt(0),"classname")!="worldspawn" ||
+            e.scene.omitted || e.scene.brushes.size()!=live->document().entities().first().brushes.size() ||
+            live->document().originalBytes().size()>128*1024*1024) return;
+        auto job=std::make_shared<LinkPreparation>();
+        job->document=live->documentId();
+        job->revision=live->revision();
+        job->delta=*e.pointLinkHover-*e.pointLinkSource;
+        job->lock=e.textureMoveLock;
+        job->source=linkSet();
+        job->draft=live->forkForBrushEdit();
+        job->refresh=std::make_shared<MapEditor::SelectionRefresh>();
+        auto& refresh=*job->refresh;
+        refresh.layers=e.layers;
+        refresh.cache=std::make_shared<BrushMeshCache>(e.meshCache);
+        refresh.keys=e.solids;
+        for (auto* pane : e.workspace->allViews())
+            static_cast<MapViewport*>(pane)->captureSelectionView(refresh);
+        struct PreparePool final : QThreadPool {
+            PreparePool() { setMaxThreadCount(1); setThreadPriority(QThread::LowPriority); }
+        };
+        static PreparePool pool;
+        job->future=QtConcurrent::run(static_cast<QThreadPool*>(&pool),[draft=job->draft,views=job->refresh,scene=e.scene,
+                source=job->source,delta=job->delta,lock=job->lock,h=e.activePlaneH,v=e.activePlaneV](QPromise<PreparedSelection>& task) {
+            if (task.isCanceled()) return;
+            BrushScene geometry;
+            auto result=BrushSelection::transform(*draft,scene,views->keys,delta,h,v,0,lock,&geometry);
+            if (task.isCanceled()) return;
+            if (!result) {
+                task.addResult(PreparedSelection{result.error(),{}});
+                return;
+            }
+            if (geometry.brushes.isEmpty()) geometry=BrushScene::build(*draft,nullptr,views->cache.get());
+            views->layers=EditorLayers::read(*draft,&views->layers);
+            views->world=!geometry.omitted && geometry.entityLabels.isEmpty() && geometry.points.isEmpty() &&
+                         views->layers.memberships.isEmpty();
+            if (task.isCanceled()) return;
+            if (views->world && views->frame && !source->hidden)
+                views->prepareDestination(geometry,*draft,source,&pool);
+            else views->render(geometry,*draft,true,false,task);
+            if (task.isCanceled()) {
+                views->drawing.cancel();
+                return;
+            }
+            PastedSelection moved;
+            moved.brushes=views->keys;
+            task.addResult(PreparedSelection{std::move(moved),std::move(geometry)});
+        });
+        pendingLink=std::move(job);
+    }
+    pointLink::Preview linkMarkers,linkSurface;
+    const std::shared_ptr<const PointLinkSet>& linkSet() const {
+        auto& parts=e.views.first()->pointLinkData;
+        if (!parts || !parts->brushes.isSharedWith(e.scene.brushes) ||
+            parts->hidden!=e.viewportHiddenGroups() || parts->keys!=e.solids)
+            parts=std::make_shared<PointLinkSet>(e.scene.brushes,e.solids,e.viewportHiddenGroups());
+        return parts;
+    }
+    void drawPointLink(QPainter& p) {
+        const auto project = handleProjection();
+        const auto& source = e.pointLinkSource;
+        const auto& hover = e.pointLinkHover;
+        using namespace pointLink;
+        const auto& parts=linkSet();
+        const auto projection=linkProjection();
+        const auto color = source ? green : blue;
+        p.save();
+        p.setRenderHint(QPainter::Antialiasing);
+        // Project translated faces without changing the scene used for picking or undo.
+        if (source && hover && *source != *hover) {
+            const auto delta = *hover - *source;
+            linkSurface.paint(this,p,{parts,projection,Kind::Move,delta});
+            p.setPen(QPen(green,1.5));
+            p.setBrush(QColor(84,239,154,38));
+            if (!e.regionPoints.isEmpty()) {
+                for (const auto& point : std::as_const(e.scene.points)) {
+                    if (!e.regionPoints.contains(point.entity)) continue;
+                    if (auto at = project(point.position+delta)) p.drawRect(QRectF(*at-QPointF(5,5),QSizeF(10,10)));
+                }
+            }
+            p.setPen(QPen(Qt::white,1.5,Qt::DashLine));
+            if (kind != Perspective) p.drawLine(screen(*source),screen(*hover));
+            else if (auto line = projectSegment(*source,*hover,camera,size())) p.drawLine(*line);
+        } else linkSurface.clear();
+        if (traceFrames) setProperty("alignmentDetailed",linkSurface.detailed());
+        linkMarkers.paint(this,p,{parts,projection,source ? Kind::Target : Kind::Start,{}});
+        if (e.pointLinkPractice && kind == Top && e.scene.brushes.size() == 2) {
+            const auto& a = e.scene.brushes.constFirst();
+            const auto& b = e.scene.brushes.constLast();
+            const auto corner = source ? QVector3D(b.low.x(),b.high.y(),b.high.z()) : a.high;
+            p.setPen(QPen(color,2));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(screen(corner),12,12);
+        }
+        p.setPen(QPen(Qt::white,2));
+        if (const auto xy = source ? project(*source) : std::nullopt) {
+            p.setBrush(blue);
+            p.drawEllipse(*xy,6,6);
+        }
+        if (const auto xy = hover ? project(*hover) : std::nullopt) {
+            p.setBrush(color);
+            if (source) p.drawRect(QRectF(*xy-QPointF(6,6),QSizeF(12,12)));
+            else p.drawEllipse(*xy,6,6);
+        }
+        p.restore();
     }
     std::optional<QVector3D> pointLinkVertex(QPointF pixel) const {
         constexpr double tolerance = 8.;
@@ -5491,21 +6777,22 @@ class MapViewport final : public QWidget {
         const auto up = QVector3D::crossProduct(right, forward);
         const auto ray = (forward + right * float((pixel.x()-width()*.5)/lens)
                                   + up * float((height()*.5-pixel.y())/lens)).normalized();
-        for (const auto& solid : e.scene.brushes) {
-            if ((solid.displayGroups & e.viewportHiddenGroups()) ||
-                e.solids.contains({solid.entity,solid.index}) != pickingSource) continue;
+        const auto project = handleProjection();
+        const auto& parts=linkSet();
+        for (const auto& row : pickingSource ? parts->selected : parts->targets) {
+            if (kind==Perspective && e.entityOpacity && row.transparent) continue;
             if (kind == Perspective) {
-                if (e.entityOpacity && solid.renderMode && !solid.renderAmount) continue;
-                const auto center = (solid.low + solid.high) * .5f;
-                const float radius = (solid.high - center).length();
+                const auto center = (row.low + row.high) * .5f;
+                const float radius = (row.high - center).length();
                 const float farDepth = QVector3D::dotProduct(center-camera.eye,forward) + radius;
                 if (farDepth < 1 || center.distanceToLine(camera.eye,ray) > radius+tolerance*farDepth/lens) continue;
             } else {
-                const auto bounds = QRectF(screen(solid.low),screen(solid.high)).normalized();
+                const auto bounds = QRectF(screen(row.low),screen(row.high)).normalized();
                 if (!bounds.adjusted(-tolerance,-tolerance,tolerance,tolerance).contains(pixel)) continue;
             }
+            const auto& solid=parts->brushes.at(row.index);
             for (const auto& face : solid.faces) for (auto vertex : face.vertices) {
-                const auto xy = handleScreen(vertex);
+                const auto xy = project(vertex);
                 if (!xy) continue;
                 const double pixels = QLineF(*xy,pixel).length();
                 if (pixels > tolerance) continue;
@@ -5524,15 +6811,25 @@ class MapViewport final : public QWidget {
     void hoverPointLink(std::optional<QVector3D> vertex) {
         if (vertex == e.pointLinkHover) return;
         e.pointLinkHover = vertex;
-        for (auto* view : e.workspace->allViews()) static_cast<MapViewport*>(view)->requestFrame();
+        auto* owner=e.views.first();
+        owner->discardLink();
+        if (sizeof(void*)==8 && vertex && e.pointLinkSource && e.solids.size()>=32768 &&
+            QThread::idealThreadCount()>=6) owner->settleLink.start(250);
+        e.updatePointLinkHelp();
+        for (auto* view : e.workspace->allViews()) static_cast<MapViewport*>(view)->requestFrame(true);
     }
     QList<QVector3D> hitHandles(QPointF pixel, Qt::KeyboardModifiers modifiers) {
+#ifdef GAMS_QA_TRACE
+        QaOperation measure(this,"vertex_hit");
+#endif
         QList<MeshHandle> candidates;
         float best = 8.f;
-        for (const auto& solid : e.scene.brushes) {
-            if (!e.solids.contains({solid.entity, solid.index})) continue;
-            for (const auto& h : meshHandles(solid)) {
-                auto xy = handleScreen(h.center());
+        const auto area = QRectF(pixel,QSizeF()).adjusted(-9,-9,9,9);
+        const auto project = handleProjection();
+        for (const auto& group : std::as_const(vertexGeometry().groups)) {
+            if (outsideGrid(group,area)) continue;
+            for (const auto& h : group.markers) {
+                auto xy = project(h.center());
                 if (!xy) continue;
                 const float distance = float(QLineF(*xy, pixel).length());
                 if (distance > best + 0.1f) continue;
@@ -5553,10 +6850,10 @@ class MapViewport final : public QWidget {
         const auto picked = modifiers.testFlag(Qt::AltModifier) ? candidates.first() : candidates.last();
         handleAnchor = picked.center();
         if (!modifiers.testFlag(Qt::ShiftModifier)) candidates = {picked};
-        QList<QVector3D> points;
+        VertexLookup points;
         for (const auto& h : candidates)
-            for (auto p : {h.a,h.b}) if (!hasVertex(points,p)) points.append(p);
-        return points;
+            for (auto p : {h.a,h.b}) points.appendUnique(p,nearVertex);
+        return std::move(points).takePoints();
     }
     bool strokeHeightView() const {
         return kind!=Perspective && e.stroke && e.stroke->terrain!=StrokeTerrain::None &&
@@ -5634,7 +6931,7 @@ class MapViewport final : public QWidget {
                     e.strokeEdges=preview.value().edges;
                     e.strokeSurfaces=preview.value().faces;
                     e.hint->setText(uiText("拖动控制点调整路径，松开后检查并显示完整预览。"));
-                } else e.hint->setText(preview.error().message);
+                } else e.showExtensionError(preview.error().message);
             }
             for (auto* view : e.workspace->allViews()) static_cast<MapViewport*>(view)->requestFrame();
             return;
@@ -5658,7 +6955,7 @@ class MapViewport final : public QWidget {
         }
         return false;
     }
-    void updateGesture(QPointF pixel) {
+    void updateGesture(QPointF pixel, bool releasing=false) {
         if (dragging != Qt::LeftButton || walking)
             return;
         if (moveSelection) {
@@ -5762,8 +7059,9 @@ class MapViewport final : public QWidget {
                     }
             }
             if (delta != e.handleDelta) {
+                cancelVertexPreparation();
                 e.handleDelta = delta;
-                e.showShape(BrushReshape::dragSelection(*e.studio.activeDraft(), e.scene, e.solids, e.handles, delta,e.strictVertices,e.weldVertices,e.vertexUvLock,e.mergeCoplanar));
+                if (!translateVertexPreview(delta,releasing)) stageVertexDrag();
             }
         }
     }
@@ -5970,6 +7268,7 @@ class MapViewport final : public QWidget {
         rightDragged = false;
         press = last = ev->position();
         dragging = ev->button();
+        if (e.pointLinkButton->isChecked() && (dragging != Qt::LeftButton || spaceHeld)) hoverPointLink({});
         draggedArrow.reset();
         draggedRing.reset();
         adjustingBounds = marquee = moveSelection = false;
@@ -5994,16 +7293,38 @@ class MapViewport final : public QWidget {
             dragging = Qt::NoButton;
             setCursor(Qt::CrossCursor);
             const auto vertex = pointLinkVertex(press);
-            if (!vertex) return;
+            if (!vertex) {
+                hoverPointLink({});
+                e.updatePointLinkHelp(true);
+                return;
+            }
             if (!e.pointLinkSource) {
                 e.pointLinkSource = vertex;
                 e.pointLinkHover.reset();
-                e.pointLinkHelp->setText(uiText("点选目标顶点（在选区外），整组将移到该点。Esc 取消。"));
-                e.updateViews();
+                e.updatePointLinkHelp();
+                e.updateViews(true);
             } else {
                 const auto delta = *vertex - *e.pointLinkSource;
+                if (delta.isNull()) {
+                    hoverPointLink(vertex);
+                    return;
+                }
+                const bool practice = e.pointLinkPractice;
+                auto* owner=e.views.first();
+                QScopedValueRollback confirmed(owner->confirmingLink,std::move(owner->pendingLink));
+                QScopedValueRollback clicked(owner->clickSource,linkSet());
                 e.pointLinkButton->setChecked(false);
-                if (!delta.isNull()) e.transformSelection(delta, 0);
+                e.transformSelection(delta, 0);
+                if (owner->confirmingLink) {
+                    owner->pendingLink=std::move(owner->confirmingLink);
+                    owner->discardLink();
+                }
+                if (practice && e.scene.brushes.size() == 2) {
+                    const auto& a = e.scene.brushes.constFirst();
+                    const auto& b = e.scene.brushes.constLast();
+                    if (a.high == QVector3D(b.low.x(),b.high.y(),b.high.z()))
+                        e.hint->setText("练习完成！两个方块已经贴齐。按 Ctrl+Z 可撤销这次移动。");
+                }
             }
             updateHoverCursor(press, ev->modifiers());
             return;
@@ -6119,6 +7440,16 @@ class MapViewport final : public QWidget {
             return;
         }
         if (e.tool->currentIndex() == Box) {
+            if (e.primitive->currentData().toInt() == QuickShapePanel::itemValue) {
+                dragging = Qt::NoButton;
+                if (const auto clip = e.quickShapes->selection()) {
+                    QVector3D delta;
+                    for (int axis : {horizontal(), vertical()})
+                        delta[axis] = startWorld[axis] - clip->center()[axis];
+                    e.placeSolids(*clip,delta);
+                }
+                return;
+            }
             if (e.primitive->currentData().toInt() == patternShape) {
                 dragging = Qt::NoButton;
                 e.createPattern(startWorld,3-horizontal()-vertical());
@@ -6290,7 +7621,10 @@ class MapViewport final : public QWidget {
     void turnCamera(QPointF delta) {
         camera.yaw -= float(delta.x()) * e.mouseTurn;
         camera.pitch = std::clamp(camera.pitch + float(delta.y()) * (e.invertMouseY ? e.mouseTurn : -e.mouseTurn), -85.f, 85.f);
-        cameraMoved();
+        // Apply every delta (including pitch clamping) before movement, but
+        // publish the new view only once on the next simulated step.
+        if (walkPacesRendering()) walkTurnPending = true;
+        else cameraMoved();
     }
     void leaveEvent(QEvent* ev) override {
         if (e.pointLinkButton && e.pointLinkButton->isChecked()) hoverPointLink({});
@@ -6494,7 +7828,8 @@ class MapViewport final : public QWidget {
             }
             return;
         }
-        updateGesture(ev->position());
+        updateGesture(ev->position(),true);
+        vertexSettle.stop();
         const auto previous = dragging;
         dragging = Qt::NoButton;
         if (e.dragSelection) requestFrame(); else e.updateViews();
@@ -6520,7 +7855,7 @@ class MapViewport final : public QWidget {
                         if (!(b.displayGroups & e.viewportHiddenGroups()) && marqueeHits(b, box))
                             hits.insert({b.entity, b.index});
                     auto next = e.expandGroups(std::move(hits));
-                    for (const auto& point : e.scene.points)
+                    for (const auto& point : e.brushScene().points)
                         if (box.contains(screen(point.position))) next.insert({point.entity, -1});
                     if (addToSelection)
                         next.unite(e.regionMembers());
@@ -6622,13 +7957,15 @@ class MapViewport final : public QWidget {
                 marquee = false;
                 const auto box = QRectF(press,ev->position()).normalized();
                 if (box.width() >= 4 && box.height() >= 4) {
-                    for (const auto& solid : e.scene.brushes) {
-                        if (!e.solids.contains({solid.entity,solid.index})) continue;
-                        for (const auto& h : meshHandles(solid))
+                    VertexLookup selected(std::move(e.selectedVertices));
+                    for (const auto& group : std::as_const(vertexGeometry().groups)) {
+                        if (outsideGrid(group,box)) continue;
+                        for (const auto& h : group.markers)
                             if (box.contains(screen(h.center())))
                                 for (auto v : {h.a,h.b})
-                                    if (!hasVertex(e.selectedVertices,v)) e.selectedVertices.append(v);
+                                    selected.appendUnique(v,nearVertex);
                     }
+                    e.selectedVertices = std::move(selected).takePoints();
                 } else if (!addToSelection) e.choose(-1,-1);
                 e.updateViews();
                 return;
@@ -6636,8 +7973,42 @@ class MapViewport final : public QWidget {
             if (!e.handles.isEmpty()) {
                 auto selected = e.handles;
                 const auto offset = e.handleDelta;
+                // A rigid preview has no pending edit. Preserve the checked
+                // geometry for refresh when the entire world is available.
+                bool committed = false;
+                if (e.shapePreview && !e.pendingShape && !offset.isNull()) {
+                    if (gestureDocument!=draft->documentId() || gestureRevision!=draft->revision()) {
+                        cancelVertexPreparation();
+                        e.clearShape();
+                        return;
+                    }
+                    const auto& motion = vertexGeometry().classify(e.handles);
+                    if (motion.rigid && motion.affected.size()>=512) {
+                        QElapsedTimer timer;
+                        timer.start();
+                        BrushScene prepared;
+                        const bool prefetched = bool(vertexPreparation);
+                        const auto result = publishVertexTranslation(*draft,motion.affected,offset,prepared);
+                        if (!result) {
+                            e.showShape(result.error());
+                        } else if (result.value()) {
+                            const auto writeUs = timer.nsecsElapsed()/1000;
+                            // The validated scene replaces the entire preview.
+                            // Release its detached polygons off the input thread.
+                            selectionEditPool()->start([old=std::move(e.shapePreview->brushes)] {});
+                            QScopedValueRollback ready(e.preparedBrushScene,&prepared);
+                            committed = e.finishShapeCommit(result,e.solids);
+                            if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+                                qInfo("vertex release write_us=%lld refresh_us=%lld prefetched=%d",writeUs,
+                                      timer.nsecsElapsed()/1000-writeUs,int(prefetched));
+                        } else stageVertexDrag();
+                    } else stageVertexDrag();
+                }
                 if (e.pendingShape) {
                     if (!e.commitShape()) return;
+                    committed = true;
+                }
+                if (committed) {
                     for (auto& vertex : selected) vertex += offset;
                 } else e.clearShape();
                 e.selectedVertices = std::move(selected);
@@ -6716,6 +8087,7 @@ class MapViewport final : public QWidget {
         }
         else if (kind != Perspective)
             zoom(n, ev->position());
+        if (e.pointLinkButton->isChecked()) hoverPointLink(pointLinkVertex(ev->position()));
         showCoordinates(ev->position());
         // cameraMoved already requested (or scheduled) the perspective frame.
         if (kind != Perspective || !e.mouseNavigation) requestFrame();
@@ -6812,6 +8184,7 @@ class MapViewport final : public QWidget {
     }
     void keyPressEvent(QKeyEvent* ev) override {
         if (kind == Perspective && ev->key() == Qt::Key_F3 && !ev->modifiers()) {
+            auto* profiler = ViewProfiler::on(this);
             if (!profiler) profiler = new ViewProfiler(this);
             if (profiler->isVisible()) profiler->close();
             else { profiler->show(); requestFrame(); }
@@ -6964,7 +8337,7 @@ class MapViewport final : public QWidget {
                     const auto& pairs = draft->document().entities()[draft->rowOfEntity(e.entity)].pairs;
                     for (int i = 0; i < pairs.size(); ++i) {
                         if (draft->display(pairs[i].key) != "origin") continue;
-                        for (const auto& pt : e.scene.points) if (pt.entity == e.entity) {
+                        for (const auto& pt : e.brushScene().points) if (pt.entity == e.entity) {
                             auto id = e.entity;
                             e.changed(draft->apply(draft->revision(), {{PairAction::Set, id, draft->pairId(id,i), "origin", position(pt.position+delta)}}));
                             e.choose(id,-1);
@@ -7054,12 +8427,14 @@ void MapEditor::refreshFgd() {
         brushClass->addItems(choices);
         brushClass->setCurrentText(selected);
     }
+    refreshFgdSources(*brushClass, studio.catalog());
+    refreshFgdSources(*pointClass, studio.catalog());
     models.preloadFgdAssets(studio.fgdPaths());
     fgdPreload.setFuture(models.preloadLocalFgdAssets(studio.catalog()));
     if (const auto* draft = studio.activeDraft(); draft && draft->documentId() == document) {
         scene.refreshTeleportDirections(*draft, studio.catalog());
         refreshModels(*draft);
-        updateViews();
+        refreshLanguageLabels();
     }
 }
 void MapEditor::refreshPointClasses() {
@@ -7127,6 +8502,11 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     tool->addItems({uiText("选择 / 移动"), uiText("绘制方块"), uiText("放置实体"), uiText("裁切固体"), uiText("顶点编辑"), uiText("纹理应用模式"), uiText("吸取面纹理"),
                     uiText("放置贴花"), uiText("绘制路径"), uiText("放大镜"),uiText("相机")});
     tool->setObjectName("editorTool");
+#ifdef GAMS_QA_TRACE
+    connect(tool,&QComboBox::currentIndexChanged,this,[this](int index) {
+        if (auto* log = QaTrace::forWidget(this)) log->action("tool",index);
+    });
+#endif
     tool->setParent(this);
     tool->hide();
     bar->addWidget(new QLabel(uiText("网格")));
@@ -7354,6 +8734,8 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     refreshPointClasses();
     primitive = new QComboBox;
     primitive->setObjectName("brushPrimitive");
+    primitive->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    primitive->setMinimumContentsLength(6);
     auto addShape = [&](BrushPrimitive shape, const char* label) {
         primitive->addItem(uiText(label), int(shape));
     };
@@ -7380,6 +8762,15 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     form->addRow(uiText("类别"), category);
     category->setPlaceholderText(uiText("（无类别）"));
     form->addRow(uiText("对象"), primitive);
+    quickShapes = new QuickShapePanel(ShapeLibrary{QDir(shapeLibraryDirectory_)}, primitive, [this](BrushClipboard clip) {
+        if (!studio.activeDraft()) return;
+        tool->setCurrentIndex(Select);
+        clearShape();
+        pendingCut.reset();
+        pasteSolids = std::move(clip);
+        focusPlacementGrid();
+    });
+    form->addRow(quickShapes);
     form->addRow(uiText("边数 / 分段"), sides);
     rerollShape = new QPushButton(uiText("换个造型"));
     rerollShape->setObjectName("rerollShape");
@@ -7441,7 +8832,8 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
                           shape == BrushPrimitive::Cliff || shape == BrushPrimitive::Mountain);
         tool->setCurrentIndex(Box);
         showStrokeControls(freehandSelected() || keepPath);
-        creationForm->setRowVisible(thickness,!extensionSelected());
+        quickShapes->showCurrent(true);
+        creationForm->setRowVisible(thickness,!extensionSelected() && primitive->currentData().toInt()!=QuickShapePanel::itemValue);
         creationForm->setRowVisible(sides,primitive->currentData().toInt()>=0);
         if (keepPath) refreshStroke();
         else hint->setText(uiText(creationInstructions()));
@@ -7522,7 +8914,8 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     connect(material, &QLineEdit::textChanged, this, [this] { if (rockPreview) updateViews(); });
     updateMaterialButton();
     form->addRow(uiText("绘制厚度"), thickness);
-    form->addRow(uiText("对象"), pointClass);
+    auto* pointField = fgdClassField(*pointClass,studio.catalog());
+    form->addRow(uiText("对象"), pointField);
     connect(category, &QComboBox::activated, this,
             [this](int index) { tool->setCurrentIndex(index ? PointEntity : Box); });
     connect(primitive, &QComboBox::activated, this, [this] { tool->setCurrentIndex(Box); });
@@ -7531,7 +8924,8 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     brushClass->addItems(bindableBrushClasses());
     connect(brushClass, &QComboBox::currentTextChanged, this, &MapEditor::refreshDoorLesson);
     connect(primitive, &QComboBox::currentIndexChanged, this, &MapEditor::refreshDoorLesson);
-    form->addRow(uiText("固体实体类"), brushClass);
+    auto* brushField = fgdClassField(*brushClass,studio.catalog());
+    form->addRow(uiText("固体实体类"), brushField);
     toWorld = new QPushButton(uiText("为固体"));
     toEntity = new QPushButton(uiText("为实体"));
     toWorld->setObjectName("brushToWorld");
@@ -7588,6 +8982,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     ruler = new DistanceTool(this);
     props->addWidget(ruler->readout);
     selection = new QLabel;
+    selection->setObjectName("editorSelectionInfo");
     selection->setTextFormat(Qt::PlainText);
     selection->setWordWrap(true);
     selection->setMinimumHeight(3 * selection->fontMetrics().lineSpacing() + 4);
@@ -7772,9 +9167,11 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
         form->setRowVisible(primitive, mode == Box);
         form->setRowVisible(sides, mode == Box && !extensionSelected() && primitive->currentData().toInt()>=0);
         showStrokeControls(mode == Box && freehandSelected());
-        form->setRowVisible(thickness, mode == Box && !extensionSelected());
-        form->setRowVisible(pointClass, mode == PointEntity);
-        form->setRowVisible(brushClass, mode == Select || mode == Box);
+        quickShapes->showCurrent(mode == Box);
+        form->setRowVisible(thickness, mode == Box && !extensionSelected() &&
+                           primitive->currentData().toInt()!=QuickShapePanel::itemValue);
+        form->setRowVisible(pointField, mode == PointEntity);
+        form->setRowVisible(brushField, mode == Select || mode == Box);
     };
     connect(tool, &QComboBox::currentIndexChanged, this, showToolPanel);
     showToolPanel(tool->currentIndex());
@@ -7783,6 +9180,14 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     hint->setWordWrap(true);
     hint->setTextFormat(Qt::PlainText);
     layout->addWidget(hint);
+    auto* alignment = new EditorHint;
+    alignment->reserveSelectionHelp = true;
+    pointLinkHelp = alignment;
+    pointLinkHelp->setObjectName("pointLinkHelp");
+    pointLinkHelp->setWordWrap(true);
+    pointLinkHelp->setTextFormat(Qt::PlainText);
+    pointLinkHelp->hide();
+    layout->addWidget(pointLinkHelp);
     auto instructions = [this, clipControl, toolHint] {
         interruptHeldGestures();
         handleMode = HandleMode::Scale;
@@ -7841,7 +9246,7 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
         }
         ruler->readout->setVisible(active);
         distanceHelp->setVisible(active);
-        hint->setVisible(!active);
+        hint->setVisible(!active && !pointLinkButton->isChecked());
         updateViews();
     });
     connect(tool, &QComboBox::currentIndexChanged, ruler, [this](int index) {
@@ -7849,6 +9254,9 @@ MapEditor::MapEditor(EntityStudio& model, QWidget* parent, QString shapeLibraryD
     });
     connect(pointLinkButton, &QPushButton::toggled, ruler, [this](bool active) {
         if (active) ruler->setChecked(false);
+        if (active) hint->hide();
+        pointLinkHelp->setVisible(active);
+        if (!active) hint->setVisible(!ruler->isChecked());
     });
     instructions();
     connect(grid, &QComboBox::currentIndexChanged, this, [this] { updateViews(); });
@@ -8024,15 +9432,21 @@ void MapEditor::openSelectionMenu(const QPoint& globalPosition, MapViewport* pan
         menu->addAction(carveAction);
         menu->addAction(hollowAction);
         menu->addAction(uiText("选择纹理…"), this, &MapEditor::browseMaterial);
-    }
+    } else if (hollowAction->isEnabled()) menu->addAction(hollowAction);
     if (!solids.isEmpty()) {
+        if (!pointLinkButton->isHidden())
+            menu->addAction(pointLinkButton->text(),pointLinkButton,&QPushButton::click);
         if (bindAction->isEnabled()) {
             auto* bind = menu->addMenu(uiText("绑定到实体"));
-            for (int i = 0; i < brushClass->count(); ++i)
-                bind->addAction(brushClass->itemText(i), this, [this, i] {
+            for (int i = 0; i < brushClass->count(); ++i) {
+                auto title = brushClass->itemText(i);
+                const auto source = brushClass->itemData(i,Qt::AccessibleDescriptionRole).toString();
+                if (!source.isEmpty()) title += "    ·    " + source;
+                bind->addAction(title.replace("&","&&"), this, [this, i] {
                     brushClass->setCurrentIndex(i);
                     convertSelection(false);
                 });
+            }
         }
         if (detachAction->isEnabled()) {
             menu->addAction(detachAction);
@@ -8114,8 +9528,17 @@ void MapEditor::updateBrushActions() {
                                                               : uiText("剪切到剪贴板"));
     duplicateAction->setEnabled(batch || selected || point);
     propertiesAction->setEnabled(ready && selectedEntity() >= 0);
-    hollowButton->setEnabled(selected);
-    hollowAction->setEnabled(selected);
+    const bool terrain = ready && draft && regionPoints.isEmpty() &&
+        solids.size() > 1 && solids.size() <= TerrainShell::maxColumns &&
+        std::all_of(solids.cbegin(),solids.cend(),[&](auto key) {
+            const int row = draft->rowOfEntity(key.first);
+            if (row < 0 || key.first != solids.cbegin()->first) return false;
+            const auto& brushes = draft->document().entities()[row].brushes;
+            return key.second >= 0 && key.second < brushes.size() &&
+                   isGeneratedTerrainBrush(draft->document().view(brushes[key.second].span));
+        });
+    hollowButton->setEnabled(selected || terrain);
+    hollowAction->setEnabled(selected || terrain);
     carveAction->setEnabled(selected && tool->currentIndex() == Select && solids.size() == 1);
     componentAction->setEnabled(ready && tool->currentIndex() == Select && !solids.isEmpty());
     for (auto* a : {clockwiseAction, counterClockwiseAction})
@@ -8205,6 +9628,9 @@ class MovingBrushMime final : public QMimeData {
 };
 
 bool MapEditor::copySelection() {
+#ifdef GAMS_QA_TRACE
+    QaOperation operation(this,"copy_selection");
+#endif
     auto* job = static_cast<SelectionWatcher*>(pendingSelection.data());
     if (job && job->moveWorld && !job->hasStretch() && job->translated.valid() && !solids.isEmpty()) {
         auto motions = job->stagedOffsets.mid(0,job->stagedOffsets.size()-job->undoSteps);
@@ -8375,6 +9801,9 @@ void MapEditor::transformComponents() {
     dialog.exec();
 }
 void MapEditor::specialPaste() {
+#ifdef GAMS_QA_TRACE
+    QaOperation trace(this,"special_paste");
+#endif
     const auto* mime = QApplication::clipboard()->mimeData();
     if (!mime || !specialPasteAction->isEnabled() || !studio.activeDraft())
         return;
@@ -8477,6 +9906,9 @@ void MapEditor::specialPaste() {
     dialog.exec();
 }
 void MapEditor::beginPaste(const QMimeData* mime) {
+#ifdef GAMS_QA_TRACE
+    QaOperation trace(this,"begin_paste");
+#endif
     if (!mime || !studio.activeDraft()) return;
     if (const auto* local = dynamic_cast<const MovingBrushMime*>(mime);
         local && local->document==document && local->local && !pendingCut) {
@@ -8536,16 +9968,17 @@ void MapEditor::openShapeLibrary() {
     const ShapeLibrary library{QDir(shapeLibraryDirectory_)};
     const auto source = document;
     const auto version = revision;
-    std::function<Result<bool>(QString, QString)> save;
+    std::function<Result<BrushClipboard>()> capture;
     if (!solids.isEmpty()) {
-        save = [this, &library, source, version, keys = solids](QString name, QString category) -> Result<bool> {
+        capture = [this, source, version, keys = solids]() -> Result<BrushClipboard> {
             const auto* draft = studio.activeDraft();
             if (!draft || draft->documentId() != source || draft->revision() != version)
                 return Error{"shape.selection", uiText("草稿已改变，请重新选择固体。"), {}};
-            return library.save(name, *draft, keys, category);
+            return BrushClipboard::capture(*draft,keys);
         };
     }
-    const auto shape = chooseLibraryShape(this, library, save);
+    const auto shape = chooseLibraryShape(this, library, capture);
+    quickShapes->reloadFavorites();
     if (!shape || !studio.activeDraft() || studio.activeDraft()->documentId() != source) return;
     tool->setCurrentIndex(Select);
     clearShape();
@@ -8578,6 +10011,9 @@ void MapEditor::previewPaste(QVector3D offset) {
     showShape(pasteStamp->place(d, owner, offset));
 }
 Result<PastedSelection> MapEditor::pasteClipboard(const BrushClipboard& clip, const PasteSeries& options) {
+#ifdef GAMS_QA_TRACE
+    QaOperation operation(this,"paste_selection");
+#endif
     auto* d = studio.activeDraft();
     if (pendingCut) return clip.pasteCut(*d, options, pendingCut->brushes, pendingCut->point);
     return clip.pasteSeries(*d, options);
@@ -8654,6 +10090,9 @@ void MapEditor::duplicateSolids(QVector3D delta) {
     setSelection(result.value().brushes);
 }
 void MapEditor::duplicateBrush() {
+#ifdef GAMS_QA_TRACE
+    QaOperation trace(this,"duplicate");
+#endif
     pendingCut.reset();
     if (batchSelection()) {
         QVector3D delta;
@@ -8736,13 +10175,20 @@ void MapEditor::carveBrush() {
 }
 void MapEditor::hollowBrush() {
     const auto* selected = selectedSolid();
-    if (!selected || views.first()->walking)
+    const auto* source = studio.activeDraft();
+    if (!source || (!selected && solids.size() < 2) || views.first()->walking)
         return;
-    const auto solid = *selected;
+    const auto patch = connectedTerrain(*source, scene, solids, hiddenGroups);
+    const auto solid = selected ? *selected : SceneBrush{};
     QDialog dialog(this);
     dialog.setObjectName("hollowDialog");
     dialog.setWindowTitle(uiText("制作空心房间"));
     QFormLayout form(&dialog);
+    QCheckBox whole(uiText("整片地形（%1 块，向内掏空）").arg(patch.columns.size()));
+    whole.setObjectName("hollowTerrain");
+    whole.setChecked(!selected || !patch.columns.isEmpty());
+    whole.setEnabled(selected != nullptr);
+    if (!patch.columns.isEmpty()) form.addRow(&whole);
     QComboBox side;
     side.setObjectName("wallDirection");
     side.addItems({uiText("向内掏空（保持外尺寸）"), uiText("向外加壳（保持室内尺寸）")});
@@ -8758,52 +10204,101 @@ void MapEditor::hollowBrush() {
     QLabel summary;
     summary.setObjectName("hollowSummary");
     summary.setWordWrap(true);
+    summary.setMinimumWidth(300);
     form.addRow(&summary);
+    QCheckBox shellOnly(uiText("仅制作空壳（无需容纳玩家）"));
+    shellOnly.setObjectName("hollowShellOnly");
+    form.addRow(&shellOnly);
     QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons.button(QDialogButtonBox::Ok)->setText(uiText("生成墙体"));
     buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
     form.addRow(&buttons);
-    const bool guidedRoom = doorLesson && doorLesson->guidingBeginner();
+    const bool guidedRoom = selected && patch.columns.isEmpty() && doorLesson && doorLesson->guidingBeginner();
     if (guidedRoom) {
         auto* tip = new QLabel(uiText("向内掏空，墙厚填 16，然后点「生成墙体」。"));
         tip->setWordWrap(true);
         form.insertRow(0, tip);
     }
+    auto* generate = buttons.button(QDialogButtonBox::Ok);
     auto updatePreview = [&] {
         auto* d = studio.activeDraft();
         if (!d) {
             dialog.reject();
             return;
         }
-        auto result =
+        const bool terrain = whole.isChecked();
+        side.setEnabled(!terrain);
+        auto result = terrain ? BrushReshape::hollowTerrain(*d,scene,patch,wall.value()) :
             BrushReshape::hollow(*d, solid, wall.value(),
                                  side.currentIndex() == 0 ? ShellDirection::Inward : ShellDirection::Outward);
         showShape(result);
-        const auto message = result
-                                 ? uiText("将生成 %1 块可单独编辑的墙体。").arg(result.value().pieces().size())
-                                 : result.error().message;
+        auto message = !result ? result.error().message : terrain
+            ? uiText("将生成 %1 块墙体，斜顶厚度按竖直方向计算。").arg(result.value().resultSelection().size())
+            : uiText("将生成 %1 块可单独编辑的墙体。").arg(result.value().pieces().size());
+        const int inset = side.currentIndex() == 0 ? wall.value() : 0;
+        const bool fits = result && (terrain ? fitsTerrainHull(scene,patch,result.value(),wall.value())
+                                              : fitsStandingHull(solid,inset));
+        shellOnly.setChecked(false);
+        form.setRowVisible(&shellOnly, result && !fits);
+        if (fits) {
+            message += "\n" + uiText("可容纳站立玩家（32 × 32 × 72）。");
+        } else if (result) {
+            message = uiText("内部放不下站立玩家（32 × 32 × 72）。");
+            if (terrain) {
+                message += "\n" + uiText("请减小墙厚或放大地形。");
+            } else if (!inset || !fitsStandingHull(solid,0)) {
+                message += "\n" + uiText("原固体空间不足，请放大固体。");
+            } else {
+                int low = 0, high = inset;
+                while (high-low > 1) {
+                    const int mid = (low+high)/2;
+                    if (fitsStandingHull(solid,mid)) low = mid;
+                    else high = mid;
+                }
+                message += "\n" + (low ? uiText("请将墙厚减到 %1 或更小，或改用向外加壳。").arg(low)
+                                       : uiText("请改用向外加壳或放大固体。"));
+            }
+        }
+        if (result) message.prepend(uiText("墙体闭合，未发现破洞或重叠。") + "\n");
         summary.setText(message);
         hint->setText(message);
-        auto* ok = buttons.button(QDialogButtonBox::Ok);
-        ok->setEnabled(bool(result));
+        generate->setEnabled(fits);
         if (guidedRoom) {
             QWidget* next = &side;
-            if (side.currentIndex() == 0) next = wall.value() != 16 || !result ? static_cast<QWidget*>(&wall) : ok;
-            for (QWidget* item : std::array<QWidget*,3>{&side, &wall, ok})
+            if (side.currentIndex() == 0) next = wall.value() != 16 || !fits ? static_cast<QWidget*>(&wall) : generate;
+            for (QWidget* item : std::array<QWidget*,3>{&side, &wall, generate})
                 item->setStyleSheet(item == next ? "border: 2px solid #189ecb; padding: 3px;" : "");
         }
     };
+    int singleDirection = side.currentIndex();
+    connect(&shellOnly,&QCheckBox::toggled,generate,[&](bool checked) {
+        generate->setEnabled(checked && shellOnly.isVisible() && pendingShape.has_value());
+    });
+    if (whole.isChecked()) side.setCurrentIndex(0);
+    connect(&whole, &QCheckBox::toggled, &dialog, [&](bool terrain) {
+        if (terrain) singleDirection = side.currentIndex();
+        const QSignalBlocker block(side);
+        side.setCurrentIndex(terrain ? 0 : singleDirection);
+        updatePreview();
+    });
     connect(&side, &QComboBox::currentIndexChanged, &dialog, updatePreview);
     connect(&wall, &QSpinBox::valueChanged, &dialog, updatePreview);
     connect(&buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     updatePreview();
-    if (dialog.exec() == QDialog::Accepted && pendingShape && studio.activeDraft()) {
+    if (dialog.exec() == QDialog::Accepted && generate->isEnabled() && pendingShape && studio.activeDraft()) {
         const auto before = studio.activeDraft()->revision();
-        const bool world = studio.activeDraft()->firstValue(solid.entity, "classname") == "worldspawn";
+        const bool world = !whole.isChecked() && studio.activeDraft()->firstValue(solid.entity, "classname") == "worldspawn";
         const int pieces = int(pendingShape->pieces().size());
         const bool rectangular = solid.axisAlignedBox && pieces == 6;
-        if (commitShape()) {
+        // Terrain already supplies the complete selection. Single-brush shells
+        // carry their final owner and index on each piece, starting with the floor.
+        auto walls = pendingShape->resultSelection();
+        for (const auto& piece : pendingShape->pieces())
+            walls.insert({piece.entity,piece.index});
+        if (finishShapeCommit(pendingShape->commit(*studio.activeDraft()),std::move(walls))) {
+            if (tool->currentIndex() == Box) tool->setCurrentIndex(Select);
+            if (!whole.isChecked()) views.first()->hollowFloor = qMakePair(solid.entity,solid.index);
             if (world && doorLesson && (chatLesson || doorLesson->isVisible())) {
                 if (const auto* draft = studio.activeDraft(); draft && draft->revision() == before + 1) {
                     doorLesson->committed(LessonCourse::Room, *draft, {solid.entity, solid.index, -1}, pieces);
@@ -8817,9 +10312,10 @@ void MapEditor::hollowBrush() {
             }
             auto prefs = userPreferences::store();
             prefs.setValue("editor/hollow/thickness", wall.value());
-            prefs.setValue("editor/hollow/side", side.currentIndex());
+            if (!whole.isChecked()) prefs.setValue("editor/hollow/side", side.currentIndex());
             if (operationCompleted) operationCompleted("hollow");
-            hint->setText(uiText("已生成墙体。Ctrl+Z 可一次还原，F5 可进入行走预览。"));
+            hint->setText(shellOnly.isChecked() ? uiText("已生成空壳，内部没有站立空间。Ctrl+Z 可一次还原。")
+                                                : uiText("已生成墙体。Ctrl+Z 可一次还原，F5 可进入行走预览。"));
         }
     } else {
         clearShape();
@@ -8909,11 +10405,13 @@ bool MapEditor::eventFilter(QObject* watched, QEvent* event) {
                 const auto* mime = dynamic_cast<const MovingBrushMime*>(QApplication::clipboard()->mimeData());
                 if (mime && mime->local && mime->document==document) return false;
             }
-            if (action && action->shortcut()==QKeySequence::Save && !job->isCanceled() && !job->dragPane &&
+            const bool saving = action && (action->shortcut()==QKeySequence::Save ||
+                                           action->objectName()=="saveEditorMapAs");
+            if (saving && !job->isCanceled() && !job->dragPane &&
                 !job->nextCommand && !job->save && !job->saving) return false;
             if (job->finishing() || job->save || job->saving) return true;
             if (action && !job->dragPane && (action==duplicateAction || action==copyAction || action==pasteAction ||
-                action->shortcut()==QKeySequence::Save || (job->moveWorld && (action==clockwiseAction ||
+                saving || (job->moveWorld && (action==clockwiseAction ||
                 action==counterClockwiseAction || action==componentAction || action==cutAction ||
                 action==groupAction || action==ungroupAction || action->shortcut()==QKeySequence::Delete)))) {
                 auto& next = static_cast<SelectionWatcher*>(pendingSelection.data())->nextCommand;
@@ -9037,6 +10535,8 @@ void MapEditor::applySelectedSegments() {
     if (result) setSelection(replacement);
 }
 const char* MapEditor::creationInstructions() const {
+    if (primitive->currentData().toInt()==QuickShapePanel::itemValue)
+        return "在右侧调整预览，单击二维网格放置。";
     if (extensionSelected()) return "选中固体后，在顶视图从端面向外拖出路径。松手预览，Enter 或右键生成，Esc 取消。";
     if (primitive->currentData().toInt()==patternShape) return "在二维视图单击图案中心，选择文字或 PNG 后预览并生成。";
     return freehandSelected() ? strokeInstructions : boxInstructions;
@@ -9128,7 +10628,13 @@ bool MapEditor::reopenRidge(int owner, int index) {
     return true;
 }
 
+void MapEditor::showExtensionError(const QString& reason) {
+    extensionWarning=uiText("无法续建 · %1").arg(reason);
+    hint->setText(extensionWarning);
+}
+
 void MapEditor::cancelStrokeValidation() {
+    extensionWarning.clear();
     confirmAfterValidation=false;
     if (!strokeValidation) return;
     strokeValidation->cancel();
@@ -9156,7 +10662,7 @@ void MapEditor::refreshExtension(const MapDraft& draft) {
         if (retry) mesh=std::move(retry);
     }
     if (!mesh) {
-        hint->setText(mesh.error().message);
+        showExtensionError(mesh.error().message);
         return;
     }
 
@@ -9196,7 +10702,7 @@ void MapEditor::refreshExtension(const MapDraft& draft) {
         if (!checked.result) {
             strokeEdges.clear();
             strokeSurfaces.clear();
-            hint->setText(checked.result.error().message);
+            showExtensionError(checked.result.error().message);
             return;
         }
         if (checked.trimmed) {
@@ -9229,9 +10735,12 @@ void MapEditor::refreshExtension(const MapDraft& draft) {
         watcher->deleteLater();
         const bool confirm=std::exchange(confirmAfterValidation,false);
         const auto* live=studio.activeDraft();
-        if (!live || live->documentId()!=id || live->revision()!=version || !extensionSelected() ||
-            selection!=solids || !stroke || stroke->points!=points || watcher->isCanceled()) return;
-        showChecked(watcher->result());
+        if (!extensionSelected() || !stroke || stroke->points!=points || watcher->isCanceled()) return;
+        if (!live || live->documentId()!=id || live->revision()!=version || selection!=solids) {
+            strokeEdges.clear();
+            strokeSurfaces.clear();
+            showExtensionError(uiText("草稿已改变，请重新选择固体。"));
+        } else showChecked(watcher->result());
         for (auto* view : workspace->allViews()) static_cast<MapViewport*>(view)->requestFrame();
         if (confirm && strokeExtension) confirmPrimitive();
     });
@@ -9251,9 +10760,10 @@ void MapEditor::refreshStroke() {
         strokeSurfaces.clear();
         if (strokeFinished && !stroke->closed) {
             const auto* draft=studio.activeDraft();
-            if (!draft || document!=draft->documentId() || revision!=draft->revision()) return;
-            refreshExtension(*draft);
-        } else if (strokeFinished) hint->setText(uiText("续建需要开放路径，请从端面向外重新画线。"));
+            if (!draft || document!=draft->documentId() || revision!=draft->revision())
+                showExtensionError(uiText("草稿已改变，请重新选择固体。"));
+            else refreshExtension(*draft);
+        } else if (strokeFinished) showExtensionError(uiText("续建需要开放路径，请从端面向外重新画线。"));
         recordStrokeStep();
         for (auto* view : workspace->allViews()) static_cast<MapViewport*>(view)->requestFrame();
         return;
@@ -9387,24 +10897,37 @@ auto MapEditor::runBrushEdit(const QString& label, Edit edit) -> std::invoke_res
 }
 void MapEditor::confirmPrimitive() {
     auto* draft = studio.activeDraft();
-    if (strokeValidation && extensionSelected()) {
-        confirmAfterValidation=true;
-        return;
-    }
-    if (!draft || !pendingPrimitiveAxis || (!boundsPreview && !stroke) || (stroke && (!strokeFinished || strokeEdges.isEmpty())))
-        return;
+    if (!pendingPrimitiveAxis || (!boundsPreview && !stroke) || (stroke && !strokeFinished)) return;
     if (extensionSelected()) {
-        if (!strokeExtension) return;
+        if (strokeValidation) {
+            confirmAfterValidation=true;
+            hint->setText(uiText("正在载入预览…"));
+            return;
+        }
+        if (!draft || document!=draft->documentId() || revision!=draft->revision() ||
+            (strokeExtension && draft->rowOfEntity(strokeExtension->owner)<0)) {
+            strokeExtension.reset();
+            strokeEdges.clear();
+            strokeSurfaces.clear();
+            showExtensionError(uiText("草稿已改变，请重新选择固体。"));
+            updateViews();
+            return;
+        }
+        if (!strokeExtension || strokeEdges.isEmpty()) {
+            if (extensionWarning.isEmpty()) showExtensionError(uiText("续建预览已失效，请拖动控制点重新预览。"));
+            else hint->setText(extensionWarning);
+            updateViews();
+            return;
+        }
         const auto& extension=*strokeExtension;
         const int owner=extension.owner;
         const int row=draft->rowOfEntity(owner);
-        if (row<0) return;
         const int first=int(draft->document().entities()[row].brushes.size());
         const int count=extension.count;
         const auto result=runBrushEdit(uiText("正在生成固体…"), [extension](MapDraft& target) {
             return target.appendStrokeExtension(extension.document,extension.revision,extension.owner,extension.bytes,extension.count);
         });
-        if (!result) { hint->setText(result.error().message); return; }
+        if (!result) { showExtensionError(result.error().message); updateViews(); return; }
         clearShape();
         tool->setCurrentIndex(Select);
         BrushKeys keys;
@@ -9412,6 +10935,7 @@ void MapEditor::confirmPrimitive() {
         setSelection(std::move(keys));
         return;
     }
+    if (!draft || (stroke && strokeEdges.isEmpty())) return;
     if (editingRidge && stroke) {
         const auto source=*editingRidge;
         const int row=draft->rowOfEntity(source.owner);
@@ -9500,6 +11024,15 @@ void MapEditor::createBrushes(const std::function<Result<bool>(MapDraft&,const Q
     reportLessonResult(guidance::Action::Create, source, before);
 }
 void MapEditor::clearShape() {
+    resetShape();
+    // The prepared vertex scene is installed synchronously by finishShapeCommit.
+    // Its final selection will update the actions and views once.
+    if (!selectionRefresh && !(preparedBrushScene && tool->currentIndex()==Vertex)) {
+        updateBrushActions();
+        updateViews();
+    }
+}
+void MapEditor::resetShape() {
     modelRotationPreview.reset();
     scalePreview.reset();
     segmentPreview.reset();
@@ -9547,10 +11080,6 @@ void MapEditor::clearShape() {
     handles.clear();
     selectedVertices.clear();
     handleDelta = {};
-    if (!selectionRefresh) {
-        updateBrushActions();
-        updateViews();
-    }
 }
 void MapEditor::updateCut() {
     if (!cutLine || solids.isEmpty()) return;
@@ -9594,6 +11123,9 @@ void MapEditor::showShape(const Result<BrushReshape>& result) {
     updateViews();
 }
 bool MapEditor::commitShape() {
+#ifdef GAMS_QA_TRACE
+    QaOperation measure(this,"shape_commit");
+#endif
     if (!pendingShape)
         return false;
     BrushKeys resultKeys = pendingShape->resultSelection();
@@ -9601,9 +11133,97 @@ bool MapEditor::commitShape() {
         const auto& first = pendingShape->pieces().first();
         resultKeys.insert({first.entity,first.index});
     }
+    auto& draft = *studio.activeDraft();
+    const auto before = draft.revision();
+    auto write = [&] {
+#ifdef GAMS_QA_TRACE
+        QaOperation timed(this,"shape_write_undo");
+#endif
+        return pendingShape->commit(draft);
+    };
+    const auto result = write();
+    // Only a validated vertex drag can supply this snapshot. Re-read every
+    // changed solid from the published document. A filtered scene, changed
+    // owner/order, new piece count or ambiguous geometry takes the full path.
+    const auto local = [&]() -> std::optional<BrushScene> {
+        auto reject = [&](const char* reason) -> std::optional<BrushScene> {
+#ifdef GAMS_QA_TRACE
+            measure.result = reason;
+#else
+            Q_UNUSED(reason);
+#endif
+            return {};
+        };
+        if (!result || !result.value()) return reject("no_change");
+        if (draft.revision()!=before+1 || draft.revisionReason()!="reshape_selection")
+            return reject("revision");
+        if (tool->currentIndex()!=Vertex || handles.isEmpty() || !pendingShape->selectionPreview() ||
+            preparedBrushScene) return reject("not_vertex_drag");
+        const auto& preview = pendingShape->selectionPreview()->brushes;
+        if (preview.size()!=scene.brushes.size()) return reject("piece_count");
+        QList<int> edited;
+        int faceChanges = 0;
+        for (int i=0;i<preview.size();++i) {
+            const auto& prev = scene.brushes.at(i);
+            const auto& next = preview.at(i);
+            if (prev.entity!=next.entity || prev.index!=next.index) return reject("source_order");
+            if (!prev.faces.isSharedWith(next.faces)) {
+                edited.append(i);
+                faceChanges += prev.faces.size()!=next.faces.size();
+            }
+        }
+#ifdef GAMS_QA_TRACE
+        measure.touched = int(edited.size());
+        measure.topology = faceChanges;
+#endif
+        if (scene.brushes.size()<512 || edited.isEmpty() || edited.size()>256)
+            return reject("edit_size");
+        if (scene.omitted || problemSolo || !hiddenEntities.isEmpty() || !hiddenBrushes.isEmpty() ||
+            !isolatedGroup.isEmpty() || (cordonViews && cordonEnabled) ||
+            scene.brushes.size()!=renderedBrushBounds.size() || scene.points.size()!=modelPoints.size())
+            return reject("filtered_scene");
+        const auto& doc = draft.document();
+        qsizetype total = 0;
+        for (const auto& owner : doc.entities()) total += owner.brushes.size();
+        if (total!=preview.size()) return reject("incomplete_scene");
+        BrushScene prepared = scene;
+        auto* output = prepared.brushes.data();
+        bool worldOnly = true;
+        for (int i : edited) {
+            const auto& prev = scene.brushes.at(i);
+            const int row = draft.rowOfEntity(prev.entity);
+            if (row<0 || row>=doc.entities().size()) return reject("owner");
+            const auto& source = doc.entities().at(row).brushes;
+            if (prev.index<0 || prev.index>=source.size()) return reject("brush_index");
+            const auto classname = draft.firstValue(prev.entity,"classname");
+            worldOnly &= classname=="worldspawn";
+            SceneBrush mesh{prev.entity,prev.index};
+            if (!SceneBrush::mesh(doc,source.at(prev.index),mesh,classname)) return reject("remesh");
+            mesh.lightmapStep = prev.lightmapStep;
+            mesh.renderMode = prev.renderMode;
+            mesh.renderAmount = prev.renderAmount;
+            mesh.renderEffect = prev.renderEffect;
+            mesh.walkThrough = prev.walkThrough;
+            output[i] = std::move(mesh);
+        }
+        for (auto& b : prepared.brushes) b.sourceDigest = doc.sha256();
+#ifdef GAMS_QA_TRACE
+        measure.result = worldOnly ? "local_world" : "local_entities";
+#endif
+        return prepared;
+    };
+    if (auto ready = local()) {
+        QScopedValueRollback snapshot(preparedBrushScene,&*ready);
+        return finishShapeCommit(result,std::move(resultKeys));
+    }
+    return finishShapeCommit(result,std::move(resultKeys));
+}
+bool MapEditor::finishShapeCommit(const Result<bool>& result, BrushKeys resultKeys) {
+#ifdef GAMS_QA_TRACE
+    QaOperation measure(this,"publish_shape");
+#endif
     const bool clipped = cutLine.has_value();
     const bool movedHandle = !handles.isEmpty() && !handleDelta.isNull();
-    auto result = pendingShape->commit(*studio.activeDraft());
     if (clipped && result && result.value() && operationCompleted) operationCompleted("clip");
     clearShape();
     changed(result);
@@ -9881,8 +11501,11 @@ void MapEditor::installLayoutMenu(QMenu* menu, QSettings& settings, QMainWindow*
     // Keep the old index of the pattern option on disk. The former extension slot now falls back to Block.
     const int patternIndex = primitive->findData(patternShape);
     const int saved = userPreferences::index("editor/primitive/shape", primitive->count()+1, 0);
-    primitive->setCurrentIndex(saved == patternIndex ? 0 : std::min(saved, patternIndex));
-    connect(primitive, &QComboBox::currentIndexChanged, primitive, [patternIndex](int index) {
+    int restored = saved == patternIndex || saved > patternIndex+1 ? 0 : std::min(saved, patternIndex);
+    if (!(primitive->model()->flags(primitive->model()->index(restored,0)) & Qt::ItemIsEnabled)) restored = 0;
+    primitive->setCurrentIndex(restored);
+    connect(primitive, &QComboBox::currentIndexChanged, primitive, [this,patternIndex](int index) {
+        if (primitive->currentData().toInt() == QuickShapePanel::itemValue) return;
         if (index >= 0) userPreferences::store().setValue("editor/primitive/shape", index == patternIndex ? index+1 : index);
     });
     userPreferences::rememberNumber(*sides, "editor/primitive/sides");
@@ -10941,8 +12564,40 @@ void MapEditor::startSelectionEdit(QVector3D delta, SelectionAction action, Sele
     updateViews(true);
     auto translated = std::make_shared<std::promise<std::shared_ptr<MapDraft>>>();
     if (watcher->moveWorld) watcher->translated = translated->get_future().share();
+    auto& candidate=views.first()->confirmingLink;
+    QFuture<PreparedSelection> precomputed;
+    const bool reuse=candidate && action==SelectionAction::Move && refresh->world && !watcher->moveWorld &&
+        candidate->document==draft->documentId() && candidate->revision==expected &&
+        candidate->source->brushes.isSharedWith(scene.brushes) && candidate->source->keys==solids &&
+        candidate->lock==textureMoveLock && candidate->delta==delta && regionPoints.isEmpty();
+    if (reuse) {
+        precomputed=candidate->future;
+        prepared=candidate->draft;
+        refresh=candidate->refresh;
+        cache=refresh->cache;
+        candidate.reset();
+        if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+            qInfo("alignment prepared finished=%d",int(precomputed.isFinished()));
+    }
+    const auto& clicked=views.first()->clickSource;
+    const bool direct=clicked && !reuse && action==SelectionAction::Move && canDrag && refresh->frame &&
+        !watcher->moveWorld && solids.size()>=32768 && regionPoints.isEmpty() &&
+        !clicked->hidden && clicked->keys==solids && clicked->brushes.isSharedWith(scene.brushes);
+    if (direct || reuse) {
+        for (auto* view : workspace->allViews()) {
+            auto* pane=static_cast<MapViewport*>(view);
+            if (direct) pane->captureSelectionView(*refresh);
+            if (!pane->isVisible() || (reuse && precomputed.isFinished())) continue;
+            pane->clearDestination();
+            pane->rebuilding=watcher;
+            pane->linkDestination=pointLink::Layer{clicked,pane->linkProjection(),pointLink::Kind::Move,delta};
+        }
+    }
     watcher->steps.append(prepared);
+    watcher->preparedLink=reuse;
     watcher->advance = [this,watcher,expected,cache,mode,copy,refresh] {
+        // A save must not see this draft until its worker has actually joined.
+        if (std::exchange(watcher->preparedLink,false) && !refresh->delayed) watcher->renderPass=1;
         const auto prepared = watcher->steps.constLast();
         auto* active = studio.activeDraft();
         if (pendingSelection==watcher && !watcher->isCanceled() && refresh->world && active &&
@@ -11117,7 +12772,14 @@ void MapEditor::startSelectionEdit(QVector3D delta, SelectionAction action, Sele
             const bool sameGrids = refresh->sameGrids(current);
             const bool sameCamera = bool(refresh->frame)==bool(current.frame) &&
                 (!current.frame || current.frame->settings()==refresh->frame->settings());
-            if (!watcher->renderPass || changedKeys || (watcher->renderPass==1 && (!sameGrids || !sameCamera))) {
+            if (refresh->delayed && (watcher->steps.size()!=1 || watcher->applying || watcher->renderPass ||
+                watcher->undoFinal || !watcher->moves.isEmpty() || watcher->dragPane ||
+                !watcher->rejectedMove.isEmpty())) {
+                refresh->drawing.cancel();
+                refresh->delayed.reset();
+            }
+            if (!refresh->delayed && (!watcher->renderPass || changedKeys ||
+                (watcher->renderPass==1 && (!sameGrids || !sameCamera)))) {
                 const bool first = watcher->renderPass++ == 0 || changedKeys;
                 // A turn after release changes the camera, not the three
                 // completed orthographic projections of this same edit.
@@ -11135,7 +12797,11 @@ void MapEditor::startSelectionEdit(QVector3D delta, SelectionAction action, Sele
                 watcher->setFuture(QtConcurrent::run(selectionEditPool(),
                     [prepared,refresh,first,reuseGrids,batch=std::move(batch)](QPromise<PreparedSelection>& task) mutable {
                         if (task.isCanceled()) return;
+                        QElapsedTimer projection;
+                        projection.start();
                         refresh->render(batch.second,*prepared,first,reuseGrids,task);
+                        if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+                            qInfo("selection views_ms=%lld",projection.elapsed());
                         task.addResult(std::move(batch));
                     }));
                 return;
@@ -11157,6 +12823,7 @@ void MapEditor::startSelectionEdit(QVector3D delta, SelectionAction action, Sele
         }
         selectionDelta = {};
         auto failed = [this](const QString& message) {
+            for (auto* view : workspace->allViews()) static_cast<MapViewport*>(view)->clearDestination();
             hint->setText(message);
             updateViews();
         };
@@ -11201,9 +12868,45 @@ void MapEditor::startSelectionEdit(QVector3D delta, SelectionAction action, Sele
         }
         if (!copy && tool->currentIndex()==Select) setHandleMode(mode);
         else if (copy) hint->setText(uiText("已复制固体。Ctrl+Z 撤销。"));
-        for (auto* view : workspace->allViews()) {
-            auto* pane = static_cast<MapViewport*>(view);
-            if (!pane->applyWorldFrame(*refresh)) pane->separateSelectionFrame();
+        if (refresh->delayed && refresh->world) {
+            // Publish only the validated revision above. The renderer gets
+            // immutable snapshots and never holds a reference to live state.
+            auto frames=refresh->pictures;
+            auto* paintJob=new QFutureWatcher<PreparedSelection>(this);
+            paintJob->setObjectName("alignmentFrames");
+            for (auto* view : workspace->allViews()) {
+                auto* pane=static_cast<MapViewport*>(view);
+                if (!pane->isVisible()) continue;
+                pane->rebuilding=paintJob;
+                pane->linkDestination=pointLink::Layer{refresh->delayed,pane->linkProjection(),
+                                                        pointLink::Kind::Move,watcher->initial};
+            }
+            connect(paintJob,&QFutureWatcherBase::finished,this,
+                [this,paintJob,frames,source=scene.brushes,doc=live->documentId(),version=live->revision()] {
+                    paintJob->setObjectName({});
+                    paintJob->deleteLater();
+                    auto* active=studio.activeDraft();
+                    const bool current=active && active->documentId()==doc && active->revision()==version &&
+                        scene.brushes.isSharedWith(source) && !pendingSelection && solids==frames->keys &&
+                        regionPoints.isEmpty() && !placing() && tool->currentIndex()==Select;
+                    QScopedValueRollback ready(selectionRefresh,frames.get());
+                    for (auto* view : workspace->allViews()) {
+                        auto* pane=static_cast<MapViewport*>(view);
+                        if (pane->rebuilding!=paintJob) continue;
+                        pane->clearDestination();
+                        if (current && pane->kind!=Perspective) pane->prepareGridWire();
+                        const bool painted=current && pane->applyWorldFrame(*frames);
+                        pane->requestFrame(painted);
+                    }
+                    if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
+                        qInfo("alignment views current=%d",int(current));
+                });
+            paintJob->setFuture(refresh->drawing);
+        } else {
+            for (auto* view : workspace->allViews()) {
+                auto* pane = static_cast<MapViewport*>(view);
+                if (!pane->applyWorldFrame(*refresh)) pane->separateSelectionFrame();
+            }
         }
         // Release the old scene only after the renderer has let go of it.
         selectionEditPool()->start([mesh=std::move(retired),brushes=std::move(previous),
@@ -11259,8 +12962,13 @@ void MapEditor::startSelectionEdit(QVector3D delta, SelectionAction action, Sele
         }
     };
     connect(watcher,&QFutureWatcherBase::finished,this,watcher->advance);
+    if (reuse) {
+        watcher->setFuture(precomputed);
+        return;
+    }
     watcher->setFuture(QtConcurrent::run(selectionEditPool(),
-        [prepared,cache,refresh,previous=scene,edit=std::move(edit),translated,scaling,share=watcher->moveWorld](QPromise<PreparedSelection>& task) mutable {
+        [prepared,cache,refresh,previous=scene,edit=std::move(edit),translated,scaling,share=watcher->moveWorld,
+         clicked=direct ? clicked : nullptr](QPromise<PreparedSelection>& task) mutable {
             // The clipboard can outlive this editor. Hand it the immutable
             // translated document before meshing, independent of GUI delivery.
             const auto complete = qScopeGuard([&] { if (share) translated->set_value({}); });
@@ -11286,7 +12994,9 @@ void MapEditor::startSelectionEdit(QVector3D delta, SelectionAction action, Sele
                     refresh->layers.memberships.isEmpty() &&
                     (refresh->keys.size()>=boundsPreviewThreshold || prepared->revisionReason()=="move_selection" ||
                      (scaling && refresh->keys.size()>=denseOutlineThreshold));
-                if (!refresh->world && !geometry.omitted && refresh->keys.size()>=boundsPreviewThreshold &&
+                if (clicked && refresh->world && prepared->revisionReason()=="move_selection") {
+                    refresh->prepareDestination(geometry,*prepared,clicked,selectionEditPool());
+                } else if (!refresh->world && !geometry.omitted && refresh->keys.size()>=boundsPreviewThreshold &&
                     std::any_of(refresh->grids.begin(),refresh->grids.end(),[](const auto& grid) { return grid.has_value(); })) {
                     // Build all three projections together, before publishing
                     // the revision. A changed view still validates its own
@@ -11369,6 +13079,9 @@ void MapEditor::setHandleMode(HandleMode mode) {
     }
 }
 void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnection> link, bool additive, QSet<int> points) {
+#ifdef GAMS_QA_TRACE
+    if (auto* log = QaTrace::forWidget(this)) log->action(additive ? "add_selection" : "set_selection",int(keys.size()));
+#endif
     // A newly created object can be assigned to any slot immediately.
     if (!isolatedGroup.isEmpty() && ((point >= 0 && keys.isEmpty() && outsideNumberedGroup(point, -1)) ||
         std::any_of(keys.cbegin(), keys.cend(), [&](auto key) { return outsideNumberedGroup(key.first, key.second); }))) {
@@ -11377,10 +13090,11 @@ void MapEditor::setSelection(BrushKeys keys, int point, std::optional<DoorConnec
     }
     regionPoints = std::move(points);
     for (auto* pane : workspace->allViews()) static_cast<MapViewport*>(pane)->cancelRotation();
-    clearShape();
+    resetShape(); // Refresh actions and views once, with the new selection below.
     doorLink = link;
     if (tool->currentIndex() == Select) selectionForFacePaint = true;
     const bool newSelection = keys != solids || keys.isEmpty();
+    if (newSelection) views.first()->hollowFloor.reset();
     if (newSelection && pointLinkButton) pointLinkButton->setChecked(false);
     if (newSelection) {
         const auto added = additive ? keys - solids : keys;
@@ -11458,11 +13172,11 @@ void MapEditor::refreshLanguageLabels() {
                         .arg(b.faces.size())
                         .arg(position(b.high - b.low))
                         .arg(d->rowOfEntity(entity)).arg(index);
+    const int owner = selectedEntity();
     if (solids.size() > 1) {
         const bool grouped = ungroupAction && ungroupAction->isEnabled() && !groupAction->isEnabled();
         info = (grouped ? uiText("组合 · %1 个固体") : uiText("已选 %1 个固体")).arg(solids.size()) +
                uiText("\n拖动移动 · Ctrl+R 逆时针旋转 · Ctrl+Shift+R 顺时针旋转");
-        const int owner = selectedEntity();
         if (owner >= 0 && d && d->firstValue(owner, "classname") != "worldspawn")
             info += uiText("\n所属实体 · ") + d->firstValue(owner, "classname");
     }
@@ -11475,6 +13189,15 @@ void MapEditor::refreshLanguageLabels() {
     else if (!regionPoints.isEmpty() && !solids.isEmpty())
         info += uiText("\n编号组选区含 %1 个点实体").arg(regionPoints.size());
     if (!isolatedGroup.isEmpty()) info.prepend(uiText("仅显示%1 · Ctrl+0 返回\n").arg(groupDisplayName(isolatedGroup)));
+    QString source;
+    if (d && owner >= 0 && regionPoints.size() <= 1 && (regionPoints.isEmpty() || solids.isEmpty())) {
+        const auto& classes = studio.catalog().classes();
+        const auto cls = classes.constFind(d->firstValue(owner,"classname").toLower());
+        if (cls != classes.cend() && cls->kind != "baseclass" && cls->name != "worldspawn")
+            source = cls->sourceFile;
+    }
+    if (!source.isEmpty()) info += "\nFGD · " + QFileInfo(source).fileName();
+    selection->setToolTip(source);
     selection->setText(info);
     if (selectionStatus)
         selectionStatus->setText(info.section('\n', 0, 0));
@@ -11488,6 +13211,39 @@ void MapEditor::setPerspectivePose(QVector3D eye, float yaw, float pitch, float 
     camera.pitch = std::clamp(pitch, -85.f, 85.f);
     camera.focalRatio = .5f / std::tan(qDegreesToRadians(std::clamp(horizontalFov, 1.f, 179.f) * .5f));
     pane->requestFrame();
+}
+void MapEditor::startPointLinkPractice() {
+    if (scene.brushes.size() != 2) return;
+    prepareBeginnerViews();
+    workspace->showPracticeGrid();
+    tool->setCurrentIndex(Select);
+    if (views[1]->projection() != Top) views[1]->setMode(Top);
+    frame();
+    choose(scene.brushes.constFirst().entity,scene.brushes.constFirst().index);
+    pointLinkPractice = true;
+    pointLinkButton->setChecked(true);
+    focusPlane(Top);
+}
+void MapEditor::updatePointLinkHelp(bool missed) {
+    if (pointLinkPractice && !missed && (!pointLinkSource || !pointLinkHover)) {
+        pointLinkHelp->setText(!pointLinkSource
+            ? "1/2  方块练习 · 在顶视图点左边方块右上角的蓝圈。Esc 退出。"
+            : "2/2  方块练习 · 指向右边方块左上角的绿圈。看预览，单击确认移动。Esc 退出。");
+    } else if (!pointLinkSource) {
+        pointLinkHelp->setText(missed ? uiText("没选到起点。请点选中物体上的蓝色圆点。Esc 取消。")
+                                     : uiText("1/2  选起点 · 点击选中物体上的蓝色圆点。整组选区会一起移动。Esc 取消。"));
+    } else if (pointLinkHover) {
+        const auto delta = *pointLinkHover - *pointLinkSource;
+        pointLinkHelp->setText(delta.isNull() ? uiText("这两个角已经对齐。请换一个绿色方点，或按 Esc 取消。")
+            : uiText("2/2  预览 · 位移 %1。单击确认移动，Esc 取消。").arg(position(delta)));
+    } else if (std::none_of(scene.brushes.cbegin(),scene.brushes.cend(),[this](const auto& b) {
+        return !(b.displayGroups & viewportHiddenGroups()) && !solids.contains({b.entity,b.index});
+    })) {
+        pointLinkHelp->setText(uiText("没有可用的目标。按 Esc 退出，留一个可见的物体不选，再试一次。"));
+    } else {
+        pointLinkHelp->setText(missed ? uiText("没选到目标。请点选区外其他物体上的绿色方点。Esc 取消。")
+            : uiText("2/2  选目标 · 指向另一个物体的绿色方点预览，单击确认移动。Esc 取消。"));
+    }
 }
 void MapEditor::frame() {
     constexpr auto limit = std::numeric_limits<float>::max();
@@ -11591,6 +13347,11 @@ void MapEditor::refresh() {
     auto* d = studio.activeDraft();
     if (!d)
         return;
+#ifdef GAMS_QA_TRACE
+    QaOperation operation(this,"refresh_scene");
+    if (operation.session && (document!=d->documentId() || revision!=d->revision()))
+        operation.session->revision(d->revision(),document!=d->documentId() ? QStringLiteral("open_map") : d->revisionReason());
+#endif
     // Only the synchronous notification for this one origin edit can reuse
     // the visible brush list. Visibility rebuilds, undo and other edits cannot.
     const int moved = std::exchange(movedPoint,-1);
@@ -11692,6 +13453,19 @@ void MapEditor::refresh() {
     QElapsedTimer meshClock;
     meshClock.start();
     const bool translated = preparedBrushScene && !fresh && d->revisionReason()=="move_selection";
+    const bool vertexCommit = preparedBrushScene && !fresh && d->revisionReason()=="reshape_selection" &&
+                              tool->currentIndex()==Vertex;
+    // A whole-brush translation normally preserves every material, but a
+    // coplanar merge can change the counts. Verify before skipping the scan.
+    const bool sameMaterials = vertexCommit && !scene.omitted && !preparedBrushScene->omitted &&
+        scene.brushes.size()==preparedBrushScene->brushes.size() &&
+        std::equal(scene.brushes.cbegin(),scene.brushes.cend(),preparedBrushScene->brushes.cbegin(),
+            [](const SceneBrush& a,const SceneBrush& b) {
+                return a.entity==b.entity && a.index==b.index && a.faces.size()==b.faces.size() &&
+                    (a.faces.isSharedWith(b.faces) ||
+                     std::equal(a.faces.cbegin(),a.faces.cend(),b.faces.cbegin(),
+                         [](const auto& f,const auto& g) { return f.texture==g.texture; }));
+            });
     const auto updatePoint = [&] {
         if (!pointEdit) return false;
         const auto match = [moved](const ScenePoint& point) { return point.entity==moved; };
@@ -11714,11 +13488,21 @@ void MapEditor::refresh() {
         refreshModels(*d);
         return true;
     };
-    if (!updatePoint()) rebuildScene(*d);
+    if (!updatePoint()) {
+#ifdef GAMS_QA_TRACE
+        QaOperation rebuild(this,vertexCommit ? "install_vertex_scene" : "build_scene");
+#endif
+        rebuildScene(*d);
+    }
     if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE"))
         qInfo("scene build_us=%lld",meshClock.nsecsElapsed()/1000);
-    if (!pointEdit) loadSky();
-    if (!translated && !pointEdit) refreshMaterialImages();
+    if (!pointEdit && !vertexCommit) loadSky();
+    if (!translated && !pointEdit && !sameMaterials) {
+#ifdef GAMS_QA_TRACE
+        QaOperation materialsTime(this,"refresh_materials");
+#endif
+        refreshMaterialImages();
+    }
     pathLinks.clear();
     QHash<QString, QVector3D> nodes;
     for (const auto& p : scene.points)
@@ -11739,13 +13523,16 @@ void MapEditor::refresh() {
     }
     // Edits also replace the scene. Prepare the independent projections in
     // parallel while the editor finishes selection and inspector updates.
-    for (auto* pane : workspace->allViews()) static_cast<MapViewport*>(pane)->prepareGridWire();
+    // A committed vertex drag keeps the same selection and uses the
+    // marker/stroke layers. The ordinary wire rebuilds on demand on exit.
+    if (!vertexCommit)
+        for (auto* pane : workspace->allViews()) static_cast<MapViewport*>(pane)->prepareGridWire();
     // The editor drops selection on rebuild. This is not the learner choosing
     // another entity. The coach still sees the actual, empty selection.
     const QScopedValueRollback clearing(clearingAfterEdit, !fresh && !visibilityRefresh);
     // The synchronous caller installs the prepared selection immediately.
     // Avoid formatting and repainting a transient empty selection.
-    if (selectionRefresh && selectionRefresh->world) {
+    if (vertexCommit || (selectionRefresh && selectionRefresh->world)) {
         solids.clear();
         selectionBatches.clear();
     } else choose(-1, -1);
@@ -11818,7 +13605,15 @@ void MapEditor::browseMaterial() {
         if (!name.isEmpty() && current && current->documentId()==doc) rev=current->revision();
         return name;
     };
-    auto choice = materials->pick(this, material->text(), selectedSolid() != nullptr, {}, true,addImage);
+    auto removeImage = [&](const QString& path,const QString& name) -> Result<bool> {
+        auto* current = studio.activeDraft();
+        if (!current || current->documentId()!=doc || current->revision()!=rev)
+            return Error{"wad.detach",uiText("草稿已改变，请重新选择纹理。"),path};
+        auto result = removeImportedTexture(path,name);
+        if (result) rev = current->revision();
+        return result;
+    };
+    auto choice = materials->pick(this, material->text(), selectedSolid() != nullptr, {}, true,addImage,removeImage);
     if (!choice)
         return;
     draft = studio.activeDraft();
@@ -11866,6 +13661,9 @@ void MapEditor::browseMaterial() {
 }
 void MapEditor::changed(const Result<bool>& result) {
     if (!result) {
+#ifdef GAMS_QA_TRACE
+        if (auto* log=QaTrace::forWidget(this)) log->error(result.error().code);
+#endif
         hint->setText(result.error().message);
         return;
     }
@@ -11873,6 +13671,9 @@ void MapEditor::changed(const Result<bool>& result) {
     else studio.refreshDraft();
 }
 void MapEditor::undo(bool forward) {
+#ifdef GAMS_QA_TRACE
+    QaOperation operation(this,forward ? "redo" : "undo");
+#endif
     if (views.first()->walking) return;
     if (strokeFinished && stroke && (extensionSelected() || stroke->terrain!=StrokeTerrain::None)) {
         stepStrokeHistory(forward);
@@ -11917,6 +13718,9 @@ void MapEditor::undo(bool forward) {
     if (!textureFaces.isEmpty()) choose(textureFaces.first()[0], textureFaces.first()[1]);
 }
 void MapEditor::erase() {
+#ifdef GAMS_QA_TRACE
+    QaOperation trace(this,"erase");
+#endif
     if (views.first()->walking) return;
     if (placing()) {
         clearShape();
@@ -11985,11 +13789,16 @@ void MapEditor::preview() {
         v->beforeWalk = v->camera;
         bool spawn = false;
         for (const auto& p : walkScene.points)
-            if (p.classname.startsWith("info_player_") && !walkScene.blocksCamera(p.position))
+            if (p.classname.startsWith("info_player_") && !walkScene.blocksCamera(p.position)) {
+                v->camera.eye = p.position;
+                v->camera.pitch = 0;
                 spawn = true;
+                break;
+            }
         if (!spawn) {
+            const auto floorKey = v->hollowFloor.value_or(qMakePair(entity,brush));
             const auto selected = std::find_if(walkScene.brushes.cbegin(), walkScene.brushes.cend(),
-                [&](const SceneBrush& b) { return b.entity == entity && b.index == brush; });
+                [&](const SceneBrush& b) { return b.entity == floorKey.first && b.index == floorKey.second; });
             const auto& floor = selected != walkScene.brushes.cend() ? *selected : walkScene.brushes.first();
             v->camera.eye = (floor.low + floor.high) * 0.5f;
             v->camera.eye.setZ(floor.high.z() + 37);
@@ -12025,8 +13834,10 @@ void MapEditor::preview() {
             }
         }
     }
+    v->switchingWalk = true;
     workspace->previewCamera(start);
     v->walk(start);
+    v->switchingWalk = false;
     toolActions->setEnabled(!start);
     if (previewChanged) previewChanged();
     updateBrushActions();
@@ -12040,7 +13851,9 @@ void MapEditor::preview() {
         hint->setText(hint->text() + "  " + modelWarning->text() + uiText("，可在「地图 → 模型绘制负载」查看。"));
     if (!start) {
         v->camera = v->beforeWalk;
-        updateViews();
+        // Walking does not edit the projected map. Redraw the camera
+        // overlay over the existing grids when the split layout returns.
+        updateViews(true);
     }
 }
 void MapEditor::hideEvent(QHideEvent* event) {
@@ -12417,10 +14230,10 @@ void MapEditor::startToolPractice() {
     toolPractice = new ToolPractice(*this);
 }
 
-void MapEditor::startBeginnerPractice() {
+void MapEditor::startBeginnerPractice(unsigned plan) {
     prepareBeginnerViews();
     frame();
-    startPractice(LessonCourse::FirstMap, false, true);
+    startPractice(LessonCourse::FirstMap, false, true, plan);
     // F9 often sits in the toolbar overflow. Share its action with a visible lesson button.
     auto* build = new QToolButton;
     build->setObjectName("beginnerBuild");

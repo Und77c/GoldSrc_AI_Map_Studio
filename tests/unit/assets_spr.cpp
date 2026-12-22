@@ -4,6 +4,7 @@
 #include "tests/fixtures/preview.h"
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QJsonDocument>
 #include <QTemporaryDir>
@@ -208,6 +209,70 @@ TEST(AssetIndex, MapWadPriorityLocationsAndBuildBsp) {
     auto alt = ref(reversed.value(), "MAP", "GAMS_RELAY");
     ASSERT_TRUE(alt);
     EXPECT_TRUE(reversed.value().files[alt->candidates[0].file].path.endsWith("alternate.wad"));
+}
+TEST(AssetIndex, Utf8PathsAndBrokenSoundsMatchCompilerPreflight) {
+    QTemporaryDir tmp;
+    Project p;
+    p.root = tmp.path();
+    ASSERT_TRUE(QDir(p.root).mkdir("sound"));
+    ASSERT_TRUE(write(tmp.filePath("sound/水声.wav"), fixture::pcmWave()));
+    ASSERT_TRUE(QFile::copy(fixture("spr/beacon.spr"), tmp.filePath("信标.spr")));
+    ASSERT_TRUE(write(tmp.filePath("sound/broken.wav"), fixture::pcmWave().first(16)));
+    const auto doc = MapDocument::parse(QStringLiteral(R"({
+"classname" "worldspawn"
+}
+{
+"classname" "env_sprite"
+"model" "信标.spr"
+}
+{
+"classname" "ambient_generic"
+"message" "水声.wav"
+}
+{
+"classname" "ambient_generic"
+"message" "broken.wav"
+}
+)").toUtf8());
+    ASSERT_TRUE(doc);
+    const auto problems = assets::checkEntityResources(doc.value(), {p.root}, {});
+    ASSERT_EQ(problems.size(), 1);
+    EXPECT_EQ(problems.first().code, "asset.invalid");
+    const auto scan = assets::scan(p, doc.value());
+    ASSERT_TRUE(scan);
+    const auto& index = scan.value();
+    const auto* broken = ref(index, "MAP", "broken.wav");
+    ASSERT_TRUE(broken);
+    EXPECT_EQ(broken->status, "Invalid");
+    EXPECT_EQ(index.unresolved, 1);
+    for (const auto& name : {QStringLiteral("水声.wav"), QStringLiteral("信标.spr")}) {
+        const auto* found = ref(index, "MAP", name);
+        ASSERT_TRUE(found);
+        EXPECT_EQ(found->status, "Resolved");
+    }
+}
+TEST(AssetIndex, LiveMapDefersUnreferencedContentButFrozenScanVerifiesIt) {
+    QTemporaryDir tmp;
+    Project p;
+    p.root = tmp.path();
+    const auto doc = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(doc);
+    QFile unused(tmp.filePath("unused.wav"));
+    ASSERT_TRUE(unused.open(QIODevice::WriteOnly));
+    ASSERT_TRUE(unused.resize(64 * 1024 * 1024));
+    unused.close();
+    QElapsedTimer timer;
+    timer.start();
+    const auto live = assets::scan(p, doc.value());
+    qInfo("live_index_64m_us=%lld", qlonglong(timer.nsecsElapsed()/1000));
+    ASSERT_TRUE(live);
+    EXPECT_EQ(live.value().deferredFiles, 1);
+    ASSERT_EQ(live.value().files.size(), 1);
+    EXPECT_TRUE(live.value().files.first().metadataOnly());
+    const auto archived = assets::scan(p, doc.value(), "history");
+    ASSERT_TRUE(archived);
+    EXPECT_EQ(archived.value().deferredFiles, 0);
+    EXPECT_EQ(archived.value().files.first().hash.size(), 64);
 }
 TEST(AssetIndex, FindsAmbientWavInConfiguredSoundDirectory) {
     QTemporaryDir tmp;

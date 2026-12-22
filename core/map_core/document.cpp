@@ -94,13 +94,29 @@ class MapParser {
             pos = 3;
     }
 
-    static Result<MapDocument> parseWithBrushes(QByteArray bytes, const QHash<qsizetype,MapDocument>& fragments) {
+    static Result<MapDocument> parseWithBrushes(QByteArray bytes, const QHash<qsizetype,MapDocument>* fragments,
+                                               const MapDocument* source = nullptr, const MapReplacements* changes = nullptr) {
         if (bytes.size()>maxMapBytes)
             return Error{"source.size", "MAP exceeds 768 MiB inspection limit", "MAP"};
         MapDocument result;
         result.bytes_ = std::move(bytes);
         MapParser parser(result);
-        parser.checkedBrushes = &fragments;
+        parser.checkedBrushes = fragments;
+        if (source && changes && source->region()==MapRegion::Known && source->diagnostics().isEmpty()) {
+            parser.previous = source;
+            auto edit = changes->cbegin();
+            qsizetype delta = 0;
+            for (const auto& entity : source->entities()) {
+                for (const auto& brush : entity.brushes) {
+                    while (edit!=changes->cend() && edit->first.end<=brush.span.begin) {
+                        delta += edit->second.size()-(edit->first.end-edit->first.begin);
+                        ++edit;
+                    }
+                    if (edit==changes->cend() || edit->first.begin>=brush.span.end)
+                        parser.unchanged.insert(brush.span.begin+delta,&brush);
+                }
+            }
+        }
         if (!parser.run()) return Error{"map.budget", "MAP syntax node budget exceeded", "MAP"};
         result.sha256_ = mapDigest(result.bytes_);
         return result;
@@ -407,6 +423,8 @@ class MapParser {
   private:
     MapDocument& doc;
     const QHash<qsizetype,MapDocument>* checkedBrushes{};
+    const MapDocument* previous{};
+    QHash<qsizetype,const MapBrush*> unchanged;
     QByteArrayView text;
     qsizetype pos{}, nodes{}, denseBrushes{}, faces{};
     bool exhausted{};
@@ -670,27 +688,29 @@ class MapParser {
         // The enclosing parser still consumes the complete entity stream.
         // Only reuse a brush if it landed at an actual brush boundary and
         // still has exactly the bytes that passed individual validation.
+        const MapDocument* source = previous;
+        const MapBrush* original = previous ? unchanged.value(start) : nullptr;
         if (checkedBrushes) {
             const auto part = checkedBrushes->constFind(start);
             if (part!=checkedBrushes->cend() && part->region()==MapRegion::Known &&
                 part->entities().size()==1 && part->entities().first().brushes.size()==1) {
-                const auto& original = part->entities().first().brushes.first();
-                const auto raw = part->view(original.span);
-                if (text.sliced(start).startsWith(raw)) {
-                    MapBrush copy = original;
-                    const auto delta = start-original.span.begin;
-                    const auto shift = [delta](MapSpan& span) { span.begin+=delta; span.end+=delta; };
-                    shift(copy.span);
-                    if (delta) for (auto& face : copy.faces) {
-                        shift(face.span);
-                        shift(face.texture);
-                    }
-                    pos = copy.span.end;
-                    faces += copy.faces.size();
-                    exhausted = overBudget();
-                    return copy;
-                }
+                source = &part.value();
+                original = &source->entities().first().brushes.first();
             }
+        }
+        if (original && text.sliced(start).startsWith(source->view(original->span))) {
+            MapBrush copy = *original;
+            const auto delta = start-original->span.begin;
+            const auto shift = [delta](MapSpan& span) { span.begin+=delta; span.end+=delta; };
+            shift(copy.span);
+            if (delta) for (auto& face : copy.faces) {
+                shift(face.span);
+                shift(face.texture);
+            }
+            pos = copy.span.end;
+            faces += copy.faces.size();
+            exhausted = overBudget();
+            return copy;
         }
         MapBrush brush;
         trivia();
@@ -724,7 +744,11 @@ class MapParser {
 };
 
 Result<MapDocument> parseMapWithBrushes(QByteArray bytes, const QHash<qsizetype,MapDocument>& fragments) {
-    return MapParser::parseWithBrushes(std::move(bytes),fragments);
+    return MapParser::parseWithBrushes(std::move(bytes),&fragments);
+}
+
+Result<MapDocument> reparseMapBrushes(const MapDocument& source, QByteArray bytes, const MapReplacements& changes) {
+    return MapParser::parseWithBrushes(std::move(bytes),nullptr,&source,&changes);
 }
 
 Result<MapDocument> reparseMapPoint(const MapDocument& source, int row, QByteArray bytes) {

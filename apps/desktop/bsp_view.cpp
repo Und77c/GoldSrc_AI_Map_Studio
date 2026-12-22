@@ -2,6 +2,7 @@
 #include "core/bsp_core/visibility.h"
 #include "bsp_assets.h"
 #include "view_profiler.h"
+#include "qa_trace.h"
 #include "core/bsp_core/bsp.h"
 #include "ui_language.h"
 #include "viewport_layout.h"
@@ -220,6 +221,7 @@ void BspView::advance() {
 }
 void BspView::keyPressEvent(QKeyEvent* e) {
     if (e->key() == Qt::Key_F3 && !e->modifiers()) {
+        profiler = ViewProfiler::on(this);
         if (!profiler) profiler = new ViewProfiler(this);
         if (profiler->isVisible()) profiler->close();
         else { profiler->show(); update(); }
@@ -578,6 +580,9 @@ void BspView::drawLabels(QPainter& painter, QList<Candidate>& visible, const QIm
 }
 
 void BspView::paintEvent(QPaintEvent*) {
+#ifdef GAMS_QA_TRACE
+    QaPaint trace(this);
+#endif
     if (animation.isActive())
         camera.spriteSeconds = camera.modelSeconds = animationClock.elapsed() / 1000.;
     if (!flight)
@@ -588,8 +593,22 @@ void BspView::paintEvent(QPaintEvent*) {
     gpu.requireOverlayDepth(!labels.isEmpty() || (showTriggers && hasTriggers));
     QImage pointIds;
     auto renderCamera = camera;
+    profiler = ViewProfiler::on(this);
     renderCamera.profile = profiler && profiler->active();
     QElapsedTimer renderClock;
+#ifdef GAMS_QA_TRACE
+    if (trace.perspective) {
+        renderCamera.profile = true;
+        trace.style = "bsp_shaded";
+        trace.tool = flight ? "flight" : "orbit";
+        trace.eye = camera.eye;
+        trace.yaw = camera.yaw;
+        trace.pitch = camera.pitch;
+        trace.animated = animation.isActive();
+        trace.stage("render");
+        trace.renderStart = trace.now();
+    }
+#endif
     if (renderCamera.profile) renderClock.start();
     if (std::any_of(labels.cbegin(), labels.cend(), [&](const auto& item) {
             return markers.constFind(item.row)->brushIndex < 0;
@@ -603,7 +622,16 @@ void BspView::paintEvent(QPaintEvent*) {
         stats.distance = int(camera.farClip);
         stats.modelDistance = camera.modelDistance;
         stats.pvsRejected = pvsRejected();
-        profiler->sample(stats,int(scene.brushes.size()),int(scene.points.size()));
+#ifdef GAMS_QA_TRACE
+        if (trace.perspective) {
+            trace.stage("overlay");
+            trace.state = "vulkan";
+            trace.stats = stats;
+            trace.brushes = int(scene.brushes.size());
+            trace.points = int(scene.points.size());
+        }
+#endif
+        if (profiler) profiler->sample(stats,int(scene.brushes.size()),int(scene.points.size()));
     }
     labelRects.clear();
     if (status) {
@@ -619,6 +647,12 @@ void BspView::paintEvent(QPaintEvent*) {
         drawLabels(p, labels, pointIds);
         ++frames;
     } else {
+#ifdef GAMS_QA_TRACE
+        if (trace.perspective && trace.session) {
+            trace.state = "failed";
+            trace.session->error("bsp_frame_empty");
+        }
+#endif
         p.fillRect(rect(), QColor("#16202a"));
         p.setPen(Qt::white);
         p.drawText(rect(), Qt::AlignCenter, uiText("Vulkan 不可用，无法显示 3D 视图。"));

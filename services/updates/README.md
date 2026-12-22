@@ -4,6 +4,18 @@
 
 启动约 2.5 秒后检查一次，此后每 6 小时检查，也可从「帮助 → 检查更新…」手动检查。离线时可照常编辑。客户端从 [GitHub 最新正式发布的 latest.json](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/latest/download/latest.json) 获取清单，允许最多五次 HTTPS 重定向。清单不超过 64 KiB。`payload` 和 `signature` 均为 Base64，Windows 客户端用内置的 RSA-3072 公钥验证原始 payload 的 PKCS#1 v1.5 / SHA-256 签名。程序按自身位数选择 `app` 的 x64 摘要或 `app.x86` 的 x86 摘要，再从同一仓库的 `v版本号` 标签下载对应 ZIP。缺少 x86 摘要时拒绝更新。
 
+## 内置编译器更新
+
+客户端独立查询 [SDHLT](https://api.github.com/repos/seedee/SDHLT/releases/latest) 和 [HLTools](https://api.github.com/repos/speedrun-16/hltools/releases/latest) 的 GitHub Releases。x86 只查询 SDHLT。按数字比较正式版标签，只接受指定仓库对应的 `sdhlt-v版本.zip` 或 `hltools-windows-x64.zip`，要求有 SHA-256 和长度。上游的新版本信任 GitHub HTTPS 接口提供的摘要。帮助菜单同时检查 GAMS 签名清单。已知版本可用内嵌 [compilers.json](compilers.json)，同版优先签名清单，再用内嵌摘要。主程序始终要求有效签名。无法确认上游时标明已知版本，用户仍可导入该版本。
+
+元数据请求限时 15 秒。下载 12 秒无数据或总时长超过 45 秒时停止。可随时点 GitHub 按钮中止直连并打开对应标签发布页。仅在窗口打开且用户点过手动下载时，每 1.25 秒检查系统下载目录中新增或变化的指定 ZIP，包括浏览器的 ` (1)` 等重名后缀。其他目录用选择按钮。原 ZIP 保留。
+
+两条路径都先检查长度和 SHA-256。压缩包最多 64 MiB，解压总量最多 256 MiB。拒绝危险路径和链接，在临时目录逐项探测 CSG、BSP、VIS、RAD 和版本。安装完成后用文件锁及 `QSaveFile` 切换内置工具目录记录。失败、取消或编译占用时不切换。随包目录及早期版本保留，避免覆盖手动配置引用的程序。首次安装后跟随自动更新开关。旧版由 GAMS 管理且当前仍使用的工具组可在升级时迁移。详见[专项验证](../../docs/qa/compiler-github-1221.md)。
+
+## Beta版 24
+
+主程序序号 24，标签 `v0.1.0-beta.24`。x64 随包更新 HLTools 到 1.27.0，对应清单序号 3。x86 仅提供 SDHLT。两包沿用 Beta 23 的 SDHLT 1.2.0，独立更新清单仍提供 1.3.1。发布前逐字节对照 HLTools 官方包和上一版 SDHLT，按下方流程验证两个架构的原地升级。[验证记录](../../docs/qa/beta24.md)
+
 ## Beta版 23
 
 更新序号 23，版本 0.1.0-beta.23，标签 v0.1.0-beta.23。Beta 21 和 Beta 22 可使用「帮助 → 检查更新…」。两种架构沿用 Beta 22 的编译工具。见 [下载页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.23) 和 [验证记录](../../docs/qa/beta23.md)。

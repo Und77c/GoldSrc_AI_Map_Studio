@@ -44,6 +44,7 @@ struct SceneBrush {
     QList<BrushPlane> bevels;
     bool axisAlignedBox{};
     int lightmapStep{16};
+    bool walkThrough{}; // F5 keeps visible, non-solid brush entities in the render scene.
 };
 // MAP faces have no authored smoothing IDs. Group edge-connected faces for the diagnostic view.
 class FaceSmoothingGroups {

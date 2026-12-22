@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace gams {
 namespace {
@@ -21,6 +22,7 @@ struct Trace {
 // Intersect the motion segment with the half spaces of brush + player box.
 // Choose the limiting plane before backing away by the GoldSrc trace epsilon.
 Trace sweepBrush(const SceneBrush& brush, QVector3D a, QVector3D b, QVector3D size) {
+    if (brush.walkThrough) return {};
     float enter = -1, leave = 1, safe = 0;
     QVector3D normal;
     bool inside = true;
@@ -62,9 +64,8 @@ struct CollisionWorld {
     int stride;
 };
 
-Trace sweep(const CollisionWorld& world, QVector3D a, QVector3D b, WalkerHull hull) {
+Trace sweepBox(const CollisionWorld& world, QVector3D a, QVector3D b, QVector3D size) {
     Trace best;
-    const auto size = hull.extents();
     const QVector3D low = QVector3D(std::min(a.x(), b.x()), std::min(a.y(), b.y()), std::min(a.z(), b.z())) - size;
     const QVector3D high = QVector3D(std::max(a.x(), b.x()), std::max(a.y(), b.y()), std::max(a.z(), b.z())) + size;
     // Both levels cover the entire segment, including one-unit walls between endpoints.
@@ -86,11 +87,40 @@ Trace sweep(const CollisionWorld& world, QVector3D a, QVector3D b, WalkerHull hu
     return best;
 }
 
-bool categorize(const CollisionWorld& scene, QVector3D& origin, float vz, WalkerHull hull) {
-    if (vz > 180) return false;
+Trace sweep(const CollisionWorld& world, QVector3D a, QVector3D b, WalkerHull hull) {
+    return sweepBox(world,a,b,hull.extents());
+}
+
+// Use only the small PM_CheckStuck probes. Larger teleports can skip a
+// thin detail in a source MAP. Validate the entire hull at every candidate.
+bool freeStuckHull(const CollisionWorld& world, QVector3D& origin, WalkerHull hull) {
+    const auto attempt = [&](QVector3D offset) {
+        const auto candidate = origin+offset;
+        if (sweep(world,candidate,candidate,hull).solid) return false;
+        origin = candidate;
+        return true;
+    };
+    constexpr float nudge = .125f;
+    for (int axis : {2,1,0})
+        for (float sign : {-nudge,nudge}) {
+            QVector3D offset;
+            offset[axis] = sign;
+            if (attempt(offset)) return true;
+        }
+    for (float x : {-nudge,nudge})
+        for (float y : {-nudge,nudge})
+            for (float z : {-nudge,nudge})
+                if (attempt({x,y,z})) return true;
+    return false;
+}
+
+bool categorize(const CollisionWorld& scene, QVector3D& origin, float vz, WalkerHull hull,
+                bool* stuck = nullptr) {
+    if (vz > 180 && !stuck) return false;
     const auto below = origin - 2 * up;
-    const auto hit = sweep(scene, origin, below, hull);
-    if (hit.normal.z() < walkable) return false;
+    const auto hit = sweep(scene, origin, vz>180 ? origin : below, hull);
+    if (stuck) *stuck = hit.solid;
+    if (vz>180 || hit.normal.z() < walkable) return false;
     origin = hit.end(origin, below);
     return true;
 }
@@ -205,19 +235,41 @@ std::optional<float> BrushScene::standingOrigin(const SceneBrush& brush, QVector
 }
 
 namespace {
+void checkVelocity(QVector3D& velocity) {
+    for (int axis=0;axis<3;++axis) {
+        const float value = velocity[axis];
+        velocity[axis] = std::isfinite(value) ? std::clamp(value,-2000.f,2000.f) : 0.f;
+    }
+}
+
 WalkerStep movePlayer(const CollisionWorld& world, WalkerState& s, QVector3D& origin, QVector3D& velocity,
-    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck) {
+    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck,
+    QVector3D push = {}, float gravityScale = 1) {
     dt = std::clamp(dt, 0.f, .05f);
     WalkerStep step;
     const bool halfLife = s.game == WalkGame::HalfLife;
     if (maxSpeed <= 0) maxSpeed = halfLife ? BrushScene::halfLifeWalkSpeed : BrushScene::defaultWalkSpeed;
     s.staminaMs = halfLife ? 0.f : std::max(0.f, s.staminaMs - 1000 * dt);
-    s.grounded = categorize(world, origin, velocity.z(), s.hull);
+    // The ordinary floor probe also reports a solid start. Avoid another
+    // collision query on every movement tick when the player is clear.
+    bool stuck = false;
+    s.grounded = categorize(world, origin, velocity.z(), s.hull, &stuck);
+    if (stuck && dt>0) {
+        if (!freeStuckHull(world,origin,s.hull)) {
+            velocity = {};
+            return step;
+        }
+        s.grounded = categorize(world, origin, velocity.z(), s.hull);
+    }
     // HL's PM_Duck scales input only when already in the short hull.
     const bool cropDuck = s.hull.crouched || (!halfLife && (duck || s.duckTransition));
     stance(world, s, origin, duck, dt, velocity.z());
     const float recovery = 1.f - s.staminaMs * .00019f;
-    velocity.setZ(velocity.z() - 400 * dt);
+    const float halfGravity = 400 * gravityScale * dt;
+    velocity.setZ(velocity.z() - halfGravity);
+    // PM_AddCorrectGravity checks each component before jumping, ground
+    // friction or acceleration can propagate an invalid or excessive speed.
+    checkVelocity(velocity);
     if (jump && !s.jumpHeld && s.grounded) {
         step.takeoffSpeed = horizontal(velocity);
         float speed = velocity.length();
@@ -225,7 +277,7 @@ WalkerStep movePlayer(const CollisionWorld& world, WalkerState& s, QVector3D& or
             const float limit = 1.7f * maxSpeed;
             if (speed > limit) velocity *= (limit / speed) * .65f;
         } else if (speed > 1.2f * maxSpeed) velocity *= .96f * maxSpeed / speed;
-        velocity.setZ(std::sqrt(2.f * 800 * 45) * recovery - 400 * dt);
+        velocity.setZ(std::sqrt(2.f * 800 * 45) * recovery - halfGravity);
         if (!halfLife) s.staminaMs = 1315.789429f;
         s.grounded = false;
     }
@@ -252,13 +304,19 @@ WalkerStep movePlayer(const CollisionWorld& world, WalkerState& s, QVector3D& or
     if (available > 0)
         velocity += direction * std::min(available, (s.grounded ? 10 : airAcceleration) * wish * dt);
     if (s.grounded && horizontal(velocity) < 1) velocity = {};
-    for (int axis = 0; axis < 3; ++axis) velocity[axis] = std::clamp(velocity[axis], -2000.f, 2000.f);
+    // A continuous trigger supplies a base velocity for this step, not
+    // another impulse every tick. Sweep it against the same walls as input.
+    if (push.z()>0) s.grounded = false;
+    velocity += push;
+    checkVelocity(velocity);
     const auto moved = s.grounded ? walkMove(world, origin, velocity, s.hull, dt)
                                   : slide(world, origin, velocity, s.hull, dt, true);
     origin = moved.pos;
     velocity = moved.vel;
+    for (int axis=0; axis<3; ++axis)
+        if (push[axis]!=0 && velocity[axis]!=0) velocity[axis] -= push[axis];
     s.grounded = categorize(world, origin, velocity.z(), s.hull);
-    velocity.setZ(s.grounded ? 0.f : std::max(-2000.f, velocity.z() - 400 * dt));
+    velocity.setZ(s.grounded ? 0.f : std::max(-2000.f, velocity.z() - halfGravity));
     if (s.grounded) step.groundContact = moved.landing.value_or(origin.toPointF());
     return step;
 }
@@ -269,8 +327,174 @@ WalkerStep BrushScene::advanceWalker(WalkerState& s, QVector3D& origin, QVector3
     return movePlayer({*this,{},0},s,origin,velocity,direction,jump,dt,slow,maxSpeed,airAcceleration,duck);
 }
 
+namespace {
+// PM_CheckWaterJump uses the player's facing, not the strafe direction.
+// Probe the lip and the opening with points, then check that the actual
+// MAP hull fits along the way up and over the edge.
+QVector3D bankPush(const CollisionWorld& world, QVector3D origin, QVector3D velocity,
+                   QVector3D facing, WalkerHull hull) {
+    facing.setZ(0);
+    if (facing.isNull() || velocity.z()<-180 || dot(velocity,facing)<0) return {};
+    const auto reach = facing.normalized()*24;
+    const auto low = origin+up*8;
+    const auto wall = sweepBox(world,low,low+reach,{});
+    if (wall.solid || wall.fraction>=1 || std::abs(wall.normal.z())>=.1f) return {};
+    const auto high = origin+up*hull.halfHeight();
+    if (sweepBox(world,high,high+reach,{}).fraction<1) return {};
+    const auto top = sweepBox(world,high+reach,low+reach,{});
+    if (top.normal.z()<walkable) return {};
+    const auto raised = origin+up*(top.end(high+reach,low+reach).z()+hull.halfHeight()-origin.z());
+    if (sweep(world,origin,raised,hull).fraction<1 ||
+        sweep(world,raised,raised+reach,hull).fraction<1) return {};
+    return -50*wall.normal;
+}
+} // namespace
+
 WalkerStep WalkEntities::advancePlayer(QVector3D& origin, QVector3D& velocity,
-    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck) {
-    return movePlayer({solids,collisionBlocks,blockSize},player,origin,velocity,direction,jump,dt,slow,maxSpeed,airAcceleration,duck);
+    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck,
+    QVector3D viewForward) {
+    const CollisionWorld world{solids,collisionBlocks,blockSize};
+    const auto walk = [&] {
+        if (!immersion || velocity.z()<=0) waterJump = 0;
+        if (immersion==2 && !waterJump && !duck && dt>0) {
+            waterJumpPush = bankPush(world,origin,velocity,viewForward.isNull() ? direction : viewForward,player.hull);
+            if (!waterJumpPush.isNull()) {
+                waterJump = 2.f;
+                velocity.setZ(225);
+            }
+        }
+        if (waterJump>0) {
+            // Keep the wall-normal push until clear of the water. Releasing
+            // the keys or turning mid-jump must not redirect the impulse.
+            waterJump = std::max(0.f,waterJump-dt);
+            player.grounded = false;
+            player.jumpHeld = jump;
+            const auto moved = slide(world,origin,{waterJumpPush.x(),waterJumpPush.y(),velocity.z()},
+                                     player.hull,dt,true);
+            origin = moved.pos;
+            velocity = moved.vel;
+            return WalkerStep{};
+        } else if (swimming() && dt>0) {
+            player.grounded = false;
+            player.jumpHeld = jump;
+            player.staminaMs = 0;
+            // Crouch is a dive command here. Keep the current hull under low ceilings.
+            stance(world,player,origin,false,dt,velocity.z());
+            const float speed = maxSpeed>0 ? maxSpeed : player.game==WalkGame::HalfLife ?
+                BrushScene::halfLifeWalkSpeed : BrushScene::defaultWalkSpeed;
+            const float cap = speed*(slow ? .4f : .8f);
+            auto wish = direction.normalized()*cap;
+            if (duck && !jump) wish.setZ(-120.f);
+            else if (wish.isNull()) wish = -up*48;
+            if (wish.length()>cap) wish = wish.normalized()*cap;
+            // PM_WaterMove damps the existing momentum and accelerates only
+            // by the missing speed along the command, preserving lateral drift.
+            if (jump && !duck) velocity.setZ(100);
+            velocity += pushVelocity;
+            checkVelocity(velocity);
+            velocity *= 1-4*dt;
+            const float speedWanted = wish.length();
+            const float missing = speedWanted-velocity.length();
+            const float budget = 10*speedWanted*dt;
+            if (wish.z()>0 && velocity.z()<0) {
+                // Preserve the editor's pitch-up control after a Ctrl dive:
+                // spend the same acceleration budget reversing the descent.
+                const auto change = wish-velocity;
+                velocity += change.normalized()*std::min(change.length(),budget);
+            } else if (missing>0) velocity += wish.normalized()*std::min(missing,budget);
+            auto moved = slide(world,origin,velocity,player.hull,dt,true);
+            // Holding jump should float at the surface, without alternating
+            // between falling and swimming every few frames.
+            if (jump && immersion==2 && moved.pos.z()>origin.z() && pushVelocity.z()==0) {
+                sampleWater(moved.pos);
+                if (immersion==1) {
+                    auto surface = moved.pos;
+                    surface.setZ(origin.z());
+                    sampleWater(surface);
+                    if (swimming() && sweep(world,moved.pos,surface,player.hull).fraction==1) {
+                        moved.pos = surface;
+                        moved.vel.setZ(0);
+                    }
+                }
+            }
+            origin = moved.pos;
+            velocity = moved.vel;
+            for (int i=0; i<3; ++i)
+                if (velocity[i]!=0) velocity[i] -= pushVelocity[i];
+            return WalkerStep{};
+        }
+        return movePlayer(world,player,origin,velocity,direction,jump,dt,slow,maxSpeed,airAcceleration,duck,pushVelocity,gravityScale);
+    };
+    if (ladders.isEmpty() || dt<=0) return walk();
+    ladderDetach = std::max(0.f,ladderDetach-dt);
+    if (ladderDetach>0) return walk();
+
+    const float feet = origin.z()-player.hull.halfHeight();
+    const auto touches = [&](const SceneBrush& ladder) {
+        // Still straddling the lip after the feet clear it. Let the player
+        // step onto the landing instead of falling into the gap in front.
+        if (feet>ladder.high.z()+2) return false;
+        auto probe = origin;
+        probe.setZ(std::min(origin.z(),ladder.high.z()+player.hull.halfHeight()-1));
+        // A backing wall can stop the hull one trace epsilon before a flush ladder.
+        return sweepBrush(ladder,probe,probe,player.hull.extents()+QVector3D(2*skin,2*skin,0)).solid;
+    };
+    if (climbing() && !touches(ladders.at(ladderIndex))) ladderIndex = -1;
+    if (!climbing()) {
+        for (int i=0; i<ladders.size(); ++i) {
+            const auto& ladder = ladders.at(i);
+            if (!touches(ladder)) continue;
+            // Use the actual face plane, including for ladders on angled walls.
+            float nearest = -std::numeric_limits<float>::infinity();
+            QVector3D normal;
+            for (const auto& face : ladder.faces) {
+                if (std::abs(face.inward.z())>.5f) continue;
+                const float separation = face.distance-dot(face.inward,origin);
+                if (separation<=nearest) continue;
+                nearest = separation;
+                normal = {-face.inward.x(),-face.inward.y(),0};
+            }
+            if (normal.isNull()) continue;
+            normal.normalize();
+            if (dot(direction,normal)>=-.1f) continue;
+            // Back over the lip from the platform to descend.
+            if (feet>=ladder.high.z()-skin) normal = -normal;
+            ladderOut = normal;
+            ladderIndex = i;
+            jumpMeasurement.reset();
+            break;
+        }
+        if (!climbing()) return walk();
+    }
+    const auto& ladder = ladders.at(ladderIndex);
+    if (jump && !player.jumpHeld) {
+        ladderIndex = -1;
+        ladderDetach = .2f;
+        velocity = ladderOut*220.f + up*200.f;
+        player.jumpHeld = true;
+        return walk();
+    }
+    direction.normalize();
+    const auto into = -dot(direction,ladderOut);
+    const bool supported = into<0 && sweep(world,origin,origin-up*2,player.hull).normal.z()>=walkable;
+    if (into<0 && (feet<=ladder.low.z()+skin*2 || (supported && feet<ladder.high.z()-2))) {
+        ladderIndex = -1;
+        velocity = {};
+        return walk();
+    }
+    player.jumpHeld = jump;
+    player.grounded = false;
+    stance(world,player,origin,duck,dt,0);
+    const auto speed = (slow || player.hull.crouched) ? 80.f : 200.f;
+    const auto rise = ladder.high.z()+player.hull.halfHeight()+skin-origin.z();
+    auto climb = direction*speed;
+    if ((into<0 && !supported) || rise>skin) {
+        climb += ladderOut*(into*speed);
+        climb.setZ(std::min(into*speed,std::max(0.f,rise)/dt));
+    }
+    const auto moved = slide(world,origin,climb,player.hull,dt);
+    origin = moved.pos;
+    velocity = moved.vel;
+    return {};
 }
 } // namespace gams

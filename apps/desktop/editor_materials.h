@@ -40,6 +40,10 @@ class EditorMaterials final : public QAbstractListModel {
     QVariant data(const QModelIndex&, int role) const override;
     std::optional<Choice> pick(QWidget* parent, const QString& current, bool brushSelected, std::optional<int> group = {},
                                bool mapActions = false, const std::function<QString(QWidget*)>& addImage = {});
+    using RemoveImage = std::function<Result<bool>(const QString& path, const QString& name)>;
+    std::optional<Choice> pick(QWidget* parent, const QString& current, bool brushSelected, std::optional<int> group,
+                               bool mapActions, const std::function<QString(QWidget*)>& addImage,
+                               const RemoveImage& removeImage);
     QStringList sourcePaths() const;
     QPixmap galleryImage(int row, QSize target, int frame = 0) const;
     void prefetchGallery(const QList<int>& requestedRows);
@@ -54,6 +58,7 @@ class EditorMaterials final : public QAbstractListModel {
         QByteArray digest;
         qint64 bytes;
         QDateTime modified;
+        bool imagePack{};
         bool matches(const QFileInfo& file) const;
     };
     struct Material {

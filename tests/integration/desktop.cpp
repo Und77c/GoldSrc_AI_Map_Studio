@@ -1,8 +1,16 @@
 #include "apps/desktop/window.h"
+#include "apps/desktop/release_updates.h"
+#include "services/updates/compiler_install.h"
+#include <QtCore/private/qzipwriter_p.h>
+#include <QBuffer>
+#include <QDesktopServices>
+#include <QTextBrowser>
+#include "apps/desktop/history_log.h"
 #include "apps/desktop/compile_options.h"
 #include "apps/desktop/game_fgd_profiles.h"
 #include "apps/desktop/map_editor.h"
 #include "core/map_core/source.h"
+#include "services/compiler/snapshot.h"
 #include "tests/fixtures/synthetic.h"
 #include "tests/fixtures/leaf_ranking.h"
 #include "tests/fixtures/light_styles.h"
@@ -131,6 +139,15 @@ TEST(Desktop, AutosaveAndViewportPreferencesApplyAndCancel) {
         ASSERT_TRUE(d);
         const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
         auto* enabled = d->findChild<QCheckBox*>("editor/backup/enabled");
+        auto* mapKeep = d->findChild<QSpinBox*>("editor/backup/mapKeep");
+        auto* wadKeep = d->findChild<QSpinBox*>("editor/backup/wadKeep");
+        ASSERT_TRUE(enabled && mapKeep && wadKeep);
+        enabled->setChecked(false);
+        EXPECT_TRUE(mapKeep->isEnabled() && wadKeep->isEnabled());
+        EXPECT_EQ(mapKeep->value(),5);
+        EXPECT_EQ(wadKeep->value(),5);
+        mapKeep->setValue(3);
+        wadKeep->setValue(0);
         auto* beside = d->findChild<QCheckBox*>("editor/backup/beside");
         auto* folder = d->findChild<QLineEdit*>("autosaveDirectory");
         auto* bars = d->findChild<QCheckBox*>("editor/grid/scrollbars");
@@ -145,12 +162,18 @@ TEST(Desktop, AutosaveAndViewportPreferencesApplyAndCancel) {
         const auto runningTimer = timer->timerId();
         buttons->button(QDialogButtonBox::Apply)->click();
         EXPECT_EQ(timer->timerId(), runningTimer);
+        EXPECT_EQ(prefs.value("editor/backup/mapKeep").toInt(),3);
+        EXPECT_EQ(prefs.value("editor/backup/wadKeep",-1).toInt(),0);
+        mapKeep->setValue(10);
+        wadKeep->setValue(11);
         enabled->setChecked(false);
         bars->setChecked(false);
         buttons->button(QDialogButtonBox::Cancel)->click();
     });
     w.findChild<QAction*>("configureStudio")->trigger();
     EXPECT_TRUE(timer->isActive());
+    EXPECT_EQ(prefs.value("editor/backup/mapKeep").toInt(),3);
+    EXPECT_EQ(prefs.value("editor/backup/wadKeep",-1).toInt(),0);
     auto* top = w.findChild<QWidget*>("topView");
     ASSERT_TRUE(top);
     top->grab();
@@ -608,6 +631,65 @@ TEST(Desktop, LocalCompilerUpdateValidatesAllStagesAndCommitsOnApply) {
     EXPECT_EQ(reopened.findChild<QComboBox*>("VISFamily")->currentIndex(), 0);
     EXPECT_TRUE(prefs.value("editor/compiler/programs").toMap().isEmpty());
 }
+TEST(Desktop, CompilerBrowserFallbackAcceptsOnlyNewCompleteZip) {
+    QTemporaryDir temp;
+    ASSERT_TRUE(temp.isValid());
+    QFile mock(QDir(MOCK_DIR).filePath("gams_mock_csg.exe"));
+    ASSERT_TRUE(mock.open(QIODevice::ReadOnly));
+    QByteArray data;
+    QBuffer buffer(&data);
+    ASSERT_TRUE(buffer.open(QIODevice::WriteOnly));
+    QZipWriter writer(&buffer);
+    writer.addFile("hltools.exe", mock.readAll());
+    writer.addFile("release-help", QByteArray("fixture"));
+    writer.close();
+    QFile pins(":/updates/compilers.json");
+    ASSERT_TRUE(pins.open(QIODevice::ReadOnly));
+    ASSERT_EQ(updates::pinnedCompilers(pins.readAll()).size(), 2);
+    const QUrl url("https://github.com/speedrun-16/hltools/releases/tag/v1.0.0");
+    const updates::Release r{"HLTools", "v1.0.0", 0, url,
+        QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex(), data.size(),
+        QUrl("invalid:/hltools-windows-x64.zip")};
+    const auto root = updates::compilerInstallRoot(temp.path());
+    QFile original(temp.filePath(r.packageUrl.fileName()));
+    ASSERT_TRUE(original.open(QIODevice::WriteOnly));
+    ASSERT_EQ(original.write(data), data.size());
+    original.close();
+    QDialog dialog;
+    QVBoxLayout layout(&dialog);
+    addCompilerUpdateControls(dialog, layout, r, root, temp.path());
+    dialog.resize(500, 240);
+    dialog.show();
+    class BrowserStub final : public QTextBrowser {
+        QVariant loadResource(int, const QUrl&) override { return QString("<p>release</p>"); }
+    } browser;
+    QDesktopServices::setUrlHandler("https", &browser, "setSource");
+    const auto restore = qScopeGuard([] { QDesktopServices::unsetUrlHandler("https"); });
+    auto* open = dialog.findChild<QPushButton*>("githubHLTools");
+    auto* online = dialog.findChild<QPushButton*>("updateBundledHLTools");
+    auto* status = dialog.findChild<QLabel*>("compilerStatusHLTools");
+    ASSERT_TRUE(open && online && status);
+    online->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return online->isEnabled(); }, 3000));
+    EXPECT_TRUE(status->text().contains("GitHub"));
+    EXPECT_TRUE(open->isEnabled());
+    open->click();
+    EXPECT_EQ(browser.source(), url);
+    QFile incoming(temp.filePath("hltools-windows-x64 (1).zip"));
+    ASSERT_TRUE(incoming.open(QIODevice::WriteOnly));
+    ASSERT_EQ(incoming.write(data.left(64)), 64);
+    incoming.close();
+    QTest::qWait(1600);
+    EXPECT_FALSE(QFileInfo::exists(root));
+    ASSERT_TRUE(incoming.open(QIODevice::Append));
+    ASSERT_EQ(incoming.write(data.mid(64)), data.size() - 64);
+    incoming.close();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return open->isHidden(); }, 20000));
+    EXPECT_FALSE(bundledCompilerDirectory(Family::UnifiedHLTools, ToolArchitecture::Auto, temp.path()).isEmpty());
+    EXPECT_TRUE(incoming.exists());
+    EXPECT_FALSE(dialog.property("installingCompiler").toBool());
+}
+
 TEST(Desktop, PublishedCompilerInstallActions) {
     if (!qEnvironmentVariableIsSet("GAMS_LIVE_COMPILER_UPDATE_UI")) GTEST_SKIP() << "Live feed check is opt-in";
     Window window;
@@ -802,9 +884,16 @@ TEST(Desktop, CompilerResourcesSelectOnlyTheMatchingPair) {
     }
     EXPECT_EQ(resolve(Family::UnifiedHLTools).wads, QStringList{sdWad});
     EXPECT_EQ(resolve(Family::UnifiedHLTools).fgds, QStringList{zhlt});
-    const auto local = file("tools/zhlt.wad");
-    EXPECT_EQ(resolve(Family::UnifiedHLTools).wads, (QStringList{local,sdWad}));
+    file("tools/zhlt.wad");
+    file("tools/hltools.wad");
+    const auto local = file("tools/sdhlt.wad");
+    EXPECT_EQ(resolve(Family::UnifiedHLTools).wads, QStringList{sdWad});
     EXPECT_EQ(resolve(Family::SDHLT).wads, QStringList{sdWad});
+    ASSERT_TRUE(QFile::remove(sdWad));
+    for (const auto family : {Family::SDHLT, Family::UnifiedHLTools})
+        EXPECT_EQ(resolve(family).wads, QStringList{local});
+    ASSERT_TRUE(QFile::remove(local));
+    EXPECT_TRUE(resolve(Family::UnifiedHLTools).wads.isEmpty());
 }
 TEST(Desktop, CompilerResourcesFollowApplyActivationAndRestart) {
     QTemporaryDir fixture;
@@ -1103,6 +1192,14 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
             EXPECT_TRUE(buttons->isVisible());
             footerBounds();
             if (i == 4) {
+                auto* maps = d->findChild<QSpinBox*>("editor/backup/mapKeep");
+                auto* wads = d->findChild<QSpinBox*>("editor/backup/wadKeep");
+                ASSERT_TRUE(maps && wads);
+                EXPECT_TRUE(maps->isVisible() && wads->isVisible());
+                EXPECT_EQ(maps->mapTo(d,QPoint()).x(),wads->mapTo(d,QPoint()).x());
+                EXPECT_EQ(maps->width(),wads->width());
+                const auto shot = qEnvironmentVariable("GAMS_BACKUP_SCREENSHOT");
+                if (!shot.isEmpty()) EXPECT_TRUE(d->grab().save(shot));
                 auto* minutes = d->findChild<QSpinBox*>("editor/backup/minutes");
                 auto* keep = d->findChild<QSpinBox*>("editor/backup/keep");
                 ASSERT_TRUE(minutes && keep);
@@ -1155,9 +1252,16 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
         files->addItem(additional);
         d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
         auto* point = d->findChild<QComboBox*>("configurationPointClass");
-        ASSERT_TRUE(point);
+        auto* brush = d->findChild<QComboBox*>("configurationBrushClass");
+        ASSERT_TRUE(point && brush);
+        EXPECT_EQ(point->maxVisibleItems(), 10);
+        EXPECT_EQ(brush->maxVisibleItems(), 10);
         ASSERT_EQ(point->count(), 2);
         point->setCurrentText("layout_fixture");
+        EXPECT_TRUE(point->currentData(Qt::ToolTipRole).toString().isEmpty());
+        auto* source = d->findChild<QLabel*>("configurationPointClassSource");
+        ASSERT_TRUE(source);
+        EXPECT_TRUE(source->text().contains("layout.fgd"));
         d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     });
     Window reopened;
@@ -2334,6 +2438,289 @@ TEST(Desktop, EntityWarningDoubleClickPropertiesAndSnapshotIdentity) {
     EXPECT_FALSE(props->isVisible());
 }
 
+TEST(Desktop, PartialHistoryExportKeepsNewMessagesAcrossSeeksAndRejectsReplacedFile) {
+    QTemporaryDir root;
+    const auto path = root.filePath("build.log"), output = root.filePath("copy.log");
+    const QByteArray row = QByteArray(1023, 'a') + '\n';
+    const auto bytes = row.repeated(32768) + "last\n";
+    ASSERT_TRUE(writeFile(path, bytes));
+    QPlainTextEdit console;
+    historyLog::load(console, path);
+    console.appendPlainText("附加消息");
+    ASSERT_TRUE(historyLog::save(console, output));
+    auto read = [](const QString& file) {
+        QFile f(file);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const auto first = bytes + QStringLiteral("附加消息").toUtf8();
+    EXPECT_TRUE(read(output) == first);
+    ASSERT_EQ(historyLog::locate(console, 32769).text(), "last");
+    QElapsedTimer clock;
+    clock.start();
+    for (int i = 0; i < 12; ++i)
+        ASSERT_EQ(historyLog::locate(console, 32769).text(), "last");
+    qInfo("repeat_seeks_us=%lld", qlonglong(clock.nsecsElapsed()/1000));
+    console.appendPlainText("second");
+    ASSERT_TRUE(historyLog::save(console, output));
+    EXPECT_TRUE(read(output) == first + "\nsecond");
+    EXPECT_FALSE(historyLog::save(console, path));
+    EXPECT_TRUE(read(path) == bytes);
+    ASSERT_TRUE(writeFile(path, "other file\n"));
+    EXPECT_FALSE(historyLog::locate(console, 1).isValid());
+    EXPECT_FALSE(historyLog::save(console, output));
+    EXPECT_TRUE(read(output) == first + "\nsecond");
+}
+TEST(Desktop, MessagesAddedBeforeLiveTruncationSurviveExport) {
+    QTemporaryDir root;
+    const auto path = root.filePath("build.log"), copy = root.filePath("copy.log");
+    ASSERT_TRUE(writeFile(path, "first\nhidden\nlast\n"));
+    QPlainTextEdit console;
+    historyLog::appendLive(console, "first", path, false);
+    console.appendPlainText("viewport");
+    historyLog::appendLive(console, "last", path, true);
+    historyLog::finishLive(console);
+    console.appendPlainText("after");
+    ASSERT_TRUE(historyLog::save(console, copy));
+    QFile exported(copy);
+    ASSERT_TRUE(exported.open(QIODevice::ReadOnly));
+    EXPECT_EQ(exported.readAll(), "first\nhidden\nlast\nviewport\nafter");
+    EXPECT_EQ(historyLog::locate(console, 2).text(), "hidden");
+}
+TEST(Desktop, LargeReportCannotReplaceNewerHistorySelection) {
+    QTemporaryDir root;
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("test.map");
+    ASSERT_TRUE(writeFile(p.map, "{}"));
+    Window w;
+    ASSERT_TRUE(w.createProject(p));
+    QStringList paths;
+    for (const auto name : {"older", "newer"}) {
+        const auto archive = newWorkspace(p, false);
+        ASSERT_TRUE(archive);
+        paths << archive.value();
+        ASSERT_TRUE(writeFile(archive.value() + "/manifest.json", R"({"status":"succeeded"})"));
+        Report report;
+        report.items.append({"synthetic", "WARNING", name, {}, {}});
+        const auto bytes = QByteArray(paths.size() == 1 ? 8 * 1024 * 1024 : 0, ' ') +
+                           QJsonDocument(report.json()).toJson();
+        ASSERT_TRUE(writeFile(archive.value() + "/qa.json", bytes));
+    }
+    ASSERT_TRUE(w.openProject(root.filePath("project.gams")));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    ASSERT_TRUE(history && issues);
+    ASSERT_EQ(history->count(), 2);
+    for (const auto& path : paths) {
+        history->setCurrentRow(history->item(0)->data(Qt::UserRole).toString() == path ? 0 : 1);
+        history->itemActivated(history->currentItem());
+    }
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !w.findChild<QObject*>("historyReportReader"); }, 5000));
+    ASSERT_EQ(issues->count(), 1);
+    EXPECT_TRUE(issues->item(0)->text().contains("newer"));
+}
+TEST(Desktop, DiskCompileKeepsBoundedConsoleAndAllExportedProgress) {
+    QTemporaryDir root;
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("test.map");
+    ASSERT_TRUE(writeFile(p.map, "{\n\"classname\" \"worldspawn\"\n}\n// many-lines-csg\n"));
+    ASSERT_TRUE(p.create());
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("family", int(Family::Mock));
+    prefs.setValue("toolDir", MOCK_DIR);
+    Window w;
+    ASSERT_TRUE(w.openProject(root.filePath("project.gams")));
+    auto* console = w.findChild<QPlainTextEdit*>("console");
+    auto* stage = w.findChild<QComboBox*>("stage");
+    ASSERT_TRUE(console && stage);
+    stage->setCurrentIndex(1);
+    if (qEnvironmentVariableIsSet("GAMS_QA_DISK_MAP")) {
+        QFile file(p.map);
+        ASSERT_TRUE(file.open(QIODevice::Append));
+        const QByteArray padding = "//" + QByteArray(1021, 'x') + "\n";
+        ASSERT_EQ(file.write(padding.repeated(32768)), 32 * 1024 * 1024);
+    }
+    QElapsedTimer clock;
+    clock.start();
+    w.compile();
+    const auto submission = clock.nsecsElapsed()/1000;
+    ASSERT_TRUE(wait(w));
+    qInfo("disk_submit_us=%lld blocks=%d", qlonglong(submission), console->blockCount());
+    EXPECT_LE(console->blockCount(), 8192);
+    EXPECT_TRUE(console->toPlainText().contains("last diagnostic"));
+    const auto output = root.filePath("export.log");
+    ASSERT_TRUE(historyLog::save(*console, output));
+    QFile file(output);
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    EXPECT_EQ(file.readAll().count("Working 42%"), 30000);
+    EXPECT_TRUE(historyLog::locate(*console, 10000).text().contains("Working 42%"));
+}
+TEST(Desktop, HistoryAcceptsVerifiedSkyAndHullOutsideBrowserFormats) {
+    QTemporaryDir root;
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("sky.map");
+    const auto caption = QStringLiteral("中文天空");
+    ASSERT_TRUE(writeFile(p.map, "//" + caption.toLocal8Bit() +
+        "\n{\n\"classname\" \"worldspawn\"\n\"skyname\" \"test\"\n}\n"));
+    ASSERT_TRUE(QDir(p.root).mkpath("gfx/env"));
+    const auto pixel = QByteArray::fromHex("000002000000000000000000010001001800ffffff");
+    for (const auto side : {"rt", "lf", "bk", "ft", "up", "dn"})
+        ASSERT_TRUE(writeFile(root.filePath(QString("gfx/env/test%1.tga").arg(side)), pixel));
+    ASSERT_TRUE(writeFile(root.filePath("collision.hull"), "32 32 72\n64 64 64\n32 32 36\n"));
+    Window w;
+    ASSERT_TRUE(w.createProject(p));
+    const auto archive = newWorkspace(p, false);
+    ASSERT_TRUE(archive);
+    const QDir dir(archive.value());
+    QList<Error> errors;
+    if (qEnvironmentVariableIsSet("GAMS_QA_DISK_MAP")) {
+        const auto wad = root.filePath("large.wad");
+        ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/grid.wad"), wad));
+        QFile file(wad);
+        ASSERT_TRUE(file.open(QIODevice::ReadWrite));
+        ASSERT_TRUE(file.resize(64 * 1024 * 1024));
+        p.wads.append(wad);
+    }
+    auto frozen = freezeInputs(p, {}, dir, {}, errors, "collision.hull");
+    ASSERT_TRUE(frozen);
+    ASSERT_TRUE(errors.isEmpty());
+    const auto& snapshot = frozen.value().snapshot;
+    ASSERT_EQ(snapshot.archivedResources(dir).size(), 6);
+    const QJsonObject manifest{{"status","succeeded"}, {"build_id",dir.dirName()}, {"snapshot_id",snapshot.id}};
+    ASSERT_TRUE(writeFile(dir.filePath("manifest.json"), QJsonDocument(manifest).toJson()));
+    ASSERT_TRUE(w.openProject(root.filePath("project.gams")));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* inspect = w.findChild<QPushButton*>("inspectBuildAssets");
+    auto* status = w.findChild<QLabel*>("assetStatus");
+    ASSERT_TRUE(history && inspect && status);
+    history->setCurrentRow(0);
+    ASSERT_TRUE(inspect->isEnabled());
+    QElapsedTimer submit;
+    submit.start();
+    inspect->click();
+    qInfo("archive_submit_us=%lld", qlonglong(submit.nsecsElapsed()/1000));
+    EXPECT_TRUE(status->text().contains("正在建立"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !status->text().contains("正在建立"); }, 10000));
+    EXPECT_TRUE(status->toolTip().contains(snapshot.identity["map_sha256"].toString()))
+        << status->text().toStdString();
+    auto* view = w.findChild<QPushButton*>("viewFrozenMap");
+    ASSERT_TRUE(view && view->isEnabled());
+    bool readCaption = false;
+    QTimer::singleShot(0, &w, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        if (auto* text = dialog->findChild<QPlainTextEdit*>())
+            readCaption = QTest::qWaitFor([&] { return text->toPlainText().contains(caption); }, 5000);
+        dialog->accept();
+    });
+    view->click();
+    EXPECT_TRUE(readCaption);
+    ASSERT_TRUE(writeFile(dir.filePath("snapshot/input.hull"), "modified"));
+    EXPECT_FALSE(verifySnapshot(dir, snapshot.id));
+}
+TEST(Desktop, HistoryHandlesLargeReportsAndLogsAndExplainsBrokenJson) {
+    QTemporaryDir root;
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("test.map");
+    ASSERT_TRUE(writeFile(p.map, "{}"));
+    Window w;
+    ASSERT_TRUE(w.createProject(p));
+    const auto archive = newWorkspace(p, false);
+    ASSERT_TRUE(archive);
+    const QDir dir(archive.value());
+    ASSERT_TRUE(writeFile(dir.filePath("manifest.json"), R"({"status":"failed"})"));
+    const auto qa = dir.filePath("qa.json");
+    const auto log = dir.filePath("build.log");
+    const auto report = R"({"items":[{"severity":"ERROR","rule_id":"test","description":"last-error","location":"build.log:1"}]})";
+    constexpr int padding = sizeof(void*) == 8 ? 96 * 1024 * 1024 : 1024;
+    ASSERT_TRUE(writeFile(qa, QByteArray(padding, ' ') + report));
+    QFile file(log);
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_TRUE(file.write("first-line\n") > 0);
+    const QByteArray row = QByteArray(1023, 'x') + '\n';
+    for (int i = 0; i < 32768; ++i) ASSERT_EQ(file.write(row), row.size());
+    ASSERT_TRUE(file.write("last-line\n") > 0);
+    file.close();
+    ASSERT_TRUE(w.openProject(root.filePath("project.gams")));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    auto* console = w.findChild<QPlainTextEdit*>("console");
+    ASSERT_TRUE(history && issues && console);
+    history->setCurrentRow(0);
+    QElapsedTimer submit;
+    submit.start();
+    history->itemActivated(history->currentItem());
+    qInfo("report_submit_us=%lld", qlonglong(submit.nsecsElapsed()/1000));
+    if constexpr (sizeof(void*) == 8) EXPECT_EQ(issues->count(), 0);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return issues->count() == 1; }, 10000));
+    EXPECT_TRUE(console->toPlainText().contains("last-line"));
+    ASSERT_EQ(issues->count(), 1);
+    EXPECT_TRUE(issues->item(0)->text().contains("last-error"));
+    issues->itemActivated(issues->item(0));
+    EXPECT_EQ(console->textCursor().selectedText(), "first-line");
+    EXPECT_EQ(historyLog::locate(*console, 32770).text(), "last-line");
+    const auto copy = root.filePath("export.log");
+    ASSERT_TRUE(historyLog::save(*console, copy));
+    EXPECT_EQ(hashFile(log).value(), hashFile(copy).value());
+    historyLog::clear(*console);
+    console->appendPlainText("new build");
+    ASSERT_TRUE(historyLog::save(*console, copy));
+    EXPECT_EQ(QFileInfo(copy).size(), 9);
+    ASSERT_TRUE(writeFile(qa, "{"));
+    history->itemActivated(history->currentItem());
+    ASSERT_EQ(issues->count(), 1);
+    EXPECT_TRUE(issues->item(0)->text().contains("qa.json"));
+    QFile oversized(qa);
+    ASSERT_TRUE(oversized.open(QIODevice::WriteOnly));
+    ASSERT_TRUE(oversized.resize(257LL * 1024 * 1024));
+    oversized.close();
+    history->itemActivated(history->currentItem());
+    ASSERT_EQ(issues->count(), 1);
+    EXPECT_TRUE(issues->item(0)->text().contains("MiB"));
+}
+TEST(Desktop, LargeDiagnosticsBuildsOnlyRequestedRowsAndKeepsLogNumbers) {
+    QTemporaryDir root;
+    Project p;
+    p.root = root.path();
+    p.map = root.filePath("test.map");
+    ASSERT_TRUE(writeFile(p.map, "{}"));
+    Window w;
+    ASSERT_TRUE(w.createProject(p));
+    const auto archive = newWorkspace(p, false);
+    ASSERT_TRUE(archive);
+    ASSERT_TRUE(writeFile(archive.value() + "/manifest.json", R"({"status":"succeeded"})"));
+    Report report;
+    for (int i = 1; i <= 8193; ++i)
+        report.items.append({"compiler.warning", i % 2 ? "WARNING" : "INFO", "diagnostic",
+                             QString("build.log:%1").arg(i), {}});
+    ASSERT_TRUE(writeFile(archive.value() + "/qa.json", QJsonDocument(report.json()).toJson()));
+    ASSERT_TRUE(w.openProject(root.filePath("project.gams")));
+    auto* history = w.findChild<QListWidget*>("history");
+    auto* issues = w.findChild<QListWidget*>("issues");
+    ASSERT_TRUE(history && issues);
+    history->setCurrentRow(0);
+    QElapsedTimer timer;
+    timer.start();
+    history->itemActivated(history->currentItem());
+    const auto submitted = timer.nsecsElapsed() / 1000;
+    ASSERT_TRUE(QTest::qWaitFor([&] { return issues->count() == 512; }, 10000));
+    qInfo("diagnostics_us=%lld rows=%d submit_us=%lld", qlonglong(timer.nsecsElapsed()/1000),
+          issues->count(), qlonglong(submitted));
+    ASSERT_EQ(issues->count(), 512);
+    auto* page = w.findChild<QSpinBox*>("issuePage");
+    ASSERT_TRUE(page);
+    EXPECT_EQ(page->maximum(), 9);
+    page->setValue(9);
+    ASSERT_EQ(issues->count(), 1);
+    EXPECT_EQ(issues->item(0)->data(Qt::UserRole).toInt(), 8193);
+    history->itemActivated(history->currentItem());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return issues->count() == 512; }, 10000));
+    EXPECT_EQ(page->value(), 1);
+    EXPECT_EQ(issues->count(), 512);
+}
 TEST(Desktop, ReportPagesKeepAllIssuesAndExportFullArchive) {
     QTemporaryDir root;
     Project p;

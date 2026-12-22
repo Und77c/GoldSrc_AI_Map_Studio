@@ -1,6 +1,7 @@
 #include "core/map_core/autosave.h"
 #include "core/map_core/map_copy.h"
 #include "core/map_core/source.h"
+#include "core/wad_core/archive.h"
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -70,6 +71,176 @@ TEST(DraftHistory, AbandonedTemplateIdsNeverCollideWithNewBranch) {
     ASSERT_EQ(diff.size(), 1);
     EXPECT_EQ(diff.first().entityId, alternate.value());
     EXPECT_EQ(diff.first().entityRow, 2);
+}
+TEST(MapCopy, BackupRetentionValidatesNameSourceAndContentBeforeRemoval) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("room.02.map");
+    ASSERT_TRUE(write(path,links));
+    const auto prior = hashFile(path).value();
+    for (const auto& suffix : {".source.bak",".map.bak",".old.bak",".0.bak",".1.bak.tmp"}) {
+        const auto other = path+suffix;
+        ASSERT_TRUE(write(other,links));
+        auto refused = removeVerifiedBackup({path,other,prior});
+        ASSERT_TRUE(refused);
+        EXPECT_FALSE(refused.value());
+        EXPECT_TRUE(QFileInfo::exists(other));
+    }
+    const auto backup = path+".3.bak";
+    auto edited = links;
+    edited[5] = 'A';
+    ASSERT_TRUE(write(backup,edited));
+    auto kept = removeVerifiedBackup({path,backup,prior});
+    ASSERT_TRUE(kept);
+    EXPECT_FALSE(kept.value());
+    EXPECT_EQ(readMapBytes(backup).value(),edited);
+    ASSERT_TRUE(write(backup,links));
+    auto removed = removeVerifiedBackup({path,backup,prior});
+    ASSERT_TRUE(removed && removed.value());
+    EXPECT_FALSE(QFileInfo::exists(backup));
+    EXPECT_EQ(readMapBytes(path).value(),links);
+}
+
+TEST(MapCopy, DirectSaveBacksUpEveryChangedRevisionAndRetainsUndo) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("123.map");
+    const QByteArray original = "// original\r\n{\r\n\"classname\" \"worldspawn\"\r\n}\r\n";
+    ASSERT_TRUE(write(path,original));
+    MapDraft draft(MapDocument::read(path).value(),path);
+    auto prepare = [&] {return PendingMapCopy::prepare(draft,draft.revision(),path,{},MapSaveMode::Current);};
+    auto noop = prepare();
+    ASSERT_TRUE(noop && noop.value()->publish(draft));
+    EXPECT_FALSE(QFileInfo::exists(path+".bak"));
+    ASSERT_TRUE(draft.addBox({0,0,0},{64,64,64},"GRID"));
+    const auto one = draft.document().originalBytes();
+    auto first = prepare();
+    ASSERT_TRUE(first);
+    EXPECT_EQ(readMapBytes(path).value(),original);
+    const auto saved = first.value()->publish(draft);
+    ASSERT_TRUE(saved) << saved.error().message.toStdString();
+    EXPECT_EQ(first.value()->mapBackup(),path+".bak");
+    EXPECT_EQ(readMapBytes(path+".bak").value(),original);
+    EXPECT_EQ(readMapBytes(path).value(),one);
+    EXPECT_EQ(draft.original().originalBytes(),one);
+    EXPECT_FALSE(draft.dirty());
+    EXPECT_TRUE(draft.canUndo());
+    ASSERT_TRUE(draft.undo());
+    EXPECT_TRUE(draft.dirty());
+    ASSERT_TRUE(draft.redo());
+    EXPECT_FALSE(draft.dirty());
+    ASSERT_TRUE(draft.apply(draft.revision(),{{PairAction::Append,0,0,"message","updated"}}));
+    auto second = prepare();
+    ASSERT_TRUE(second && second.value()->publish(draft,{},true));
+    EXPECT_EQ(second.value()->mapBackup(),path+".1.bak");
+    EXPECT_EQ(readMapBytes(path+".bak").value(),original);
+    EXPECT_EQ(readMapBytes(path+".1.bak").value(),one);
+    EXPECT_EQ(readMapBytes(path).value(),draft.document().originalBytes());
+    EXPECT_TRUE(draft.changes().isEmpty());
+    EXPECT_FALSE(draft.dirty());
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.changes().size(),1);
+    EXPECT_TRUE(draft.dirty());
+}
+
+TEST(MapCopy, DirectSaveRejectsConflictAliasesAndSupersededSnapshots) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("current.map");
+    ASSERT_TRUE(write(path,links));
+    MapDraft draft(MapDocument::read(path).value(),path);
+    auto prepare = [&] {return PendingMapCopy::prepare(draft,draft.revision(),path,{},MapSaveMode::Current);};
+    ASSERT_TRUE(draft.apply(0,{{PairAction::Append,0,0,"message","A"}}));
+    EXPECT_FALSE(PendingMapCopy::prepare(draft,1,dir.filePath("other.map"),{},MapSaveMode::Current));
+    const auto first = prepare();
+    ASSERT_TRUE(first);
+    ASSERT_TRUE(write(path,links+"\n// external"));
+    const auto changed = inspectDiskSource(path);
+    ASSERT_TRUE(changed);
+    EXPECT_FALSE(first.value()->publish(draft,changed.value().fingerprint));
+    EXPECT_EQ(readMapBytes(path).value(),changed.value().bytes);
+    EXPECT_FALSE(QFileInfo::exists(path+".bak"));
+    ASSERT_TRUE(write(path,links));
+    const auto snapshot = draft.forkForBrushEdit();
+    auto saved = prepare();
+    ASSERT_TRUE(saved);
+    ASSERT_TRUE(draft.apply(1,{{PairAction::Append,0,0,"other","B"}}));
+    ASSERT_TRUE(saved.value()->publish(*snapshot));
+    ASSERT_TRUE(saved.value()->recordPublication(draft));
+    EXPECT_EQ(draft.firstValue(0,"other"),"B");
+    EXPECT_TRUE(draft.dirty());
+    EXPECT_EQ(draft.changes().size(),1);
+    EXPECT_FALSE(first.value()->publish(draft));
+    auto latest = prepare();
+    ASSERT_TRUE(latest && latest.value()->publish(draft));
+    EXPECT_FALSE(draft.dirty());
+    EXPECT_EQ(readMapBytes(path+".1.bak").value(),snapshot->document().originalBytes());
+    ASSERT_TRUE(QFile::remove(path));
+    EXPECT_FALSE(prepare());
+}
+
+#ifdef Q_OS_WIN
+TEST(MapCopy, DirectSaveCannotReplaceHardLinksOrBusyFiles) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("123.map"), alias = dir.filePath("alias.map");
+    ASSERT_TRUE(write(path,links));
+    MapDraft draft(MapDocument::read(path).value(),path);
+    ASSERT_TRUE(draft.apply(0,{{PairAction::Append,0,0,"message","new"}}));
+    auto pending = PendingMapCopy::prepare(draft,1,path,{},MapSaveMode::Current);
+    ASSERT_TRUE(pending);
+    QFile writer(path);
+    ASSERT_TRUE(writer.open(QIODevice::ReadWrite));
+    EXPECT_FALSE(pending.value()->publish(draft));
+    writer.close();
+    std::error_code ec;
+    std::filesystem::create_hard_link(QFileInfo(path).filesystemFilePath(),
+                                      QFileInfo(alias).filesystemFilePath(),ec);
+    ASSERT_FALSE(ec);
+    EXPECT_FALSE(pending.value()->publish(draft));
+    EXPECT_TRUE(draft.dirty());
+    EXPECT_FALSE(QFileInfo::exists(path+".bak"));
+    EXPECT_EQ(readMapBytes(path).value(),links);
+    EXPECT_EQ(readMapBytes(alias).value(),links);
+}
+#endif
+TEST(MapCopy, DirectSaveRestoresMapAndWadOnFailedInstall) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("123.map"), wadPath = dir.filePath("123.wad");
+    const QByteArray original = "{\n\"classname\" \"worldspawn\"\n\"wad\" \"123.wad\"\n}";
+    ASSERT_TRUE(write(path,original));
+    MapDraft draft(MapDocument::read(path).value(),path);
+    QImage image(16,16,QImage::Format_RGB32);
+    image.fill(Qt::cyan);
+    wad::ImagePack pack;
+    ASSERT_TRUE(pack.append(wad::fromImage(image,"ONE").value()));
+    const auto old = pack.finish();
+    ASSERT_TRUE(write(wadPath,old));
+    ASSERT_TRUE(pack.append(wad::fromImage(image,"TWO").value()));
+    auto staged = draft.stageTextureWad("TWO",pack.finish());
+    ASSERT_TRUE(staged);
+    ASSERT_TRUE(draft.apply(0,{{PairAction::Set,0,draft.pairId(0,1),"wad","123.wad;"+staged.value()}}));
+    ASSERT_TRUE(draft.addBox({0,0,0},{64,64,64},"TWO"));
+    auto prepare = [&] {return PendingMapCopy::prepare(draft,draft.revision(),path,{},MapSaveMode::Current);};
+    {
+        auto broken = prepare();
+        ASSERT_TRUE(broken);
+        const auto temps = QDir(dir.path()).entryList({".gams-*.tmp"},QDir::Files|QDir::Hidden);
+        ASSERT_EQ(temps.size(),1);
+        ASSERT_TRUE(write(dir.filePath(temps.first()),"partial"));
+        auto failed = broken.value()->publish(draft);
+        ASSERT_FALSE(failed);
+        EXPECT_EQ(failed.error().code,"copy.install");
+        EXPECT_TRUE(broken.value()->publishedBackups().isEmpty());
+        EXPECT_EQ(readMapBytes(path).value(),original);
+        EXPECT_EQ(readMapBytes(wadPath).value(),old);
+        EXPECT_TRUE(draft.dirty());
+    }
+    auto retry = prepare();
+    ASSERT_TRUE(retry && retry.value()->publish(draft));
+    EXPECT_EQ(readMapBytes(path+".bak").value(),original);
+    EXPECT_EQ(readMapBytes(wadPath+".bak").value(),old);
+    EXPECT_EQ(wad::Archive::open(wadPath).value().entries().size(),2);
+    EXPECT_EQ(draft.firstValue(0,"wad"),"123.wad");
+    EXPECT_EQ(draft.original().sha256(),draft.document().sha256());
+    EXPECT_EQ(MapDocument::read(path).value().sha256(),draft.document().sha256());
+    EXPECT_FALSE(draft.dirty());
 }
 TEST(MapCopy, NoEditAndLocalEditRoundTripAreByteExact) {
     QTemporaryDir dir;
@@ -200,6 +371,138 @@ TEST(MapCopy, ChangedOrMissingSourceNeedsCurrentReviewAndNeverBecomesOutput) {
     EXPECT_EQ(inspectDiskSource(source).value().fingerprint, "missing");
     ASSERT_TRUE(rescue.value()->publish(d, "missing"));
     EXPECT_FALSE(QFileInfo::exists(source));
+}
+TEST(MapCopy, MergeWadChecksDestinationAgainAndRollsBackOnFailedMap) {
+    QTemporaryDir dir;
+    const auto source = dir.filePath("start.map"), target = dir.filePath("123.map");
+    const auto wadPath = dir.filePath("123.wad");
+    ASSERT_TRUE(write(source,"{\"classname\" \"worldspawn\"}"));
+    MapDraft draft(MapDocument::read(source).value(),source);
+    QImage tile(32,32,QImage::Format_RGB32);
+    tile.fill(Qt::red);
+    const auto foreign = wad::fromImage(tile,"RED").value();
+    wad::ImagePack pack;
+    ASSERT_TRUE(pack.append(foreign));
+    const auto prior = pack.finish();
+    tile.fill(Qt::green);
+    ASSERT_TRUE(pack.append(wad::fromImage(tile,"GREEN").value()));
+    const auto staged = draft.stageTextureWad("GREEN",pack.finish());
+    ASSERT_TRUE(staged);
+    ASSERT_TRUE(draft.apply(0,{{PairAction::Append,0,0,"wad",staged.value()}}));
+    auto corrupt = prior;
+    corrupt[31] ^= 1;
+    for (const auto& other : {foreign,corrupt}) {
+        ASSERT_TRUE(write(wadPath,other));
+        const auto blocked = PendingMapCopy::prepare(draft,1,target);
+        ASSERT_FALSE(blocked);
+        EXPECT_EQ(blocked.error().code,"copy.wad_exists");
+        ASSERT_TRUE(write(wadPath,prior));
+        auto late = PendingMapCopy::prepare(draft,1,target);
+        ASSERT_TRUE(late);
+        ASSERT_TRUE(write(wadPath,other));
+        EXPECT_FALSE(late.value()->publish(draft));
+        EXPECT_EQ(wad::Archive::open(wadPath).value().contents(),other);
+        EXPECT_FALSE(QFileInfo::exists(wadPath+".bak"));
+        EXPECT_FALSE(QFileInfo::exists(target));
+    }
+    ASSERT_TRUE(write(wadPath,prior));
+    {
+        auto copy = PendingMapCopy::prepare(draft,1,target);
+        ASSERT_TRUE(copy);
+        const auto temps = QDir(dir.path()).entryList({".gams-*.tmp"},QDir::Files|QDir::Hidden);
+        ASSERT_EQ(temps.size(),1);
+        ASSERT_TRUE(write(dir.filePath(temps.first()),"partial"));
+        const auto failed = copy.value()->publish(draft);
+        ASSERT_FALSE(failed);
+        EXPECT_EQ(failed.error().code,"copy.verify");
+        EXPECT_EQ(failed.error().location,dir.filePath(temps.first()));
+        EXPECT_FALSE(QFileInfo::exists(target));
+        EXPECT_EQ(wad::Archive::open(wadPath).value().contents(),prior);
+        EXPECT_TRUE(draft.dirty());
+    }
+    ASSERT_TRUE(write(wadPath+".bak","reserved"));
+    auto retry = PendingMapCopy::prepare(draft,1,target);
+    ASSERT_TRUE(retry);
+    auto published = retry.value()->publish(draft);
+    ASSERT_TRUE(published) << published.error().message.toStdString();
+    EXPECT_EQ(wad::Archive::open(wadPath+".1.bak").value().contents(),prior);
+    EXPECT_EQ(readMapBytes(wadPath+".bak").value(),"reserved");
+    const auto merged = wad::Archive::open(wadPath);
+    ASSERT_TRUE(merged && merged.value().isImagePack());
+    ASSERT_EQ(merged.value().entries().size(),2);
+    EXPECT_EQ(merged.value().entries().first().name,"RED");
+    EXPECT_EQ(merged.value().entries().last().name,"GREEN");
+}
+
+TEST(MapCopy, MergeWadProtectsDamagedReferencedPackAndNewerDraftEdits) {
+    QTemporaryDir dir;
+    const auto source = dir.filePath("123.map");
+    const auto wadPath = dir.filePath("custom.wad");
+    ASSERT_TRUE(write(source,"{\n\"classname\" \"worldspawn\"\n\"wad\" \"custom.wad\"\n}"));
+    MapDraft draft(MapDocument::read(source).value(),source);
+    QImage tile(16,16,QImage::Format_RGB32);
+    tile.fill(Qt::red);
+    wad::ImagePack pack;
+    ASSERT_TRUE(pack.append(wad::fromImage(tile,"OLD").value()));
+    const auto prior = pack.finish();
+    auto corrupt = prior;
+    corrupt[28] ^= 1;
+    ASSERT_TRUE(write(wadPath,corrupt));
+    ASSERT_TRUE(pack.append(wad::fromImage(tile,"NEW").value()));
+    const auto path = draft.stageTextureWad("NEW",pack.finish());
+    ASSERT_TRUE(path);
+    ASSERT_TRUE(draft.apply(0,{{PairAction::Set,0,draft.pairId(0,1),"wad","custom.wad;"+path.value()}}));
+    auto blocked = PendingMapCopy::prepare(draft,1,source);
+    ASSERT_FALSE(blocked);
+    EXPECT_EQ(blocked.error().code,"copy.wad_changed");
+    EXPECT_EQ(wad::Archive::open(wadPath).value().contents(),corrupt);
+    EXPECT_FALSE(QFileInfo::exists(wadPath+".bak"));
+    ASSERT_TRUE(write(wadPath,prior));
+    auto staged = PendingMapCopy::prepare(draft,1,source);
+    ASSERT_TRUE(staged);
+    ASSERT_TRUE(draft.apply(1,{{PairAction::Append,0,0,"message","newer"}}));
+    ASSERT_TRUE(staged.value()->publish(draft));
+    EXPECT_TRUE(draft.dirty());
+    EXPECT_EQ(draft.firstValue(0,"message"),"newer");
+    EXPECT_EQ(wad::Archive::open(wadPath+".bak").value().contents(),prior);
+    EXPECT_EQ(wad::Archive::open(wadPath).value().entries().size(),2);
+    auto more = PendingMapCopy::prepare(draft,2,dir.filePath("more.map"));
+    ASSERT_TRUE(more && more.value()->publish(draft));
+    EXPECT_FALSE(QFileInfo::exists(wadPath+".1.bak"));
+    EXPECT_EQ(draft.firstValue(0,"wad"),"custom.wad");
+    EXPECT_FALSE(draft.dirty());
+}
+
+TEST(MapCopy, ImagePackRollsBackWhenMapVerificationFailsAndProtectsForeignRecoveryFiles) {
+    QTemporaryDir dir;
+    const auto source = dir.filePath("source.map"), target = dir.filePath("123.map");
+    ASSERT_TRUE(write(source,"{\"classname\" \"worldspawn\"}"));
+    MapDraft draft(MapDocument::read(source).value(),source);
+    QImage image(32,32,QImage::Format_RGB32);
+    image.fill(Qt::red);
+    const auto original = wad::fromImage(image,"RED");
+    ASSERT_TRUE(original);
+    wad::ImagePack pack;
+    ASSERT_TRUE(pack.append(original.value()));
+    const auto path = draft.stageTextureWad("RED",pack.finish());
+    ASSERT_TRUE(path);
+    ASSERT_TRUE(draft.apply(0,{{PairAction::Append,0,0,"wad",path.value()}}));
+    auto staged = PendingMapCopy::prepare(draft,1,target);
+    ASSERT_TRUE(staged);
+    const auto temps = QDir(dir.path()).entryList({".gams-*.tmp"}, QDir::Files | QDir::Hidden);
+    ASSERT_EQ(temps.size(),1);
+    ASSERT_TRUE(write(dir.filePath(temps.first()),"partial"));
+    EXPECT_FALSE(staged.value()->publish(draft));
+    EXPECT_FALSE(QFileInfo::exists(target));
+    EXPECT_FALSE(QFileInfo::exists(dir.filePath("123.wad")));
+    EXPECT_TRUE(draft.dirty());
+    auto prior = saveRecoveryMap(draft,dir.path(),1);
+    ASSERT_TRUE(prior);
+    auto priorPack = prior.value().chopped(4)+".wad";
+    ASSERT_TRUE(write(priorPack,original.value()));
+    ASSERT_TRUE(saveRecoveryMap(draft,dir.path(),1));
+    EXPECT_FALSE(QFileInfo::exists(prior.value()));
+    EXPECT_TRUE(QFileInfo::exists(priorPack));
 }
 TEST(MapCopy, VerificationFailureLeavesHistoryAndLastSavedMarkerIntactForRetry) {
     QTemporaryDir dir;
