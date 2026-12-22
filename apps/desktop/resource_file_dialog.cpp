@@ -20,25 +20,25 @@ VisualPreview loadVisualPreview(const QString& path) {
     // The selected reader checks the signature and all bounds again on its own snapshot.
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly))
-        return Error{"preview.open", "无法打开文件：" + file.errorString(), path};
+        return Error{"preview.open", uiText("无法打开文件：%1").arg(file.errorString()), path};
     const auto header = file.read(8);
     const auto size = file.size();
     file.close();
     if (header.startsWith("IDST")) {
         if (size > 64 * 1024 * 1024)
-            return Error{"preview.size", "MDL 文件超过 64 MiB 上限。", path};
+            return Error{"preview.size", uiText("MDL 文件超过 64 MiB 上限。"), path};
         if (size < 244)
-            return Error{"preview.header", "检测到 MDL 模型，但文件头已截断，需要至少 244 字节。", path};
+            return Error{"preview.header", uiText("检测到 MDL 模型，但文件头已截断，需要至少 244 字节。"), path};
         if (header.size() != 8 || qFromLittleEndian<qint32>(header.constData() + 4) != 10)
-            return Error{"preview.version", "检测到 IDST 文件头，仅支持 GoldSrc MDL v10 模型。", path};
+            return Error{"preview.version", uiText("检测到 IDST 文件头，仅支持 GoldSrc MDL v10 模型。"), path};
         const auto model = mdl::open(path);
         if (model) return model.value();
         auto error = model.error();
-        error.message = "MDL 模型校验失败：" + error.message;
+        error.message = uiText("MDL 模型校验失败：%1").arg(error.message);
         return error;
     }
     if (!header.startsWith("IDSP") && path.endsWith(".mdl", Qt::CaseInsensitive))
-        return Error{"preview.header", "无法识别模型文件头，预期 IDST 或 IDSP。", path};
+        return Error{"preview.header", uiText("无法识别模型文件头，预期 IDST 或 IDSP。"), path};
     const auto sprite = spr::openForPreview(path);
     if (sprite) return sprite.value();
     return sprite.error();

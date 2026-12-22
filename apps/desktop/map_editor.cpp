@@ -7323,7 +7323,7 @@ class MapViewport final : public QWidget {
                     const auto& a = e.scene.brushes.constFirst();
                     const auto& b = e.scene.brushes.constLast();
                     if (a.high == QVector3D(b.low.x(),b.high.y(),b.high.z()))
-                        e.hint->setText("练习完成！两个方块已经贴齐。按 Ctrl+Z 可撤销这次移动。");
+                        e.hint->setText(uiText("练习完成！两个方块已经贴齐。按 Ctrl+Z 可撤销这次移动。"));
                 }
             }
             updateHoverCursor(press, ev->modifiers());

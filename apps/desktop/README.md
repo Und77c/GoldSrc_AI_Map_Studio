@@ -1,5 +1,9 @@
 # 桌面视口回归
 
+## Beta版 24 Fix 1 的界面语言
+
+标题按当前语言显示版本。切换语言时只替换 GAMS 标题前缀，保留工程名、文件名和未保存标记。`studioTitle()` 不修改应用版本。MDL 预览、对齐练习及菜单提示使用同一套翻译表。请用 `EditorLayoutTest.Language*` 和 `LocalizedLayout.*` 检查五种界面语言，尤其核对相反命令、F9、Esc 和文件名占位符。[验证记录](../../docs/qa/beta24-fix1.md)
+
 ## Beta版 24 的编译与诊断
 
 x64 随包提供 HLTools 1.27.0。x86 使用 SDHLT。工具更新入口和安装保护见[更新说明](../../services/updates/README.md)。正式版关闭 `GAMS_QA_TRACE`，需要按键、项目操作和逐帧记录时使用独立测试版。
@@ -1793,7 +1797,7 @@ Vulkan 支持索引线段。普通笔刷选择使用索引范围着色，编辑�
 
 ### Beta版 23 标题
 
-主窗口、MAP 和 BSP 共用 `studioTitle()`。标题显示「GoldSrc AI Map Studio Beta版 23」，不改写 Qt 应用版本、诊断记录或更新清单。回归用例为 `EditorLayoutTest.BetaTitlePreservesMachineVersion`。
+主窗口、MAP 和 BSP 共用 `studioTitle()`。例如中文旧版标题显示「GoldSrc AI Map Studio Beta版 23」，不改写 Qt 应用版本、诊断记录或更新清单。回归用例为 `EditorLayoutTest.BetaTitlePreservesMachineVersion`。
 
 ### 二维框选平移和网格边界
 

@@ -3,6 +3,7 @@
 #include "apps/desktop/wire_raster.h"
 #include "apps/desktop/vertex_stamps.h"
 #include "apps/desktop/ui_language.h"
+#include "apps/desktop/visual_preview.h"
 #include "apps/desktop/map_review.h"
 #include <QTableView>
 #include "apps/desktop/compile_options.h"
@@ -3616,7 +3617,49 @@ TEST_F(EditorLayoutTest, FixedCameraViewportBenchmark) {
     for (int i = 2; i < selections.size(); ++i) EXPECT_EQ(selections[i], selections[i % 2]);
 }
 
+TEST_F(EditorLayoutTest, LanguageFixDistinguishesCommandsAndKeepsKeyHints) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    QSettings settings(tmp.filePath("language.ini"), QSettings::IniFormat);
+    const auto version = QCoreApplication::applicationVersion();
+    const auto restore = qScopeGuard([&] {
+        QCoreApplication::setApplicationVersion(version);
+        loadUiLanguage(prefs);
+    });
+    QCoreApplication::setApplicationVersion("0.1.0-beta.24-fix.1");
+    QFile file(tmp.filePath("broken.mdl"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_EQ(file.write("IDST"), 4);
+    file.close();
+    for (const auto& code : QStringList{"zh-CN", "en", "ru", "ja", "ko"}) {
+        SCOPED_TRACE(code.toStdString());
+        settings.setValue(languageSetting, code);
+        loadUiLanguage(settings);
+        EXPECT_EQ(studioTitle(), "GoldSrc AI Map Studio " + uiText("Beta版 %1 Fix %2").arg(24).arg(1));
+        EXPECT_EQ(QCoreApplication::applicationVersion(), "0.1.0-beta.24-fix.1");
+        EXPECT_NE(uiText("逆时针旋转 90°"), uiText("顺时针旋转 90°"));
+        EXPECT_NE(uiText("地图属性…"), uiText("地图资源管理器…"));
+        EXPECT_NE(uiText("顶点已改变，请重新选择。"), uiText("顶点超出编辑范围。"));
+        EXPECT_NE(uiText("对齐到视图"), uiText("适应视图"));
+        EXPECT_NE(uiText("保存地图"), uiText("已存点"));
+        EXPECT_TRUE(uiText("已保存 F9 编译选项").contains("F9"));
+        EXPECT_FALSE(uiText("已保存 ").contains("F9"));
+        EXPECT_TRUE(uiText("在 2D 视图中自动确认选择").contains("2D"));
+        const auto result = loadVisualPreview(file.fileName());
+        ASSERT_TRUE(std::holds_alternative<Error>(result));
+        const auto& message = std::get<Error>(result).message;
+        EXPECT_TRUE(message.contains("244"));
+        if (code != "zh-CN") {
+            EXPECT_FALSE(message.contains("文件头"));
+            EXPECT_FALSE(studioTitle().contains("Beta版"));
+        }
+    }
+}
+
 TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
+    const auto previousVersion = QCoreApplication::applicationVersion();
+    const auto restoreVersion = qScopeGuard([&] { QCoreApplication::setApplicationVersion(previousVersion); });
+    QCoreApplication::setApplicationVersion("0.1.0-beta.24-fix.1");
     QVariantMap original;
     for (const auto& key : prefs.allKeys()) original.insert(key, prefs.value(key));
     const auto restore = qScopeGuard([&] {
@@ -3630,7 +3673,14 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
     EXPECT_EQ(uiLanguage(), "zh-CN");
     Window window;
     window.show();
+    QTemporaryDir mapDir;
+    ASSERT_TRUE(mapDir.isValid());
+    QFile map(mapDir.filePath("Beta版 24 保存地图.map"));
+    ASSERT_TRUE(map.open(QIODevice::WriteOnly));
+    ASSERT_GT(map.write("{\n\"classname\" \"worldspawn\"\n}\n"), 0);
+    map.close();
     auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(studio && studio->openMap(map.fileName()));
     auto* draft = studio->activeDraft();
     ASSERT_TRUE(draft && draft->addBox({0,0,0}, {32,32,32}, "GRID"));
     studio->refreshDraft();
@@ -3647,6 +3697,8 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
     ASSERT_TRUE(tabs && search);
     tabs->setCurrentIndex(1);
     search->setText("-onlyents");
+    const auto titleSuffix = window.windowTitle().mid(studioTitle().size());
+    ASSERT_TRUE(titleSuffix.contains("Beta版 24 保存地图.map[*]")) << titleSuffix.toStdString();
     const QStringList codes{"ru","ja","ko","en"};
     auto* walkButton = window.findChild<QPushButton*>("walkPreviewButton");
     ASSERT_TRUE(walkButton);
@@ -3662,6 +3714,8 @@ TEST_F(EditorLayoutTest, LanguagePreferenceUpdatesOpenPagesAndManual) {
             language->setCurrentIndex(language->findData(codes[i]));
             QApplication::processEvents();
             EXPECT_EQ(uiLanguage(), codes[i]);
+            EXPECT_EQ(window.windowTitle().toStdString(), (studioTitle() + titleSuffix).toStdString());
+            EXPECT_TRUE(window.isWindowModified());
             EXPECT_EQ(walkButton->text(), uiText("行走预览  F5") + " · CS");
             EXPECT_EQ(config.windowTitle(), uiText("配置 GAMS"));
             EXPECT_EQ(configPages->tabText(0), uiText("常规"));
@@ -3750,7 +3804,7 @@ TEST_F(EditorLayoutTest, LanguageReviewDescribesChangesAndKeepsCommandsDistinct)
         {PairAction::Set, 0, draft.pairId(0, 2), "b", "3"},
         {PairAction::Append, 0, 0, "c", "4"}}));
     const auto disk = inspectDiskSource(tmp.filePath("missing.map"));
-    for (const QString& code : QStringList{"zh-CN", "en", "ru"}) {
+    for (const QString& code : QStringList{"zh-CN", "en", "ru", "ja", "ko"}) {
         SCOPED_TRACE(code.toStdString());
         settings.setValue(languageSetting, code);
         loadUiLanguage(settings);
@@ -3763,6 +3817,8 @@ TEST_F(EditorLayoutTest, LanguageReviewDescribesChangesAndKeepsCommandsDistinct)
         for (int i = 0; i < model->rowCount(); ++i)
             statuses << model->index(i, 0).data().toString();
         const QStringList expected = code == "ru" ? QStringList{"Добавлено", "Удалено", "Изменено"}
+                                   : code == "ja" ? QStringList{"追加済み", "削除済み", "変更済み"}
+                                   : code == "ko" ? QStringList{"추가됨", "삭제됨", "수정됨"}
                                    : code == "en" ? QStringList{"Added", "Deleted", "Modified"}
                                                   : QStringList{"已新增", "已删除", "已修改"};
         for (const auto& status : expected) EXPECT_TRUE(statuses.contains(status)) << status.toStdString();
@@ -3880,7 +3936,7 @@ TEST_F(EditorLayoutTest, LanguageResourcesHaveMatchingKeysArgumentsAndChapterLin
         return QJsonDocument::fromJson(file.readAll()).object();
     };
     auto tokens = [](const QString& source) {
-        static const QRegularExpression pattern(R"(%[1-9]\d*|\(\*[^)]*\)|;;|\n|\t)");
+        static const QRegularExpression pattern(R"(%[1-9]\d*|\(\*[^)]*\)|;;|\n|\t|(?<![A-Za-z0-9])(?:F[1-9]\d?|Esc|Ctrl|Shift|Alt)(?![A-Za-z0-9]))");
         QStringList found;
         auto matches = pattern.globalMatch(source);
         while (matches.hasNext()) found.append(matches.next().captured());

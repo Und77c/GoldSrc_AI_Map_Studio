@@ -125,7 +125,7 @@ TEST(LocalizedLayout, DesktopDialogsAndToolPages) {
         settings.remove(languageSetting);
         loadUiLanguage(settings);
     });
-    for (const QString code : QStringList{"zh-CN", "en", "ru"}) {
+    for (const QString code : QStringList{"zh-CN", "en", "ru", "ja", "ko"}) {
         settings.clear();
         settings.setValue(languageSetting, code);
         loadUiLanguage(settings);

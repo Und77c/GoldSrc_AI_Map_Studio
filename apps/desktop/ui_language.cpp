@@ -17,6 +17,7 @@
 #include <QMenu>
 #include <QPointer>
 #include <QSettings>
+#include <QRegularExpression>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTabWidget>
@@ -34,10 +35,13 @@ QString studioTitle() {
     const auto version = QCoreApplication::applicationVersion();
     const auto title = QStringLiteral("GoldSrc AI Map Studio");
     if (version.isEmpty()) return title;
-    if (version.startsWith("0.1.0-beta.")) {
-        const auto revision = version.section('.', -1);
-        if (revision.toUInt() && QString::number(revision.toUInt()) == revision)
-            return title + QStringLiteral(" Beta版 ") + revision;
+    static const QRegularExpression beta(R"(^0\.1\.0-beta\.([1-9]\d*)(?:-fix\.([1-9]\d*))?$)");
+    const auto match = beta.match(version);
+    if (match.hasMatch()) {
+        const auto label = match.captured(2).isEmpty()
+            ? uiText("Beta版 %1").arg(match.captured(1))
+            : uiText("Beta版 %1 Fix %2").arg(match.captured(1), match.captured(2));
+        return title + ' ' + label;
     }
     return title + ' ' + version;
 }

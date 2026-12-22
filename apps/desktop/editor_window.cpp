@@ -226,8 +226,23 @@ void showReferenceManual(QWidget* parent) {
 } // namespace
 
 void Window::changeDisplayLanguage(const QString& code) {
+    const auto oldTitle = studioTitle();
     if (!switchUiLanguage(code, *this)) return;
-    if (mapWorkspace) mapWorkspace->refreshTabs();
+    // Only the application prefix is translated. Preserve the document name and [*] marker.
+    const auto newTitle = studioTitle();
+    const auto refreshTitle = [&](QWidget* page) {
+        if (!page || oldTitle == newTitle) return;
+        const auto title = page->windowTitle();
+        if (title == oldTitle || title.startsWith(oldTitle + " - [") || title.startsWith(oldTitle + " · "))
+            page->setWindowTitle(newTitle + title.mid(oldTitle.size()));
+    };
+    refreshTitle(this);
+    if (mapWorkspace) {
+        for (int i = 0; i < mapWorkspace->pages->count(); ++i)
+            refreshTitle(mapWorkspace->pageAt(i));
+        refreshTitle(mapWorkspace);
+        mapWorkspace->refreshTabs();
+    }
     editor->refreshLanguageLabels();
     studio.refreshLanguageLabels();
     refreshReportLabels();

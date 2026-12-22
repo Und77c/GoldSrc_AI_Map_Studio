@@ -12,6 +12,10 @@
 
 两条路径都先检查长度和 SHA-256。压缩包最多 64 MiB，解压总量最多 256 MiB。拒绝危险路径和链接，在临时目录逐项探测 CSG、BSP、VIS、RAD 和版本。安装完成后用文件锁及 `QSaveFile` 切换内置工具目录记录。失败、取消或编译占用时不切换。随包目录及早期版本保留，避免覆盖手动配置引用的程序。首次安装后跟随自动更新开关。旧版由 GAMS 管理且当前仍使用的工具组可在升级时迁移。详见[专项验证](../../docs/qa/compiler-github-1221.md)。
 
+## Beta版 24 Fix 1
+
+版本 `0.1.0-beta.24-fix.1`，更新序号 25，标签 `v0.1.0-beta.24-fix.1`。仅更新翻译相关界面与说明。Beta 24 仍可独立下载，工具清单和内置工具不变。[验证记录](../../docs/qa/beta24-fix1.md)
+
 ## Beta版 24
 
 主程序序号 24，标签 `v0.1.0-beta.24`。x64 随包更新 HLTools 到 1.27.0，对应清单序号 3。x86 仅提供 SDHLT。两包沿用 Beta 23 的 SDHLT 1.2.0，独立更新清单仍提供 1.3.1。发布前逐字节对照 HLTools 官方包和上一版 SDHLT，按下方流程验证两个架构的原地升级。[验证记录](../../docs/qa/beta24.md)
@@ -26,7 +30,7 @@
 
 ## 发布 Beta 21 及后续版本
 
-1. 用户明确要求更新版本后，递增根 `CMakeLists.txt` 的 `GAMS_RELEASE_REVISION`，更新变更记录、手册及下载链接。构建和验证两种位数的便携包，命名为 `GAMS-版本号-win-x64.zip` 和 `GAMS-版本号-win-x86.zip`。把两个 ZIP 放在同一发布目录。
+1. 用户明确要求更新版本后，递增根 `CMakeLists.txt` 的 `GAMS_RELEASE_REVISION`，并同步设置 `GAMS_RELEASE_VERSION`。更新序号必须单调递增，版本后缀使用 `beta.N` 或 `beta.N-fix.M`。签名脚本读取这两个值。更新变更记录、手册及下载链接。构建和验证两种位数的便携包，命名为 `GAMS-版本号-win-x64.zip` 和 `GAMS-版本号-win-x86.zip`。把两个 ZIP 放在同一发布目录。
 2. 核对 [compilers.json](compilers.json) 中的官方发布地址、长度、摘要与序号。Beta 21 沿用上次发布的编译器条目，只有确认上游变更时才更新对应条目并递增其序号。编译器公告随 GitHub 清单分发。旧服务器定时任务和上传脚本不再参与发布。
 3. 用签名账户在 PowerShell 7 中执行 `./services/updates/sign_github.ps1 -Directory build_release/publish-beta21`，后续版本替换目录名。脚本从当前 Windows 用户的 CNG 密钥库打开 `GAMS.GitHub.Releases.Und77c.v1`，先与 `feed.cpp` 公钥匹配，再签发 `latest.json`。私钥不进 Git 或发布包。更换机器前应安全迁移签名密钥，丢失密钥会影响旧版的自动升级。
 4. 将 `GAMS_TEST_RELEASE_MANIFEST` 设为清单的绝对路径，分别运行 x64 和 x86 的 `gams_update_tests.exe`，核验签名、架构和实际 ZIP。测试便携启动、安装回滚、地图保留和相关编辑器功能。

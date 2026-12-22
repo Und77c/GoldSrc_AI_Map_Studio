@@ -35,6 +35,13 @@
 
 namespace gams {
 namespace {
+// Qt's content width can omit the inset on full-width glyphs. Keep room
+// on both sides even after a live language or font change.
+class ThemeChoice final : public QComboBox {
+  public:
+    QSize sizeHint() const override { return QComboBox::sizeHint() + QSize(4, 0); }
+    QSize minimumSizeHint() const override { return QComboBox::minimumSizeHint() + QSize(4, 0); }
+};
 constexpr auto themeSetting = "appearance/theme";
 constexpr struct {
     const char* key;
@@ -524,7 +531,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     languageRow->addStretch();
     edits.writes.append([this, language] { settings.setValue(languageSetting, language->currentData()); });
     auto* appearance = row(appearanceGroup, uiText("主题"));
-    auto* themeChoice = new QComboBox;
+    auto* themeChoice = new ThemeChoice;
     themeChoice->setObjectName(themeSetting);
     themeChoice->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     for (const auto& theme : themes)

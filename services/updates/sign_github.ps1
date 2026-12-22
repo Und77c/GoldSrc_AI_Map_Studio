@@ -8,7 +8,9 @@ $cmake = Get-Content -LiteralPath "$root/CMakeLists.txt" -Raw
 if ($cmake -notmatch 'set\(GAMS_RELEASE_REVISION (\d+)\)') { throw 'Missing release revision' }
 $revision = [int]$Matches[1]
 if ($cmake -notmatch 'project\(GoldSrcAIMapStudio VERSION (\d+\.\d+\.\d+) ') { throw 'Missing project version' }
-$version = "$($Matches[1])-beta.$revision"
+$projectVersion = $Matches[1]
+if ($cmake -notmatch 'set\(GAMS_RELEASE_VERSION "\$\{PROJECT_VERSION\}-beta\.(\d+(?:-fix\.\d+)?)"\)') { throw 'Missing beta release label' }
+$version = "$projectVersion-beta.$($Matches[1])"
 
 function Get-GamsAsset([string]$Architecture) {
     $file = Get-Item -LiteralPath "$folder/GAMS-$version-win-$Architecture.zip"
