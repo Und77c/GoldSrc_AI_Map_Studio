@@ -1,11 +1,44 @@
 #include "services/tutorials/reading.h"
 #include "services/tutorials/troubleshooting.h"
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMap>
 #include <QJsonDocument>
 #include <algorithm>
 #include <gtest/gtest.h>
 
 namespace {
 using namespace gams;
+TEST(TutorialReading, LocalizedStepsKeepLiteralErrorsAndFieldNames) {
+    QFile file(":/tutorials/catalog.json");
+    ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+    const auto articles = QJsonDocument::fromJson(file.readAll()).object().value("articles").toArray();
+    const QMap<QString, QStringList> required{
+        {"errors", {"LEAK in hull", "Mixed face contents"}},
+        {"mask", {"{FENCE", "func_wall", "renderamt", "255"}},
+        {"toggle", {"WAD", "+0panel", "+Apanel"}},
+        {"sequence", {"multi_manager", "target"}}
+    };
+    for (auto it = required.cbegin(); it != required.cend(); ++it) {
+        SCOPED_TRACE(it.key().toStdString());
+        const auto article = std::find_if(articles.cbegin(), articles.cend(), [&](const QJsonValue& row) {
+            return row.toObject().value("id").toString() == it.key();
+        });
+        ASSERT_NE(article, articles.cend());
+        const auto text = (*article).toObject().value("text").toObject();
+        for (const auto* language : {"zh-CN", "en", "ja", "ko", "ru"}) {
+            SCOPED_TRACE(language);
+            const auto steps = text.value(language).toArray();
+            ASSERT_EQ(steps.size(), 4);
+            QString body;
+            for (int i = 1; i < steps.size(); ++i) body += steps.at(i).toString() + ' ';
+            for (const auto& term : it.value())
+                EXPECT_TRUE(body.contains(term)) << term.toStdString();
+        }
+    }
+}
+
 TEST(TutorialReading, ClassifiesOnlyRecognizedRulesOrCompilerHeadings) {
     using namespace tutorials;
     EXPECT_EQ(findingProblem("compiler.leak", "Mixed face contents"), Problem::Leak);

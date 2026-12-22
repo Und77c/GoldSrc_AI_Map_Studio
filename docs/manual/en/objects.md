@@ -73,3 +73,19 @@ Choose Top (XY), Side (XZ) or Front (YZ) for each image. The saved copy includes
 ## Join two groups of brushes
 
 Select the group to reshape, then Ctrl-click the group that should stay fixed. Choose **Current selection → Vertex snap**. If several edges are available, select one to preview the dashed yellow edge moving to the solid cyan edge. Click **Apply Docking**. Ctrl+Z undoes the operation. **Flip Objects** mirrors the selection along an axis. For rotation use Ctrl+R (counterclockwise) or Ctrl+Shift+R (clockwise).
+
+## Check definitions and copy from a BSP
+
+Select classname or a property to see the FGD that declares it, including inherited fields from an @include. The first matching definition wins. Hover over its filename for the full path. A custom key can have no definition.
+
+Open the receiving MAP, then use Ctrl+O to open a GoldSrc BSP v30 in a read-only tab. F11 switches full screen. A still view without animation can show 0 FPS. Select linked entities together and press Ctrl+C. Return to the MAP and use Ctrl+V for the original coordinates or Ctrl+Shift+V for an offset. Ctrl+Z undoes the group. Point entities need a valid origin. Recovered brushes may lose splits and textures. Check names, links and assets before saving.
+
+## Timers and sound
+
+The full KZ timer uses 245 entities. Export the default assets and load gams_kz.wad for the buttons. SPR mode also needs sprites/gams/0.spr through 9.spr. Keep the same prefix for separate parts. The default inputs are kz_start, kz_stop and kz_reset. For env_sound, the circle and sphere show the effect range. Check that radius is positive.
+
+## Move a group or extend a stroke
+
+Select only the moving objects. In vertex alignment, pick the blue source circle, preview the green target square and check the X, Y and Z displacement before clicking. Esc cancels. To extend brushes from one entity, draw an open stroke outward from a vertical end face in the top view. Double-click the dashed line to insert points. Enter confirms after validation. Moving a point cancels a pending confirmation. Long strokes split at 2,048 brushes per section. Ctrl+Z undoes the entire stroke.
+
+The five road controls leave the ends fixed. Offset and height range from −128 to 128, width from 50% to 150%. On a river, greater depth lowers the bed. Set the dimensions and controls before adjusting the white points, as rebuilding clears these local edits.

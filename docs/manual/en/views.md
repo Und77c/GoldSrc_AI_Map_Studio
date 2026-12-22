@@ -2,6 +2,8 @@
 
 Use WASD to move in the 3D view. Point entities keep their original sprites, models or markers at their map coordinates. Enable target links to see connections in green. Select an entity to see outgoing gold arrows and incoming blue arrows. In 2D, names fade in above 10% zoom by default. Set the threshold to 0 under F2 → 2D view to keep names visible.
 
+MAP 3D, F5 and the BSP viewer use Vulkan, even with an old renderer preference. Check Messages for the GPU in use. For shimmering distant textures, enable texture filtering under F2 → 3D View → Performance.
+
 View → Show Entire Map fits the map in view. Select an object and press Ctrl+E to center it in 2D or Ctrl+3 to center it in 3D. If group 3 or 4 exists, its shortcut takes priority over Ctrl+3 or Ctrl+4 in the viewport. Use the View or Window menu for the original command. Click the map window to continue editing while a tool is open.
 
 If entity names overlap in a 2D view, the selected entity takes priority. Other labels move to nearby free space or stay hidden until there is room. Zoom in or select the entity to see its name.

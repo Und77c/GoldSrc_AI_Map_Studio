@@ -34,3 +34,7 @@ For help with an icon, see [Toolbars](toolbars.md). For keyboard commands, see [
 4. Open Tools → Build and Inspection → Build History. Select the new entry. A successful build contains `level.bsp`. If a stage failed, open its log and look for the first error.
 
 Use Project Explorer to check source files and Compiler Detection to check installed tools. The Build Workbench can use a file on disk, the current draft or an archived snapshot. In Build History, Ctrl-click two entries to compare them, or double-click one to open its report. Click the map to keep editing, or press F2 in the tool window to close it.
+
+## Find a build or a report
+
+Use the project browser to check the MAP and its assets. Run compiler detection to check local tools. In the build workbench choose the file on disk, the current draft or a saved snapshot. In build history, hold Ctrl and select two entries to compare them. Double-click one to read its inspection report. F1 reopens this manual.

@@ -1,5 +1,9 @@
 # MCP 教程查询
 
+## 本地化的技术名称
+
+`catalog.json` 中的专题标题可以描述一个小练习，资料目录中的译名应保留原文的完整主题和署名。检索使用的原始标题、URL 和原文哈希单独保留。门控示例保留 `master`，编译报错保留 `LEAK in hull` 和 `Mixed face contents`，实体指南中的字段使用 FGD 原名。执行 `gams_tests --gtest_filter=TutorialReading.*` 检查五种语言的步骤。
+
 MCP 客户端调用 read_tutorials 时，服务按问题从文章索引中选出至多三篇相关资料，返回出处、摘要、段落号和正文哈希。服务优先读取哈希匹配的本机正文；缺少正文时返回索引中的摘录。桌面“帮助”菜单提供 The303 和 TWHL 的网站入口。
 
 中文检索忽略“三种”“几种”等表示数量的双字词，避免单凭数量匹配无关文章。问题中的实体、制图主题和完整短语仍参与检索。可运行 `gams_tests.exe --gtest_filter=TutorialReading.*` 复测无关提问和带有数量的制图问题。

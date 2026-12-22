@@ -55,6 +55,18 @@ Alt+F3은 메시지 표시, Break는 중단, Ctrl+Shift+P는 출력 내보내기
 
 F9에서 텍스처 포함 및 리소스 패키징을 켭니다. BSP 빌드에 성공하면 빌드 폴더의 `package.zip`을 배포하세요. 압축을 풀 때 폴더 구조를 유지하면 지도는 `maps/level.bsp`에, 참조한 환경음은 `sound/ambience/fan.wav` 같은 게임 경로에 배치됩니다. 매니페스트의 `package_files`에서 파일 목록을 확인할 수 있습니다.
 
+## 이어서 빌드할 단계와 F9 검사
+
+VIS만 계산하려면 level.bsp와 level.prt가 필요하고 LIGHT만 계산하려면 level.bsp가 필요합니다. 텍스처 발광을 지정한 RAD 파일만 수정했다면 기존 VIS를 유지할 수 있습니다. 같은 프로젝트에서 manifest.json이 있는 이전 성공 빌드 폴더를 선택하세요. 벽이나 WAD, 앞 단계의 인수를 변경했다면 영향을 받는 단계부터 다시 빌드합니다.
+
+모든 면이 ORIGIN인 브러시가 worldspawn에 속하면 F9 문제 목록에 엔티티, 브러시 번호, MAP 시작 줄이 표시됩니다. 회전문의 경첩이라면 문짝과 같은 func_door_rotating에 넣고 불필요한 표시는 삭제하세요.
+
+## 모델 출력과 BSP 비교
+
+WAD를 불러오고 브러시를 선택한 뒤 마우스 오른쪽 메뉴에서 MDL 변환을 선택합니다. 즉시 변환하면 프로젝트의 models/gams/에 저장됩니다. Ctrl+Z로 브러시를 복원해도 파일은 남습니다. 나중에 변환한다면 표시를 MAP에 저장하고 GAMS에서 F9로 빌드용 복사본을 변환합니다. 성공하면 package/maps/와 package/models/gams/를 확인하세요.
+
+빌드 기록에서 Ctrl을 누른 채 두 항목을 선택하고 같은 관찰 지점과 목표 지점의 좌표를 X Y Z 순서로 공백을 두고 입력합니다. 차이는 B − A입니다. 좌표가 같아도 리프 번호는 달라질 수 있습니다. PVS는 보일 가능성이 있는 리프의 집합입니다. 여러 리프가 참조하는 월드 면은 한 번만 세고 문 같은 하위 모델은 제외합니다. 시선 방향은 반영하지 않으므로 실제 FPS는 별도로 측정하세요.
+
 ## 컴파일러 매개변수 찾기
 
 Ctrl+F로 검색하세요. 각 열에는 F9 목록에 해당 옵션이 표시되는 단계가 나옵니다. ALL은 네 단계 모두를 뜻하며, 대시는 해당 항목이 없음을 뜻합니다. `-scale`은 CSG에서 지형의 크기를, RAD에서 밝기를 조절합니다.
@@ -235,3 +247,5 @@ Ctrl+F로 검색하세요. 각 열에는 F9 목록에 해당 옵션이 표시되
 | `-texreflectscale` | RAD | RAD | 흰색 텍스처의 반사율입니다. |
 | `-vismatrix` | RAD | RAD | 조명 가시성 행렬 저장 방식을 선택합니다. |
 | `-waddir` | RAD | RAD | WAD 검색 폴더를 추가합니다. |
+
+F9 매개변수 표 참고 자료 · [SDHLT](https://github.com/seedee/SDHLT/blob/v1.3.1/README.md#compile-parameters) · [HLTools](https://github.com/speedrun-16/hltools#csg)

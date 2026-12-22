@@ -1,5 +1,9 @@
 # 桌面视口回归
 
+## Beta版 24 Fix 2 的本地手册
+
+按 F1 查看当前语言的手册。五种语言均说明自定义 WAD 的备份和另存、BSP 实体复制及 KZ 计时器的资源要求。`EditorLayoutTest.LocalizedManualPreservesCommandsAndResourceNames` 直接读取内置的八章，检查关键操作和文件名。编译参数仍由 `CompilerManualMatchesParameterPickerForEveryStage` 对照 F9 列表。
+
 ## Beta版 24 Fix 1 的界面语言
 
 标题按当前语言显示版本。切换语言时只替换 GAMS 标题前缀，保留工程名、文件名和未保存标记。`studioTitle()` 不修改应用版本。MDL 预览、对齐练习及菜单提示使用同一套翻译表。请用 `EditorLayoutTest.Language*` 和 `LocalizedLayout.*` 检查五种界面语言，尤其核对相反命令、F9、Esc 和文件名占位符。[验证记录](../../docs/qa/beta24-fix1.md)

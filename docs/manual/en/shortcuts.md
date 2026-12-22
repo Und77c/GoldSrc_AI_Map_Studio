@@ -9,7 +9,7 @@ Click a map view before using editing shortcuts, especially after typing in a pa
 | F1 | Open the GAMS Reference Manual |
 | Ctrl+F | Focus search in the manual |
 | F2 | Configure GAMS on the map page, or return from a tool page |
-| Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | New map / Open map / Save current map / Save as |
+| Ctrl+N / Ctrl+O / Ctrl+S / Ctrl+Shift+S | New map / Open map / Save current map / Save as. Ctrl+S backs up a changed MAP before replacing it. |
 | F4 | Repeat MAP export |
 | F9 / Shift+F9 | Open the Run Map dialog / Save build options without compiling |
 | Alt+F3 / Break / Ctrl+Shift+P | Toggle compiler messages / Cancel build / Export messages |

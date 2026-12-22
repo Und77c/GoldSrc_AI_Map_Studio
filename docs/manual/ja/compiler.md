@@ -55,6 +55,18 @@ Alt+F3 でメッセージを表示し、Break で中断、Ctrl+Shift+P で書き
 
 F9 でテクスチャの埋め込みとリソースのパッケージ化を有効にします。BSP の生成後、ビルドディレクトリの `package.zip` を配布してください。展開すると、マップは `maps/level.bsp`、参照先の環境音は `sound/ambience/fan.wav` などのゲーム内パスに配置されます。ファイル一覧はマニフェストの `package_files` で確認できます。
 
+## 再開する工程と F9 の検査
+
+VIS だけを計算する場合は level.bsp と level.prt、LIGHT だけなら level.bsp が必要です。テクスチャの発光を指定する RAD ファイルだけを変更した場合は既存の VIS を保持できます。同じプロジェクト内で manifest.json を含む成功済みのビルドフォルダーを選びます。壁、WAD、先行工程の引数を変えた場合は影響する工程からやり直します。
+
+全ての面が ORIGIN のブラシが worldspawn にあると、F9 の問題一覧にエンティティ、ブラシ番号、MAP の開始行が出ます。回転ドアの蝶番ならドア本体と同じ func_door_rotating に含めます。余分なマーカーは削除します。
+
+## モデルの出力と BSP の比較
+
+WAD を読み込み、ブラシを選んで右クリックし、MDL への変換を選びます。即時変換はプロジェクトの models/gams/ に保存します。Ctrl+Z でブラシを戻してもファイルは残ります。後で変換する設定ならマークを MAP に保存し、GAMS の F9 でビルド用コピーを変換します。成功後は package/maps/ と package/models/gams/ を確認します。
+
+ビルド履歴で Ctrl を押して 2 件を選び、同じ視点と目標点を X Y Z の順に空白で区切って入力します。差は B − A です。同じ座標でもリーフ番号が変わることがあります。PVS は潜在的に見えるリーフの集合です。複数のリーフが参照するワールド面は一度だけ数え、ドアなどのサブモデルは除きます。視線の向きは考慮しないため、実際の FPS は別に測ります。
+
 ## コンパイラ引数の早見表
 
 Ctrl+F で引数を検索できます。各列は F9 の一覧に表示される工程です。ALL は全 4 工程、ダッシュは該当項目なしを示します。`-scale` は CSG では形状の倍率、RAD では明るさの倍率です。
@@ -235,3 +247,5 @@ Ctrl+F で引数を検索できます。各列は F9 の一覧に表示される
 | `-texreflectscale` | RAD | RAD | 白いテクスチャの反射率。 |
 | `-vismatrix` | RAD | RAD | 照明の可視性行列の保存方法を選択します。 |
 | `-waddir` | RAD | RAD | WAD 検索フォルダーを追加します。 |
+
+F9 の引数表の出典 · [SDHLT](https://github.com/seedee/SDHLT/blob/v1.3.1/README.md#compile-parameters) · [HLTools](https://github.com/speedrun-16/hltools#csg)

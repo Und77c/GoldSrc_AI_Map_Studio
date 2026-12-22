@@ -66,3 +66,9 @@ Extra bytes after the last frame are ignored in the preview. The original stays 
 4. For `sound/ambience/wind_loop.wav`, set the `ambient_generic` field `message` to `ambience/wind_loop.wav`. Clear flag 32 (**Not Toggled**, called **Is NOT Looped** in some FGDs). Refresh the asset index to see the new file.
 
 Use mono PCM WAV at 11025 or 22050 Hz with the loop starting at frame 0. The browser does not transcode, smooth the loop or simulate a mod. Check nonzero cues in the target game.
+
+## Save As and remove imported textures
+
+When you save 123.map, even unused imports go into 123.wad. Ctrl+S backs up a changed pack as 123.wad.bak, then 123.wad.1.bak. With one custom pack, Ctrl+Shift+S in the same folder shares that pack between both maps. Save in a new folder for an independent copy. A name collision with different content stops the merge. Choose another name such as my_tiles.wad if the destination is occupied. Ordinary or invalid WADs are protected.
+
+In Shift+T, clear the used-only filter. Mark matching faces, replace them and cancel any pending preview that uses the texture. Remove the import, close the browser and press Ctrl+Z to undo if needed. Removing it from the list leaves the source image and saved pack intact. Older single-image packs under gams_textures require a matching local import record.

@@ -168,7 +168,7 @@
       "group": "区域",
       "fields": ["spawnflags", "rendercolor"],
       "zh-CN": ["用固体划出飘雪区域。", "让固体覆盖室外上空，避开封闭房间，核对 spawnflags 中的雪景选项。"],
-      "en": ["Snow volume.", "Cover outdoor space, exclude interiors and check the snow flags."]
+      "en": ["Snow volume.", "Extend the brush over the outdoor area, avoiding enclosed rooms. Check the snow options in spawnflags."]
     },
     "func_model_brush": {
       "kind": "solidclass",
@@ -819,7 +819,7 @@
       "group": "触发逻辑",
       "fields": ["target", "targetname"],
       "zh-CN": ["触发后移除指定的游戏实体。", "用唯一的 targetname 标记临时道具，把名字填入 target，避免误选同名对象。"],
-      "en": ["Removes an entity on activation.", "Give the temporary prop a unique name and put it in target. Check for duplicate names."]
+      "en": ["Removes an entity on activation.", "Give the temporary prop a unique targetname. Enter that name in target to avoid removing other entities with the same name."]
     },
     "trigger_objective": {
       "kind": "pointclass",
@@ -917,7 +917,7 @@
       "group": "物品",
       "fields": ["Angles"],
       "zh-CN": ["光纤观察相机。", "放在观察点前，对照 trigger_usetool 的 toolname 选择光纤相机。"],
-      "en": ["Fiber-Optic Camera.", "Place before the viewpoint and select the fiber-optic camera in toolname."]
+      "en": ["Fiber-Optic Camera.", "Place it before the observation point. Select the fiber-optic camera in the toolname field of trigger_usetool."]
     },
     "weapon_fiveseven": {
       "kind": "pointclass",
@@ -959,7 +959,7 @@
       "group": "物品",
       "fields": ["Angles"],
       "zh-CN": ["高爆手雷拾取物。", "在补给桌放置，和已激活的实体 monster_handgrenade 区分。"],
-      "en": ["HE Grenade.", "Use for a supply pickup rather than a live grenade."]
+      "en": ["HE Grenade.", "Place this pickup on a supply table. A live grenade uses the separate entity monster_handgrenade."]
     },
     "weapon_knife": {
       "kind": "pointclass",
@@ -1535,14 +1535,14 @@
       "group": "物品",
       "fields": ["angles", "target"],
       "zh-CN": ["可拾取的K98狙击步枪。", "将 weapon_gewehr 放在方便接近的补给架上，另放 ammo_gewehr 作为配套弹药。"],
-      "en": ["KAR Sniper Rifle pickup.", "Place weapon_gewehr on a reachable supply shelf and add ammo_gewehr for a refill."]
+      "en": ["K98 (KAR) sniper rifle pickup.", "Place weapon_gewehr on a reachable supply shelf and add ammo_gewehr for a refill."]
     },
     "weapon_greasegun": {
       "kind": "pointclass",
       "group": "物品",
       "fields": ["target"],
       "zh-CN": ["M3 冲锋枪拾取物。", "给装备柜里的模型留出空间，当前定义没有同名 ammo_greasegun。"],
-      "en": ["Grease gun pickup.", "Check locker clearance. This FGD has no matching ammo_greasegun."]
+      "en": ["M3 Grease Gun pickup.", "Check locker clearance. This FGD has no matching ammo_greasegun."]
     },
     "weapon_kar": {
       "kind": "pointclass",
@@ -1684,7 +1684,7 @@
       "group": "物品",
       "fields": [],
       "zh-CN": ["暂时提供无敌效果的五角星。", "留出能看清道具的位置，检查玩家离开拾取点的路径。"],
-      "en": ["Pentagram of Protection.", "Keep the pickup visible and check the path away from the pedestal."]
+      "en": ["Pentagram of Protection that grants temporary invulnerability.", "Keep the pickup visible and check the path away from the pedestal."]
     },
     "item_artifact_super_damage": {
       "kind": "pointclass",
@@ -1940,14 +1940,14 @@
       "group": "游戏规则",
       "fields": ["flagreturntime", "basedefenddist", "captureassisttime"],
       "zh-CN": ["设置夺旗模式的旗帜回归和助攻规则。", "用 flagreturntime 控制回旗时间，basedefenddist 控制守家距离，captureassisttime 控制助攻窗口。"],
-      "en": ["CTF Detect.", "Set flagreturntime for returns, basedefenddist for defense range and captureassisttime for assists."]
+      "en": ["Sets flag return and assist rules in Capture the Flag (CTF).", "Set flagreturntime for returns, basedefenddist for defense range and captureassisttime for assists."]
     },
     "info_ctfspawn": {
       "kind": "pointclass",
       "group": "出生点",
       "fields": ["team_no", "angles"],
       "zh-CN": ["夺旗队员的出生位置。", "用 team_no 选归属方，把各队起点分别放在对应基地，调整面朝方向。"],
-      "en": ["Player CTF Start.", "Choose team_no, position each team at its own base and check facing."]
+      "en": ["Player spawn point for a CTF team.", "Choose team_no, position each team at its own base and check facing."]
     },
     "info_ctfspawn_powerup": {
       "kind": "pointclass",
@@ -1996,14 +1996,14 @@
       "group": "游戏规则",
       "fields": ["goal_no", "goal_min", "goal_max", "model"],
       "zh-CN": ["夺旗模式交旗的基地。", "核对基地编号 goal_no，并检查 goal_min 和 goal_max 界定的交付空间。"],
-      "en": ["CTF Goal.", "Check the base goal_no and the delivery space between goal_min and goal_max."]
+      "en": ["Base where a player delivers the captured flag in CTF.", "Check the base goal_no and the delivery space between goal_min and goal_max."]
     },
     "item_ctfflag": {
       "kind": "pointclass",
       "group": "游戏规则",
       "fields": ["goal_no", "model", "skin"],
       "zh-CN": ["夺旗模式中的可携带队旗。", "把旗放在基地上方，检查 goal_no、队旗模型与皮肤，再核对 item_ctfbase。"],
-      "en": ["CTF Flag.", "Place over the base, check goal_no, model and skin and compare with item_ctfbase."]
+      "en": ["Team flag that a player can carry in CTF.", "Place over the base, check goal_no, model and skin and compare with item_ctfbase."]
     },
     "item_ctflongjump": {
       "kind": "pointclass",
@@ -2290,7 +2290,7 @@
       "group": "区域",
       "fields": ["team_no", "trigger_delay", "score", "team_score"],
       "zh-CN": ["夺旗模式的队伍触发区。", "用 team_no 限定队伍，score 设个人分，team_score 设队分，trigger_delay 管重复间隔。"],
-      "en": ["Trigger CTF Generic.", "Choose team_no, separate personal score from team_score and set trigger_delay between activations."]
+      "en": ["Team trigger volume for CTF.", "Choose team_no, separate personal score from team_score and set trigger_delay between activations."]
     },
     "trigger_geneworm_hit": {
       "kind": "solidclass",
@@ -2476,7 +2476,7 @@
       "group": "触发逻辑",
       "fields": ["target", "impulse", "netname", "message"],
       "zh-CN": ["对已有数值做缩放或偏移。", "target 填输入，impulse 选算法，先保持 message 倍率为 1 再调整 netname 偏移。"],
-      "en": ["Number adjustment.", "Set target and impulse, keep message at unit scale while testing the offset in netname."]
+      "en": ["Number adjustment.", "Enter the input in target, choose the operation in impulse and keep the message multiplier at 1 while adjusting the offset in netname."]
     },
     "calc_numfromvec": {
       "kind": "pointclass",
@@ -3004,7 +3004,7 @@
       "group": "出生点",
       "fields": ["team_no", "goal_no", "goal_state", "angles"],
       "zh-CN": ["TFC 指定队伍的出生点。", "用 team_no 选队，goal_no 作为站位编号，确认 goal_state 初始可用。为其他玩家另留位置。"],
-      "en": ["Team-specific spawn.", "Choose team_no, give the spawn a goal_no and check that goal_state is ready. Leave room for more players."]
+      "en": ["Team-specific spawn in TFC.", "Choose team_no, give the spawn a goal_no and check that goal_state is ready. Leave room for more players."]
     },
     "info_tf_teamcheck": {
       "kind": "pointclass",
@@ -3025,7 +3025,7 @@
       "group": "游戏规则",
       "fields": ["number_of_teams", "team1_name", "team2_name", "impulse"],
       "zh-CN": ["TFC 的队伍和规则设置。", "给 team1_name、team2_name 填菜单名称。number_of_teams 用于队伍检查，各队出生点另设。"],
-      "en": ["Team and rule settings.", "Set menu names in team1_name and team2_name. Use number_of_teams for team checks and add separate team spawns."]
+      "en": ["Team and rule settings for TFC.", "Set menu names in team1_name and team2_name. Use number_of_teams for team checks and add separate team spawns."]
     },
     "info_tfgoal": {
       "kind": "pointclass",
@@ -3104,7 +3104,7 @@
       "group": "视觉效果",
       "fields": ["duration", "holdtime", "rendercolor"],
       "zh-CN": ["TS 用固体界定的屏幕淡变效果。", "框住过渡位置，先把 duration 设为 1 秒，holdtime 设为 2 秒，再选覆盖色。"],
-      "en": ["Brush-based screen fade.", "Cover the transition space, try a one-second duration and a two-second holdtime, then choose rendercolor."]
+      "en": ["Brush-based screen fade.", "Enclose the transition area. Start with duration set to 1 second and holdtime to 2 seconds, then choose rendercolor."]
     },
     "info_player_team1": {
       "kind": "pointclass",
@@ -3230,7 +3230,7 @@
       "group": "视觉效果",
       "fields": ["targetname", "sprite_name", "collide", "oncollide"],
       "zh-CN": ["定义每个粒子的外观和碰撞表现。", "取名 dust_a，用 sprite_name 选精灵，再让 ts_emitter 的 particle 指向 dust_a。"],
-      "en": ["Particle appearance and collision definition.", "Name it dust_a, choose sprite_name and enter dust_a in the emitter's particle field."]
+      "en": ["Particle appearance and collision definition.", "Name it dust_a and pick a sprite in sprite_name. Enter dust_a in the particle field of ts_emitter."]
     },
     "ts_playeramount": {
       "kind": "pointclass",

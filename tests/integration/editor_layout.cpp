@@ -3986,6 +3986,29 @@ TEST_F(EditorLayoutTest, LanguageResourcesHaveMatchingKeysArgumentsAndChapterLin
         }
     }
 }
+TEST_F(EditorLayoutTest, LocalizedManualPreservesCommandsAndResourceNames) {
+    const QMap<QString, QStringList> required{
+        {"getting-started", {"Ctrl+O", "MCP", "F1"}},
+        {"projects", {"Ctrl+S", ".bak"}},
+        {"views", {"Vulkan", "zhlt_texturestep", "45°"}},
+        {"toolbars", {"F5", "Ctrl+Shift+H", "SKIP"}},
+        {"shortcuts", {"Ctrl+Shift+D", "Ctrl+Shift+G"}},
+        {"objects", {"env_sound", "gams_kz.wad", "kz_start", "F11"}},
+        {"materials", {"11025", "IDST", "Ctrl+Shift+S", "gams_textures", "ambient_generic"}},
+        {"compiler", {"F9", "worldspawn", "PVS", "func_door_rotating", "level.prt", "models/gams/"}}
+    };
+    for (const auto* prefix : {":/manual/", ":/manual/en/", ":/manual/ru/", ":/manual/ja/", ":/manual/ko/"}) {
+        for (auto it = required.cbegin(); it != required.cend(); ++it) {
+            QFile file(QString::fromLatin1(prefix) + it.key() + ".md");
+            SCOPED_TRACE(file.fileName().toStdString());
+            ASSERT_TRUE(file.open(QIODevice::ReadOnly));
+            const auto text = QString::fromUtf8(file.readAll());
+            for (const auto& term : it.value())
+                EXPECT_TRUE(text.contains(term)) << term.toStdString();
+        }
+    }
+}
+
 TEST_F(EditorLayoutTest, CompilerManualMatchesParameterPickerForEveryStage) {
     QMap<QString, QStringList> expected;
     for (const auto family : {Family::SDHLT, Family::UnifiedHLTools}) {

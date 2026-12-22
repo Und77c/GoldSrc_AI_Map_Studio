@@ -194,7 +194,7 @@
       "group": "视觉效果",
       "fields": [],
       "zh-CN": ["为支持天气的 CS 地图启用降雪。", "在地图内部放置，检查庭院上方是否有天空表面。若显示成雨，核对 env_rain 和客户端天气设置。"],
-      "en": ["Enables snow on CS maps with weather support.", "Check the sky above the courtyard. If rain appears, check env_rain and client weather settings."]
+      "en": ["Enables snow on CS maps with weather support.", "Place it inside the map. Check for a sky surface above the courtyard. If rain appears, check env_rain and client weather settings."]
     },
     "env_sound": {
       "group": "声音",
@@ -544,7 +544,7 @@
       "group": "场景物件",
       "fields": ["spawnflags"],
       "zh-CN": ["弗地冈人。", "给角色留出站立空间，检查 spawnflags 中的初始行为。"],
-      "en": ["Vortigaunt.", "Allow standing room and check the initial behavior flags."]
+      "en": ["Vortigaunt.", "Leave room for the creature to stand and check its initial behavior in spawnflags."]
     },
     "monster_apache": {
       "group": "场景物件",
@@ -736,7 +736,7 @@
       "group": "场景物件",
       "fields": ["spawnflags"],
       "zh-CN": ["哨戒炮塔。", "在平地放置，核对 spawnflags 的初始状态和周围净空。"],
-      "en": ["Sentry turret.", "Place on level ground and inspect starting flags and surrounding space."]
+      "en": ["Sentry turret.", "Place on level ground. Check the initial state in spawnflags and allow clearance around the turret."]
     },
     "monster_sitting_scientist": {
       "group": "场景物件",
@@ -792,13 +792,13 @@
       "group": "目标点",
       "fields": ["targetname", "target", "wait"],
       "zh-CN": ["给移动平台或镜头指定一个停靠点。", "先放站点 a、b。把 func_train 的 target 填为 a，再把 a 的 target 填为 b。用 wait 调整停留时间。"],
-      "en": ["Waypoint for a moving platform or camera.", "Name two stops a and b. Point func_train at a and a at b. Set wait for the stop duration."]
+      "en": ["Waypoint for a moving platform or camera.", "Name two stops a and b. Set the target of func_train to a and the target of a to b. Adjust the stop duration with wait."]
     },
     "path_track": {
       "group": "目标点",
       "fields": ["targetname", "target", "altpath"],
       "zh-CN": ["轨道列车沿这些节点组成的轨道行驶。", "把轨道节点 rail_a 的 target 设为 rail_b，列车 func_tracktrain 从 rail_a 开始。分岔时再填 altpath。"],
-      "en": ["Defines a section of track for a train.", "Point rail_a at rail_b and start func_tracktrain at rail_a. Use altpath for a branch."]
+      "en": ["Defines a section of track for a train.", "Set the target of rail_a to rail_b. Start func_tracktrain at rail_a and use altpath for a branch."]
     },
     "player_loadsaved": {
       "group": "游戏规则",
@@ -840,7 +840,7 @@
       "group": "视觉效果",
       "fields": ["targetname"],
       "zh-CN": ["用于试验黄色能量特效，支持情况取决于模组。", "放在空旷处，把 targetname 设为 fx_test，给按钮的 target 填同名。需要指定端点的光束时用 env_beam。"],
-      "en": ["Experimental yellow energy effect in supporting mods.", "Name it fx_test and target it from a button. For explicit endpoints see env_beam."]
+      "en": ["Experimental yellow energy effect in supporting mods.", "Place it in an open area. Set targetname to fx_test and the button’s target to fx_test. Use env_beam for a beam with explicit endpoints."]
     },
     "trigger_auto": {
       "group": "触发逻辑",
@@ -864,7 +864,7 @@
       "group": "触发逻辑",
       "fields": ["targetname", "target", "triggerstate"],
       "zh-CN": ["接收一个信号，再按指定方式传给下一个实体。", "按钮指向 relay_a，把本实体的 targetname 填为 relay_a，target 填门名，triggerstate 选开启。"],
-      "en": ["Relays a signal with a chosen state.", "Have a button target relay_a. Use that name here, target a door and choose On in triggerstate."]
+      "en": ["Relays a signal with a chosen state.", "Set the button’s target to relay_a. On the relay, set targetname to relay_a, enter the door name in target and choose On for triggerstate."]
     },
     "weapon_357": {
       "group": "物品",
@@ -1227,7 +1227,7 @@
       "group": "移动机构",
       "fields": ["target"],
       "zh-CN": ["指定驾驶载具时玩家需要站立的区域。", "让控制区包住驾驶位，target 填 func_vehicle 的 targetname。检查玩家身体能否进入。"],
-      "en": ["Defines the driver position in a vehicle.", "Cover the driver seat and set target to the func_vehicle name. Leave room for the player."]
+      "en": ["Defines the area where the driver must stand to control the vehicle.", "Enclose the driving position and set target to the targetname of func_vehicle. Check that a player can fit inside the controls."]
     },
     "func_vip_safetyzone": {
       "group": "区域",

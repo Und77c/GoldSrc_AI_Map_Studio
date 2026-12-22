@@ -10,6 +10,8 @@ Ctrl+S saves the current MAP after backing it up as `123.map.bak`. Further backu
 
 Under **F2 → Miscellaneous → Backup**, choose how many MAP and WAD backups to keep. Each original file keeps its own history. The default is five backups per file. Set 0 for unlimited backups. After a successful update GAMS removes the oldest backups it recorded. Manual and untracked files are kept. This setting is independent of autosave.
 
+An unchanged MAP needs no new backup. If the backup fails or the file changed outside GAMS, saving stops and the draft stays open. To restore an older copy, copy the desired backup to a new .map file before opening it. The numbered suffix can be reused. Each limit takes effect on the next successful backup of that file. Modified backups are preserved and locked files are retried later.
+
 **Compile a map.** Run Map opens the same F9 dialog from File or Build. See the [Compiler guide](compiler.md) for stage and input options.
 
 ## Tools
