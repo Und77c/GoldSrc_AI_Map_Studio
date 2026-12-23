@@ -32,6 +32,7 @@ class AssetManager;
 class ResourceBrowser;
 class MapEditor;
 class MapWorkspace;
+struct GraphCopy;
 enum class CompileAction;
 struct BuildHistoryRow {
     QString directory, started, status, profile;
@@ -76,7 +77,9 @@ class Window final : public QMainWindow {
     QString autosavedHash, autosavedDirectory, autosavedPath;
     void configureAutosave();
     void showEntityReport();
-    void showMapProperties(int entity);
+    void showEntityGraph();
+    std::shared_ptr<const GraphCopy> graphClipboard;
+    bool showMapProperties(int entity, QWidget* parent = nullptr);
     void showOperationStatistics();
     void recordOperation(const QString& operation);
 
@@ -111,7 +114,7 @@ class Window final : public QMainWindow {
     void restoreHistorySettings(bool rerun);
     void configureEditorBuild();
     void showConfiguration(bool compilerPage, const QString& toolPage = {});
-    void applyAppearance();
+    static void applyAppearance(const QSettings& preferences);
     void changeDisplayLanguage(const QString& code);
     void refreshReportLabels();
     void showReportPage();

@@ -175,6 +175,67 @@ Result<bool> MapDraft::removeEntity(int id) {
     publish(std::move(next),nextId_,point ? "remove_point" : "remove_entity");
     return true;
 }
+Result<bool> MapDraft::removeGraphEntities(quint64 expected, const QSet<int>& ids, bool keepBrushes,
+                                           const QList<PairEdit>& references) {
+    if (expected != revision() || ids.isEmpty())
+        return reject("草稿已变化，请重新执行操作。");
+    BrushKeys toWorld;
+    QSet<int> erase;
+    bool hasSolids = false;
+    for (int id : ids) {
+        if (!editable(id)) return reject("无效的实体。", id);
+        const auto& node = document().entities().at(rowOfEntity(id));
+        if (node.region != MapRegion::Known || firstValue(id,"classname").compare("worldspawn",Qt::CaseInsensitive)==0 ||
+            std::any_of(node.brushes.cbegin(), node.brushes.cend(), [](const MapBrush& b) { return b.region != MapRegion::Known; }))
+            return reject("不能删除世界实体或结构不完整的实体。", id);
+        hasSolids |= !node.brushes.isEmpty();
+        if (keepBrushes && !node.brushes.isEmpty()) {
+            for (int i = 0; i < node.brushes.size(); ++i) toWorld.insert({id, i});
+        } else erase.insert(id);
+    }
+    auto staged = forkForBrushEdit();
+    if (!references.isEmpty()) {
+        for (const auto& edit : references)
+            if (edit.action != PairAction::Remove || ids.contains(edit.entityId))
+                return reject("无效的引用字段。");
+        const auto cleaned = staged->apply(expected, references);
+        if (!cleaned) return cleaned.error();
+    }
+    if (!toWorld.isEmpty()) {
+        const auto moved = staged->convertBrushes(toWorld, "worldspawn");
+        if (!moved) return moved.error();
+    }
+    // Rebuild the survivor ID tables in source order. Parse once for the whole
+    // set, including non-contiguous rows and intervening world conversions.
+    auto& next = staged->current_;
+    if (!erase.isEmpty()) {
+        MapReplacements changes;
+        QList<int> survivors;
+        QList<QList<PairId>> fields;
+        for (int row=0; row < next.entityIds.size(); ++row) {
+            const int id = next.entityIds.at(row);
+            if (erase.contains(id)) {
+                const auto span = next.document.entities().at(row).span;
+                changes.insert(span.begin, {span, {}});
+            } else {
+                survivors << id;
+                fields.append(next.ids.at(row));
+            }
+        }
+        auto bytes = rewriteMapSpans(next.document.originalBytes(), 0, changes);
+        if (!bytes) return bytes.error();
+        auto parsed = MapDocument::parse(bytes.value());
+        if (!parsed || parsed.value().entities().size() != survivors.size() ||
+            !sameDiagnostics(next.document, parsed.value()))
+            return reject("删除会改变其他实体的边界。");
+        next = {parsed.value(), std::move(fields), std::move(survivors)};
+    }
+    if (next.entityIds.size() + ids.size() != current_.entityIds.size())
+        return reject("删除会改变其他实体的边界。");
+    publish(std::move(next), staged->nextId_, !toWorld.isEmpty() ? "convert_brush" :
+            hasSolids ? "remove_entity" : "remove_point");
+    return true;
+}
 Result<PointStamp> PointStamp::read(const QByteArray& raw) {
     auto parsed = MapDocument::parse(raw);
     if (!parsed || parsed.value().region() != MapRegion::Known || parsed.value().entities().size() != 1)

@@ -36,10 +36,11 @@ class ShapeLibrary {
     QList<ShapeEntry> quickEntries() const;
     QList<ShapeCategory> categories() const;
     QStringList savedNames(const QString& category = {}) const;
+    Result<bool> removeSavedKit(const QString& name) const;
     Result<bool> save(QString name, const MapDraft&, const BrushKeys&, const QString& category = {}) const;
     Result<bool> saveFragment(QString name, const BrushClipboard&, const QString& category = {},
                               TerrainKind kind = TerrainKind::Auto) const;
-    struct StoredShape { QByteArray bytes; TerrainKind kind; };
+    struct StoredShape { QByteArray bytes; TerrainKind kind; QByteArray kitMetadata; };
     Result<StoredShape> storedShape(QString name, const QString& category = {}) const;
     Result<QByteArray> readEntry(QString name, const QString& category = {}) const;
     Result<BrushClipboard> load(QString name, const QString& category = {}) const;

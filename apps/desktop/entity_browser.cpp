@@ -1,6 +1,7 @@
 #include "entity_browser.h"
 #include "bsp_assets.h"
 #include "bsp_page.h"
+#include "bsp_report.h"
 #include "bsp_transfer.h"
 #include "bsp_view.h"
 #include "ui_language.h"
@@ -9,6 +10,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
+#include <QComboBox>
 #include <QDockWidget>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -16,8 +18,11 @@
 #include <QHeaderView>
 #include <QKeyEvent>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QMimeData>
+#include <QPlainTextEdit>
 #include <QPushButton>
 #include <QShortcut>
 #include <QSignalBlocker>
@@ -26,8 +31,11 @@
 #include <QStatusBar>
 #include <QTextDocument>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVBoxLayout>
+#include <QWidgetAction>
 #include <QtConcurrentRun>
+#include <algorithm>
 #include <cmath>
 
 namespace gams {
@@ -95,17 +103,40 @@ void browseTextures(QWidget* parent, const BspTextures& textures) {
     dialog.exec();
 }
 
+void addFlightSpeed(QBoxLayout* options, BspView* view) {
+    auto* speed = new QSpinBox;
+    speed->setObjectName("bspFlightSpeed");
+    speed->setAccessibleName(uiText("飞行速度"));
+    speed->setToolTip(uiText("WASD 和 Q/E 的移动速度，单位为地图单位/秒。默认 320，按住 Shift 加速。"));
+    speed->setRange(BspView::minFlightSpeed, BspView::maxFlightSpeed);
+    speed->setSingleStep(32);
+    speed->setSuffix(" u/s");
+    speed->setValue(BspView::defaultFlightSpeed);
+    userPreferences::rememberNumber(*speed, "editor/bsp/flightSpeed");
+    view->setFlightSpeed(speed->value());
+    QObject::connect(speed, &QSpinBox::valueChanged, view, &BspView::setFlightSpeed);
+    auto* speedLabel = new QLabel(uiText("飞行速度"));
+    speedLabel->setBuddy(speed);
+    speedLabel->setToolTip(speed->toolTip());
+    auto* movement = new QHBoxLayout;
+    movement->addWidget(speedLabel);
+    movement->addWidget(speed);
+    options->addLayout(movement);
+}
+
 void addTextureTools(QHBoxLayout* bar, BspView* view, const QString& path, const BspProfile& profile,
-                     const QJsonArray& records, const std::function<void()>& refreshFields) {
+                     const QJsonArray& records, const std::function<void()>& refreshFields,
+                     QBoxLayout* options = nullptr) {
+    if (!options) options = bar;
     auto* textured = new QCheckBox(uiText("纹理"));
     textured->setObjectName("bspTextured");
     textured->setChecked(true);
-    bar->addWidget(textured);
+    options->addWidget(textured);
     QObject::connect(textured, &QCheckBox::toggled, view, &BspView::setTextured);
     auto* names = new QCheckBox(uiText("实体名称"));
     names->setObjectName("bspLabels");
     names->setChecked(true);
-    bar->addWidget(names);
+    options->addWidget(names);
     QObject::connect(names, &QCheckBox::toggled, view, &BspView::setLabelsVisible);
     auto* distance = new QSpinBox;
     distance->setObjectName("bspLabelDistance");
@@ -121,8 +152,10 @@ void addTextureTools(QHBoxLayout* bar, BspView* view, const QString& path, const
     auto* caption = new QLabel(uiText("距离"));
     caption->setBuddy(distance);
     caption->setToolTip(distance->toolTip());
-    bar->addWidget(caption);
-    bar->addWidget(distance);
+    auto* range = new QHBoxLayout;
+    range->addWidget(caption);
+    range->addWidget(distance);
+    options->addLayout(range);
     auto* pvs = new QCheckBox("PVS");
     pvs->setObjectName("bspPvs");
     pvs->setEnabled(view->hasPvs());
@@ -131,12 +164,19 @@ void addTextureTools(QHBoxLayout* bar, BspView* view, const QString& path, const
     if (view->hasPvs()) userPreferences::remember(*pvs,"editor/bsp/pvs");
     view->setPvs(pvs->isChecked());
     QObject::connect(pvs,&QCheckBox::toggled,view,&BspView::setPvs);
-    bar->addWidget(pvs);
+    options->addWidget(pvs);
     auto* triggers = new QCheckBox(uiText("触发区域"));
     triggers->setObjectName("bspTriggers");
     triggers->setChecked(true);
-    bar->addWidget(triggers);
+    options->addWidget(triggers);
     QObject::connect(triggers, &QCheckBox::toggled, view, &BspView::setTriggersVisible);
+    auto* links = new QCheckBox(uiText("显示实体目标连线"));
+    links->setObjectName("bspTargetLinks");
+    links->setChecked(true);
+    userPreferences::remember(*links,"editor/bsp/targetLinks");
+    view->setTargetLinksVisible(links->isChecked());
+    QObject::connect(links,&QCheckBox::toggled,view,&BspView::setTargetLinksVisible);
+    options->addWidget(links);
     auto* open = new QPushButton(uiText("加载 WAD…"));
     open->setObjectName("bspLoadWad");
     open->setAutoDefault(false);
@@ -225,6 +265,9 @@ EntityBrowser::EntityBrowser(QWidget* parent) : QDialog(parent) {
     identity.setWordWrap(true);
     identity.setObjectName("entityIdentity");
     layout->addWidget(&identity);
+    auto* count = new QLabel;
+    count->setObjectName("bspEntityCount");
+    layout->addWidget(count);
     auto* tools = new QHBoxLayout;
     layout->addLayout(tools);
     auto* search = new QLineEdit;
@@ -236,27 +279,8 @@ EntityBrowser::EntityBrowser(QWidget* parent) : QDialog(parent) {
     copy->setAutoDefault(false);
     tools->addWidget(copy);
     connect(copy, &QPushButton::clicked, this, &EntityBrowser::copyEntities);
-    connect(search, &QLineEdit::textChanged, this, [this](const QString& query) {
-        int first = -1;
-        for (int i = 0; i < entities.count(); ++i) {
-            auto* item = entities.item(i);
-            bool match = item->text().contains(query, Qt::CaseInsensitive);
-            if (!match) {
-                for (const auto& entry : records.at(i).toObject().value("pairs").toArray()) {
-                    const auto pair = entry.toArray();
-                    if (bspDisplayField(pair.at(0).toString()).contains(query, Qt::CaseInsensitive) ||
-                        bspDisplayField(pair.at(1).toString()).contains(query, Qt::CaseInsensitive)) {
-                        match = true;
-                        break;
-                    }
-                }
-            }
-            item->setHidden(!match);
-            if (match && first < 0)
-                first = i;
-        }
-        entities.setCurrentRow(first, QItemSelectionModel::ClearAndSelect);
-    });
+    search->setClearButtonEnabled(true);
+    connect(search, &QLineEdit::textChanged, this, &EntityBrowser::filterEntities);
     auto* split = new QSplitter(this);
     layout->addWidget(split);
     entities.setObjectName("entityList");
@@ -268,7 +292,11 @@ EntityBrowser::EntityBrowser(QWidget* parent) : QDialog(parent) {
     split->addWidget(&entities);
     auto* details = new QWidget(split);
     auto* pane = new QVBoxLayout(details);
-    pane->addWidget(new QLabel(uiText("实体属性"), details));
+    auto* heading = new QLabel(uiText("实体属性"), details);
+    heading->setObjectName("bspPropertyTitle");
+    heading->setTextFormat(Qt::PlainText);
+    heading->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    pane->addWidget(heading);
     properties.setObjectName("entityProperties");
     properties.setColumnCount(3);
     properties.setHorizontalHeaderLabels({uiText("字段"), uiText("值"), uiText("引用")});
@@ -279,7 +307,29 @@ EntityBrowser::EntityBrowser(QWidget* parent) : QDialog(parent) {
     properties.setSelectionMode(QAbstractItemView::SingleSelection);
     properties.horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
     properties.horizontalHeader()->setSectionResizeMode(2, QHeaderView::ResizeToContents);
-    pane->addWidget(&properties, 2);
+    pane->addWidget(&properties, 3);
+    auto* caption = new QLabel(uiText("属性值"), details);
+    caption->setTextFormat(Qt::PlainText);
+    caption->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    pane->addWidget(caption);
+    auto* value = new QPlainTextEdit(details);
+    value->setObjectName("bspPropertyValue");
+    value->setAccessibleName(uiText("属性值"));
+    value->setReadOnly(true);
+    value->setTabChangesFocus(true);
+    value->setFixedHeight(3 * value->fontMetrics().lineSpacing() + 12);
+    caption->setBuddy(value);
+    pane->addWidget(value);
+    connect(properties.model(), &QAbstractItemModel::modelReset, value, [caption, value] {
+        caption->setText(uiText("属性值"));
+        value->clear();
+    });
+    connect(&properties, &QTableWidget::currentCellChanged, value, [this, caption, value](int row) {
+        const auto* key = properties.item(row, 0);
+        caption->setText(key ? uiText("属性值") + "   ·   " + key->text() : uiText("属性值"));
+        const auto* item = properties.item(row, 1);
+        value->setPlainText(item ? item->text() : QString{});
+    });
     pane->addWidget(new QLabel(uiText("所选字段的引用关系"), details));
     links.setObjectName("entityLinks");
     pane->addWidget(&links, 1);
@@ -290,6 +340,20 @@ EntityBrowser::EntityBrowser(QWidget* parent) : QDialog(parent) {
     feedback.setStyleSheet("QLabel { color: palette(text); font-weight: bold; }");
     layout->addWidget(&feedback);
     connect(&entities, &QListWidget::currentRowChanged, this, &EntityBrowser::showProperties);
+    connect(&entities, &QListWidget::currentRowChanged, heading, [this, heading](int row) {
+        const auto* item = entities.item(row);
+        heading->setText(item ? item->text() : uiText("实体属性"));
+        heading->setToolTip(Qt::convertFromPlainText(heading->text()));
+    });
+    auto syncSelection = [this] {
+        if (!view) return;
+        QSet<int> rows;
+        for (auto* item : entities.selectedItems())
+            if (!item->isHidden()) rows.insert(entities.row(item));
+        view->select(entities.currentRow(),rows);
+    };
+    connect(&entities,&QListWidget::currentRowChanged,this,syncSelection);
+    connect(&entities,&QListWidget::itemSelectionChanged,this,syncSelection);
     connect(&entities, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
         if (!view)
             return;
@@ -307,52 +371,191 @@ EntityBrowser::EntityBrowser(QWidget* parent) : QDialog(parent) {
     });
 }
 
-BspPage::BspPage(const QString& file, const BspSource& source, const BspProfile& profile, QWidget* parent)
+void EntityBrowser::filterEntities() {
+    const auto query = findChild<QLineEdit*>("bspSearch")->text();
+    const auto* classes = findChild<QComboBox*>("bspClassFilter");
+    const auto cls = classes ? classes->currentData().toString() : QString{};
+    const auto key = classes ? findChild<QLineEdit*>("bspKey")->text() : QString{};
+    const auto value = classes ? findChild<QLineEdit*>("bspValue")->text() : QString{};
+    const bool partial = !classes || findChild<QCheckBox*>("bspPartial")->isChecked();
+    const bool invert = classes && findChild<QCheckBox*>("bspInvert")->isChecked();
+    const auto matches = [partial](const QString& text, const QString& pattern) {
+        return pattern.isEmpty() || (partial ? text.contains(pattern,Qt::CaseInsensitive)
+                                             : text.compare(pattern,Qt::CaseInsensitive)==0);
+    };
+    int first = -1, shown = 0;
+    for (int i = 0; i < entities.count(); ++i) {
+        const auto record = records.at(i).toObject();
+        auto* item = entities.item(i);
+        bool found = item->text().contains(query,Qt::CaseInsensitive);
+        bool pairMatch = key.isEmpty() && value.isEmpty();
+        if (!found || !pairMatch) {
+            for (const auto& entry : record.value("pairs").toArray()) {
+                const auto pair = entry.toArray();
+                const auto k = bspDisplayField(pair.at(0).toString());
+                const auto v = bspDisplayField(pair.at(1).toString());
+                found |= k.contains(query,Qt::CaseInsensitive) || v.contains(query,Qt::CaseInsensitive);
+                // A key and its value must belong to the same pair, even for repeated keys.
+                pairMatch |= matches(k,key) && matches(v,value);
+                if (found && pairMatch) break;
+            }
+        }
+        const bool match = found && (cls.isEmpty() || record.value("classname").toString()==cls) &&
+                           ((key.isEmpty() && value.isEmpty()) || pairMatch != invert);
+        item->setHidden(!match);
+        if (match) {
+            if (first < 0) first = i;
+            ++shown;
+        }
+    }
+    findChild<QLabel*>("bspEntityCount")->setText(uiText("显示 %1 / 共 %2 个实体").arg(shown).arg(entities.count()));
+    entities.setCurrentRow(first,QItemSelectionModel::ClearAndSelect);
+}
+
+void EntityBrowser::clearFilters() {
+    auto* search = findChild<QLineEdit*>("bspSearch");
+    if (auto* classes = findChild<QComboBox*>("bspClassFilter")) {
+        auto* key = findChild<QLineEdit*>("bspKey");
+        auto* value = findChild<QLineEdit*>("bspValue");
+        auto* invert = findChild<QCheckBox*>("bspInvert");
+        const QSignalBlocker a(classes), b(key), c(value), d(invert), e(search);
+        classes->setCurrentIndex(0);
+        key->clear();
+        value->clear();
+        invert->setChecked(false);
+        search->clear();
+    } else {
+        search->clear();
+        return;
+    }
+    filterEntities();
+}
+
+void EntityBrowser::setupReport() {
+    identity.hide();
+    auto* column = static_cast<QVBoxLayout*>(layout());
+    column->setContentsMargins(10,5,10,10);
+    column->setSpacing(7);
+    auto* split = findChild<QSplitter*>();
+    auto* details = split->widget(1);
+    details->layout()->setContentsMargins(0,0,0,0);
+    details->hide();
+    properties.setColumnWidth(0,146);
+    properties.verticalHeader()->setDefaultSectionSize(25);
+    entities.setToolTip(uiText("单击选择，双击定位，Ctrl+C 复制。"));
+    entities.setUniformItemSizes(true);
+    entities.setTextElideMode(Qt::ElideMiddle);
+    entities.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* count = findChild<QLabel*>("bspEntityCount");
+    auto* toggle = new QPushButton(uiText("实体属性"));
+    toggle->setObjectName("bspDetails");
+    toggle->setAutoDefault(false);
+    toggle->setCheckable(true);
+    auto* heading = new QHBoxLayout;
+    column->removeWidget(count);
+    heading->addWidget(count,1);
+    heading->addWidget(toggle);
+    column->insertLayout(1,heading);
+    auto* filters = new QWidget;
+    auto* fields = new QVBoxLayout(filters);
+    fields->setContentsMargins(0,0,0,0);
+    auto* classes = new QComboBox;
+    classes->setObjectName("bspClassFilter");
+    classes->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Fixed);
+    classes->addItem(uiText("全部类名"));
+    QSet<QString> names;
+    for (const auto& record : records) names.insert(record.toObject().value("classname").toString());
+    auto sorted = names.values();
+    sorted.sort(Qt::CaseInsensitive);
+    for (const auto& name : sorted) if (!name.isEmpty()) classes->addItem(name,name);
+    fields->addWidget(classes);
+    auto* pair = new QHBoxLayout;
+    auto field = [&](const char* id, const QString& text) {
+        auto* entry = new QLineEdit;
+        entry->setObjectName(id);
+        entry->setPlaceholderText(text);
+        entry->setClearButtonEnabled(true);
+        connect(entry,&QLineEdit::textChanged,this,&EntityBrowser::filterEntities);
+        pair->addWidget(entry,1);
+    };
+    field("bspKey",uiText("属性名"));
+    pair->addWidget(new QLabel("="));
+    field("bspValue",uiText("属性值"));
+    fields->addLayout(pair);
+    auto* flags = new QHBoxLayout;
+    auto* partial = new QCheckBox(uiText("部分匹配"));
+    partial->setObjectName("bspPartial");
+    partial->setChecked(true);
+    auto* invert = new QCheckBox(uiText("排除匹配"));
+    invert->setObjectName("bspInvert");
+    flags->addWidget(partial);
+    flags->addWidget(invert);
+    flags->addStretch();
+    auto* clear = new QPushButton(uiText("清除筛选"));
+    clear->setAutoDefault(false);
+    clear->setObjectName("bspResetFilters");
+    flags->addWidget(clear);
+    fields->addLayout(flags);
+    column->insertWidget(column->indexOf(split)+1,filters);
+    column->setStretch(column->indexOf(split),1);
+    connect(toggle,&QPushButton::toggled,this,[this,filters,details,toggle](bool on) {
+        if (auto* report = dynamic_cast<BspReport*>(parentWidget())) report->setDetails(on);
+        entities.setVisible(!on);
+        filters->setVisible(!on);
+        details->setVisible(on);
+        toggle->setText(on ? uiText("实体列表") : uiText("实体属性"));
+    });
+    connect(classes,&QComboBox::currentIndexChanged,this,&EntityBrowser::filterEntities);
+    connect(partial,&QCheckBox::toggled,this,&EntityBrowser::filterEntities);
+    connect(invert,&QCheckBox::toggled,this,&EntityBrowser::filterEntities);
+    connect(clear,&QPushButton::clicked,this,&EntityBrowser::clearFilters);
+}
+
+BspPage::BspPage(const QString& file, const BspSource& source, const BspProfile& profile, QWidget* parent,
+                 QString shapeLibraryDirectory)
     : QMainWindow(parent, Qt::Widget), path(file) {
     setWindowFlags(Qt::Widget);
     setObjectName("bspPage");
     const auto title = QFileInfo(path).fileName() + " · " + uiText("BSP 只读");
     setWindowTitle(studioTitle() + " - [" + title + "]");
-    auto* dock = new QDockWidget(uiText("对象与属性"), this);
-    dock->setObjectName("bspEntitiesDock");
-    dock->setAllowedAreas(Qt::RightDockWidgetArea | Qt::LeftDockWidgetArea);
-    dock->setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable);
+    perspective = new BspView(source,nullptr);
+    auto* dock = new BspReport(perspective);
     auto* panel = new EntityBrowser(dock);
     panel->setWindowFlags(Qt::Widget);
     panel->setObjectName("bspBrowser");
-    panel->identity.hide();
-    panel->setMinimumWidth(286);
-    panel->properties.setColumnWidth(0, 82);
-    panel->entities.setToolTip(uiText("单击选择，双击定位，Ctrl+C 复制。"));
-    auto* fields = panel->findChild<QSplitter*>();
-    fields->setOrientation(Qt::Vertical);
-    fields->setSizes({210, 380});
-    panel->layout()->setContentsMargins(4, 4, 4, 4);
     dock->setWidget(panel);
-    addDockWidget(Qt::RightDockWidgetArea, dock);
-    resizeDocks({dock}, {310}, Qt::Horizontal);
+    connect(dock->toggle,&QAction::toggled,this,[this,dock](bool show) {
+        dock->setVisible(show && normalLayout.isEmpty());
+        if (!show) perspective->setFocus();
+    });
 
-    const auto pick = [panel](int row, bool add) {
-        auto& list = panel->entities;
-        if (list.item(row)->isHidden())
-            panel->findChild<QLineEdit*>("bspSearch")->clear();
-        list.setCurrentRow(row, add ? QItemSelectionModel::Toggle : QItemSelectionModel::ClearAndSelect);
-        list.scrollToItem(list.item(row));
-    };
-    panel->view = perspective = new BspView(source, nullptr);
-    perspective->picked = pick;
-    auto* copy = new QShortcut(QKeySequence::Copy, perspective);
-    copy->setContext(Qt::WidgetShortcut);
-    connect(copy, &QShortcut::activated, panel, &EntityBrowser::copyEntities);
+    panel->setupBspSelection(perspective, shapeLibraryDirectory);
     layout = new ViewportLayout(perspective, this);
     setCentralWidget(layout);
     layout->setDocumentTitle(title, false);
     panel->setGraph(source.graph);
+    panel->setupReport();
     dock->setToolTip(source.graph.value("bsp_sha256").toString());
 
     auto* toolbar = addToolBar(uiText("BSP 只读"));
     toolbar->setObjectName("bspViewTools");
     toolbar->setFloatable(false);
+    toolbar->setMovable(false);
+    toolbar->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    toolbar->setStyleSheet(R"(
+        QToolBar { background:#1a2029; border:0; spacing:6px; padding:3px 6px; }
+        QToolBar QLabel { color:#bdcede; }
+        QToolBar QPushButton, QToolBar QToolButton { background:#273648; color:#e3edf9;
+            padding:5px 10px; border:0; border-radius:3px; }
+        QToolBar QToolButton::menu-indicator { width:0; }
+        QToolBar QPushButton:hover, QToolBar QToolButton:hover { background:#354b65; }
+        QToolBar QPushButton:checked, QToolBar QToolButton:checked { background:#235781; color:white; }
+    )");
+    toolbar->addAction(dock->toggle);
+    auto* graph = toolbar->addAction(uiText("实体关联图"), panel, [panel, shapeLibraryDirectory] {
+        panel->showBspGraph(shapeLibraryDirectory);
+    });
+    graph->setObjectName("bspEntityGraph");
     auto* controls = new QWidget;
     auto* line = new QHBoxLayout(controls);
     line->setContentsMargins(2, 0, 2, 0);
@@ -361,7 +564,26 @@ BspPage::BspPage(const QString& file, const BspSource& source, const BspProfile&
     fly->setObjectName("bspFreeFlight");
     fly->setCheckable(true);
     line->addWidget(fly);
-    addTextureTools(line, perspective, path, profile, panel->records, [panel] { panel->refreshFieldHints(); });
+    auto* display = new QToolButton;
+    display->setObjectName("bspDisplayOptions");
+    display->setText(uiText("显示选项")+"  ▾");
+    display->setPopupMode(QToolButton::InstantPopup);
+    auto* menu = new QMenu(display);
+    menu->setStyleSheet("QMenu { background:#182334; border:1px solid #34485d; }"
+                        "QCheckBox, QLabel { color:#edf4ff; }"
+                        "QCheckBox:disabled { color:#8899ab; }"
+                        "QSpinBox { background:#243950; color:white; min-height:24px; min-width:78px; }");
+    auto* options = new QWidgetAction(menu);
+    auto* settings = new QWidget;
+    auto* switches = new QVBoxLayout(settings);
+    switches->setContentsMargins(14,12,14,12);
+    switches->setSpacing(10);
+    options->setDefaultWidget(settings);
+    menu->addAction(options);
+    display->setMenu(menu);
+    line->addWidget(display);
+    addTextureTools(line, perspective, path, profile, panel->records, [panel] { panel->refreshFieldHints(); },switches);
+    addFlightSpeed(switches, perspective);
     auto* windowMenu = menuBar()->addMenu(uiText("窗口(&W)"));
     auto command = [&](const QString& text, const QString& id, QKeySequence shortcut, auto callback) {
         auto* action = windowMenu->addAction(text, shortcut, this, callback);
@@ -374,24 +596,37 @@ BspPage::BspPage(const QString& file, const BspSource& source, const BspProfile&
     command(uiText("最大化 / 还原地图窗口"), "toggleMapWindow", {}, [this] { layout->toggleMapWindow(); });
     command(uiText("全屏"), "fullScreenLayout", QKeySequence(Qt::Key_F11),
             [this] { window()->setWindowState(window()->windowState() ^ Qt::WindowFullScreen); });
-    windowMenu->addAction(dock->toggleViewAction());
+    windowMenu->addAction(dock->toggle);
+    windowMenu->addAction(graph);
     windowMenu->addAction(toolbar->toggleViewAction());
-    toolbar->addSeparator();
-    toolbar->addAction(dock->toggleViewAction());
     fly->setToolTip(uiText("WASD 移动，Q 降 E 升，Shift 加速，右键拖动转向，滚轮前后移动，Esc 退出自由浏览。"));
     connect(fly, &QPushButton::toggled, perspective, &BspView::setFreeFlight);
+    perspective->flightStarted = [fly] { fly->setChecked(true); };
     statusBar()->setSizeGripEnabled(false);
+    statusBar()->setStyleSheet("QStatusBar { background:#161c24; } QStatusBar::item { border:0; }"
+                              "QLabel { color:#e1ecfa; padding:2px 8px; }");
     auto* position = new QLabel;
     position->setObjectName("bspCameraStatus");
     position->setTextFormat(Qt::PlainText);
     statusBar()->addWidget(position);
+    auto* legend = new QLabel;
+    legend->setObjectName("bspLinkLegend");
+    auto key = [](TargetLine::Kind kind, const QString& text) {
+        return QString("<span style='color:%1'>%2</span>").arg(QColor(TargetLine::colorFor(kind)).name(),
+                                                               text.toHtmlEscaped());
+    };
+    legend->setText(key(TargetLine::Incoming,uiText("上游"))+" &nbsp; "+
+                    key(TargetLine::Outgoing,uiText("下游"))+" &nbsp; "+key(TargetLine::Both,uiText("双向")));
+    legend->hide();
+    statusBar()->addWidget(legend);
     auto* selected = new QLabel;
     selected->setObjectName("bspSelectionStatus");
     selected->setTextFormat(Qt::PlainText);
     selected->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
     selected->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     statusBar()->addPermanentWidget(selected, 1);
-    perspective->status = [position, selected, title](const EditorCamera& c, const QString& entity) {
+    perspective->status = [this, position, selected, legend, title](const EditorCamera& c, const QString& entity) {
+        legend->setVisible(!perspective->targetLinks().visible.isEmpty());
         position->setText(QString("Origin   %1  %2  %3      Angles   %4  %5  0")
                               .arg(qRound(c.eye.x()))
                               .arg(qRound(c.eye.y()))
@@ -409,12 +644,14 @@ BspPage::BspPage(const QString& file, const BspSource& source, const BspProfile&
 void BspPage::setCompact(bool enabled) {
     if (enabled && normalLayout.isEmpty()) {
         normalLayout = saveState();
-        findChild<QDockWidget*>("bspEntitiesDock")->hide();
+        perspective->findChild<QDockWidget*>("bspEntitiesDock")->hide();
         findChild<QToolBar*>("bspViewTools")->hide();
         perspective->setFocus();
     } else if (!enabled && !normalLayout.isEmpty()) {
         restoreState(normalLayout);
         normalLayout.clear();
+        auto* report = perspective->findChild<QDockWidget*>("bspEntitiesDock");
+        report->setVisible(report->findChild<QAction*>("bspToggleReport")->isChecked());
     }
 }
 
@@ -429,27 +666,22 @@ Result<EntityBrowser*> EntityBrowser::openBsp(QWidget* parent, const QString& pa
     browser->setWindowTitle(QFileInfo(path).fileName() + " · " + uiText("BSP 实体浏览器"));
     auto* split = browser->findChild<QSplitter*>();
     auto* view = new BspView(loaded.value(), split);
-    browser->view = view;
+    browser->setupBspSelection(view);
     browser->entities.setToolTip(uiText("单击选择，双击定位，Ctrl+C 复制。"));
     split->insertWidget(1, view);
     split->setSizes({220, 480, 350});
-    view->picked = [browser](int row, bool add) {
-        auto& list = browser->entities;
-        if (list.item(row)->isHidden())
-            browser->findChild<QLineEdit*>("bspSearch")->clear();
-        list.setCurrentRow(row, add ? QItemSelectionModel::Toggle : QItemSelectionModel::ClearAndSelect);
-        if (!browser->view->flying())
-            list.setFocus();
-    };
-    auto* copy = new QShortcut(QKeySequence::Copy, view);
-    copy->setContext(Qt::WidgetShortcut);
-    connect(copy, &QShortcut::activated, browser, &EntityBrowser::copyEntities);
     auto* bar = new QHBoxLayout;
     auto* free = new QPushButton(uiText("自由浏览"));
     free->setObjectName("bspFreeFlight");
     free->setCheckable(true);
+    view->flightStarted = [free] { free->setChecked(true); };
     free->setAutoDefault(false);
     bar->addWidget(free);
+    auto* graph = new QPushButton(uiText("实体关联图"));
+    graph->setObjectName("bspEntityGraph");
+    graph->setAutoDefault(false);
+    connect(graph, &QPushButton::clicked, browser, [browser] { browser->showBspGraph(); });
+    bar->addWidget(graph);
     addTextureTools(bar, view, path, BspProfile::configured(), loaded.value().graph.value("records").toArray(),
                     [browser] { browser->refreshFieldHints(); });
     auto* fps = new BspFrameRate(browser);
@@ -464,7 +696,10 @@ Result<EntityBrowser*> EntityBrowser::openBsp(QWidget* parent, const QString& pa
                     : uiText("左键选实体，右键拖动视图，滚轮缩放。Ctrl 多选。"));
     });
     static_cast<QVBoxLayout*>(browser->layout())->insertLayout(2, bar);
-    static_cast<QVBoxLayout*>(browser->layout())->insertWidget(3, help);
+    auto* navigation = new QHBoxLayout;
+    navigation->addWidget(help, 1);
+    addFlightSpeed(navigation, view);
+    static_cast<QVBoxLayout*>(browser->layout())->insertLayout(3, navigation);
     browser->setGraph(loaded.value().graph);
     browser->resize(1120, 620);
     browser->show();
@@ -483,36 +718,118 @@ void EntityBrowser::keyPressEvent(QKeyEvent* event) {
     QDialog::keyPressEvent(event);
 }
 
+void EntityBrowser::setupBspSelection(BspView* perspective, const QString& shapeLibraryDirectory) {
+    view = perspective;
+    view->picked = [this](int row, bool add) {
+        auto* item = entities.item(row);
+        if (!item) return;
+        if (item->isHidden()) clearFilters();
+        entities.setCurrentRow(row, add ? QItemSelectionModel::Toggle : QItemSelectionModel::ClearAndSelect);
+        entities.scrollToItem(item);
+    };
+    view->entityMenu = [this, shapeLibraryDirectory](int row, QPoint global) {
+        // Clicking the world in 3D acts on the selection. The report can inspect worldspawn directly.
+        showBspEntityMenu(row > 0 ? row : -1, global, shapeLibraryDirectory);
+    };
+    entities.setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(&entities, &QListWidget::customContextMenuRequested, this, [this, shapeLibraryDirectory](QPoint pos) {
+        auto* item = entities.itemAt(pos);
+        if (item)
+            showBspEntityMenu(entities.row(item), entities.viewport()->mapToGlobal(pos), shapeLibraryDirectory);
+    });
+    auto* copy = new QShortcut(QKeySequence::Copy, view);
+    copy->setContext(Qt::WidgetShortcut);
+    connect(copy, &QShortcut::activated, this, &EntityBrowser::copyEntities);
+}
+
+void EntityBrowser::showBspEntityMenu(int row, QPoint globalPosition, const QString& shapeLibraryDirectory) {
+    // A click on the selection keeps the group. Empty space can also act on
+    // the current selection, including entities selected from the report.
+    if (row >= 0 && entities.item(row) && !entities.item(row)->isSelected())
+        view->picked(row, false);
+    QSet<int> rows;
+    for (auto* item : entities.selectedItems()) {
+        const int id = entities.row(item);
+        if (id > 0 && !item->isHidden()) rows.insert(id);
+    }
+    if (row < 0) {
+        if (rows.isEmpty()) return;
+        row = rows.contains(entities.currentRow()) ? entities.currentRow()
+                                                  : *std::min_element(rows.cbegin(), rows.cend());
+    }
+    QMenu menu(view);
+    menu.setObjectName("bspEntityMenu");
+    auto* inspect = menu.addAction(uiText("实体属性…"));
+    inspect->setObjectName("bspEntityProperties");
+    if (row == 0) {
+        if (menu.exec(globalPosition) == inspect) showBspProperties(row);
+        return;
+    }
+    auto* graph = menu.addAction(uiText("实体关联图…"));
+    graph->setObjectName("bspOpenEntityGraph");
+    menu.addSeparator();
+    auto* save = menu.addAction(uiText("保存到实体仓库…"));
+    save->setObjectName("bspSaveKit");
+    auto* copy = menu.addAction(uiText("复制实体到 MAP") + "\tCtrl+C");
+    copy->setObjectName("bspCopySelected");
+    auto* chain = menu.addAction(uiText("复制整条关联链到 MAP"));
+    chain->setObjectName("bspCopyChain");
+    const auto* action = menu.exec(globalPosition);
+    if (action == inspect) showBspProperties(row);
+    if (action == graph) showBspGraph(shapeLibraryDirectory, row);
+    if (action == save) saveBspEntities(rows, shapeLibraryDirectory);
+    if (action == copy) copyRows(rows);
+    if (action == chain) copyBspChain(rows);
+}
+
+void EntityBrowser::showBspProperties(int row) {
+    if (!entities.item(row)) return;
+    entities.setCurrentRow(row, QItemSelectionModel::NoUpdate);
+    if (auto* toggle = findChild<QPushButton*>("bspDetails")) {
+        toggle->setChecked(true);
+        if (auto* report = dynamic_cast<BspReport*>(parentWidget())) report->reveal();
+    } else if (auto* split = findChild<QSplitter*>(); split && split->sizes().last() == 0) {
+        split->setSizes({220, 480, 350});
+    }
+    properties.setFocus(Qt::OtherFocusReason);
+}
+
+void EntityBrowser::showBspFeedback(const QString& message) {
+    feedback.setText(message);
+    for (auto* owner = parentWidget(); owner; owner = owner->parentWidget()) {
+        if (auto* page = dynamic_cast<BspPage*>(owner)) {
+            page->statusBar()->showMessage(message, 10000);
+            break;
+        }
+    }
+}
+
 void EntityBrowser::copyEntities() {
-    QList<int> rows;
-    for (int i = 0; i < entities.count(); ++i)
-        if (entities.item(i)->isSelected() && !entities.item(i)->isHidden())
-            rows.append(i);
-    if (rows.isEmpty()) {
+    QSet<int> rows;
+    for (auto* item : entities.selectedItems())
+        if (!item->isHidden()) rows.insert(entities.row(item));
+    copyRows(rows);
+}
+
+void EntityBrowser::copyRows(const QSet<int>& ids) {
+    if (ids.isEmpty()) {
         feedback.setText(uiText("请先选择实体。"));
         return;
     }
+    auto rows = ids.values();
+    std::sort(rows.begin(), rows.end());
     const auto result =
         bspSelection(records, rows, view ? &view->source() : nullptr, view ? &view->solids() : nullptr);
-    if (!result) {
-        feedback.setText(result.error().message);
-        for (auto* owner = parentWidget(); owner; owner = owner->parentWidget()) {
-            if (auto* page = dynamic_cast<BspPage*>(owner)) {
-                page->statusBar()->showMessage(result.error().message, 10000);
-                break;
-            }
-        }
-        return;
-    }
+    if (!result) return showBspFeedback(result.error().message);
     auto* mime = new QMimeData;
     mime->setData(bspEntitiesMime, result.value());
     QApplication::clipboard()->setMimeData(mime);
     const auto* stored = QApplication::clipboard()->mimeData();
     if (!stored || stored->data(bspEntitiesMime) != result.value()) {
-        feedback.setText(uiText("无法写入剪贴板。"));
+        showBspFeedback(uiText("无法写入剪贴板。"));
         return;
     }
-    feedback.setText(
+    showBspFeedback(
         uiText("已复制 %1 个实体。切回 MAP 按 Ctrl+V 原位粘贴。请检查同名目标和资源。").arg(rows.size()));
 }
 
@@ -547,6 +864,7 @@ void EntityBrowser::setGraph(const QJsonObject& graph) {
             }
         }
     }
+    findChild<QLabel*>("bspEntityCount")->setText(uiText("显示 %1 / 共 %2 个实体").arg(records.size()).arg(records.size()));
     entities.setCurrentRow(records.isEmpty() ? -1 : 0);
     if (records.isEmpty()) {
         showProperties(-1);
@@ -558,7 +876,7 @@ bool EntityBrowser::locate(const QString& sha256, int index) {
     if (digest.isEmpty() || sha256 != digest || index < 0 || index >= records.size())
         return false;
     if (entities.item(index)->isHidden())
-        findChild<QLineEdit*>("bspSearch")->clear();
+        clearFilters();
     entities.setCurrentRow(index);
     show();
     raise();
@@ -566,8 +884,6 @@ bool EntityBrowser::locate(const QString& sha256, int index) {
 }
 
 void EntityBrowser::showProperties(int index) {
-    if (view)
-        view->select(index);
     feedback.clear();
     const QHash<QString, QString> referenceStates{{"missing", uiText("缺失")},
                                                   {"dynamic", uiText("运行时目标")},

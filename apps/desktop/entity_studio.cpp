@@ -234,7 +234,7 @@ EntityStudio::EntityStudio(QWidget* parent) : QWidget(parent) {
         QString filter;
         auto path = QFileDialog::getOpenFileName(this, uiText("打开地图"), mapOpenDirectory(path_), mapOpenFilters(), &filter);
         if (!path.isEmpty() && !openBspIfSelected(this, path) && openMap(path, filter))
-            rememberOpenedMapDirectory(path);
+            rememberOpenedMap(path,filter);
     });
     connect(import, &QPushButton::clicked, this, [this] {
         auto path = QFileDialog::getOpenFileName(this, uiText("导入 GoldSrc FGD"), {}, "GoldSrc FGD (*.fgd)");

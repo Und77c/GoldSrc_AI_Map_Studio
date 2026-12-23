@@ -4479,6 +4479,66 @@ TEST(MapEditor, PointLinkMovesAnEntireFacetedCliffByItsCrest) {
     editor->undo(false);
     EXPECT_EQ(draft.document().originalBytes(),original);
 }
+TEST(MapEditor, GridCornerDragRoundsToOneDegreeInEachPlane) {
+    struct Plane { const char* view; int h, v; double angle; };
+    for (const auto plane : {Plane{"topView",0,1,1.2}, Plane{"frontView",0,2,-1.3},
+                             Plane{"sideView",1,2,59.8}}) {
+        SCOPED_TRACE(plane.view);
+        Window w;
+        w.resize(1440,900);
+        w.show();
+        QApplication::processEvents();
+        auto* editor = static_cast<MapEditor*>(w.centralWidget());
+        auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+        auto& draft = *studio->activeDraft();
+        ASSERT_TRUE(draft.addBox({-48,-32,-16},{48,32,16},"GRID"));
+        studio->refreshDraft();
+        QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"GAMS","test-grid-angle");
+        prefs.setValue("editor/grid/fixedRotation",true);
+        prefs.setValue("editor/grid/rotationStep",15);
+        editor->restoreConfiguration(prefs);
+        editor->frame();
+        auto* pane = editor->findChild<QWidget*>(plane.view);
+        ASSERT_TRUE(pane);
+        const auto original = draft.document().originalBytes();
+        const auto rev = draft.revision();
+        const auto before = brushCorners(BrushScene::build(draft).brushes.first());
+        const QVector3D half(48,32,16);
+        const QPointF center(pane->width()*.5,pane->height()*.5);
+        const auto corner = emptyFramePixel(pane,int(half[plane.h]),int(half[plane.v])) + QPoint(5,-5);
+        for (int i=0; i<2; ++i) QTest::mouseClick(pane,Qt::LeftButton,{},center.toPoint());
+        auto drag = [&](double degrees) {
+            QTest::mousePress(pane,Qt::LeftButton,{},corner);
+            QLineF ray(center,corner);
+            ray.setAngle(ray.angle()+degrees);
+            const auto pos = ray.p2();
+            QMouseEvent move(QEvent::MouseMove,pos,pane->mapToGlobal(pos),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(pane,&move);
+            EXPECT_EQ(draft.revision(),rev);
+            const auto folder = qEnvironmentVariable("GAMS_GRID_DEGREE_SHOTS");
+            if (!folder.isEmpty() && degrees==plane.angle)
+                EXPECT_TRUE(pane->grab().save(folder+"/"+plane.view+"-drag.png"));
+            QMouseEvent release(QEvent::MouseButtonRelease,pos,pane->mapToGlobal(pos),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+            QApplication::sendEvent(pane,&release);
+        };
+        drag(.4);
+        ASSERT_EQ(draft.revision(),rev);
+        drag(plane.angle);
+        ASSERT_EQ(draft.revision(),rev+1);
+        const auto after = brushCorners(BrushScene::build(draft).brushes.first());
+        const double radians = qDegreesToRadians(std::round(plane.angle));
+        for (auto p : before) {
+            const auto h = p[plane.h], v = p[plane.v];
+            p[plane.h] = float(h*std::cos(radians)-v*std::sin(radians));
+            p[plane.v] = float(h*std::sin(radians)+v*std::cos(radians));
+            EXPECT_TRUE(std::any_of(after.cbegin(),after.cend(),[&](auto q){return (p-q).length()<.01f;}));
+        }
+        const auto folder = qEnvironmentVariable("GAMS_GRID_DEGREE_SHOTS");
+        if (!folder.isEmpty()) EXPECT_TRUE(pane->grab().save(folder+"/"+plane.view+"-result.png"));
+        editor->undo(false);
+        EXPECT_EQ(draft.document().originalBytes(),original);
+    }
+}
 TEST(MapEditor, RepeatedGridClicksCycleHandlesAndTransformInEachPlane) {
     struct Plane { const char* view; int h, v; };
     for (const auto plane : {Plane{"topView",0,1}, Plane{"frontView",0,2}, Plane{"sideView",1,2}}) {
@@ -4516,10 +4576,10 @@ TEST(MapEditor, RepeatedGridClicksCycleHandlesAndTransformInEachPlane) {
         const auto turnCursor = pane->cursor();
         ASSERT_EQ(turnCursor.shape(), Qt::BitmapCursor);
         ASSERT_FALSE(turnCursor.pixmap().isNull());
-        const auto radius = corner-center;
-        // A roughly 60-degree drag snaps to a quarter turn even with a saved 15-degree model step.
-        const auto quarterTurn = center + QPoint(qRound(.5*radius.x()+.866*radius.y()),
-                                                 qRound(-.866*radius.x()+.5*radius.y()));
+        // Use an actual quarter turn so the following shear handles remain axis-aligned.
+        QLineF ray(QPointF(pane->width()*.5,pane->height()*.5),corner);
+        ray.setAngle(ray.angle()+90.);
+        const auto quarterTurn = ray.p2().toPoint();
         const auto cameraBefore = camera->grab().toImage();
         QTest::mousePress(pane,Qt::LeftButton,{},corner);
         QTest::mouseMove(pane,quarterTurn);

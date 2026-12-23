@@ -1,9 +1,20 @@
 #include "entity_library.h"
 #include "core/map_core/entity_link.h"
+#include "core/map_core/entity_index.h"
 #include "ui_language.h"
 #include <QRegularExpression>
+#include <QStandardPaths>
 
 namespace gams {
+QString defaultShapeLibraryDirectory() {
+    return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)).filePath("shape-library");
+}
+
+ShapeLibrary entityKitLibrary(const QString& shapeLibraryDirectory) {
+    const QDir root(shapeLibraryDirectory.isEmpty() ? defaultShapeLibraryDirectory() : shapeLibraryDirectory);
+    return ShapeLibrary{QDir(root.filePath("entities"))};
+}
+
 namespace {
 const QByteArray world = "{\n\"classname\" \"worldspawn\"\n\"mapversion\" \"220\"\n}\n";
 Error invalid(QString why) { return {"kit.invalid", std::move(why), "MAP"}; }
@@ -160,24 +171,62 @@ QSet<QByteArray> definedNames(const MapDocument& doc) {
 
 // Built-ins share public ports across separate placements. Saved sets keep external references intact.
 Result<PreparedKit> bindKit(const MapDocument& destination, const QByteArray& bytes,
-                            const KitOptions& options) {
+                            const KitOptions& options, bool strip = false, const FgdCatalog* catalog = nullptr) {
     auto parsed = MapDocument::parse(bytes);
     if (!parsed)
         return parsed.error();
     const auto& doc = parsed.value();
-    const auto names = definedNames(doc);
-    const auto occupied = definedNames(destination);
+    auto names = definedNames(doc);
+    auto occupied = strip ? QSet<QByteArray>{} : definedNames(destination);
+    if (catalog || options.kit == EntityKit::Saved) {
+        auto includeCustom = [&](const MapDocument& document, QSet<QByteArray>& set, bool references) {
+            MapDraft draft(document);
+            for (int row = 0; row < document.entities().size(); ++row) {
+                const int id = draft.entityIdAt(row);
+                const auto cls = draft.firstValue(id, "classname");
+                for (const auto& p : document.entities()[row].pairs) {
+                    const auto key = draft.display(p.key);
+                    const auto role = EntityIndex::role(key,draft.display(p.value),catalog ? catalog->field(cls,key) : nullptr);
+                    if (role == EntityIndex::Definition || (references && (role == EntityIndex::Reference ||
+                        (cls=="trigger_changetarget" && key.compare("m_iszNewTarget",Qt::CaseInsensitive)==0) ||
+                        (key=="netname" && cls.startsWith("func_door")) ||
+                        (key=="message" && (cls=="path_corner" || cls=="path_track")))))
+                        set.insert(document.view(p.value).toByteArray());
+                }
+                if (references)
+                    for (const auto& output : managerOutputs(draft,id))
+                        set.insert(document.view(document.entities()[row].pairs[output.row].key).toByteArray().split('#').first());
+            }
+        };
+        if (catalog) includeCustom(doc,names,false);
+        // A saved group must not activate an unrelated, previously dangling
+        // output. Built-in timer parts intentionally share named ports.
+        if (!strip) includeCustom(destination,occupied,options.kit==EntityKit::Saved);
+    }
     auto prefix = options.prefix.toLatin1();
-    for (int suffix = 2; std::any_of(names.cbegin(), names.cend(),
-                                     [&](const auto& name) { return occupied.contains(prefix + "_" + name); });
-         ++suffix)
-        prefix = options.prefix.toLatin1() + "_" + QByteArray::number(suffix);
     MapReplacements changes;
-    auto replace = [&](MapSpan span, bool output = false) {
+    QByteArray stem;
+    // Only undo the library's own prefix on internal names. External ports
+    // stay literal, including the timer's separately placed components.
+    QSet<QByteArray> reserved = names;
+    QList<QPair<MapSpan,bool>> fields;
+    auto collect = [&](MapSpan span, bool output = false) {
+        fields.append({span,output});
+        if (strip || options.kit==EntityKit::Saved) {
+            const auto raw = doc.view(span).toByteArray();
+            const auto name = output ? raw.split('#').first() : raw;
+            if (strip) reserved.insert(name);
+            else if (!names.contains(name)) occupied.insert(name);
+        }
+    };
+    auto replace = [&](MapSpan span, bool output) {
         auto value = doc.view(span).toByteArray();
         auto name = output ? value.split('#').first() : value;
-        if (!name.isEmpty() && (options.kit != EntityKit::Saved || names.contains(name)))
-            changes.insert(span.begin, {span, prefix + "_" + value});
+        if (name.isEmpty() || (options.kit == EntityKit::Saved && !names.contains(name))) return;
+        if (strip) {
+            if (name.startsWith(stem) && name.size() > stem.size() && !reserved.contains(name.mid(stem.size())))
+                changes.insert(span.begin, {span, value.mid(stem.size())});
+        } else changes.insert(span.begin, {span, stem + value});
     };
     MapDraft source(doc);
     for (int row = 1; row < doc.entities().size(); ++row) {
@@ -189,12 +238,20 @@ Result<PreparedKit> bindKit(const MapDocument& destination, const QByteArray& by
             if (key == "targetname" || key == "target" || key == "master" || key == "killtarget" ||
                 key == "m_isznewtarget" || key == "globalstate" || key == "globalname" ||
                 (key == "netname" && cls.startsWith("func_door")) ||
-                (key == "message" && (cls == "path_corner" || cls == "path_track")))
-                replace(p.value);
+                (key == "message" && (cls == "path_corner" || cls == "path_track")) ||
+                (catalog && EntityIndex::role(source.display(p.key), source.display(p.value),
+                                               catalog->field(cls,source.display(p.key))) != EntityIndex::None))
+                collect(p.value);
         }
         for (const auto& output : managerOutputs(source, id))
-            replace(pairs[output.row].key, true);
+            collect(pairs[output.row].key, true);
     }
+    for (int suffix = 2; std::any_of(names.cbegin(), names.cend(),
+                                     [&](const auto& name) { return occupied.contains(prefix + "_" + name); });
+         ++suffix)
+        prefix = options.prefix.toLatin1() + "_" + QByteArray::number(suffix);
+    stem = prefix + "_";
+    for (const auto& [span, output] : fields) replace(span, output);
     auto rewritten = rewriteMapSpans(bytes, 0, changes);
     if (!rewritten)
         return rewritten.error();
@@ -204,6 +261,14 @@ Result<PreparedKit> bindKit(const MapDocument& destination, const QByteArray& by
     return PreparedKit{clip.value(), QString::fromLatin1(prefix), int(doc.entities().size()) - 1};
 }
 } // namespace
+
+Result<BrushClipboard> kitForStorage(const BrushClipboard& clip, const QString& prefix, const FgdCatalog& catalog) {
+    const auto doc = MapDocument::parse(clip.bytes());
+    if (!doc) return doc.error();
+    const auto stored = bindKit(doc.value(), clip.bytes(), {EntityKit::Saved,prefix}, true, &catalog);
+    if (!stored) return stored.error();
+    return stored.value().clip;
+}
 
 Result<BrushClipboard> captureKit(const MapDraft& draft, const BrushKeys& keys, const QSet<int>& points) {
     auto bytes = world;
@@ -231,12 +296,12 @@ Result<BrushClipboard> captureKit(const MapDraft& draft, const BrushKeys& keys, 
 }
 
 Result<PreparedKit> prepareKit(const MapDocument& destination, const KitOptions& options,
-                               const QByteArray& saved) {
+                               const QByteArray& saved, const FgdCatalog* catalog) {
     static const QRegularExpression valid(R"(\A[A-Za-z0-9_]{1,24}\z)");
     if (!valid.match(options.prefix).hasMatch())
         return invalid(uiText("前缀可用 1–24 个英文字母、数字或下划线。"));
     if (options.kit == EntityKit::Saved)
-        return bindKit(destination, saved, options);
+        return bindKit(destination, saved, options, false, catalog);
     Template t;
     if (options.kit == EntityKit::Timer || options.kit == EntityKit::Buttons)
         t.buttons();

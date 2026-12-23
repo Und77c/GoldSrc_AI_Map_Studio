@@ -3,6 +3,7 @@
 #include "core/map_core/brush_group.h"
 #include "brush_rotation.h"
 #include "brush_scene.h"
+#include "brush_paint.h"
 #include "brush_batch.h"
 #include <QtMath>
 #include <QtConcurrentMap>
@@ -145,6 +146,7 @@ static QString surfaceName(QByteArrayView raw, SurfaceNames* names) {
     if (names && names->size() < 4096) names->insert(raw,text);
     return text;
 }
+static void classifySurfaces(SceneBrush& solid, const QString& classname);
 bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
                const QString& classname, SurfaceNames* names, const SceneBrush* unchangedMaterials) {
     if (brush.region != MapRegion::Known || brush.faces.size() < 4 || brush.faces.size() > 128)
@@ -172,8 +174,15 @@ bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
     }
     solid.rebuildBevels();
     if (unchangedMaterials) return true;
+    classifySurfaces(solid,classname);
+    return true;
+}
+static void classifySurfaces(SceneBrush& solid, const QString& classname) {
     bool noDraw = true, clip = true, hint = false, hintOrSkip = true, trigger = true;
-    for (const auto& surface : solid.faces) {
+    const QString* previous = nullptr;
+    for (const auto& surface : std::as_const(solid.faces)) {
+        if (previous && *previous==surface.texture) continue;
+        previous = &surface.texture;
         const auto name = surface.texture.toUpper();
         noDraw &= textureDisplayGroup(name) == NoDrawGroup;
         clip &= name == "CLIP" || name == "PLAYERCLIP" || name == "MONSTERCLIP";
@@ -184,7 +193,6 @@ bool meshSolid(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
     solid.displayGroups = (noDraw ? NoDrawGroup : 0) | (clip ? ClipGroup : 0) |
                           (hint && hintOrSkip ? HintGroup : 0) |
                           (trigger || classname.startsWith("trigger_", Qt::CaseInsensitive) ? TriggerGroup : 0);
-    return true;
 }
 bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush& solid,
                       const QString& classname) {
@@ -194,7 +202,7 @@ BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
     return build(draft,catalog,nullptr);
 }
 static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, BrushMeshCache* cache,
-                             QList<SceneBrush> world) {
+                             QList<SceneBrush> world, const MapDocument* before = nullptr) {
     BrushScene scene;
     // A mixed transform has just meshed the world during closure checks.
     // Read the remaining owners and point origins from the published bytes.
@@ -261,6 +269,8 @@ static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, B
         for (const auto& owner : std::as_const(owners)) {
             if (owner.first>=end) break;
             const auto& sources = owner.entity->brushes;
+            const auto row = before ? draft.rowOfEntity(owner.id) : -1;
+            const auto* previous = row>=0 && row<before->entities().size() ? &before->entities()[row].brushes : nullptr;
             const auto limit = std::min(end-owner.first,sources.size());
             for (auto i=std::max<qsizetype>(0,begin-owner.first); i<limit; ++i) {
                 const auto& source = sources.at(i);
@@ -274,6 +284,30 @@ static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, B
                             == draft.document().view(source.span)) {
                         brush = entry->brush;
                         brush.sourceDigest = draft.document().sha256();
+                    } else if (previous && i<previous->size() && entry!=cache->entries.cend()) {
+                        const auto& old = previous->at(i);
+                        const auto& faces = source.faces;
+                        if (old.span.begin==entry->source.begin && old.span.end==entry->source.end &&
+                            old.faces.size()==faces.size() && entry->brush.faces.size()==faces.size() &&
+                            std::equal(faces.cbegin(),faces.cend(),old.faces.cbegin(),
+                                [](const auto& a,const auto& b){return a.points==b.points;})) {
+                            brush = entry->brush;
+                            brush.sourceDigest = draft.document().sha256();
+                            brush.group = brushGroup(draft.document().view(source.span));
+                            auto* outputFaces = brush.faces.data();
+                            QByteArrayView lastName;
+                            for (qsizetype j=0;j<faces.size();++j) {
+                                const auto& a = old.faces[j];
+                                const auto& b = faces[j];
+                                const auto name = draft.document().view(b.texture);
+                                outputFaces[j].texture = j && name==lastName ? outputFaces[j-1].texture : surfaceName(name,&names);
+                                lastName = name;
+                                if (a.projection!=b.projection || a.axes!=b.axes || a.scale!=b.scale ||
+                                    a.shift!=b.shift || a.rotation!=b.rotation)
+                                    outputFaces[j].setTextureMapping(b);
+                            }
+                            classifySurfaces(brush,owner.classname);
+                        }
                     }
                 }
                 brush.lightmapStep = owner.step;
@@ -301,8 +335,8 @@ static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, B
                 const auto& brush = scene.brushes.at(owner.first+i);
                 if (brush.index<0) continue;
                 const auto key = qMakePair(owner.id,brush.index);
-                const auto before = cache->entries.constFind(key);
-                if (before!=cache->entries.cend() && brush.faces.isSharedWith(before->brush.faces)) ++next.reused;
+                const auto existing = cache->entries.constFind(key);
+                if (existing!=cache->entries.cend() && brush.faces.isSharedWith(existing->brush.faces)) ++next.reused;
                 next.entries.insert(key,{brush,sources.at(i).span,owner.trigger});
             }
         }
@@ -315,6 +349,9 @@ static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, B
 }
 BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog, BrushMeshCache* cache) {
     return buildScene(draft,catalog,cache,{});
+}
+BrushScene buildAfterPaint(const MapDraft& draft, const MapDocument& before, BrushMeshCache& cache) {
+    return buildScene(draft,nullptr,&cache,{},cache.bytes.isSharedWith(before.originalBytes()) ? &before : nullptr);
 }
 BrushScene buildWithWorld(const MapDraft& draft, QList<SceneBrush> world) {
     return buildScene(draft,nullptr,nullptr,std::move(world));

@@ -3,8 +3,14 @@
 #include <QHash>
 #include <QUuid>
 #include <QVector3D>
+#include <optional>
 
 namespace gams {
+class MapDraft;
+struct SurfaceEdit;
+// Ordered texture-only batches on known documents. Other edits need the
+// general writer, including its duplicate detection and diagnostics.
+std::optional<MapDocument> renameMapTextures(const MapDraft& draft, const QList<SurfaceEdit>& edits);
 // Entries are independently parsed one-brush fragments keyed by the opening
 // brace offset in the final byte stream. Nonmatching fragments are ignored.
 Result<MapDocument> parseMapWithBrushes(QByteArray bytes, const QHash<qsizetype,MapDocument>& fragments);

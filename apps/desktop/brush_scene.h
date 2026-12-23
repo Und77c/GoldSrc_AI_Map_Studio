@@ -10,7 +10,16 @@
 
 namespace gams {
 class FgdCatalog;
-using SurfacePreview = std::map<FaceKey, BrushSurface>;
+struct SurfacePreview {
+    // A single material on a sorted marquee doesn't need a copy of every
+    // polygon. Mapping edits still carry the full surface for each face.
+    std::map<FaceKey, BrushSurface> overrides;
+    QList<FaceKey> selection;
+    QString texture;
+    bool empty() const { return overrides.empty() && selection.isEmpty(); }
+    void clear() { overrides.clear(); selection.clear(); texture.clear(); }
+    BrushSurface& operator[](FaceKey key) { return overrides[key]; }
+};
 struct WalkerHull {
     bool crouched{};
     float halfHeight() const { return crouched ? 18.f : 36.f; }

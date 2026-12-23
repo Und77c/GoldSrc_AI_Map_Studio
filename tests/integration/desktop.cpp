@@ -1,4 +1,5 @@
 #include "apps/desktop/window.h"
+#include "apps/desktop/map_workspace.h"
 #include "apps/desktop/release_updates.h"
 #include "services/updates/compiler_install.h"
 #include <QtCore/private/qzipwriter_p.h>
@@ -29,6 +30,7 @@
 #include <QDoubleSpinBox>
 #include <QColorDialog>
 #include <QScopeGuard>
+#include <QScreen>
 #include <QScrollBar>
 #include <QStatusBar>
 #include <QStyleHints>
@@ -1275,6 +1277,85 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
     prefs.remove("editor/game/fgds");
     prefs.remove("editor/defaultPointClass");
 }
+static void configureAppearance(Window& window, auto edit) {
+    bool visited = false;
+    QTimer timer;
+    timer.setSingleShot(true);
+    QObject::connect(&timer, &QTimer::timeout, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        auto* choice = dialog->findChild<QComboBox*>("appearance/theme");
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        ASSERT_TRUE(choice && buttons);
+        visited = true;
+        edit(*choice, *buttons);
+    });
+    auto* action = window.findChild<QAction*>("configureStudio");
+    ASSERT_TRUE(action);
+    timer.start(0);
+    action->trigger();
+    EXPECT_TRUE(visited);
+}
+
+TEST(Desktop, WorkspaceTitleFollowsWelcomeAndEditorTheme) {
+    auto* hints = QApplication::styleHints();
+    if (hints->colorScheme() == Qt::ColorScheme::Unknown) GTEST_SKIP() << "No platform color scheme";
+    const auto restore = qScopeGuard([&] { hints->unsetColorScheme(); });
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("assistant/beginnerGuideShown", true);
+    prefs.setValue("appearance/theme", "light");
+    hints->setColorScheme(Qt::ColorScheme::Dark);
+    MapWorkspace host(MapWorkspace::Start::Choose);
+    host.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&host));
+    EXPECT_EQ(hints->colorScheme(), Qt::ColorScheme::Light);
+    const auto caption = [&](QString name, bool dark) {
+        SCOPED_TRACE(name.toStdString());
+        QApplication::processEvents();
+        EXPECT_FALSE(host.windowFlags().testFlag(Qt::FramelessWindowHint));
+        // Pixel checks require a visible, unobstructed Windows desktop.
+        const auto output = qEnvironmentVariable("GAMS_TITLE_SCREENSHOTS");
+        if (output.isEmpty() || QApplication::platformName() != "windows") return;
+        QTest::qWait(250);
+        const auto frame = host.frameGeometry().intersected(host.screen()->geometry());
+        const auto top = host.mapToGlobal(QPoint(0, 0));
+        const int height = top.y() - frame.top();
+        ASSERT_GT(height, 10);
+        const auto strip = host.screen()->grabWindow(0, top.x() - host.screen()->geometry().x(),
+            frame.top() - host.screen()->geometry().y(), host.width(), height + 25).toImage();
+        ASSERT_FALSE(strip.isNull());
+        ASSERT_TRUE(strip.save(output + "/" + name + ".png"));
+        const auto color = strip.pixelColor(strip.width() * 2 / 3, qRound(height * .6 * strip.devicePixelRatio()));
+        EXPECT_EQ(color.lightness() < 128, dark) << color.name().toStdString();
+    };
+    caption("welcome", true);
+    host.showMaximized();
+    caption("maximized", true);
+    ASSERT_TRUE(host.open([](Window&) -> Result<bool> { return true; }));
+    auto* document = host.activeDocument();
+    ASSERT_TRUE(document);
+    caption("light", false);
+    auto selectTheme = [&](const QString& key) {
+        configureAppearance(*document, [&](QComboBox& choice, QDialogButtonBox& buttons) {
+            choice.setCurrentIndex(choice.findData(key));
+            buttons.button(QDialogButtonBox::Ok)->click();
+        });
+        EXPECT_EQ(prefs.value("appearance/theme").toString(), key);
+    };
+    selectTheme("dark");
+    EXPECT_EQ(hints->colorScheme(), Qt::ColorScheme::Dark);
+    caption("dark", true);
+    selectTheme("light");
+    EXPECT_EQ(hints->colorScheme(), Qt::ColorScheme::Light);
+    caption("light-again", false);
+    selectTheme("system");
+    caption("system", hints->colorScheme() == Qt::ColorScheme::Dark);
+    host.requestClose(document);
+    ASSERT_FALSE(host.activeDocument());
+    caption("welcome-again", true);
+}
+
 TEST(Desktop, AppearanceAppliesToLogsAndRestoresSavedTheme) {
     QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
     QVariantMap saved;
@@ -1286,26 +1367,6 @@ TEST(Desktop, AppearanceAppliesToLogsAndRestoresSavedTheme) {
     });
     prefs.clear();
 
-    auto configure = [](Window& window, auto edit) {
-        bool visited = false;
-        QTimer timer;
-        timer.setSingleShot(true);
-        QObject::connect(&timer, &QTimer::timeout, &window, [&] {
-            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-            ASSERT_TRUE(dialog);
-            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
-            auto* choice = dialog->findChild<QComboBox*>("appearance/theme");
-            auto* buttons = dialog->findChild<QDialogButtonBox*>();
-            ASSERT_TRUE(choice && buttons);
-            visited = true;
-            edit(*choice, *buttons);
-        });
-        auto* action = window.findChild<QAction*>("configureStudio");
-        ASSERT_TRUE(action);
-        timer.start(0);
-        action->trigger();
-        EXPECT_TRUE(visited);
-    };
     const QString sample = "CSG 完成\nBSP 完成";
     auto expectLogTheme = [](const QPlainTextEdit& log, Qt::ColorScheme scheme) {
         const auto palette = log.viewport()->palette();
@@ -1329,7 +1390,7 @@ TEST(Desktop, AppearanceAppliesToLogsAndRestoresSavedTheme) {
         auto* messages = qobject_cast<QPlainTextEdit*>(dock->widget());
         ASSERT_TRUE(messages);
         console->setPlainText(sample);
-        configure(window, [&](QComboBox& choice, QDialogButtonBox& buttons) {
+        configureAppearance(window, [&](QComboBox& choice, QDialogButtonBox& buttons) {
             ASSERT_EQ(choice.count(), 3);
             EXPECT_EQ(choice.itemText(0), "跟随系统");
             EXPECT_EQ(choice.itemText(1), "浅色");
@@ -1398,13 +1459,13 @@ TEST(Desktop, AppearanceAppliesToLogsAndRestoresSavedTheme) {
     logs->click();
     EXPECT_TRUE(viewedLog);
 
-    configure(reopened, [](QComboBox& choice, QDialogButtonBox& buttons) {
+    configureAppearance(reopened, [](QComboBox& choice, QDialogButtonBox& buttons) {
         EXPECT_EQ(choice.currentData().toString(), "dark");
         choice.setCurrentIndex(choice.findData("system"));
         buttons.button(QDialogButtonBox::Cancel)->click();
     });
     EXPECT_EQ(prefs.value("appearance/theme").toString(), "dark");
-    configure(reopened, [](QComboBox& choice, QDialogButtonBox& buttons) {
+    configureAppearance(reopened, [](QComboBox& choice, QDialogButtonBox& buttons) {
         EXPECT_EQ(choice.currentData().toString(), "dark");
         choice.setCurrentIndex(choice.findData("system"));
         buttons.button(QDialogButtonBox::Ok)->click();

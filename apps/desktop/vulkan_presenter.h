@@ -140,6 +140,20 @@ class VulkanPresenter final : public QObject {
     void hide() {
         if (surface && surface->isVisible()) surface->hide();
     }
+    bool compact() {
+        // Keep the swapchain object so QRhi can retire its old images on resize.
+        // prepare() restores the current viewport geometry before the next acquire.
+        if (!surface || !chain || !parentWindow || parentWindow->windowState()!=Qt::WindowMinimized)
+            return false;
+        hide();
+        if (!surface || !chain) return false;
+        guides = {};
+        surface->resize(8,8);
+        if (!chain || chain->surfacePixelSize().isEmpty() || !resizeChain()) return false;
+        if (qEnvironmentVariableIsSet("GAMS_INTERACTION_TRACE"))
+            qInfo("r12trim width=%d height=%d",chain->currentPixelSize().width(),chain->currentPixelSize().height());
+        return true;
+    }
     bool available() const { return !failed && parentWindow && parentWindow->isExposed(); }
     QRhiCommandBuffer* begin(QRhi* rhi, QVulkanInstance* instance, QRhiTexture* color, QRhiSampler* sampler,
                              const QShader& vertex, const QShader& fragment) {

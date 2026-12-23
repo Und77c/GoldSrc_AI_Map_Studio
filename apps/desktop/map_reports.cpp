@@ -25,6 +25,15 @@ void closeButton(QVBoxLayout& layout, QDialog& dialog) {
 }
 } // namespace
 void MapEditor::showFgdAssetReport() {
+    // This explicit audit also checks helper sprites that the viewports skip.
+    MapModels audit;
+    QFutureWatcher<FgdAssetCache> scan;
+    auto inspect = [&] {
+        audit.roots = models.roots;
+        audit.installedRoots = models.installedRoots;
+        audit.preloadFgdAssets(studio.fgdPaths());
+        scan.setFuture(audit.preloadLocalFgdAssets(studio.catalog()));
+    };
     QDialog dialog(this);
     dialog.setWindowTitle(uiText("FGD 素材清单"));
     dialog.resize(QSize(1030, 550).boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
@@ -62,7 +71,7 @@ void MapEditor::showFgdAssetReport() {
     };
     const auto update = [&] {
         table.setRowCount(0);
-        const auto future = fgdPreload.future();
+        const auto future = scan.future();
         if (!future.isResultReadyAt(0)) {
             summary.setText(future.isRunning() ? uiText("正在预加载 FGD 素材…") : uiText("当前 FGD 没有模型或 SPR 引用"));
             return;
@@ -97,8 +106,10 @@ void MapEditor::showFgdAssetReport() {
         applyFilter();
     };
     connect(&filter, &QComboBox::currentIndexChanged, &dialog, applyFilter);
-    connect(&fgdPreload, &QFutureWatcherBase::started, &dialog, update);
-    connect(&fgdPreload, &QFutureWatcherBase::finished, &dialog, update);
+    connect(&fgdPreload, &QFutureWatcherBase::started, &dialog, inspect);
+    connect(&scan, &QFutureWatcherBase::started, &dialog, update);
+    connect(&scan, &QFutureWatcherBase::finished, &dialog, update);
+    inspect();
     update();
     dialog.exec();
 }
@@ -110,42 +121,81 @@ void Window::showEntityReport() {
     const auto document = draft->documentId();
     QDialog dialog(this);
     dialog.setWindowTitle(uiText("实体报告"));
-    dialog.resize(QSize(650, 430).boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
+    dialog.setWindowFlag(Qt::WindowMaximizeButtonHint);
+    dialog.resize(QSize(800, 540).boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
     QVBoxLayout layout(&dialog);
+    layout.setSpacing(10);
+    QHBoxLayout heading;
+    QLabel count;
+    count.setObjectName("reportEntityCount");
+    auto titleFont = count.font();
+    titleFont.setBold(true);
+    count.setFont(titleFont);
+    heading.addWidget(&count,1);
+    QLabel breakdown;
+    breakdown.setObjectName("reportEntityTypes");
+    heading.addWidget(&breakdown);
+    layout.addLayout(&heading);
     QHBoxLayout filters;
     QComboBox kind;
+    kind.setObjectName("reportEntityKind");
     kind.addItems({uiText("全部实体"), uiText("点实体"), uiText("固体实体")});
+    QComboBox classFilter;
+    classFilter.setObjectName("reportClassFilter");
+    classFilter.setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    classFilter.setMinimumContentsLength(13);
     QLineEdit query;
     query.setObjectName("entitySearch");
+    query.setClearButtonEnabled(true);
     query.setPlaceholderText(uiText("搜索类名、键或值"));
     QCheckBox hidden(uiText("包括隐藏对象"));
     hidden.setObjectName("includeHiddenEntities");
     hidden.setChecked(true);
-    for (QWidget* widget : QList<QWidget*>{&kind, &query, &hidden})
-        filters.addWidget(widget);
+    filters.addWidget(&kind);
+    filters.addWidget(&classFilter,2);
+    filters.addWidget(&query,3);
+    filters.addWidget(&hidden);
     layout.addLayout(&filters);
     QHBoxLayout fields;
     QLineEdit keyFilter, valueFilter;
+    keyFilter.setClearButtonEnabled(true);
+    valueFilter.setClearButtonEnabled(true);
     keyFilter.setPlaceholderText(uiText("属性名"));
     valueFilter.setPlaceholderText(uiText("属性值"));
     QCheckBox exact(uiText("精确匹配"));
-    for (QWidget* widget : QList<QWidget*>{&keyFilter, &valueFilter, &exact})
-        fields.addWidget(widget);
+    fields.addWidget(&keyFilter,1);
+    fields.addWidget(new QLabel("="));
+    fields.addWidget(&valueFilter,1);
+    fields.addWidget(&exact);
     layout.addLayout(&fields);
     QTableWidget table;
     columns(table, {uiText("类"), uiText("名称"), uiText("目标"), uiText("可见性")});
     table.setObjectName("reportEntities");
+    table.verticalHeader()->setDefaultSectionSize(qMax(25,table.fontMetrics().height()+8));
+    table.horizontalHeader()->setSectionResizeMode(3,QHeaderView::ResizeToContents);
+    table.horizontalHeader()->setMinimumSectionSize(84);
+    table.setAlternatingRowColors(true);
+    table.setShowGrid(false);
+    table.setWordWrap(false);
     table.setEditTriggers(QAbstractItemView::NoEditTriggers);
-    layout.addWidget(&table);
+    layout.addWidget(&table,1);
     QHBoxLayout actions;
     layout.addLayout(&actions);
     QPushButton mark(uiText("标记")), locate(uiText("转到")), props(uiText("属性…")), hide(uiText("隐藏")), reveal(uiText("取消隐藏")), erase(uiText("删除…"));
-    for (auto* button : {&mark, &locate, &props, &hide, &reveal, &erase})
-        actions.addWidget(button);
+    for (auto* button : {&mark, &locate, &props}) actions.addWidget(button);
+    actions.addStretch();
+    for (auto* button : {&hide, &reveal, &erase}) actions.addWidget(button);
+    actions.addSpacing(12);
+    QDialogButtonBox close(QDialogButtonBox::Close);
+    close.button(QDialogButtonBox::Close)->setText(uiText("关闭"));
+    actions.addWidget(&close);
+    connect(&close,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     auto selected = [&] {
         auto* item = table.item(table.currentRow(), 0);
         return item ? item->data(Qt::UserRole).toInt() : -1;
     };
+    std::optional<EntityIndex> cached;
+    quint64 revision{};
     auto refresh = [&] {
         draft = studio.activeDraft();
         if (!draft || draft->documentId() != document) {
@@ -154,10 +204,28 @@ void Window::showEntityReport() {
         }
         const int previous = selected();
         table.setRowCount(0);
-        const EntityIndex index(*draft, studio.catalog());
+        if (!cached || revision != draft->revision()) {
+            revision = draft->revision();
+            cached.emplace(*draft,studio.catalog());
+            QStringList classes;
+            for (const auto& entry : cached->entities)
+                if (!entry.classname.isEmpty()) classes << entry.classname;
+            classes.removeDuplicates();
+            classes.sort(Qt::CaseInsensitive);
+            const QSignalBlocker guard(&classFilter);
+            const auto previousClass = classFilter.currentData();
+            classFilter.clear();
+            classFilter.addItem(uiText("全部类名"));
+            for (const auto& name : classes) classFilter.addItem(name,name);
+            classFilter.setCurrentIndex(qMax(0,classFilter.findData(previousClass)));
+        }
+        const auto& index = *cached;
+        const auto classname = classFilter.currentData().toString();
+        int points = 0, solids = 0;
         int next = 0;
         for (int row = 0; row < index.entities.size(); ++row) {
             const auto& entry = index.entities[row];
+            if (!classname.isEmpty() && entry.classname != classname) continue;
             const int id = draft->entityIdAt(row);
             const bool invisible = editor->isEntityHidden(id);
             if ((!hidden.isChecked() && invisible) || (kind.currentIndex() == 1 && entry.kind != "Point") ||
@@ -185,15 +253,24 @@ void Window::showEntityReport() {
                     continue;
             }
             const int pos = table.rowCount();
+            points += entry.kind == "Point";
+            solids += entry.kind == "Solid";
             table.insertRow(pos);
             const QStringList values{entry.classname, entry.targetname, draft->firstValue(id, "target"),
                                      invisible ? uiText("隐藏") : uiText("显示")};
-            for (int column = 0; column < values.size(); ++column)
+            for (int column = 0; column < values.size(); ++column) {
                 table.setItem(pos, column, new QTableWidgetItem(values[column]));
+                table.item(pos,column)->setToolTip(values[column].toHtmlEscaped());
+            }
+            table.item(pos,3)->setTextAlignment(Qt::AlignCenter);
             table.item(pos, 0)->setData(Qt::UserRole, id);
             if (id == previous)
                 next = pos;
         }
+        count.setText(uiText("显示 %1 / 共 %2 个实体").arg(table.rowCount()).arg(index.entities.size()));
+        dialog.setWindowTitle(uiText("实体报告") + "  (" + QString::number(table.rowCount()) + ")");
+        breakdown.setText(uiText("点实体 %1　固体实体 %2　其他 %3").arg(points).arg(solids)
+                          .arg(table.rowCount()-points-solids));
         if (table.rowCount())
             table.selectRow(next);
     };
@@ -239,6 +316,7 @@ void Window::showEntityReport() {
         refresh();
     });
     connect(&kind, &QComboBox::currentIndexChanged, &dialog, refresh);
+    connect(&classFilter, &QComboBox::currentIndexChanged, &dialog, refresh);
     for (auto* field : {&query, &keyFilter, &valueFilter})
         connect(field, &QLineEdit::textChanged, &dialog, refresh);
     connect(&exact, &QCheckBox::toggled, &dialog, refresh);
@@ -248,7 +326,6 @@ void Window::showEntityReport() {
     userPreferences::remember(exact, "editor/report/exact");
     refresh();
     buttons();
-    closeButton(layout, dialog);
     dialog.exec();
 }
 void Window::recordOperation(const QString& operation) {

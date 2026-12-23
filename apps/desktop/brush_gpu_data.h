@@ -1,4 +1,5 @@
 #pragma once
+#include "walk_gpu.h"
 #include <QMatrix4x4>
 #include <QRect>
 #include <QVector4D>
@@ -34,6 +35,11 @@ struct ModelGpuFrame {
     int indexPatchFirst{-1};
     int worldPatchFirst{-1}; // First vertex in an existing Vulkan world buffer.
     bool displayBlending{}; // Interactive color readback may use the same blend pass as direct presentation.
+    bool flatFacePaint{}; // Dense tool layers can blend color while replacing ID and depth.
+    bool paintMask{};
+    int paintDotCount{};
+    std::vector<WalkGpu::PaintDot> paintDots;
+    QVector4D paintUv{}; // Inverse image dimensions and texel offset for a uniform preview.
     bool wire{};
     bool shadeWorld{}; // Apply the static face shade to Vulkan world draws only.
     bool liveTerrain{};
@@ -56,5 +62,9 @@ struct ModelGpuFrame {
     size_t uploadedIndices{};  // Shared prefix of wire lines and animated triangles.
     struct Patch { size_t first, end; };
     std::vector<Patch> posePatches; // Changes inside the previously uploaded prefix.
+    // Fully selected wire scene. Positions are already in world space.
+    // Only the first frame of a new layout supplies the upload.
+    std::vector<QVector3D> wireFillUpload;
+    int wireFillCount{};
 };
 }

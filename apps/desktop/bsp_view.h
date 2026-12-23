@@ -2,6 +2,7 @@
 #include "bsp_transfer.h"
 #include "editor_render.h"
 #include "walk_gpu.h"
+#include "viewport_activity.h"
 #include <QCache>
 #include <QElapsedTimer>
 #include <QLabel>
@@ -27,7 +28,10 @@ class BspView final : public QWidget {
     void setAssets(std::shared_ptr<BspAssets> next);
     const BspAssets* assets() const { return resources.get(); }
     void setTriggersVisible(bool enabled);
-    void select(int row);
+    void select(int row) { select(row,{row}); }
+    void select(int row, const QSet<int>& selected);
+    void setTargetLinksVisible(bool enabled);
+    const TargetLinks& targetLinks() const { return links; }
     bool locate(int row);
     void setLabelsVisible(bool enabled);
     static constexpr int defaultLabelDistance = 512;
@@ -35,14 +39,19 @@ class BspView final : public QWidget {
     QRect labelRect(int row) const;
     std::function<void(const EditorCamera&, const QString&)> status;
     void setFreeFlight(bool enabled);
+    static constexpr int defaultFlightSpeed = 320, minFlightSpeed = 16, maxFlightSpeed = 4096;
+    void setFlightSpeed(int unitsPerSecond);
     bool flying() const { return flight; }
     quint64 renderedFrames() const { return frames; }
     const EditorCamera& currentCamera() const { return camera; }
     std::function<void(int, bool)> picked;
+    std::function<void(int, QPoint)> entityMenu;
+    std::function<void()> flightStarted;
 
   private:
     void paintEvent(QPaintEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
     void mouseDoubleClickEvent(QMouseEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
     void wheelEvent(QWheelEvent*) override;
@@ -61,14 +70,22 @@ class BspView final : public QWidget {
         qsizetype brushIndex{-1};
     };
     QHash<int, Marker> markers;
+    QJsonArray records;
+    TargetLinks links;
+    QSet<int> linkSelection;
+    bool showLinks{true};
+    void buildLinks();
+    void refreshLinks();
     QHash<int, QRect> labelRects;
-    QCache<int, QImage> labelImages{4 * 1024 * 1024};
+    QCache<quint64, QImage> labelImages{4 * 1024 * 1024};
     QFont labelFont;
     qreal labelScale{};
     bool showLabels{true}, showTriggers{true};
     float labelDistance{defaultLabelDistance};
     std::shared_ptr<BspAssets> resources;
     QTimer animation;
+    ViewportActivity activity;
+    void configureAnimation();
     QElapsedTimer animationClock;
     void drawTriggers(QPainter& painter);
     QHash<int, QPolygonF> fallbackHits;
@@ -76,7 +93,9 @@ class BspView final : public QWidget {
         int row;
         QPointF pixel;
         float depth;
+        bool linked{}, occluded{};
     };
+    void drawHiddenEndpoint(QPainter& painter, const Candidate& item, QColor color);
     QList<Candidate> nearbyLabels() const;
     void drawLabels(QPainter& painter, QList<Candidate>& visible, const QImage& pointIds);
     bool hasTriggers{};
@@ -101,7 +120,9 @@ class BspView final : public QWidget {
     QVector3D center, home;
     float extent{256}, distance{120};
     int current{-1};
+    int flightSpeed{defaultFlightSpeed};
     QPoint last;
+    bool rightClickPending{};
     bool flight{}, textured{true};
     quint64 frames{};
 };

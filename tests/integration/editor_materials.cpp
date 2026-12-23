@@ -1,4 +1,5 @@
 #include "apps/desktop/editor_materials.h"
+#include "apps/desktop/brush_paint.h"
 #include "core/map_core/autosave.h"
 #include "core/map_core/map_copy.h"
 #include "apps/desktop/texture_light_file.h"
@@ -1640,6 +1641,171 @@ TEST(SurfaceProperties, ReplaceFaceAndDeclareWadInOneUndo) {
     ASSERT_TRUE(draft.undo());
     EXPECT_EQ(draft.document().originalBytes(), before);
     EXPECT_TRUE(draft.firstValue(0, "wad").isEmpty());
+}
+TEST(SurfaceProperties, BulkPaintSharesOnlyMatchingPlanesAndUpdatesToolGroups) {
+    MapDraft seed(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(seed.addBox({0,0,0},{32,32,32},"GRID"));
+    const auto box = seed.document().view(seed.document().entities().first().brushes.first().span).toByteArray();
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"\n"+(box+"\n").repeated(64)+"}").value());
+    BrushMeshCache cache;
+    const auto before = draft.document();
+    const auto old = BrushScene::build(draft,nullptr,&cache);
+    QList<SurfaceEdit> changes;
+    for (int b=0;b<64;++b) for (int f=0;f<6;++f)
+        changes.append({{0,b,f},b%2 ? "HINT" : "BRICK_LONG",{}});
+    ASSERT_TRUE(draft.paintFaces(draft.revision(),changes));
+    const auto painted = buildAfterPaint(draft,before,cache);
+    const auto rebuilt = BrushScene::build(draft);
+    ASSERT_EQ(painted.brushes.size(),64);
+    ASSERT_EQ(rebuilt.brushes.size(),64);
+    for (int b=0;b<64;++b) {
+        EXPECT_EQ(painted.brushes[b].displayGroups,rebuilt.brushes[b].displayGroups);
+        for (int f=0;f<6;++f) {
+            const auto& face = painted.brushes[b].faces[f];
+            EXPECT_TRUE(face.vertices.isSharedWith(old.brushes[b].faces[f].vertices));
+            EXPECT_EQ(face.texture,rebuilt.brushes[b].faces[f].texture);
+            EXPECT_EQ(face.u,rebuilt.brushes[b].faces[f].u);
+        }
+    }
+    MapDraft moved(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(moved.addBox({4,0,0},{36,32,32},"BRICK_LONG"));
+    EXPECT_EQ(buildAfterPaint(moved,draft.document(),cache).brushes.constFirst().low.x(),4);
+}
+
+TEST(SurfaceProperties, BulkRenameRebasesAcrossWorkerBoundariesAndFields) {
+    MapDraft seed(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(seed.addBox({0,0,0},{16,16,16},"GRID"));
+    const auto box = seed.document().view(seed.document().entities().first().brushes.first().span).toByteArray()+"\r\n";
+    constexpr int count = 11003;
+    const auto raw = "{\"classname\" \"worldspawn\"\n"+box.repeated(2750)+
+                     "\"middle\" \"keep\"\n"+box.repeated(count-2750)+"\"tail\" \"still here\"\n}";
+    MapDraft draft(MapDocument::parse(raw).value());
+    QList<SurfaceEdit> edits;
+    for (int b=0;b<count;++b) for (int f=0;f<6;++f)
+        edits.emplaceBack(FaceKey{0,b,f},b<6001 ? QStringLiteral("X") : QStringLiteral("LONG_BRICK"),std::nullopt);
+    ASSERT_TRUE(draft.paintFaces(draft.revision(),edits));
+    const auto& doc = draft.document();
+    const auto parsed = MapDocument::parse(doc.originalBytes()).value();
+    EXPECT_EQ(doc.sha256(),parsed.sha256());
+    EXPECT_EQ(draft.firstValue(0,"middle"),"keep");
+    EXPECT_EQ(draft.firstValue(0,"tail"),"still here");
+    ASSERT_EQ(parsed.entities().first().brushes.size(),count);
+    for (int b=0;b<count;++b) {
+        const auto& brush = doc.entities().first().brushes[b];
+        const auto& expected = parsed.entities().first().brushes[b];
+        ASSERT_EQ(brush.span.begin,expected.span.begin);
+        ASSERT_EQ(brush.span.end,expected.span.end);
+        for (int f=0;f<6;++f) {
+            ASSERT_EQ(brush.faces[f].texture.begin,expected.faces[f].texture.begin);
+            ASSERT_EQ(brush.faces[f].texture.end,expected.faces[f].texture.end);
+            ASSERT_EQ(draft.display(brush.faces[f].texture),b<6001 ? "X" : "LONG_BRICK");
+        }
+    }
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),raw);
+    ASSERT_TRUE(draft.redo());
+    EXPECT_EQ(draft.document().originalBytes(),parsed.originalBytes());
+}
+
+TEST(SurfaceProperties, BulkTextureEditsMatchFullParseAndUndo) {
+    QByteArray boxes;
+    for (bool valve : {false,true}) {
+        MapDraft seed(MapDocument::parse(valve ? "{\"classname\" \"worldspawn\" \"mapversion\" \"220\"}"
+                                               : "{\"classname\" \"worldspawn\"}").value());
+        ASSERT_TRUE(seed.addBox({0,0,0},{32,32,32},"GRID"));
+        auto box = seed.document().view(seed.document().entities().first().brushes.first().span).toByteArray();
+        if (valve && !box.contains("\"GRID\"")) box.replace("GRID","\"GRID\"");
+        boxes += (box + "\r\n// separator\r\n").repeated(32);
+        if (!valve) boxes += "\"middle\" \"untouched\"\r\n";
+    }
+    const QByteArray raw = "\xef\xbb\xbf{\r\n\"classname\" \"worldspawn\"\r\n" + boxes +
+        "\"after\" \"a\"\r\n}\r\n{\r\n\"classname\" \"func_wall\"\r\n" + boxes +
+        "}\r\n{\r\n\"classname\" \"info_target\"\r\n}\r\n";
+    const auto original = MapDocument::parse(raw).value();
+    ASSERT_EQ(original.region(),MapRegion::Known);
+    for (const QByteArray name : {QByteArray("BRIK"),QByteArray("WALL_LONG"),QByteArray("X")}) {
+        MapDraft draft(original);
+        QList<SurfaceEdit> edits;
+        for (int row=0; row<2; ++row) {
+            ASSERT_EQ(original.entities()[row].brushes.size(),64);
+            for (int b=0;b<64;++b) for (int f=0;f<6;++f)
+                edits.append({{draft.entityIdAt(row),b,f},QString::fromLatin1(name),{}});
+        }
+        const auto revision = draft.revision();
+        auto invalid = edits;
+        invalid.last() = invalid.first();
+        EXPECT_FALSE(draft.paintFaces(revision,invalid));
+        invalid.last().texture = "bad name";
+        EXPECT_FALSE(draft.paintFaces(revision,invalid));
+        EXPECT_EQ(draft.revision(),revision);
+        ASSERT_TRUE(draft.paintFaces(revision,edits));
+        EXPECT_FALSE(draft.paintFaces(revision,edits));
+        const auto expected = QByteArray(raw).replace("GRID",name);
+        const auto fresh = MapDocument::parse(expected).value();
+        const auto& got = draft.document();
+        EXPECT_EQ(got.originalBytes(),expected);
+        EXPECT_EQ(got.sha256(),fresh.sha256());
+        if (name.size()==4) EXPECT_TRUE(got.entities().isSharedWith(original.entities()));
+        auto same = [](MapSpan a,MapSpan b) {
+            EXPECT_EQ(a.begin,b.begin);
+            EXPECT_EQ(a.end,b.end);
+        };
+        ASSERT_EQ(got.entities().size(),fresh.entities().size());
+        for (int i=0;i<fresh.entities().size();++i) {
+            const auto& a = got.entities()[i];
+            const auto& b = fresh.entities()[i];
+            same(a.span,b.span);
+            ASSERT_EQ(a.pairs.size(),b.pairs.size());
+            for (int j=0;j<a.pairs.size();++j) {
+                same(a.pairs[j].span,b.pairs[j].span);
+                same(a.pairs[j].key,b.pairs[j].key);
+                same(a.pairs[j].value,b.pairs[j].value);
+            }
+            ASSERT_EQ(a.brushes.size(),b.brushes.size());
+            for (int j=0;j<a.brushes.size();++j) {
+                same(a.brushes[j].span,b.brushes[j].span);
+                for (int k=0;k<6;++k) {
+                    same(a.brushes[j].faces[k].span,b.brushes[j].faces[k].span);
+                    same(a.brushes[j].faces[k].texture,b.brushes[j].faces[k].texture);
+                }
+            }
+        }
+        ASSERT_TRUE(draft.paintFaces(draft.revision(),edits));
+        EXPECT_EQ(draft.revision(),revision+1);
+        ASSERT_TRUE(draft.undo());
+        EXPECT_EQ(draft.document().originalBytes(),raw);
+        ASSERT_TRUE(draft.redo());
+        EXPECT_EQ(draft.document().originalBytes(),expected);
+    }
+    // Interleaved shorter, longer and unchanged tokens. Leave half the
+    // faces untouched and verify subsequent edits still address the right face.
+    MapDraft mixed(original);
+    QList<SurfaceEdit> sparse;
+    MapReplacements changes;
+    for (int row=0;row<2;++row) for (int b=0;b<64;++b) for (int f : {0,2,4}) {
+        const auto& face = original.entities()[row].brushes[b].faces[f];
+        const QString name = f==0 ? "X" : f==2 ? "GRID" : "LONGNAME";
+        sparse.append({{mixed.entityIdAt(row),b,f},name,FaceMapping{face.shift,face.scale,face.rotation}});
+        changes.insert(face.texture.begin,{face.texture,name.toLatin1()});
+    }
+    const auto rewritten = rewriteMapSpans(raw,0,changes);
+    ASSERT_TRUE(rewritten);
+    ASSERT_TRUE(mixed.paintFaces(mixed.revision(),sparse));
+    EXPECT_EQ(mixed.document().originalBytes(),rewritten.value());
+    const auto parsed = MapDocument::parse(rewritten.value()).value();
+    for (int row=0;row<2;++row) for (int b=0;b<64;++b) for (int f=0;f<6;++f) {
+        const auto& got = mixed.document().entities()[row].brushes[b].faces[f];
+        const auto& expected = parsed.entities()[row].brushes[b].faces[f];
+        EXPECT_EQ(got.texture.begin,expected.texture.begin);
+        EXPECT_EQ(got.texture.end,expected.texture.end);
+    }
+    sparse.last().mapping->scale[0] = 2;
+    ASSERT_TRUE(mixed.paintFaces(mixed.revision(),sparse));
+    EXPECT_EQ(mixed.document().entities()[1].brushes[63].faces[4].scale[0],2);
+    std::reverse(sparse.begin(),sparse.end());
+    sparse.first().texture = "REVERSE";
+    ASSERT_TRUE(mixed.paintFaces(mixed.revision(),sparse));
+    EXPECT_EQ(mixed.display(mixed.document().entities()[1].brushes[63].faces[4].texture),"REVERSE");
 }
 TEST(SurfaceProperties, FitAdjacentFacesAndUndoInClassicAndValve220) {
     for (bool valve : {false, true}) {

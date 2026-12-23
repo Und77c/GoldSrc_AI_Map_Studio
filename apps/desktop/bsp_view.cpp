@@ -4,8 +4,10 @@
 #include "view_profiler.h"
 #include "qa_trace.h"
 #include "core/bsp_core/bsp.h"
+#include "bsp_targets.h"
 #include "ui_language.h"
 #include "viewport_layout.h"
+#include <QApplication>
 #include <QKeyEvent>
 #include <QMenuBar>
 #include <QMouseEvent>
@@ -102,15 +104,20 @@ BspView::BspView(const BspSource& source, QWidget* parent)
     setAccessibleName(ViewportLayout::modeTitle(0));
     setProperty("viewMode", 0);
     setFocusPolicy(Qt::StrongFocus);
+    setContextMenuPolicy(Qt::PreventContextMenu); // Decide between turning and a menu on release.
     camera.largeCache = camera.cacheStaticBrushes = true;
     camera.filter = true;
     camera.entityOpacity = true;
     camera.transparentToolTextures = true;
     gpu.setBspMarkers(true);
-    const auto records = source.graph.value("records").toArray();
+    records = source.graph.value("records").toArray();
     connect(&animation, &QTimer::timeout, this, [this] {
         if (isVisible() && !timer.isActive())
             update();
+    });
+    activity.observe(this,[this] {
+        if (activity.suspended()) stopMoving();
+        configureAnimation();
     });
     timer.setTimerType(Qt::PreciseTimer);
     timer.setInterval(16);
@@ -151,22 +158,29 @@ BspView::BspView(const BspSource& source, QWidget* parent)
     }
     home = center = (low + high) * .5f;
     extent = std::max({256.f, high.x() - low.x(), high.y() - low.y(), high.z() - low.z()}) * 1.1f;
+    buildLinks();
     locate(0);
 }
 
 void BspView::setAssets(std::shared_ptr<BspAssets> next) {
     resources = std::move(next);
+    buildLinks();
     camera.models = &resources->models;
     camera.modelDistance = 0;
     animationClock.start();
-    if (resources->animated)
-        animation.start(33);
-    else
-        animation.stop();
+    configureAnimation();
     update();
 }
+void BspView::configureAnimation() {
+    if (resources && resources->animated && !activity.suspended())
+        animation.start(activity.quiet() ? ViewportActivity::quietMs : 33);
+    else
+        animation.stop();
+}
 void BspView::setTriggersVisible(bool enabled) {
+    if (showTriggers == enabled) return;
     showTriggers = enabled;
+    buildLinks();
     labelRects.clear();
     fallbackHits.clear();
     update();
@@ -208,13 +222,16 @@ void BspView::stopMoving() {
     timer.stop();
     keys.clear();
 }
+void BspView::setFlightSpeed(int unitsPerSecond) {
+    flightSpeed = std::clamp(unitsPerSecond, minFlightSpeed, maxFlightSpeed);
+}
 void BspView::advance() {
     const auto elapsed = std::min<qint64>(clock.restart(), 100);
     const auto direction = camera.forward() * (keys.contains(Qt::Key_W) - keys.contains(Qt::Key_S)) +
                            camera.right() * (keys.contains(Qt::Key_D) - keys.contains(Qt::Key_A)) +
                            QVector3D(0, 0, keys.contains(Qt::Key_E) - keys.contains(Qt::Key_Q));
     if (!direction.isNull()) {
-        const float speed = keys.contains(Qt::Key_Shift) ? 1200.f : 320.f;
+        const float speed = flightSpeed * (keys.contains(Qt::Key_Shift) ? 3.75f : 1.f);
         camera.eye += direction.normalized() * (speed * elapsed / 1000.f);
         update();
     }
@@ -227,12 +244,20 @@ void BspView::keyPressEvent(QKeyEvent* e) {
         else { profiler->show(); update(); }
         return;
     }
-    if (flight &&
-        (e->key() == Qt::Key_W || e->key() == Qt::Key_S || e->key() == Qt::Key_A || e->key() == Qt::Key_D ||
-         e->key() == Qt::Key_Q || e->key() == Qt::Key_E || e->key() == Qt::Key_Shift)) {
+    const auto key = e->key();
+    const bool move = key==Qt::Key_W || key==Qt::Key_S || key==Qt::Key_A || key==Qt::Key_D ||
+                      key==Qt::Key_Q || key==Qt::Key_E;
+    if (hasFocus() && (move || (flight && key==Qt::Key_Shift)) &&
+        !(e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
         if (!e->isAutoRepeat()) {
-            keys.insert(e->key());
-            if (!timer.isActive()) {
+            // Keyboard navigation starts in place. Explicit F5 still jumps to a spawn or selection.
+            if (!flight) {
+                flight = true;
+                if (flightStarted) flightStarted();
+            }
+            if (e->modifiers().testFlag(Qt::ShiftModifier)) keys.insert(Qt::Key_Shift);
+            keys.insert(key);
+            if (move && !timer.isActive()) {
                 // Keep keyboard flight responsive on high-refresh monitors without polling when idle.
                 const auto hz = std::clamp(screen()->refreshRate(), 60., 240.);
                 timer.setInterval(std::min(16, qRound(1000. / hz)));
@@ -249,7 +274,7 @@ void BspView::keyReleaseEvent(QKeyEvent* e) {
         if (!e->isAutoRepeat()) {
             advance();
             keys.remove(e->key());
-            if (keys.isEmpty())
+            if (keys.isEmpty() || (keys.size()==1 && keys.contains(Qt::Key_Shift)))
                 timer.stop();
         }
         return;
@@ -257,11 +282,59 @@ void BspView::keyReleaseEvent(QKeyEvent* e) {
     QWidget::keyReleaseEvent(e);
 }
 void BspView::focusOutEvent(QFocusEvent* e) {
+    rightClickPending = false;
     stopMoving();
     QWidget::focusOutEvent(e);
 }
-void BspView::select(int row) {
+void BspView::buildLinks() {
+    EntityIndex index;
+    QHash<int,QVector3D> positions;
+    for (int row=1; row<records.size(); ++row) {
+        const auto marker = markers.constFind(row);
+        if (marker==markers.cend() || (marker->trigger && !showTriggers)) continue;
+        const auto* box = resources && marker->brushIndex<0 ? resources->models.marker(row) : nullptr;
+        positions.insert(row,box ? marker->position+box->center : marker->position);
+        const auto pairs = records.at(row).toObject().value("pairs").toArray();
+        for (int i=0; i<pairs.size(); ++i) {
+            const auto pair = pairs.at(i).toArray();
+            const auto key = pair.at(0).toString();
+            const auto value = pair.at(1).toString();
+            const auto target = bspTarget(marker->classname, key, value, resources ? &resources->catalog : nullptr);
+            if (!target.definition.isEmpty()) index.definitions[target.definition].append({row,i});
+            if (!target.reference.isEmpty()) index.references[target.reference].append({row,i});
+        }
+    }
+    links.buildFocused(index,std::move(positions));
+    refreshLinks();
+}
+
+void BspView::refreshLinks() {
+    links.select(showLinks ? linkSelection : QSet<int>{},[this](int row) {
+        const auto index = markers.constFind(row)->brushIndex;
+        if (index<0) {
+            const auto* box = resources ? resources->models.marker(row) : nullptr;
+            return box ? box->half : QVector3D(pointCubeHalfSize,pointCubeHalfSize,pointCubeHalfSize);
+        }
+        const auto& b = scene.brushes.at(index);
+        return (b.high-b.low)*.5f;
+    });
+}
+
+void BspView::setTargetLinksVisible(bool enabled) {
+    if (showLinks==enabled) return;
+    showLinks = enabled;
+    labelRects.clear();
+    fallbackHits.clear();
+    refreshLinks();
+    update();
+}
+
+void BspView::select(int row, const QSet<int>& selected) {
     current = row;
+    if (linkSelection!=selected) {
+        linkSelection = selected;
+        refreshLinks();
+    }
     update();
 }
 
@@ -281,7 +354,8 @@ bool BspView::locate(int row) {
     }
     stopMoving();
     camera.eye = center - camera.forward() * distance;
-    select(row);
+    if (row==current && linkSelection.contains(row)) update();
+    else select(row);
     setFocus(Qt::OtherFocusReason);
     return true;
 }
@@ -393,10 +467,10 @@ void BspView::drawTriggers(QPainter& painter) {
         };
         if (!estimate) {
             for (const auto& face : b.faces) {
-                auto last = face.vertices.last();
+                auto previous = face.vertices.last();
                 for (const auto& vertex : face.vertices) {
-                    edge(last, vertex);
-                    last = vertex;
+                    edge(previous, vertex);
+                    previous = vertex;
                 }
                 if (edges > 12000 && !selected)
                     break;
@@ -431,6 +505,40 @@ void BspView::drawTriggers(QPainter& painter) {
     painter.restore();
 }
 
+void BspView::drawHiddenEndpoint(QPainter& painter, const Candidate& item, QColor color) {
+    const auto marker = markers.constFind(item.row);
+    const auto* box = resources && marker->brushIndex<0 ? resources->models.marker(item.row) : nullptr;
+    const auto anchor = box ? marker->position + box->center : marker->position;
+    auto half = box ? box->half : QVector3D(pointCubeHalfSize,pointCubeHalfSize,pointCubeHalfSize);
+    if (marker->brushIndex>=0) {
+        const auto& brush = scene.brushes.at(marker->brushIndex);
+        half = (brush.high-brush.low)*.5f;
+    }
+    painter.save();
+    // Show bounds, not the surrounding wall or unrelated geometry. The small
+    // central handle is the only extra pick area, even for a room-size trigger.
+    if (fallbackHits.size()<128) {
+        painter.setPen(QPen(color,1.5,marker->boundsOnly ? Qt::DashLine : Qt::SolidLine));
+        for (int mask=0;mask<8;++mask) {
+            auto p = anchor - half;
+            for (int axis=0;axis<3;++axis)
+                if (mask & (1<<axis)) p[axis] += 2*half[axis];
+            for (int axis=0;axis<3;++axis) {
+                if (mask & (1<<axis)) continue;
+                auto tip = p;
+                tip[axis] += 2*half[axis];
+                if (auto projected = projectSegment(p,tip,camera,size())) painter.drawLine(*projected);
+            }
+        }
+    }
+    const QRectF handle(item.pixel-QPointF(5,5),QSizeF(10,10));
+    painter.setPen(QPen(Qt::black,1.5));
+    painter.setBrush(color);
+    painter.drawRect(handle);
+    fallbackHits.insert(item.row,QPolygonF(handle));
+    painter.restore();
+}
+
 QList<BspView::Candidate> BspView::nearbyLabels() const {
     QList<Candidate> visible;
     const auto forward = camera.forward(), right = camera.right(), up = QVector3D::crossProduct(right, forward);
@@ -439,16 +547,18 @@ QList<BspView::Candidate> BspView::nearbyLabels() const {
         const int row = it.key();
         if (it->trigger && !showTriggers)
             continue;
-        if (row != current && (!showLabels || (!it->trigger && !scene.entityLabels.contains(row))))
+        const bool linked = links.anchors.contains(row) || links.relation(row)!=TargetLine::Overview;
+        if (!linked && row != current && (!showLabels || (!it->trigger && !scene.entityLabels.contains(row))))
             continue;
-        const auto d = it->position - camera.eye;
+        const auto* box = linked && resources && it->brushIndex<0 ? resources->models.marker(row) : nullptr;
+        const auto d = (box ? it->position+box->center : it->position) - camera.eye;
         const float z = QVector3D::dotProduct(d, forward);
-        if (z < 1.f || (labelDistance > 0 && d.lengthSquared() > labelDistance * labelDistance))
+        if (z < 1.f || (!linked && labelDistance > 0 && d.lengthSquared() > labelDistance * labelDistance))
             continue;
         const QPointF pixel(width() * .5 + QVector3D::dotProduct(d, right) * lens / z,
                             height() * .5 - QVector3D::dotProduct(d, up) * lens / z);
         if (rect().contains(pixel.toPoint()))
-            visible.append({row, pixel, z});
+            visible.append({row, pixel, z, linked});
     }
     return visible;
 }
@@ -460,7 +570,7 @@ void BspView::drawLabels(QPainter& painter, QList<Candidate>& visible, const QIm
     const auto forward = camera.forward(), right = camera.right(), up = QVector3D::crossProduct(right, forward);
     const float lens = width() * camera.focalRatio;
     // Test the actual anchor before laying out text or publishing clickable rectangles.
-    visible.removeIf([&](const Candidate& item) {
+    auto occluded = [&](const Candidate& item) {
         const int x = std::clamp(int(item.pixel.x()), 0, width() - 1);
         const int y = std::clamp(int(item.pixel.y()), 0, height() - 1);
         const float inv = depth.at(y * width() + x);
@@ -472,14 +582,22 @@ void BspView::drawLabels(QPainter& painter, QList<Candidate>& visible, const QIm
         const auto ray = forward + right * ((x + .5f - width() * .5f) / lens) +
                          up * ((height() * .5f - y - .5f) / lens);
         return !onBrush(scene.brushes.at(index), camera.eye + ray / inv);
-    });
+    };
+    for (auto& item : visible) item.occluded = occluded(item);
+    visible.removeIf([](const Candidate& item) { return item.occluded && !item.linked; });
     // Reserve space for the selection first, then the nearest named entities.
     std::sort(visible.begin(), visible.end(), [this](const Candidate& a, const Candidate& b) {
         if ((a.row == current) != (b.row == current))
             return a.row == current;
+        if (a.linked != b.linked) return a.linked;
         return a.depth == b.depth ? a.row < b.row : a.depth < b.depth;
     });
     painter.setRenderHint(QPainter::Antialiasing);
+    for (const auto& item : visible) {
+        if (!item.occluded) continue;
+        drawHiddenEndpoint(painter,item,linkSelection.contains(item.row) ? QColor("#ff4545")
+                           : QColor::fromRgb(TargetLine::colorFor(links.relation(item.row))));
+    }
     QFont font = painter.font();
     font.setPixelSize(16);
     font.setWeight(QFont::DemiBold);
@@ -501,7 +619,7 @@ void BspView::drawLabels(QPainter& painter, QList<Candidate>& visible, const QIm
     for (const auto& item : visible) {
         const bool selected = item.row == current;
         auto& marker = markers.find(item.row).value();
-        if (selected) {
+        if (selected && !item.occluded) {
             const auto scale = std::clamp(74.f * item.depth / lens, 12.f, 1024.f);
             constexpr QRgb colors[]{qRgb(252, 63, 42), qRgb(80, 244, 58), qRgb(58, 116, 255)};
             for (int axis = 0; axis < 3; ++axis) {
@@ -526,7 +644,11 @@ void BspView::drawLabels(QPainter& painter, QList<Candidate>& visible, const QIm
         if (!showLabels)
             continue;
         // The BSP is immutable. Only the selection, font and device scale change label pixels.
-        const int key = selected && !marker.trigger ? -item.row : item.row;
+        const auto relation = links.relation(item.row);
+        const QRgb inkColor = selected ? (marker.trigger && !item.occluded ? qRgb(255,236,71) : qRgb(255,69,69)) :
+            relation!=TargetLine::Overview ? TargetLine::colorFor(relation) :
+            marker.trigger ? qRgb(255,236,71) : qRgb(241,243,245);
+        const quint64 key = (quint64(inkColor)<<32) | quint32(item.row);
         // Also remember widths for labels that overlap others and never reach the paint step.
         if (!marker.captionWidth) {
             QString name = scene.entityLabels.value(item.row, marker.classname);
@@ -566,7 +688,7 @@ void BspView::drawLabels(QPainter& painter, QList<Candidate>& visible, const QIm
             const QRect local(QPoint(), box.size());
             for (const QPoint delta : {QPoint(1, 1), QPoint(-1, -1), QPoint(1, -1), QPoint(-1, 1)})
                 ink.drawText(local.translated(delta), Qt::AlignCenter, text);
-            ink.setPen(marker.trigger ? QColor("#ffec47") : selected ? QColor("#ff4545") : QColor("#f1f3f5"));
+            ink.setPen(QColor::fromRgb(inkColor));
             ink.drawText(local, Qt::AlignCenter, text);
             ink.end();
             if (!labelImages.insert(key, image, image->sizeInBytes()))
@@ -590,9 +712,10 @@ void BspView::paintEvent(QPaintEvent*) {
     const auto marker = markers.constFind(current);
     const int brush = marker != markers.cend() && marker->diameter > 0 ? 0 : -1;
     auto labels = nearbyLabels();
-    gpu.requireOverlayDepth(!labels.isEmpty() || (showTriggers && hasTriggers));
+    gpu.requireOverlayDepth(!labels.isEmpty() || !links.visible.isEmpty() || (showTriggers && hasTriggers));
     QImage pointIds;
     auto renderCamera = camera;
+    renderCamera.targetLinks = links.visible;
     profiler = ViewProfiler::on(this);
     renderCamera.profile = profiler && profiler->active();
     QElapsedTimer renderClock;
@@ -707,11 +830,20 @@ int BspView::hitEntity(QPoint pixel) const {
 void BspView::mousePressEvent(QMouseEvent* e) {
     setFocus(Qt::MouseFocusReason);
     last = e->pos();
+    rightClickPending = e->button() == Qt::RightButton;
     if (e->button() != Qt::LeftButton || !picked)
         return;
     const int row = hitEntity(last);
     if (row >= 0)
         picked(row, e->modifiers().testFlag(Qt::ControlModifier));
+}
+void BspView::mouseReleaseEvent(QMouseEvent* e) {
+    if (e->button() != Qt::RightButton) return;
+    const bool click = rightClickPending && (e->pos() - last).manhattanLength() < QApplication::startDragDistance();
+    rightClickPending = false;
+    if (!click || !entityMenu || !rect().contains(e->pos())) return;
+    stopMoving();
+    entityMenu(hitEntity(last), e->globalPosition().toPoint());
 }
 void BspView::mouseDoubleClickEvent(QMouseEvent* e) {
     if (e->button() != Qt::LeftButton)
@@ -724,10 +856,12 @@ void BspView::mouseDoubleClickEvent(QMouseEvent* e) {
     locate(row);
 }
 void BspView::mouseMoveEvent(QMouseEvent* e) {
-    const auto delta = e->pos() - last;
-    last = e->pos();
     if (!(e->buttons() & Qt::RightButton))
         return;
+    const auto delta = e->pos() - last;
+    if (rightClickPending && delta.manhattanLength() < QApplication::startDragDistance()) return;
+    rightClickPending = false;
+    last = e->pos();
     camera.yaw += delta.x() * (flight ? -.4f : .4f);
     camera.pitch = std::clamp(camera.pitch - delta.y() * .4f, -89.f, 89.f);
     update();

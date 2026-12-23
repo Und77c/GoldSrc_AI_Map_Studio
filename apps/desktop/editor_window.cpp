@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "entity_graph_save.h"
 #include "diagnostics.h"
 #include "qa_trace.h"
 #include "backup_retention.h"
@@ -967,7 +968,7 @@ Window* Window::showMapFile(const QString& path, const QString& filter, bool ent
         }
         targetWindow = result.value();
     }
-    rememberOpenedMapDirectory(path);
+    rememberOpenedMap(path,filter);
     if (entityPage) targetWindow->showToolWindow(&targetWindow->studio);
     return targetWindow;
 }
@@ -988,6 +989,9 @@ void Window::populateMapMenu(QMenu* menu) {
 
 void Window::setupEditor(QMenu* file) {
     editor = new MapEditor(studio, this);
+    editor->kitPlaced = [this](const MapDraft& draft, const QByteArray& metadata, const PastedSelection& selection) {
+        applyKitLayout(settings,draft,metadata,selection);
+    };
     editor->mdlProjectRoot = [this]() -> QString {
         if (studio.openedPath() == untitledMapPath) {
             if (!project.root.isEmpty() && project.map.isEmpty()) return project.root;
@@ -1080,6 +1084,9 @@ void Window::setupEditor(QMenu* file) {
     auto* report = mapMenu->addAction(uiText("实体报告…"));
     report->setObjectName("entityReport");
     connect(report, &QAction::triggered, this, &Window::showEntityReport);
+    auto* graph = mapMenu->addAction(uiText("实体关联图…"));
+    graph->setObjectName("entityGraph");
+    connect(graph, &QAction::triggered, this, &Window::showEntityGraph);
     auto* modelLoad = mapMenu->addAction(uiText("模型绘制负载…"));
     modelLoad->setObjectName("modelLoadReport");
     connect(modelLoad, &QAction::triggered, editor, &MapEditor::showModelLoad);
@@ -1565,6 +1572,7 @@ void Window::finishMapSave(const PendingMapCopy& saved, MapSaveMode saveMode, co
 #endif
     if (saveMode==MapSaveMode::FirstSave) {
         studio.adoptSavedMap();
+        rememberRecentMap(studio.openedPath());
         refreshEditorRoots();
     }
     if (refresh || saveMode!=MapSaveMode::Copy) studio.refreshDraft();

@@ -8,7 +8,8 @@ class BspView;
 class ViewportLayout;
 class BspPage final : public QMainWindow {
   public:
-    BspPage(const QString& path, const BspSource& source, const BspProfile& profile, QWidget* parent);
+    BspPage(const QString& path, const BspSource& source, const BspProfile& profile, QWidget* parent,
+            QString shapeLibraryDirectory = {});
     void setCompact(bool enabled);
     const QString path;
     ViewportLayout* layout;

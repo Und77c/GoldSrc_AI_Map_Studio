@@ -68,6 +68,8 @@ void main() {
             float a = float(alpha)/255.0;
             result = additive ? vec4(vec3(alpha*pixel.rgb/255)/255.0,0.0)
                               : vec4(vec3(pixel.rgb)/255.0*a,a);
+            entityId = pickingId;
+            reciprocalDepth = invZ;
             return;
         }
         vec4 behind = texelFetch(lightmap,ivec2(gl_FragCoord.xy),0);
@@ -98,7 +100,7 @@ void main() {
         ? textureLod(lightLayers,vec3(lightCoord,float(-1-diffuseIndex)),0.0).rgb
         : textureLod(lightmap,lightCoord,0.0).rgb);
     vec3 rgb = clamp(sampleColor.rgb * color.rgb * light,0.0,1.0);
-    bool faceMask = color.a > 1.5;
+    bool faceMask = color.a > 1.5 || camera.tint.x > 1.5;
     if (!faceMask)
         rgb = camera.tint.x == 1.0 ? vec3(255,69,69)/255.0 : mix(rgb,vec3(1,0,0),max(color.a,camera.tint.x));
     if (camera.sky.x > 0.0) {
@@ -125,6 +127,8 @@ void main() {
     if (camera.tint.y > 1.5) {
         float a = round(lightCoord.x)/255.0;
         result = vec4(round(rgb*255.0)/255.0*a,a);
+        entityId = pickingId;
+        reciprocalDepth = invZ;
         return;
     }
     if (overlay) {

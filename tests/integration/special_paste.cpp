@@ -9,6 +9,8 @@
 #include <QMimeData>
 #include <QQuaternion>
 #include <QScopeGuard>
+#include <QStyleOptionSpinBox>
+#include <QTabBar>
 #include <QTest>
 #include <gtest/gtest.h>
 
@@ -179,6 +181,159 @@ TEST(SpecialPaste, PointCopiesRotateFacingAndRestoreOriginalBytes) {
     ASSERT_TRUE(d.undo());
     EXPECT_EQ(d.document().originalBytes(), world(true));
 }
+TEST(SpecialPaste, PreviewMatchesCommittedSeriesWithoutWritingTheDraft) {
+    MapDraft draft(MapDocument::parse(world(true)).value());
+    ASSERT_TRUE(draft.addBox({-32,-16,0},{32,16,8},"GRID"));
+    auto clip = BrushClipboard::capture(draft,{{0,0}});
+    ASSERT_TRUE(clip);
+    const auto bytes = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    PasteSeries options{16,{16,0,0},{5,0,0}};
+    const auto preview = clip.value().previewSeries(options);
+    EXPECT_EQ(draft.revision(),revision);
+    EXPECT_EQ(draft.document().originalBytes(),bytes);
+    ASSERT_FALSE(preview.boundsOnly);
+    ASSERT_EQ(preview.sourceEdges.size(),12);
+    ASSERT_EQ(preview.edges.size(),16*12);
+    ASSERT_TRUE(clip.value().pasteSeries(draft,options));
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(),17);
+    for (int i=0; i<16; ++i) {
+        const auto corners = brushCorners(scene.brushes.at(i+1));
+        for (const auto& [a,b] : preview.edges.sliced(i*12,12))
+            for (auto p : {a,b})
+                EXPECT_TRUE(std::any_of(corners.cbegin(),corners.cend(),[&](auto v) { return (p-v).length()<.01f; }));
+    }
+    ASSERT_TRUE(draft.undo());
+    EXPECT_EQ(draft.document().originalBytes(),bytes);
+    const auto& doc = draft.document();
+    const auto raw = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    auto large = BrushClipboard::read(world(true).chopped(2) + (raw+"\n").repeated(8) + "}\n");
+    ASSERT_TRUE(large);
+    options.copies = PasteSeries::maxCopies;
+    const auto simplified = large.value().previewSeries(options);
+    EXPECT_TRUE(simplified.boundsOnly);
+    EXPECT_EQ(simplified.edges.size(),12*options.copies);
+}
+
+TEST(SpecialPaste, PointPreviewShiftsOriginsAndRotatesFacingOnly) {
+    auto clip = BrushClipboard::fromPoint("{\"classname\" \"info_target\" \"origin\" \"32 4 8\" \"angle\" \"90\"}");
+    ASSERT_TRUE(clip);
+    PasteSeries options{2,{0,24,0},{0,0,90}};
+    const auto preview = clip.value().previewSeries(options);
+    ASSERT_EQ(preview.points.size(),2);
+    ASSERT_EQ(preview.edges.size(),2);
+    EXPECT_EQ(preview.points[0],QVector3D(32,28,8));
+    EXPECT_EQ(preview.points[1],QVector3D(32,52,8));
+    EXPECT_EQ(preview.edges[0].second,QVector3D(16,28,8));
+    EXPECT_EQ(preview.edges[1].second,QVector3D(32,36,8));
+    options.rotatePointAngles = false;
+    EXPECT_EQ(clip.value().previewSeries(options).edges[0].second,QVector3D(32,44,8));
+}
+
+TEST(SpecialPaste, NativeVulkanPreviewClearsOnEscape) {
+    if (QApplication::platformName() != "windows") GTEST_SKIP() << "Requires a native Vulkan surface";
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("appearance/theme","dark");
+    prefs.setValue("editor/paste/pasteOffsetY",-4.6);
+    prefs.setValue("editor/paste/pasteRotationX",10.4);
+    prefs.setValue("editor/render/nativePixels",true);
+    prefs.setValue("editor/render/directPresent",true);
+    prefs.setValue("extensions/viewRenderer","vulkan");
+    Window w;
+    w.resize(1240,800);
+    w.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&w));
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* view = w.findChild<QWidget*>("cameraView");
+    auto* action = w.findChild<QAction*>("specialPaste");
+    ASSERT_TRUE(editor && studio && view && action);
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-8,-16,-16},{8,16,16},"GRID"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* modes = view->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(modes);
+    modes->activated(modes->findData(6));
+    editor->setPerspectivePose({-128,0,0},0,0,73);
+    QTest::qWait(150);
+    ASSERT_TRUE(view->property("vulkanPresented").toBool());
+    const auto bytes = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    auto clip = BrushClipboard::capture(draft,{{0,0}});
+    ASSERT_TRUE(clip);
+    // Supply a private fragment instead of replacing the user's Windows clipboard.
+    QMimeData mime;
+    mime.setData("application/x-gams-brush-selection",clip.value().bytes());
+    const auto output = qEnvironmentVariable("GAMS_SPECIAL_PASTE_SCREENSHOT");
+    auto yellow = [&](const QString& name) {
+        // Read only this viewport, even if a different application covers the test window.
+        const auto image = view->grab().toImage();
+        EXPECT_FALSE(image.isNull());
+        EXPECT_TRUE(image.save(output+name));
+        int pixels = 0;
+        for (int y=0;y<image.height();++y)
+            for (int x=0;x<image.width();++x)
+                if (image.pixelColor(x,y) == QColor("#ffcc65")) ++pixels;
+        return pixels;
+    };
+    bool visited = false;
+    QTimer::singleShot(0,&w,[&] {
+        auto* dlg = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dlg);
+        const auto close = qScopeGuard([&] { if (dlg->isVisible()) dlg->reject(); });
+        visited = true;
+        const auto side = w.mapToGlobal(QPoint(w.width()-dlg->width()-20,60));
+        dlg->move(side);
+        auto* count = dlg->findChild<QSpinBox*>("pasteCopies");
+        auto* x = dlg->findChild<QDoubleSpinBox*>("pasteOffsetX");
+        auto* y = dlg->findChild<QDoubleSpinBox*>("pasteOffsetY");
+        auto* angle = dlg->findChild<QDoubleSpinBox*>("pasteRotationX");
+        ASSERT_TRUE(count && x && y && angle);
+        EXPECT_EQ(y->value(),-4.6);
+        EXPECT_EQ(angle->value(),10.4);
+        y->stepUp();
+        EXPECT_DOUBLE_EQ(y->value(),-3.6);
+        y->stepDown();
+        EXPECT_DOUBLE_EQ(y->value(),-4.6);
+        y->setValue(0);
+        count->setValue(16);
+        x->setValue(16);
+        angle->setValue(5);
+        QTest::qWait(100);
+        if (!output.isEmpty()) EXPECT_TRUE(dlg->grab().save(output));
+        QStyleOptionSpinBox spin;
+        spin.initFrom(x);
+        const auto clickArrow = [&](QStyle::SubControl arrow) {
+            const auto button = x->style()->subControlRect(QStyle::CC_SpinBox, &spin, arrow, x);
+            ASSERT_FALSE(button.isEmpty());
+            QTest::mouseClick(x, Qt::LeftButton, {}, button.center());
+        };
+        clickArrow(QStyle::SC_SpinBoxUp);
+        EXPECT_DOUBLE_EQ(x->value(),17.0);
+        if (!output.isEmpty()) EXPECT_TRUE(dlg->grab().save(output+".up.png"));
+        clickArrow(QStyle::SC_SpinBoxDown);
+        EXPECT_DOUBLE_EQ(x->value(),16.0);
+        count->setValue(3);
+        y->setValue(32);
+        QTest::qWait(160);
+        EXPECT_TRUE(view->property("vulkanPresented").toBool());
+        if (!output.isEmpty()) EXPECT_GT(yellow(".camera.png"),20);
+        EXPECT_EQ(draft.revision(),revision);
+        QTest::keyClick(dlg,Qt::Key_Escape);
+    });
+    action->setEnabled(true);
+    editor->specialPaste(&mime);
+    ASSERT_TRUE(visited);
+    EXPECT_DOUBLE_EQ(prefs.value("editor/paste/pasteOffsetY").toDouble(),-4.6);
+    EXPECT_DOUBLE_EQ(prefs.value("editor/paste/pasteRotationX").toDouble(),10.4);
+    QTest::qWait(150);
+    EXPECT_EQ(draft.document().originalBytes(),bytes);
+    EXPECT_TRUE(view->property("vulkanPresented").toBool());
+    if (!output.isEmpty()) EXPECT_EQ(yellow(".cancel.png"),0);
+}
+
 TEST(SpecialPaste, ContextMenuDialogCancelRetryAndUndo) {
     if (QGuiApplication::platformName() != "offscreen")
         GTEST_SKIP() << "Uses isolated clipboard";
@@ -187,6 +342,8 @@ TEST(SpecialPaste, ContextMenuDialogCancelRetryAndUndo) {
     w.activateWindow();
     QApplication::processEvents();
     auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* grid = editor->findChild<QComboBox*>("editorGrid");
+    ASSERT_TRUE(grid);
     auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-16, -8, 0}, {16, 8, 16}, "GRID"));
@@ -200,7 +357,17 @@ TEST(SpecialPaste, ContextMenuDialogCancelRetryAndUndo) {
     auto rev = d.revision();
     auto* action = w.findChild<QAction*>("specialPaste");
     ASSERT_TRUE(action && action->isEnabled());
+    const auto overlayPixels = [&] {
+        const auto image = top->grab().toImage();
+        int n = 0;
+        for (int y=0; y<image.height(); ++y)
+            for (int x=0; x<image.width(); ++x)
+                if (image.pixelColor(x,y)==QColor("#ffcc65")) ++n;
+        return n;
+    };
+    const auto baseline = overlayPixels();
     for (bool cancel : {true, false}) {
+        grid->setCurrentText(cancel ? "16" : "64");
         bool visited = false;
         QTest::mouseClick(top, Qt::RightButton, {}, top->rect().center());
         auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
@@ -215,18 +382,66 @@ TEST(SpecialPaste, ContextMenuDialogCancelRetryAndUndo) {
             auto* qty = dlg->findChild<QSpinBox*>("pasteCopies");
             auto* x = dlg->findChild<QDoubleSpinBox*>("pasteOffsetX");
             auto* z = dlg->findChild<QDoubleSpinBox*>("pasteRotationZ");
+            auto* pane = dlg->findChild<QWidget*>("specialPastePreview");
+            auto* tabs = dlg->findChild<QTabBar*>("pasteProjection");
             auto* buttons = dlg->findChild<QDialogButtonBox*>();
-            ASSERT_TRUE(qty && x && z && buttons);
+            ASSERT_TRUE(qty && x && z && buttons && pane && tabs);
             visited = true;
             EXPECT_EQ(qty->value(), 1);
             EXPECT_EQ(z->value(), 0);
+            EXPECT_EQ(x->value(), grid->currentText().toDouble());
+            for (auto axis : {"X","Y","Z"}) {
+                auto* offset = dlg->findChild<QDoubleSpinBox*>("pasteOffset"+QString::fromLatin1(axis));
+                auto* angle = dlg->findChild<QDoubleSpinBox*>("pasteRotation"+QString::fromLatin1(axis));
+                ASSERT_TRUE(offset && angle);
+                EXPECT_EQ(offset->decimals(),1);
+                EXPECT_EQ(angle->decimals(),1);
+                EXPECT_EQ(offset->singleStep(),1);
+                EXPECT_EQ(angle->singleStep(),1);
+                const auto original = offset->value();
+                offset->setValue(16.24);
+                EXPECT_DOUBLE_EQ(offset->value(),16.2);
+                QTest::keyClick(offset, Qt::Key_Up);
+                EXPECT_DOUBLE_EQ(offset->value(),17.2);
+                QTest::keyClick(offset, Qt::Key_Down);
+                EXPECT_DOUBLE_EQ(offset->value(),16.2);
+                offset->setValue(original);
+            }
+            const auto initialView = pane->grab().toImage();
             qty->setValue(3);
+            EXPECT_NE(pane->grab().toImage(),initialView);
             x->setValue(12000);
             z->setValue(22.5);
+            EXPECT_EQ(z->value(),22.5);
             if (cancel) {
                 x->setValue(64);
-                if (auto shot = qEnvironmentVariable("GAMS_SPECIAL_PASTE_SCREENSHOT"); !shot.isEmpty())
+                const auto currentView = pane->grab().toImage();
+                tabs->setCurrentIndex(1);
+                EXPECT_NE(pane->grab().toImage(),currentView);
+                const auto xy = pane->grab().toImage();
+                tabs->setCurrentIndex(2);
+                EXPECT_NE(pane->grab().toImage(),xy);
+                tabs->setCurrentIndex(3);
+                EXPECT_NE(pane->grab().toImage(),xy);
+                tabs->setCurrentIndex(0);
+                EXPECT_GT(overlayPixels(),baseline);
+                EXPECT_EQ(d.revision(),rev);
+                EXPECT_EQ(d.document().originalBytes(),initial);
+                if (auto shot = qEnvironmentVariable("GAMS_SPECIAL_PASTE_SCREENSHOT"); !shot.isEmpty()) {
                     EXPECT_TRUE(dlg->grab().save(shot));
+                    EXPECT_TRUE(top->grab().save(shot+".grid.png"));
+                    qty->setValue(16);
+                    x->setValue(16);
+                    z->setValue(0);
+                    dlg->findChild<QDoubleSpinBox*>("pasteRotationX")->setValue(5);
+                    EXPECT_TRUE(dlg->grab().save(shot+".16.png"));
+                }
+                const auto beforeDrag = pane->grab().toImage();
+                const auto center = pane->rect().center();
+                QTest::mousePress(pane,Qt::LeftButton,{},center);
+                QTest::mouseMove(pane,center+QPoint(50,24));
+                QTest::mouseRelease(pane,Qt::LeftButton,{},center+QPoint(50,24));
+                EXPECT_NE(pane->grab().toImage(),beforeDrag);
                 buttons->button(QDialogButtonBox::Cancel)->click();
                 return;
             }
@@ -235,11 +450,13 @@ TEST(SpecialPaste, ContextMenuDialogCancelRetryAndUndo) {
             EXPECT_EQ(d.revision(), rev);
             EXPECT_TRUE(dlg->findChild<QLabel*>("specialPasteError")->isVisible());
             x->setValue(64);
+            EXPECT_FALSE(dlg->findChild<QLabel*>("specialPasteError")->isVisible());
             buttons->button(QDialogButtonBox::Ok)->click();
         });
         menu->setActiveAction(action);
         QTest::keyClick(menu, Qt::Key_Return);
         ASSERT_TRUE(visited);
+        EXPECT_EQ(overlayPixels(),baseline);
         if (cancel)
             EXPECT_EQ(d.document().originalBytes(), initial);
     }
@@ -251,9 +468,10 @@ TEST(SpecialPaste, ContextMenuDialogCancelRetryAndUndo) {
         EXPECT_EQ(dlg->findChild<QSpinBox*>("pasteCopies")->value(), 3);
         EXPECT_EQ(dlg->findChild<QDoubleSpinBox*>("pasteOffsetX")->value(), 64);
         EXPECT_EQ(dlg->findChild<QDoubleSpinBox*>("pasteRotationZ")->value(), 22.5);
-        dlg->reject();
+        QTest::keyClick(dlg, Qt::Key_Escape);
     });
     action->trigger();
+    EXPECT_EQ(overlayPixels(),baseline);
     editor->undo(false);
     EXPECT_EQ(d.document().originalBytes(), initial);
 }

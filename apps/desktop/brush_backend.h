@@ -51,6 +51,7 @@ class BrushBackend {
     virtual ~BrushBackend() = default;
     virtual std::shared_ptr<VulkanRayDevice> rayDevice() { return {}; }
     virtual void configurePresentation(QWindow*, const QRect&, const QRegion&, const QImage&) {}
+    virtual bool compactPresentation() { return false; }
     virtual bool presented() const { return false; }
     virtual bool largeHeap() const { return false; }
     virtual bool reserveWorld(size_t) { return true; }

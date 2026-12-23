@@ -10,6 +10,7 @@
 #include <QTemporaryDir>
 #include <QTimer>
 #include <QStandardPaths>
+#include "vulkan_defaults.h"
 #ifdef GAMS_VIEWPORT_LAB
 #include <QDir>
 #include <QMessageBox>
@@ -32,6 +33,9 @@ int main(int argc, char** argv) {
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, smokeSettings.path());
     }
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+#if defined(Q_OS_WIN) && !defined(GAMS_VIEWPORT_LAB)
+    gams::upgradeVulkanDefaults(settings);
+#endif
     gams::loadUiLanguage(settings);
     app.setProperty("gamsAutomaticUpdateChecks", !app.arguments().contains("--smoke-test"));
 #ifdef GAMS_VIEWPORT_LAB
@@ -43,14 +47,17 @@ int main(int argc, char** argv) {
     if (!local.isEmpty() && !app.arguments().contains("--smoke-test"))
         session.emplace(local + "/diagnostics");
 #endif
-    auto* window = new gams::MapWorkspace;
+    auto start = gams::MapWorkspace::Start::Blank;
+#ifndef GAMS_VIEWPORT_LAB
+    if (!app.arguments().contains("--smoke-test") && !app.arguments().contains("--run-map"))
+        start = gams::MapWorkspace::Start::Choose;
+#endif
+    auto* window = new gams::MapWorkspace(start);
     QPointer<gams::MapWorkspace> liveWindow(window);
     window->setAttribute(Qt::WA_DeleteOnClose);
     window->show();
-#ifndef GAMS_VIEWPORT_LAB
-    if (!app.arguments().contains("--smoke-test") && !app.arguments().contains("--run-map"))
-        QTimer::singleShot(0, window, &gams::MapWorkspace::offerBeginnerGuide);
-#endif
+    if (start==gams::MapWorkspace::Start::Choose && app.arguments().size()>1)
+        QTimer::singleShot(0, window, [window, args = app.arguments().mid(1)] { window->openStartupMaps(args); });
     if (session && !session->previous.isEmpty())
         QTimer::singleShot(0, window, [window, incident = session->previous] {
             gams::diagnostics::showReport(window, incident);

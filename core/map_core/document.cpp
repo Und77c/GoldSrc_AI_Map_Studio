@@ -1,8 +1,10 @@
 #include "document.h"
 #include "document_edit.h"
+#include "draft.h"
 #include "brush_group.h"
 #include "brush_mesh.h"
 #include <charconv>
+#include <future>
 #include "source.h"
 #include <QCryptographicHash>
 #include <QVarLengthArray>
@@ -396,6 +398,133 @@ class MapParser {
         return edited;
     }
 
+    static std::optional<MapDocument> renameTextures(const MapDraft& draft, const QList<SurfaceEdit>& edits) {
+        const auto& source = draft.document();
+        if (source.region_!=MapRegion::Known || !source.diagnostics_.isEmpty()) return {};
+        // MAP input and output are bounded to 768 MiB. Prefix deltas let
+        // independent brush ranges rebase their positions without rescanning.
+        struct Rename { MapSpan token; int name, delta; };
+        QList<Rename> changes;
+        QList<QByteArray> names;
+        changes.reserve(edits.size());
+        qint64 size = source.bytes_.size();
+        qsizetype previousEnd = 0;
+        bool rebase = false;
+        QString lastName;
+        int lastOwner = -1, row = -1;
+        for (const auto& edit : edits) {
+            const auto [id,b,f] = edit.key;
+            if (row<0 || lastOwner!=id) {
+                row = draft.rowOfEntity(id);
+                if (row<0 || !draft.editable(id)) return {};
+                lastOwner = id;
+            }
+            const auto& owner = source.entities_[row];
+            if (owner.region!=MapRegion::Known || b<0 || b>=owner.brushes.size()) return {};
+            const auto& brush = owner.brushes[b];
+            if (brush.region!=MapRegion::Known || f<0 || f>=brush.faces.size()) return {};
+            const auto& face = brush.faces[f];
+            if (edit.mapping) {
+                const auto& m = *edit.mapping;
+                if (m.shift!=face.shift || m.scale!=face.scale || m.rotation.value_or(face.rotation)!=face.rotation ||
+                    (m.axes && (face.projection!=MapProjection::Valve220 || *m.axes!=face.axes))) return {};
+            }
+            const auto token = face.texture;
+            if (token.begin<previousEnd) return {};
+            previousEnd = token.end;
+            // Only the validated ASCII token changes. Quotes, separators,
+            // projection parameters and all other source bytes stay intact.
+            if (names.isEmpty() || edit.texture!=lastName) {
+                if (!validBrushTexture(edit.texture)) return {};
+                lastName = edit.texture;
+                names.append(lastName.toLatin1());
+            }
+            const auto& name = names.constLast();
+            if (source.view(token)==name) continue;
+            const auto diff = name.size()-(token.end-token.begin);
+            size += diff;
+            rebase |= diff!=0;
+            changes.append({token,int(names.size()-1),int(size-source.bytes_.size())});
+        }
+        if (changes.isEmpty()) return source;
+        if (size>maxMapBytes) return {};
+        MapDocument result = source;
+        QByteArray bytes;
+        bytes.resizeForOverwrite(qsizetype(size));
+        auto* out = bytes.data();
+        qsizetype start = 0;
+        for (const auto& change : std::as_const(changes)) {
+            const auto& name = names.at(change.name);
+            out = std::copy_n(source.bytes_.constData()+start,change.token.begin-start,out);
+            out = std::copy_n(name.constData(),name.size(),out);
+            start = change.token.end;
+        }
+        std::copy_n(source.bytes_.constData()+start,source.bytes_.size()-start,out);
+        result.bytes_ = std::move(bytes);
+        if (!rebase) {
+            result.sha256_ = mapDigest(result.bytes_);
+            return result;
+        }
+        // The byte snapshot is complete. Its digest can be calculated
+        // alongside the independent copy-on-write metadata update.
+        const bool large = changes.size()>=65536;
+        auto digest = std::async(large ? std::launch::async : std::launch::deferred,
+                                 [snapshot=result.bytes_] { return mapDigest(snapshot); });
+
+        const auto begin = changes.constData(), end = begin+changes.size();
+        const auto firstAfter = [=](qsizetype pos) {
+            return std::upper_bound(begin,end,pos,[](qsizetype at,const Rename& edit) {return at<edit.token.end;});
+        };
+        auto relocate = [=](qsizetype& pos) {
+            const auto it = firstAfter(pos);
+            if (it!=begin) pos += it[-1].delta;
+        };
+        auto relocateBrushes = [=](MapBrush* first,MapBrush* limit) {
+            auto it = firstAfter(first->span.begin);
+            auto adjust = [&](qsizetype& pos) {
+                while (it!=end && it->token.end<=pos) ++it;
+                if (it!=begin) pos += it[-1].delta;
+            };
+            for (auto* brush=first;brush!=limit;++brush) {
+                adjust(brush->span.begin);
+                for (auto& face : brush->faces) {
+                    adjust(face.span.begin);
+                    adjust(face.texture.begin);
+                    adjust(face.texture.end);
+                    adjust(face.span.end);
+                }
+                adjust(brush->span.end);
+            }
+        };
+        for (auto& entity : result.entities_) {
+            relocate(entity.span.begin);
+            relocate(entity.span.end);
+            // Fields can appear between brushes, independent of their order.
+            for (auto& pair : entity.pairs) {
+                relocate(pair.span.begin);
+                relocate(pair.key.begin);
+                relocate(pair.key.end);
+                relocate(pair.value.begin);
+                relocate(pair.value.end);
+                relocate(pair.span.end);
+            }
+            const auto n = entity.brushes.size();
+            if (!n) continue;
+            auto* brushes = entity.brushes.data();
+            if (large && n>=8192) {
+                std::array<std::future<void>,3> jobs;
+                for (int i=0;i<3;++i)
+                    jobs[i] = std::async(std::launch::async,relocateBrushes,brushes+n*i/4,brushes+n*(i+1)/4);
+                relocateBrushes(brushes+n*3/4,brushes+n);
+                for (auto& job : jobs) job.get();
+            } else {
+                relocateBrushes(brushes,brushes+n);
+            }
+        }
+        result.sha256_ = digest.get();
+        return result;
+    }
+
     bool run() {
         trivia();
         while (!done() && !exhausted) {
@@ -742,6 +871,10 @@ class MapParser {
         return brush;
     }
 };
+
+std::optional<MapDocument> renameMapTextures(const MapDraft& draft, const QList<SurfaceEdit>& edits) {
+    return MapParser::renameTextures(draft,edits);
+}
 
 Result<MapDocument> parseMapWithBrushes(QByteArray bytes, const QHash<qsizetype,MapDocument>& fragments) {
     return MapParser::parseWithBrushes(std::move(bytes),&fragments);

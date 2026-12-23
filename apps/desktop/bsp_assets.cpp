@@ -58,6 +58,7 @@ std::shared_ptr<BspAssets> BspAssets::load(BspProfile profile, const QString& pa
     models.installedRoots =
         installedModelRoots(profile.game, result->paths, profile.resources, localSteamRoot());
     models.invertPitch = profile.invertPitch;
+    models.editorIcons = false;
     models.preloadFgdAssets(result->paths);
     QHash<int, QHash<QString, QString>> fields;
     for (const auto& point : points) {

@@ -4,6 +4,7 @@
 #include "imported_texture.h"
 #include "zhlt_texture_help.h"
 #include "editor_render.h"
+#include "brush_paint.h"
 #include "entity_studio.h"
 #include "map_editor.h"
 #include "surface_mapping.h"
@@ -128,7 +129,9 @@ class SurfacePanel final : public QGroupBox {
   public:
     SurfacePanel(MapEditor& editor, QWidget* parent);
     void followSelection(bool reload = false);
-    bool hasPreviewStep(bool forward) const { return forward ? !undonePreview.empty() : !pending.empty(); }
+    bool hasPreviewStep(bool forward) const {
+        return forward ? !undonePreview.empty() : !pending.empty() || !editor.surfacePreview.selection.isEmpty();
+    }
     void stepPreview(bool forward);
     bool finishEdits();
     void updateHistory(const QUuid&, const QHash<QString, int>&);
@@ -195,6 +198,9 @@ class SurfacePanel final : public QGroupBox {
     void populate();
     void refreshPreview();
     void refreshSurfacePreview();
+    void expandSelectionPreview();
+    void materializeChoice();
+    quint64 uniformChoice{};
     void refreshFields();
     void refreshAlignment();
     void orient(bool alongFace, bool reset);
@@ -251,6 +257,7 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
         connect(&field, &QDoubleSpinBox::valueChanged, this, [this, i](double v) {
             if (v == fields[i].minimum() && !fields[i].specialValueText().isEmpty())
                 return;
+            materializeChoice();
             for (auto& s : faces) {
                 if (i < 2)
                     s.face.shift[i] = v;
@@ -356,13 +363,34 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
     connect(&name, &QLineEdit::textChanged, this, [this](const QString& text) {
         if (faces.isEmpty()) editor.material->setText(text);
         const auto order = ++useOrder;
-        for (auto& s : faces) {
-            s.texture = text.trimmed();
-            s.textureChoiceOrder = order;
-            s.size = materials->textureSize(s.texture);
-        }
+        const auto texture = text.trimmed();
+        const auto size = materials->textureSize(texture);
+        const bool uniform = keys.size()>=256 && pending.empty() &&
+            (faces.isSharedWith(applied) || !editor.surfacePreview.selection.isEmpty()) &&
+            std::is_sorted(keys.cbegin(),keys.cend()) && validBrushTexture(texture) &&
+            std::all_of(applied.cbegin(),applied.cend(),[&](const auto& s) {
+                return s.texture!=texture && s.face.scale[0] && s.face.scale[1];
+            });
         refreshPreview();
-        refreshSurfacePreview();
+        if (uniform) {
+            // A material choice alone does not require detaching every
+            // polygon and projection from the applied selection.
+            uniformChoice = order;
+            undonePreview.clear();
+            editor.surfacePreview.overrides.clear();
+            editor.surfacePreview.selection = keys;
+            editor.surfacePreview.texture = texture;
+            materials->setPreviewTextures({texture.toUpper()});
+            editor.repaintSurfaceViews();
+        } else {
+            uniformChoice = 0;
+            for (auto& s : faces) {
+                s.texture = texture;
+                s.textureChoiceOrder = order;
+                s.size = size;
+            }
+            refreshSurfacePreview();
+        }
     });
     connect(editor.material, &QLineEdit::textChanged, this, [this](const QString& text) {
         if (!faces.isEmpty() || name.text() == text) return;
@@ -416,6 +444,7 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
         rotate->setToolTip(uiText("旋转 +%1°").arg(degrees));
         angles.addWidget(rotate);
         connect(rotate, &QPushButton::clicked, this, [this, degrees] {
+            materializeChoice();
             for (auto& s : faces)
                 rotateTexture(s, std::remainder(s.face.rotation + degrees, 360.));
             refreshFields();
@@ -433,6 +462,7 @@ SurfacePanel::SurfacePanel(MapEditor& owner, QWidget* parent)
         edge->setAccessibleName(edgeNames[i]);
         alignment.addWidget(edge, rows[i], cols[i]);
         connect(edge, &QPushButton::clicked, this, [this, op = ops[i]] {
+            materializeChoice();
             auto result = justifyTextures(faces, op, together.isChecked());
             if (!result) {
                 message.setText(result.error().message);
@@ -491,6 +521,7 @@ bool SurfacePanel::modeKey(QEvent* event) {
     return true;
 }
 void SurfacePanel::clickFace(FaceKey key, const BrushSurface& surface, const EditorCamera& camera) {
+    expandSelectionPreview();
     auto* draft = editor.studio.activeDraft();
     const auto [id, brush, face] = key;
     const auto& target = draft->document().entities()[draft->rowOfEntity(id)].brushes[brush];
@@ -567,6 +598,7 @@ void MapEditor::clickSurface(FaceKey key, const BrushSurface& surface, const Edi
 }
 
 Result<bool> SurfacePanel::detachTexture(const QString& path, const QString& texture) {
+    expandSelectionPreview();
     auto* draft = editor.studio.activeDraft();
     if (!draft) return Error{"wad.detach",uiText("草稿已改变，请重新选择纹理。"),path};
     for (const auto& [key,surface] : pending)
@@ -616,8 +648,12 @@ void SurfacePanel::populate() {
     QStringList used, others;
     auto order = lastUse;
     if (historyDocument == doc) {
+        if (!editor.surfacePreview.selection.isEmpty() && !faces.isEmpty()) {
+            auto& rank = order[editor.surfacePreview.texture.toUpper()];
+            rank = std::max(rank,uniformChoice ? uniformChoice : faces.constFirst().textureChoiceOrder);
+        }
         for (const auto& [key, surface] : pending) {
-            if (!surface.textureChoiceOrder || !editor.surfacePreview.contains(key)) continue;
+            if (!surface.textureChoiceOrder || !editor.surfacePreview.overrides.contains(key)) continue;
             auto& rank = order[surface.texture.toUpper()];
             rank = std::max(rank, surface.textureChoiceOrder);
         }
@@ -657,71 +693,108 @@ void SurfacePanel::refreshPreview() {
     textureHelp.setText(help);
     textureHelp.setVisible(!help.isEmpty());
 }
+// Only operations which can change the selection or address individual
+// pending faces need the per-key representation of a uniform preview.
+void SurfacePanel::materializeChoice() {
+    if (!uniformChoice) return;
+    const auto order = std::exchange(uniformChoice,0);
+    const auto& choice = editor.surfacePreview;
+    if (choice.selection.isEmpty() || choice.selection!=keys) return;
+    const auto size = materials->textureSize(choice.texture);
+    for (auto& s : faces) {
+        s.texture = choice.texture;
+        s.textureChoiceOrder = order;
+        s.size = size;
+    }
+}
+void SurfacePanel::expandSelectionPreview() {
+    materializeChoice();
+    if (!editor.surfacePreview.selection.isEmpty()) refreshSurfacePreview();
+}
 void SurfacePanel::refreshSurfacePreview() {
-    for (qsizetype i = 0; i < faces.size(); ++i) {
+    const auto checkCount = pending.empty() && faces.isSharedWith(applied) ? 0 : faces.size();
+    for (qsizetype i = 0; i < checkCount; ++i) {
         const auto& s = faces.at(i);
         if (sameProperties(s, applied.at(i)))
             pending.erase(s.key);
         else {
             undonePreview.clear();
-            pending.insert_or_assign(s.key, s);
+            pending.insert_or_assign(pending.end(),s.key,s);
         }
     }
     const bool hadPreview = !editor.surfacePreview.empty();
     editor.surfacePreview.clear();
     QSet<QString> textures;
+    QString previous;
+    bool valid = false;
     for (const auto& [key, s] : pending) {
-        if (!s.face.scale[0] || !s.face.scale[1] || !validBrushTexture(s.texture)) continue;
+        if (!s.face.scale[0] || !s.face.scale[1]) continue;
+        if (previous!=s.texture) {
+            previous = s.texture;
+            valid = validBrushTexture(previous);
+            if (valid) textures.insert(previous.toUpper());
+        }
+        if (!valid) continue;
         auto surface = s.surface;
-        textures.insert(s.texture.toUpper());
         surface.texture = s.texture;
         surface.setTextureMapping(s.face);
-        editor.surfacePreview.emplace(key, std::move(surface));
+        auto& overrides = editor.surfacePreview.overrides;
+        overrides.emplace_hint(overrides.end(),key,std::move(surface));
     }
     materials->setPreviewTextures(std::move(textures));
     if (hadPreview || !editor.surfacePreview.empty()) editor.repaintSurfaceViews();
 }
 void SurfacePanel::refreshAlignment() {
     bool world = !faces.isEmpty(), alongFace = world;
-    for (const auto& s : faces) {
+    for (const auto& s : std::as_const(faces)) {
         const auto normal = s.surface.inward;
         const auto basis = classicTextureBasis(normal);
-        auto uv = s.surface;
+        BrushSurface uv;
+        uv.inward = normal;
         uv.setTextureMapping(s.face);
         const auto uvNormal = QVector3D::crossProduct(uv.u.normalized(), uv.v.normalized()).normalized();
         world &= std::abs(QVector3D::dotProduct(uvNormal, QVector3D::crossProduct(basis[0], basis[1]))) > 0.99999f;
         alongFace &= std::abs(QVector3D::dotProduct(uvNormal, normal)) > 0.99999f;
+        if (!world && !alongFace) break;
     }
     worldAlign.setChecked(world);
     faceAlign.setChecked(alongFace);
 }
 void SurfacePanel::refreshFields() {
     refreshAlignment();
+    // Read each selected face once for all five fields and the name. The
+    // array can be much larger than the CPU cache on a full-map marquee.
+    auto values = [](const MapFace& f) {
+        return std::array{f.shift[0],f.shift[1],f.scale[0],f.scale[1],f.rotation};
+    };
+    const auto initial = values(faces.constFirst().face);
+    const auto first = faces.constFirst().texture;
+    std::array<bool,5> mixedField{};
+    bool mixedName = false;
+    for (const auto& s : std::as_const(faces)) {
+        const auto current = values(s.face);
+        for (int i=0;i<5;++i) mixedField[i] |= current[i]!=initial[i];
+        mixedName |= s.texture!=first;
+    }
     for (int i = 0; i < 5; ++i) {
-        const auto get = [i](const EditableSurface& s) {
-            return i < 2 ? s.face.shift[i] : i < 4 ? s.face.scale[i - 2] : s.face.rotation;
-        };
         auto& field = fields[i];
         const QSignalBlocker block(field);
-        const auto value = get(faces.first());
-        const bool mixed = std::any_of(faces.cbegin(), faces.cend(),
-                                       [&](const EditableSurface& s) { return get(s) != value; });
+        const auto value = initial[i];
+        const bool mixed = mixedField[i];
         field.setSpecialValueText(mixed ? uiText("多个值") : "");
         field.setMinimum(mixed ? -1e13 : -1e12);
         field.setValue(mixed ? field.minimum() : value);
     }
     const QSignalBlocker block(name);
-    const auto first = faces.first().texture;
-    const bool mixed =
-        std::any_of(faces.cbegin(), faces.cend(), [&](const EditableSurface& s) { return s.texture != first; });
-    name.setPlaceholderText(mixed ? uiText("多种纹理") : uiText("纹理名"));
-    const auto text = mixed ? QString{} : first;
+    name.setPlaceholderText(mixedName ? uiText("多种纹理") : uiText("纹理名"));
+    const auto text = mixedName ? QString{} : first;
     names.setCurrentIndex(names.findText(text, Qt::MatchFixedString));
     names.setEditText(text);
     refreshPreview();
     refreshSurfacePreview();
 }
 void SurfacePanel::orient(bool alongFace, bool reset) {
+    materializeChoice();
     auto staged = faces;
     for (auto& s : staged) {
         if (reset) {
@@ -750,7 +823,7 @@ MapDraft* SurfacePanel::current() {
     return nullptr;
 }
 bool SurfacePanel::finishEdits() {
-    return committing || pending.empty() || apply(true);
+    return committing || !hasPreviewStep(false) || apply(true);
 }
 bool SurfacePanel::apply(bool allPending) {
     auto* d = editor.studio.activeDraft();
@@ -759,24 +832,44 @@ bool SurfacePanel::apply(bool allPending) {
         return false;
     }
     QScopedValueRollback guard(committing, true);
-    QList<const EditableSurface*> targets;
-    if (allPending) {
-        for (const auto& [key, surface] : pending) targets.append(&surface);
-    } else {
-        for (const auto& s : faces) targets.append(&s);
-    }
-    std::stable_sort(targets.begin(), targets.end(), [](const auto* a, const auto* b) {
-        return a->textureChoiceOrder < b->textureChoiceOrder;
-    });
     QList<SurfaceEdit> edits;
     QStringList textures;
+    const auto& choice = editor.surfacePreview;
+    const bool uniform = uniformChoice && !choice.selection.isEmpty() && pending.empty() && choice.selection==keys &&
+                         choice.overrides.empty() && validBrushTexture(choice.texture);
+    if (uniform) {
+        edits.reserve(keys.size());
+        for (const auto& key : std::as_const(keys))
+            edits.emplaceBack(key,choice.texture,std::nullopt);
+        textures.append(choice.texture.toUpper());
+    }
+    QList<const EditableSurface*> targets;
+    if (!uniform) {
+        const bool stagedOnly = allPending && choice.selection.isEmpty();
+        targets.reserve(stagedOnly ? qsizetype(pending.size()) : faces.size());
+        if (stagedOnly) {
+            for (const auto& [key, surface] : pending) targets.append(&surface);
+        } else {
+            for (const auto& s : std::as_const(faces)) targets.append(&s);
+        }
+        const auto byOrder = [](const auto* a, const auto* b) {
+            return a->textureChoiceOrder < b->textureChoiceOrder;
+        };
+        if (!std::is_sorted(targets.cbegin(),targets.cend(),byOrder))
+            std::stable_sort(targets.begin(),targets.end(),byOrder);
+        edits.reserve(targets.size());
+    }
+    QString previous;
     for (const auto* target : targets) {
         const auto edit = target->edit();
-        if (!validBrushTexture(edit.texture) || !edit.mapping->scale[0] || !edit.mapping->scale[1]) {
+        const bool changed = textures.isEmpty() || edit.texture!=previous;
+        if ((changed && !validBrushTexture(edit.texture)) || !edit.mapping->scale[0] || !edit.mapping->scale[1]) {
             message.setText(uiText("请检查纹理名和非零比例，修改尚未保存。"));
             return false;
         }
         edits.append(edit);
+        if (!changed) continue;
+        previous = edit.texture;
         const auto texture = edit.texture.toUpper();
         textures.removeAll(texture);
         textures.append(texture);
@@ -789,13 +882,26 @@ bool SurfacePanel::apply(bool allPending) {
         }
         expected = d->revision();
     }
+    const auto before = d->document();
     auto result = d->paintFaces(expected, edits);
     if (!result) {
         message.setText(result.error().message);
         return false;
     }
     expected = d->revision();
-    editor.changed(result);
+    if (uniform) {
+        applied = {};
+        materializeChoice();
+    }
+    {
+        BrushScene painted;
+        QScopedValueRollback restore(editor.preparedBrushScene);
+        if (edits.size()>=2048 && !editor.preparedBrushScene) {
+            painted = buildAfterPaint(*d,before,editor.meshCache);
+            editor.preparedBrushScene = &painted;
+        }
+        editor.changed(result);
+    }
     editor.textureFaces = keys;
     if (!allPending) editor.choose(keys.first()[0], keys.first()[1]);
     if (liftedDocument == doc && liftedKey) {
@@ -823,21 +929,33 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
     auto* draft = editor.studio.activeDraft();
     if (!draft) return;
     followSelection();
+    expandSelectionPreview();
     const auto document = draft->documentId();
     const auto revision = draft->revision();
     BrushKeys selected = editor.solids;
-    for (const auto& key : editor.textureFaces) selected.insert({key[0], key[1]});
+    QPair<int,int> previous{-1,-1};
+    for (const auto& key : std::as_const(editor.textureFaces)) {
+        const QPair<int,int> brush{key[0],key[1]};
+        if (previous!=brush && !selected.contains(brush)) selected.insert(brush);
+        previous = brush;
+    }
     BrushKeys visible;
-    for (const auto& brush : editor.scene.brushes)
+    visible.reserve(editor.scene.brushes.size());
+    for (const auto& brush : std::as_const(editor.scene.brushes))
         if (!(brush.displayGroups & editor.viewportHiddenGroups())) visible.insert({brush.entity, brush.index});
 
     // The browser supplies the destination. Prefer a texture actually present in the map as its source.
     if (!to.isEmpty()) {
         QStringList used;
         QSet<QString> namesInMap;
+        QByteArrayView last;
         for (const auto& owner : draft->document().entities())
             for (const auto& brush : owner.brushes)
-                for (const auto& face : brush.faces) namesInMap.insert(draft->display(face.texture).toUpper());
+                for (const auto& face : brush.faces) {
+                    const auto token = draft->document().view(face.texture);
+                    if (last!=token) namesInMap.insert(draft->display(face.texture).toUpper());
+                    last = token;
+                }
         namesInMap.remove(to.toUpper());
         if (!namesInMap.contains(from.toUpper())) {
             used = namesInMap.values();
@@ -854,6 +972,18 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
         BrushKeys objects;
         QStringList textures, sources;
         const auto& entities = live->document().entities();
+        const bool substitute = op.match == TextureMatch::Substitute;
+        const bool validTarget = !substitute && validBrushTexture(op.to);
+        const bool namesOnly = !op.markOnly && !substitute && op.scaleFactor==1. && pending.empty();
+        const bool collectObjects = op.markOnly || !editor.hiddenBrushIdentity.isEmpty();
+        if (namesOnly) edits.reserve(keys.size());
+        QByteArrayView lastToken;
+        QString decoded;
+        bool lastMatch = false;
+        const auto matchesName = [&](const QString& value) {
+            return op.match==TextureMatch::Exact ? !value.compare(op.from,Qt::CaseInsensitive)
+                                                  : value.contains(op.from,Qt::CaseInsensitive);
+        };
         for (int row = 0; row < entities.size(); ++row) {
             const int owner = live->entityIdAt(row);
             const auto& brushes = entities[row].brushes;
@@ -861,23 +991,38 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
                 const QPair<int,int> brush{owner, b};
                 if ((op.selectedOnly && !selected.contains(brush)) || (!op.includeHidden && !visible.contains(brush)))
                     continue;
+                bool matchedBrush = false;
                 for (int f = 0; f < brushes[b].faces.size(); ++f) {
                     const FaceKey key{owner, b, f};
                     const auto& face = brushes[b].faces[f];
                     const auto staged = pending.find(key);
-                    const auto current = staged == pending.end() ? live->display(face.texture) : staged->second.texture;
-                    const bool match = op.match == TextureMatch::Exact ? !current.compare(op.from, Qt::CaseInsensitive)
-                                                                       : current.contains(op.from, Qt::CaseInsensitive);
+                    if (staged==pending.end()) {
+                        const auto token = live->document().view(face.texture);
+                        if (token!=lastToken) {
+                            lastToken = token;
+                            decoded = live->display(face.texture);
+                            lastMatch = matchesName(decoded);
+                        }
+                    }
+                    const auto& current = staged==pending.end() ? decoded : staged->second.texture;
+                    const bool match = staged==pending.end() ? lastMatch : matchesName(current);
                     if (!match) continue;
-                    objects.insert(brush);
-                    matches.append(key);
-                    if (op.markOnly) continue;
+                    if (collectObjects && !matchedBrush) objects.insert(brush);
+                    matchedBrush = true;
+                    if (namesOnly && validTarget) {
+                        if (current!=op.to) edits.emplaceBack(key,op.to,std::nullopt);
+                        continue;
+                    }
+                    if (op.markOnly) {
+                        matches.append(key);
+                        continue;
+                    }
                     QString result = op.to;
-                    if (op.match == TextureMatch::Substitute) {
+                    if (substitute) {
                         result = current;
                         result.replace(op.from, op.to, Qt::CaseInsensitive);
                     }
-                    if (!validBrushTexture(result))
+                    if (substitute ? !validBrushTexture(result) : !validTarget)
                         return uiText("无效的替换结果：%1（纹理名限 1–15 个有效字符）").arg(result);
                     if (result == current && op.scaleFactor == 1.) continue;
                     // Keep the visible mapping of each matching face, including its outstanding preview.
@@ -888,7 +1033,7 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
                         for (auto& scale : edit.mapping->scale) scale *= op.scaleFactor;
                     }
                     edits.append(std::move(edit));
-                    if (!textures.contains(result)) textures.append(result);
+                    if (textures.isEmpty() || (substitute && !textures.contains(result))) textures.append(result);
                 }
             }
         }
@@ -903,6 +1048,7 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
             return {};
         }
         if (edits.isEmpty()) return uiText("没有需要替换的面。");
+        if (namesOnly) textures.append(op.to);
         for (const auto& texture : textures) {
             const auto path = materials->sourcePath(texture);
             if (!path.isEmpty() && !sources.contains(path)) sources.append(path);
@@ -910,12 +1056,16 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
         const auto oldSelection = editor.solids;
         const auto oldFaces = editor.textureFaces;
         const int oldEntity = editor.entity;
+        const bool updateNames = namesOnly && keys.size()>=2048 && keys.size()==edits.size() &&
+            faces.isSharedWith(applied) && faces.size()==keys.size() &&
+            std::equal(keys.cbegin(),keys.cend(),edits.cbegin(),[](auto key,const auto& edit){return key==edit.key;});
         {
             QScopedValueRollback guard(committing, true);
+            const auto before = live->document();
             const auto result = editor.paintWithMaterialSources ? editor.paintWithMaterialSources(sources, edits)
                                                                : live->paintFaces(revision, edits);
             if (!result) return result.error().message;
-            for (const auto& edit : edits) pending.erase(edit.key);
+            if (!pending.empty()) for (const auto& edit : edits) pending.erase(edit.key);
             undonePreview.clear();
             // Indices are stable in this texture-only edit. Keep hidden brushes hidden across the scene reload.
             for (const auto& brush : objects) {
@@ -926,11 +1076,44 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
             }
             expected = live->revision();
             doc = document;
-            editor.studio.refreshDraft();
+            {
+                BrushScene painted;
+                QScopedValueRollback restore(editor.preparedBrushScene);
+                if (edits.size()>=2048 && !editor.preparedBrushScene) {
+                    painted = buildAfterPaint(*live,before,editor.meshCache);
+                    editor.preparedBrushScene = &painted;
+                }
+                editor.studio.refreshDraft();
+            }
             editor.textureFaces = oldFaces;
             editor.setSelection(oldSelection, oldSelection.isEmpty() ? oldEntity : -1);
         }
-        followSelection(true);
+        if (updateNames && editor.textureFaces==keys && faces.size()==edits.size() && live->revision()==expected) {
+            // The face order and UV fields are unchanged. Refresh source spans
+            // as well as names, since a longer token shifts all later offsets.
+            applied.clear();
+            const auto size = materials->textureSize(op.to);
+            int owner = -1, row = -1;
+            for (auto& s : faces) {
+                if (owner!=s.key[0]) {
+                    owner = s.key[0];
+                    row = live->rowOfEntity(owner);
+                }
+                const auto& current = live->document().entities()[row].brushes[s.key[1]].faces[s.key[2]];
+                s.face.span = current.span;
+                s.face.texture = current.texture;
+                s.texture = s.surface.texture = op.to;
+                s.textureChoiceOrder = 0;
+                s.size = size;
+            }
+            applied = faces;
+            const QSignalBlocker block(name);
+            names.setCurrentIndex(names.findText(op.to,Qt::MatchFixedString));
+            names.setEditText(op.to);
+            name.setPlaceholderText(uiText("纹理名"));
+            refreshPreview();
+            refreshSurfacePreview();
+        } else followSelection(true);
         recordTextureUses(textures);
         editor.updateViews();
         editor.hint->setText(uiText("已替换 %1 个面的纹理 · Ctrl+Z 可整次撤销").arg(edits.size()));
@@ -939,6 +1122,7 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
 }
 
 void SurfacePanel::stepPreview(bool forward) {
+    expandSelectionPreview();
     if (forward) pending = std::exchange(undonePreview, {});
     else undonePreview = std::exchange(pending, {});
     followSelection(true);
@@ -955,21 +1139,40 @@ void SurfacePanel::followSelection(bool reload) {
     if (!reload && doc == draft->documentId() && expected == draft->revision() && keys == editor.textureFaces)
         return;
     if (doc != draft->documentId() || expected != draft->revision()) {
+        uniformChoice = 0;
         pending.clear();
         undonePreview.clear();
-    }
+    } else expandSelectionPreview();
     doc = draft->documentId();
     expected = draft->revision();
     keys = editor.textureFaces;
     faces.clear();
     applied.clear();
+    applied.reserve(keys.size());
+    const bool stagedFaces = !pending.empty();
+    if (stagedFaces) faces.reserve(keys.size());
+    QByteArrayView lastToken;
+    QString texture;
+    QSize size;
     QHash<QPair<int,int>, const SceneBrush*> byNumber;
-    if (!keys.isEmpty())
-        for (const auto& brush : std::as_const(editor.scene.brushes)) byNumber.insert({brush.entity, brush.index}, &brush);
+    const auto& scene = editor.scene.brushes;
+    qsizetype cursor = 0;
+    const SceneBrush* it = nullptr;
+    int row = -1;
     for (const auto& key : std::as_const(keys)) {
         const auto [id, index, f] = key;
-        const auto* it = byNumber.value({id, index});
-        const int row = draft->rowOfEntity(id);
+        if (!it || it->entity!=id || it->index!=index) {
+            row = draft->rowOfEntity(id);
+            if (cursor<scene.size() && scene[cursor].entity==id && scene[cursor].index==index)
+                it = &scene[cursor++];
+            else {
+                if (byNumber.isEmpty()) {
+                    byNumber.reserve(scene.size());
+                    for (const auto& b : scene) byNumber.insert({b.entity,b.index},&b);
+                }
+                it = byNumber.value({id,index});
+            }
+        }
         if (!it || row < 0 || index < 0 ||
             index >= draft->document().entities()[row].brushes.size() || f < 0 || f >= it->faces.size() ||
             f >= draft->document().entities()[row].brushes[index].faces.size()) {
@@ -977,11 +1180,19 @@ void SurfacePanel::followSelection(bool reload) {
             return;
         }
         const auto& face = draft->document().entities()[row].brushes[index].faces[f];
-        const auto texture = draft->display(face.texture);
-        applied.append({key, face, it->faces[f], texture, materials->textureSize(texture)});
-        auto staged = pending.find(key);
-        faces.append(staged != pending.end() ? staged->second : applied.last());
+        const auto token = draft->document().view(face.texture);
+        if (token!=lastToken) {
+            lastToken = token;
+            texture = draft->display(face.texture);
+            size = materials->textureSize(texture);
+        }
+        applied.append({key,face,it->faces[f],texture,size});
+        if (stagedFaces) {
+            auto staged = pending.find(key);
+            faces.append(staged != pending.end() ? staged->second : applied.constLast());
+        }
     }
+    if (!stagedFaces) faces = applied;
     showSelection();
 }
 
@@ -1007,6 +1218,7 @@ void SurfacePanel::showSelection() {
 
 void SurfacePanel::clearEdits() {
     if (doc.isNull()) return;
+    uniformChoice = 0;
     keys.clear();
     faces.clear();
     applied.clear();

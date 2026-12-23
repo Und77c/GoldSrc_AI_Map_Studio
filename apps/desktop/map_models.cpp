@@ -90,6 +90,7 @@ void MapModels::preloadFgdAssets(const QStringList& fgdFiles) {
         QDirIterator entries(root, {"*.mdl", "*.spr"}, QDir::Files, QDirIterator::Subdirectories);
         while (entries.hasNext()) {
             const auto path = entries.next();
+            if (!editorIcons && path.endsWith(".spr",Qt::CaseInsensitive)) continue;
             const auto key = path.toCaseFolded();
             FgdAssetSource source{path, {}};
             if (path.endsWith(".mdl", Qt::CaseInsensitive)) {
@@ -115,7 +116,8 @@ QFuture<FgdAssetCache> MapModels::preloadLocalFgdAssets(const FgdCatalog& catalo
     localFgdAssets.cancel();
     auto search = roots + installedRoots;
     search.removeDuplicates();
-    localFgdAssets = QtConcurrent::run([catalog, search, bundled = bundledSources, previous = std::move(previous)](QPromise<FgdAssetCache>& job) {
+    localFgdAssets = QtConcurrent::run([catalog, search, bundled = bundledSources, previous = std::move(previous),
+                                       icons = editorIcons](QPromise<FgdAssetCache>& job) {
         using Location = QPair<QString, QString>;
         QMap<Location, QSet<QString>> references;
         for (const auto& cls : catalog.classes()) {
@@ -124,6 +126,7 @@ QFuture<FgdAssetCache> MapModels::preloadLocalFgdAssets(const FgdCatalog& catalo
             auto add = [&](QString name) {
                 name = name.trimmed().replace('\\', '/');
                 if (!name.endsWith(".mdl", Qt::CaseInsensitive) && !name.endsWith(".spr", Qt::CaseInsensitive)) return;
+                if (!icons && name.endsWith(".spr",Qt::CaseInsensitive) && !name.compare(visual,Qt::CaseInsensitive)) return;
                 const auto fallback = cls.visual && name == visual ? cls.visual->directory : QString{};
                 references[{name, fallback}].insert(cls.name);
             };
@@ -184,6 +187,7 @@ void MapModels::refreshBsp(const QString& path, const QList<ScenePoint>& points,
 void MapModels::refreshInstances(const QString& sourcePath, const QList<ScenePoint>& points,
                                  const FgdCatalog& catalog, const FieldLookup& field, bool bsp) {
     auto previous = std::exchange(instances,{});
+    markers.clear();
     sprites = {};
     timelines = 0;
     QHash<QPair<const spr::Sprite*,double>,int> clocks;
@@ -204,12 +208,31 @@ void MapModels::refreshInstances(const QString& sourcePath, const QList<ScenePoi
         if (bsp && name.isEmpty()) name = field(point.entity, "sprite");
         const auto cls = catalog.classes().constFind(point.classname.toLower());
         const auto* visual = cls != catalog.classes().cend() && cls->visual ? &*cls->visual : nullptr;
+        if (!editorIcons && !point.isTeleportDestination()) {
+            EntityMarker marker;
+            if (cls != catalog.classes().cend()) {
+                if (cls->bounds) {
+                    const auto& b = *cls->bounds;
+                    for (int axis=0; axis<3; ++axis) {
+                        if (b.high[axis]<=b.low[axis] || b.low[axis]<-65535 || b.high[axis]>65535) continue;
+                        marker.center[axis] = (b.low[axis]+b.high[axis])*.5f;
+                        marker.half[axis] = (b.high[axis]-b.low[axis])*.5f;
+                    }
+                }
+                if (cls->color) {
+                    const auto& rgb = *cls->color;
+                    const QColor color(rgb[0],rgb[1],rgb[2]);
+                    marker.colors = {color.rgb(),color.darker(125).rgb(),color.lighter(120).rgb()};
+                }
+            }
+            markers.insert(point.entity,marker);
+        }
         const bool fromFgd = name.isEmpty() && visual;
         if (fromFgd) name = visualPath(*cls);
+        if (!editorIcons && fromFgd && name.endsWith(".spr",Qt::CaseInsensitive)) continue;
         name.replace('\\', '/');
         // Some FGDs declare studio() for classes whose model field also accepts sprites.
-        const bool sprite = name.endsWith(".spr", Qt::CaseInsensitive) &&
-            (bsp || visual || point.classname.compare("env_sprite", Qt::CaseInsensitive) == 0);
+        const bool sprite = name.endsWith(".spr", Qt::CaseInsensitive);
         if (!sprite && !name.endsWith(".mdl", Qt::CaseInsensitive))
             continue;
         if (!fromFgd && !sprite && point.classname.compare("info_player_start", Qt::CaseInsensitive) != 0 &&

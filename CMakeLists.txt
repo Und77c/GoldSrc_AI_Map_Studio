@@ -62,6 +62,8 @@ add_library(gams_ui apps/desktop/problem_location.cpp apps/desktop/map_workspace
   apps/desktop/map_review.cpp apps/desktop/sprite_browser.cpp apps/desktop/asset_manager.cpp apps/desktop/inspector_view.cpp apps/desktop/explanation_view.cpp apps/desktop/repair_view.cpp apps/desktop/repair_history_view.cpp apps/desktop/point_plan_view.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/history_visibility.cpp apps/desktop/manual_search.cpp apps/desktop/ui_language.cpp
   apps/desktop/backup_retention.cpp)
+target_sources(gams_ui PRIVATE apps/desktop/entity_graph.cpp apps/desktop/entity_graph_create.cpp
+  apps/desktop/entity_graph_copy.cpp apps/desktop/entity_graph_save.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/brush_preserving_merge.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/bsp_transfer.cpp apps/desktop/bsp_view.cpp apps/desktop/bsp_textures.cpp apps/desktop/bsp_assets.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/walk_navigation.cpp)
@@ -80,7 +82,7 @@ target_include_directories(gams_ui SYSTEM PRIVATE "${GAMS_VULKAN_HEADERS}")
 get_target_property(qmake_path Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(qt_tools_path "${qmake_path}" DIRECTORY)
 find_program(GAMS_QSB NAMES qsb HINTS "${qt_tools_path}" REQUIRED)
-foreach(stage IN ITEMS brush_vulkan.vert brush_instances.vert brush_vulkan.frag brush_wire.vert brush_wire.frag view_present.vert view_present.frag view_guides.frag)
+foreach(stage IN ITEMS brush_vulkan.vert brush_instances.vert brush_vulkan.frag brush_wire.vert brush_wire.frag paint_guide.vert paint_guide.frag view_present.vert view_present.frag view_guides.frag)
   set(source "${CMAKE_CURRENT_SOURCE_DIR}/apps/desktop/${stage}")
   set(shader "${CMAKE_CURRENT_BINARY_DIR}/${stage}.qsb")
   add_custom_command(OUTPUT "${shader}" COMMAND "${GAMS_QSB}" -o "${shader}" "${source}"
@@ -169,7 +171,8 @@ target_sources(gams_ui PRIVATE apps/desktop/release_updates.cpp
   apps/desktop/passage_editor.cpp
   apps/desktop/road_editor.cpp
   apps/desktop/custom_terrain.cpp
-  apps/desktop/entity_library.cpp apps/desktop/entity_kit_assets.cpp apps/desktop/entity_library_dialog.cpp)
+  apps/desktop/entity_library.cpp apps/desktop/entity_kit_assets.cpp apps/desktop/entity_library_dialog.cpp
+  apps/desktop/entity_kit_preview.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/texture_light_file.cpp apps/desktop/texture_light_dialog.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/sound_browser.cpp apps/desktop/sound_output.cpp apps/desktop/sound_range.cpp)
 target_sources(gams_ui PRIVATE apps/desktop/sky_browser.cpp apps/desktop/resource_browser.cpp)
@@ -404,6 +407,7 @@ if(BUILD_TESTING)
     target_sources(gams_ui_tests PRIVATE tests/integration/qa_trace.cpp)
   endif()
   target_sources(gams_ui_tests PRIVATE tests/integration/entity_guide.cpp)
+  target_sources(gams_ui_tests PRIVATE tests/integration/entity_graph_create.cpp)
   target_sources(gams_ui_tests PRIVATE tests/integration/door_lesson.cpp tests/integration/workshop_lessons.cpp tests/integration/first_map.cpp tests/integration/door_guidance.cpp)
   target_sources(gams_ui_tests PRIVATE tests/integration/lesson_focus.cpp)
   target_sources(gams_ui_tests PRIVATE tests/integration/carve_review.cpp)

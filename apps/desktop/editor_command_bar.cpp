@@ -540,10 +540,11 @@ void MapEditor::populateCommandBar(QToolBar* bar, QMenu* windows, QAction* build
            "editor/bar/opacity", repaint);
     auto* links = toggle("barLinks", uiText("显示实体目标连线"), {}, drawLinks, "editor/bar/links", [this] {
         rebuildTargetLinks();
-        if (drawLinks) entityLinks.select(selectedEntity());
+        if (drawLinks) selectTargetLinks();
         updateViews();
     });
-    links->setToolTip(uiText("显示实体目标连线") + "\n" + uiText("选中实体后，金色箭头指向目标，蓝色箭头来自触发它的实体"));
+    links->setToolTip(uiText("显示实体目标连线") + "\n" +
+        uiText("金色指向目标，蓝色来自上游，绿色双箭头表示互相触发。选中无关联的对象时显示全图绿线。"));
     toggle("barSoundRange", uiText("音域预览（选中声源时显示）"), {}, showSoundRange, "editor/bar/soundRange", repaint);
     toggle("barModels", uiText("二维视图显示模型"), {}, gridModels, "editor/grid/models", repaint);
     toggle("barSky", uiText("在 SKY 表面预览动态天空"), {}, dynamicSky, "editor/bar/sky", rendering);

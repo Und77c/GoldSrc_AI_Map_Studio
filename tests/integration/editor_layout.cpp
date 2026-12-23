@@ -20,6 +20,8 @@
 #include <QDirIterator>
 #include <QDataStream>
 #include <QClipboard>
+#include <QContextMenuEvent>
+#include <QInputDialog>
 #include <QMimeData>
 #include <QtMath>
 #include <array>
@@ -1877,6 +1879,120 @@ TEST_F(EditorLayoutTest, TargetLinkArrowsFollowSelectionAndToggleWithoutDropping
     }
 }
 
+TEST_F(EditorLayoutTest, TargetLinkWorldAndUnlinkedBrushKeepOverviewThenButtonShowsItsOwnLinks) {
+    Window w;
+    w.resize(1440,900);
+    w.show();
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(w.findChild<QWidget*>("mapEditor"));
+    auto* top = w.findChild<QWidget*>("topView");
+    auto* camera = w.findChild<QWidget*>("cameraView");
+    auto* links = w.findChild<QAction*>("barLinks");
+    ASSERT_TRUE(studio && editor && top && camera && links);
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addBox({-48,-16,-16},{48,16,16},"WALL"));
+    const auto points = d.createPoints(d.revision(),{
+        {{"classname","trigger_relay"},{"origin","-120 0 0"},{"target","end"},{"targetname","source"}},
+        {{"classname","trigger_relay"},{"origin","120 0 0"},{"targetname","end"},{"target","button"}},
+        {{"classname","info_target"},{"origin","0 80 0"},{"targetname","unused"}}
+    });
+    ASSERT_TRUE(points);
+    auto refresh = [&] {
+        studio->refreshDraft();
+        editor->frame();
+        editor->setPerspectivePose({0,-260,0},90,0,85);
+        QApplication::processEvents();
+    };
+    auto verify = [&](QRgb color, const QString& step, bool expected=true) {
+        const auto revision = d.revision();
+        for (auto* pane : {top,camera}) {
+            const auto image = pane->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            int pixels=0;
+            for (int y=0;y<image.height();++y) {
+                const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+                pixels += int(std::count(row,row+image.width(),color));
+            }
+            EXPECT_EQ(pixels>20,expected) << step.toStdString() << " " << pane->objectName().toStdString() << " " << pixels;
+            const auto dir = qEnvironmentVariable("GAMS_LINK_SHOTS");
+            if (!dir.isEmpty() && expected) EXPECT_TRUE(image.save(dir+"/"+step+"-"+pane->objectName()+".png"));
+        }
+        EXPECT_EQ(d.revision(),revision);
+    };
+    auto clickCenter = [&] {
+        QTest::mouseClick(camera,Qt::LeftButton,{},camera->rect().center());
+        QApplication::processEvents();
+    };
+    refresh();
+    links->setChecked(true);
+    verify(qRgb(0,255,0),"overview");
+    clickCenter();
+    ASSERT_EQ(editor->selectedEntity(),d.entityIdAt(0));
+    ASSERT_FALSE(editor->selectedBrushes().isEmpty());
+    verify(qRgb(0,255,0),"world");
+    links->setChecked(false);
+    verify(qRgb(0,255,0),"off",false);
+    links->setChecked(true);
+    verify(qRgb(0,255,0),"restored");
+    editor->locateEntity(points.value().last(),false);
+    editor->setPerspectivePose({0,-260,0},90,0,85);
+    verify(qRgb(0,255,0),"unlinked-point");
+    const auto button = d.createGraphEntity(d.revision(),"func_button",{},{{d.entityIdAt(0),0}});
+    ASSERT_TRUE(button);
+    refresh();
+    clickCenter();
+    ASSERT_EQ(editor->selectedEntity(),button.value());
+    verify(qRgb(0,255,0),"unlinked-brush");
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,button.value(),0,"targetname","button"},
+                                      {PairAction::Append,button.value(),0,"target","source"}}));
+    refresh();
+    clickCenter();
+    ASSERT_EQ(editor->selectedEntity(),button.value());
+    verify(qRgb(255,196,54),"button");
+    verify(qRgb(69,216,255),"incoming");
+    verify(qRgb(0,255,0),"filtered",false);
+    const auto source = points.value().first();
+    ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Set,source,d.pairId(source,2),"target","button"}}));
+    refresh();
+    clickCenter();
+    ASSERT_EQ(editor->selectedEntity(),button.value());
+    verify(TargetLine::colorFor(TargetLine::Both),"mutual");
+    verify(qRgb(255,196,54),"no-duplicate",false);
+}
+
+TEST(TargetLinkSelection, SharedTargetsMultiSelectionAndMutualLinksKeepEachPairOnce) {
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"}
+        {"classname" "trigger_relay" "targetname" "a" "target" "b"}
+        {"classname" "trigger_relay" "targetname" "b" "target" "a"}
+        {"classname" "trigger_relay" "target" "b"}
+        {"classname" "trigger_relay" "target" "b"}
+        {"classname" "trigger_relay" "targetname" "self" "target" "self"})").value());
+    QHash<int,QVector3D> points;
+    for (int i=1;i<=5;++i) points.insert(draft.entityIdAt(i),{float(i*64),0,0});
+    TargetLinks links;
+    links.build(draft,EntityIndex(draft,{}),points);
+    links.select({1,2});
+    ASSERT_EQ(links.visible.size(),3);
+    EXPECT_EQ(links.visible[0].kind,TargetLine::Both);
+    EXPECT_EQ(links.relation(2),TargetLine::Both);
+    EXPECT_EQ(links.relation(3),TargetLine::Incoming);
+    links.select({1},[](int id) { return id==1 ? QVector3D(24,8,8) : QVector3D(12,8,8); });
+    ASSERT_EQ(links.visible.size(),1);
+    EXPECT_EQ(links.visible.first().from,QVector3D(88,0,0));
+    EXPECT_EQ(links.visible.first().to,QVector3D(116,0,0));
+    links.select({1},[](int) { return QVector3D(48,8,8); });
+    EXPECT_EQ(links.visible.first().from,points.value(1));
+    EXPECT_EQ(links.visible.first().to,points.value(2));
+    links.select({0,1,3});
+    ASSERT_EQ(links.visible.size(),2);
+    EXPECT_EQ(links.visible[0].kind,TargetLine::Both);
+    EXPECT_EQ(links.visible[1].kind,TargetLine::Outgoing);
+    links.select({5});
+    EXPECT_EQ(links.visible.size(),4);
+    EXPECT_TRUE(links.origins.isEmpty() && links.destinations.isEmpty());
+    EXPECT_EQ(links.visible.first().kind,TargetLine::Overview);
+}
+
 TEST_F(EditorLayoutTest, DenseTargetLinksPrioritizeClickedEntityBeyondOverviewLimit) {
     QTemporaryDir dir;
     QFile map(dir.filePath("fan.map"));
@@ -2816,13 +2932,12 @@ TEST_F(EditorLayoutTest, WireWithTargetLinksKeepsVulkanAndF3Recording) {
     EXPECT_GT(counter("lines"),0);
     EXPECT_TRUE(record->isChecked());
     if (!measure) {
-        // Face guides temporarily use the painter. They must not evict Vulkan
-        // or leave the previous wire counters on screen.
+        // Entering the face tool must keep submitting the Vulkan edge mesh.
         trigger(window,"facePaintTool");
         QTest::qWait(270);
         view->repaint();
         EXPECT_GT(counter("samples"),wireSamples);
-        EXPECT_EQ(counter("lines"),0);
+        EXPECT_GT(counter("lines"),0);
         trigger(window,"selectTool");
         QTest::qWait(270);
         view->repaint();
@@ -5344,6 +5459,523 @@ TEST_F(EditorLayoutTest, PlayerClearanceChecksUnsavedSpawnsAndLocatesTeleportObs
         EXPECT_EQ(draft->document().originalBytes(),before);
     }
 }
+TEST_F(EditorLayoutTest, EntityGraphFollowsTimedOutputsAndLocatesWithoutEdits) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    const auto ids = draft->createPoints(draft->revision(), {
+        {{"classname","trigger_auto"},{"origin","0 0 32"},{"target","sequence"}},
+        {{"classname","trigger_relay"},{"origin","8 0 32"},{"targetname","switch"},{"target","sequence"}},
+        {{"classname","multi_manager"},{"origin","16 0 32"},{"targetname","sequence"},
+         {"lights#1","0.5"},{"switch","2"},{"missing","4"}},
+        {{"classname","light"},{"origin","32 0 64"},{"targetname","lights"}},
+        {{"classname","light"},{"origin","48 0 64"},{"targetname","lights"}}
+    });
+    ASSERT_TRUE(ids);
+    studio->refreshDraft();
+    const auto before = draft->document().originalBytes();
+    const auto revision = draft->revision();
+    editor->locateEntity(ids.value()[2], false);
+    inspectDialog(window, "entityGraph", [&](QDialog& dialog) {
+        auto* center = dialog.findChild<QAbstractButton*>("graphCenter");
+        auto* back = dialog.findChild<QPushButton*>("graphBack");
+        auto* locate = dialog.findChild<QPushButton*>("graphLocate");
+        auto* next = dialog.findChild<QToolButton*>("graphOutNext");
+        ASSERT_TRUE(center && back && locate && next);
+        EXPECT_TRUE(center->text().contains("multi_manager"));
+        EXPECT_FALSE(back->isEnabled());
+        const auto screenshots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!screenshots.isEmpty())
+            EXPECT_TRUE(dialog.grab().save(QDir(screenshots).filePath("entity-graph.png")));
+        const auto incoming = dialog.findChildren<QAbstractButton*>("graphIn");
+        ASSERT_FALSE(incoming.isEmpty());
+        EXPECT_TRUE(incoming.first()->text().contains("target = sequence"));
+        EXPECT_TRUE(incoming.first()->text().contains("(0 0 32)"));
+        auto findTarget = [&](const QString& text) -> QAbstractButton* {
+            for (int page = 0; page < 4; ++page) {
+                for (auto* card : dialog.findChildren<QAbstractButton*>("graphOut"))
+                    if (card->isVisible() && card->text().contains(text)) return card;
+                if (!next->isVisible() || !next->isEnabled()) return nullptr;
+                next->click();
+            }
+            return nullptr;
+        };
+        auto* first = findTarget("#" + QString::number(ids.value()[3]));
+        ASSERT_TRUE(first);
+        EXPECT_TRUE(first->text().contains("lights#1 = 0.5 s"));
+        EXPECT_TRUE(first->text().contains(uiText("同名 %1 项").arg(2)));
+        auto* missing = findTarget("missing");
+        ASSERT_TRUE(missing);
+        EXPECT_FALSE(missing->isEnabled());
+        EXPECT_TRUE(missing->text().contains(uiText("未找到对应的 targetname。")));
+        incoming.first()->click();
+        EXPECT_TRUE(center->text().contains("trigger_auto"));
+        auto* manager = findTarget("sequence");
+        ASSERT_TRUE(manager);
+        manager->click();
+        auto* relay = findTarget("trigger_relay");
+        ASSERT_TRUE(relay);
+        relay->click();
+        EXPECT_TRUE(center->text().contains("switch"));
+        back->click();
+        EXPECT_TRUE(center->text().contains("multi_manager"));
+        auto* second = findTarget("#" + QString::number(ids.value()[4]));
+        ASSERT_TRUE(second);
+        second->click();
+        EXPECT_TRUE(incoming.first()->text().contains("lights#1 = 0.5 s"));
+        locate->click();
+    });
+    EXPECT_EQ(editor->selectedEntity(), ids.value()[4]);
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+TEST_F(EditorLayoutTest, EntityGraphSearchPagingAndSpecialReferences) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    const auto ids = draft->createPoints(draft->revision(), {
+        {{"classname","trigger_relay"},{"origin","0 0 16"},{"targetname","relay"},
+         {"master","relay"},{"killtarget","!activator"},{"target","bank"}},
+        {{"classname","light"},{"targetname","bank"},{"origin","0 0 32"}},
+        {{"classname","light"},{"targetname","bank"},{"origin","0 0 40"}},
+        {{"classname","light"},{"targetname","bank"},{"origin","0 0 48"}},
+        {{"classname","light"},{"targetname","bank"},{"origin","0 0 56"}},
+        {{"classname","light"},{"targetname","bank"},{"origin","0 0 64"}},
+        {{"classname","light"},{"targetname","bank"},{"origin","0 0 72"}}
+    });
+    ASSERT_TRUE(ids);
+    studio->refreshDraft();
+    editor->locateEntity(draft->entityIdAt(2), false);
+    inspectDialog(window, "entityGraph", [&](QDialog& dialog) {
+        auto* search = dialog.findChild<QLineEdit*>("graphSearch");
+        auto* matches = dialog.findChild<QComboBox*>("graphMatches");
+        auto* center = dialog.findChild<QAbstractButton*>("graphCenter");
+        auto* next = dialog.findChild<QToolButton*>("graphOutNext");
+        auto* prev = dialog.findChild<QToolButton*>("graphOutPrev");
+        ASSERT_TRUE(search && matches && center && next && prev);
+        EXPECT_FALSE(dialog.findChild<QAbstractButton*>("graphIn")->isVisible());
+        EXPECT_FALSE(dialog.findChild<QAbstractButton*>("graphOut")->isVisible());
+        search->setText("no_such_name");
+        EXPECT_EQ(matches->count(), 0);
+        search->setText("RELAY");
+        EXPECT_EQ(matches->count(), 1);
+        QTest::keyClick(search, Qt::Key_Return);
+        EXPECT_TRUE(center->text().contains("trigger_relay"));
+        ASSERT_TRUE(next->isVisible());
+        QStringList fields;
+        for (int page = 0; page < 8; ++page) {
+            for (auto* card : dialog.findChildren<QAbstractButton*>("graphOut"))
+                if (card->isVisible()) fields << card->text();
+            if (!next->isEnabled()) break;
+            next->click();
+        }
+        ASSERT_EQ(fields.size(), 8);
+        EXPECT_TRUE(fields[0].contains("master = relay"));
+        EXPECT_TRUE(fields[0].contains(uiText("引用自身")));
+        EXPECT_TRUE(fields[1].contains("killtarget = !activator"));
+        EXPECT_TRUE(fields[1].contains(uiText("动态目标")));
+        EXPECT_EQ(fields.filter("target = bank").size(), 6);
+        EXPECT_TRUE(prev->isEnabled());
+        prev->click();
+        EXPECT_TRUE(next->isEnabled());
+        search->setText("#" + QString::number(ids.value().last()));
+        QTest::keyClick(search, Qt::Key_Return);
+        EXPECT_TRUE(center->text().contains("bank"));
+        EXPECT_FALSE(next->isVisible());
+    });
+    EXPECT_EQ(editor->selectedEntity(), draft->entityIdAt(2));
+}
+TEST_F(EditorLayoutTest, EntityGraphReadsFgdAndRejectsStaleLocation) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    QFile fgd(dir.filePath("links.fgd"));
+    ASSERT_TRUE(fgd.open(QIODevice::WriteOnly));
+    fgd.write("@PointClass = graph_probe [\n"
+              "  receiver(target_destination) : \"Receiver\"\n"
+              "  alias(target_source) : \"Alias\"\n]\n");
+    fgd.close();
+    ASSERT_TRUE(studio->importFgd(fgd.fileName()));
+    auto* draft = studio->activeDraft();
+    const auto ids = draft->createPoints(draft->revision(), {
+        {{"classname","graph_probe"},{"origin","0 0 16"},{"receiver","lamp"}},
+        {{"classname","graph_probe"},{"origin","0 0 32"},{"alias","lamp"}}
+    });
+    ASSERT_TRUE(ids);
+    studio->refreshDraft();
+    editor->locateEntity(ids.value().first(), false);
+    inspectDialog(window, "entityGraph", [&](QDialog& dialog) {
+        auto* receiver = dialog.findChild<QAbstractButton*>("graphOut");
+        auto* locate = dialog.findChild<QPushButton*>("graphLocate");
+        ASSERT_TRUE(receiver && receiver->isEnabled() && locate);
+        EXPECT_TRUE(receiver->text().contains("receiver = lamp"));
+        receiver->click();
+        auto* center = dialog.findChild<QAbstractButton*>("graphCenter");
+        ASSERT_TRUE(center);
+        EXPECT_TRUE(center->text().contains("lamp"));
+        ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname","light"},{"origin","8 16 32"}}));
+        locate->click();
+    });
+    EXPECT_EQ(editor->selectedEntity(), ids.value().first());
+}
+TEST_F(EditorLayoutTest, EntityGraphEditsCardRefreshesLinksAndUndoesOnlyDialogChanges) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    const auto ids = draft->createPoints(draft->revision(), {
+        {{"classname","trigger_relay"},{"origin","0 0 16"},{"targetname","switch"},{"target","lamp"}},
+        {{"classname","light"},{"origin","0 0 32"},{"targetname","lamp"}}
+    });
+    ASSERT_TRUE(ids);
+    studio->refreshDraft();
+    const auto before = draft->document().originalBytes();
+    const auto revision = draft->revision();
+    editor->locateEntity(ids.value().last(), false);
+    inspectDialog(window, "entityGraph", [&](QDialog& dialog) {
+        auto* center = dialog.findChild<QAbstractButton*>("graphCenter");
+        auto* receiver = dialog.findChild<QAbstractButton*>("graphOut");
+        auto* sender = dialog.findChild<QAbstractButton*>("graphIn");
+        auto* undo = dialog.findChild<QPushButton*>("graphUndo");
+        auto* matches = dialog.findChild<QComboBox*>("graphMatches");
+        ASSERT_TRUE(center && receiver && sender && undo && matches);
+        ASSERT_TRUE(sender->isVisible());
+        sender->click();
+        ASSERT_TRUE(receiver->isVisible() && receiver->isEnabled());
+        EXPECT_FALSE(undo->isEnabled());
+        const auto screenshots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        auto captureDialog = [&](QWidget& widget, const QString& name) {
+            if (!screenshots.isEmpty())
+                EXPECT_TRUE(widget.grab().save(QDir(screenshots).filePath(name + ".png")));
+        };
+        auto change = [&](QString key, QString value, bool accept) {
+            auto* props = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(props && props != &dialog);
+            const auto close = qScopeGuard([&] { if (props->isVisible()) props->reject(); });
+            EXPECT_EQ(props->objectName(), "objectProperties");
+            auto* table = props->findChild<QTableWidget*>("mapFields");
+            auto* buttons = props->findChild<QDialogButtonBox*>();
+            ASSERT_TRUE(table && buttons);
+            const auto rows = table->findItems(key, Qt::MatchExactly);
+            ASSERT_FALSE(rows.isEmpty());
+            table->item(rows.first()->row(), 1)->setText(value);
+            if (value == "new_lamp") captureDialog(*props, "properties");
+            buttons->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        };
+        auto doubleClick = [&](QAbstractButton* card, const QString& key, const QString& value, bool accept) {
+            QTest::mouseClick(card, Qt::LeftButton);
+            QTimer::singleShot(0, &dialog, [&, key, value, accept] { change(key, value, accept); });
+            QTest::mouseDClick(card, Qt::LeftButton);
+        };
+        doubleClick(receiver, "targetname", "new_lamp", true);
+        ASSERT_EQ(draft->firstValue(ids.value().last(), "targetname"), "new_lamp");
+        EXPECT_EQ(draft->revision(), revision + 1);
+        EXPECT_TRUE(center->text().contains("switch"));
+        EXPECT_TRUE(receiver->text().contains(uiText("未找到对应的 targetname。")));
+        EXPECT_FALSE(receiver->isEnabled());
+        EXPECT_GE(matches->findText("new_lamp", Qt::MatchContains), 0);
+        ASSERT_TRUE(undo->isEnabled());
+        captureDialog(dialog, "after-edit");
+        ASSERT_TRUE(QTest::qWaitFor([&] { return dialog.isActiveWindow(); }));
+        QTest::keyClick(&dialog, Qt::Key_Z, Qt::ControlModifier);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return draft->revision() == revision + 2; }));
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        EXPECT_TRUE(receiver->isEnabled());
+        EXPECT_LT(matches->findText("new_lamp", Qt::MatchContains), 0);
+        EXPECT_FALSE(undo->isEnabled());
+        QTest::keyClick(&dialog, Qt::Key_Z, Qt::ControlModifier);
+        EXPECT_EQ(draft->revision(), revision + 2);
+        doubleClick(center, "target", "cancelled", false);
+        EXPECT_EQ(draft->revision(), revision + 2);
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        doubleClick(center, "targetname", "new_switch", true);
+        EXPECT_TRUE(center->text().contains("new_switch"));
+        doubleClick(receiver, "targetname", "second_lamp", true);
+        EXPECT_FALSE(receiver->isEnabled());
+        undo->click();
+        EXPECT_TRUE(receiver->isEnabled());
+        EXPECT_TRUE(center->text().contains("new_switch"));
+        undo->click();
+        EXPECT_FALSE(undo->isEnabled());
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        QTest::mouseClick(receiver, Qt::LeftButton);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return center->text().contains("lamp"); }));
+        ASSERT_TRUE(sender->isVisible() && sender->isEnabled());
+        auto menuAction = [&](const QString& text, bool edit) {
+            QTimer::singleShot(0, &dialog, [&, text, edit] {
+                auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+                ASSERT_TRUE(menu);
+                const auto close = qScopeGuard([&] { if (menu->isVisible()) menu->close(); });
+                for (auto* action : menu->actions()) {
+                    if (action->text() != text) continue;
+                    menu->setActiveAction(action);
+                    if (edit)
+                        QTimer::singleShot(0, &dialog, [&] { change("target", "other", true); });
+                    QTest::keyClick(menu, Qt::Key_Return);
+                    return;
+                }
+                ADD_FAILURE() << "Graph context action missing";
+            });
+            const auto pos = sender->rect().center();
+            QContextMenuEvent event(QContextMenuEvent::Mouse, pos, sender->mapToGlobal(pos));
+            QApplication::sendEvent(sender, &event);
+        };
+        menuAction(uiText("属性…"), true);
+        EXPECT_EQ(draft->firstValue(ids.value().first(), "target"), "other");
+        EXPECT_FALSE(sender->isVisible());
+        EXPECT_TRUE(center->text().contains("lamp"));
+        undo->click();
+        ASSERT_TRUE(sender->isVisible());
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        menuAction(uiText("在地图中定位"), false);
+        EXPECT_EQ(dialog.result(), QDialog::Accepted);
+    });
+    EXPECT_EQ(editor->selectedEntity(), ids.value().first());
+    EXPECT_EQ(draft->document().originalBytes(), before);
+}
+void graphDrag(QWidget* from, QWidget* to, const QString& capture = {}) {
+    auto* board = from->parentWidget();
+    const auto start = QPoint(from->width() - 10, from->height() / 2);
+    const auto end = from->mapFromGlobal(to->mapToGlobal(QPoint(9, to->height() / 2)));
+    QTest::mousePress(from, Qt::LeftButton, {}, start);
+    QMouseEvent move(QEvent::MouseMove, end, from->mapToGlobal(end), Qt::NoButton, Qt::LeftButton, {});
+    QApplication::sendEvent(from, &move);
+    if (!capture.isEmpty()) EXPECT_TRUE(board->window()->grab().save(capture));
+    QTest::mouseRelease(from, Qt::LeftButton, {}, end);
+}
+QPoint graphWirePoint(QWidget* from, QWidget* to) {
+    return QPoint((from->geometry().right() + to->x() - 7) / 2,
+                  (from->geometry().center().y() + to->geometry().center().y()) / 2);
+}
+void graphDelay(QWidget* board, QPoint pos, const QString& seconds) {
+    QTimer::singleShot(0, board, [seconds] {
+        auto* input = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(input);
+        input->setTextValue(seconds);
+        input->accept();
+    });
+    QTest::mouseDClick(board, Qt::LeftButton, {}, pos);
+}
+void graphDetach(QWidget* board, QPoint pos, bool shared = false) {
+    QTimer::singleShot(0, board, [board, shared] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        ASSERT_TRUE(menu);
+        const auto guard = qScopeGuard([&] { if (menu->isVisible()) menu->close(); });
+        ASSERT_EQ(menu->actions().last()->text(), uiText("断开连接"));
+        menu->setActiveAction(menu->actions().last());
+        if (shared) QTimer::singleShot(0, board, [] {
+            auto* warning = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(warning);
+            warning->button(QMessageBox::No)->click();
+        });
+        QTest::keyClick(menu, Qt::Key_Return);
+    });
+    QContextMenuEvent event(QContextMenuEvent::Mouse, pos, board->mapToGlobal(pos));
+    QApplication::sendEvent(board, &event);
+}
+TEST_F(EditorLayoutTest, EntityGraphDragsButtonToDoorChangesDelayDisconnectsAndRedoes) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    const int world = draft->entityIdAt(0);
+    const int index = int(draft->document().entities().first().brushes.size());
+    ASSERT_TRUE(draft->addBox({0,0,0}, {16,16,32}, "GRID"));
+    auto button = draft->convertBrush(world, index, "func_button");
+    ASSERT_TRUE(button);
+    ASSERT_TRUE(draft->addBox({32,0,0}, {64,16,64}, "GRID"));
+    auto door = draft->convertBrush(world, index, "func_door");
+    ASSERT_TRUE(door);
+    const auto from = button.value().first, to = door.value().first;
+    studio->refreshDraft();
+    editor->locateEntity(from, false);
+    const auto before = draft->document().originalBytes();
+    const auto revision = draft->revision();
+    inspectDialog(window, "entityGraph", [&](QDialog& dialog) {
+        auto* board = dialog.findChild<QWidget*>("graphBoard");
+        auto* center = dialog.findChild<QAbstractButton*>("graphCenter");
+        auto* target = dialog.findChild<QAbstractButton*>("graphOut");
+        auto* pin = dialog.findChild<QAbstractButton*>("graphPin");
+        auto* add = dialog.findChild<QPushButton*>("graphAdd");
+        auto* undo = dialog.findChild<QPushButton*>("graphUndo");
+        auto* redo = dialog.findChild<QPushButton*>("graphRedo");
+        auto* status = dialog.findChild<QLabel*>("graphStatus");
+        ASSERT_TRUE(board && center && target && pin && add && undo && redo && status);
+        ASSERT_TRUE(center->text().contains("func_button"));
+        QTimer::singleShot(0, &dialog, [&] {
+            auto* picker = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(picker && picker != &dialog);
+            const auto guard = qScopeGuard([&] { if (picker->isVisible()) picker->reject(); });
+            auto* query = picker->findChild<QLineEdit*>("graphPickSearch");
+            auto* list = picker->findChild<QListView*>("graphPickList");
+            ASSERT_TRUE(query && list);
+            query->setText("FUNC_DOOR");
+            ASSERT_EQ(list->model()->rowCount(), 1);
+            picker->accept();
+        });
+        add->click();
+        ASSERT_TRUE(pin->isVisible() && pin->text().contains("func_door"));
+        graphDrag(pin, center);
+        EXPECT_TRUE(status->text().contains("func_door"));
+        EXPECT_EQ(draft->revision(), revision);
+        auto screenshots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        graphDrag(center, pin, screenshots.isEmpty() ? QString() : QDir(screenshots).filePath("drag.png"));
+        ASSERT_EQ(draft->revision(), revision + 1);
+        const auto name = draft->firstValue(to, "targetname");
+        EXPECT_TRUE(name.startsWith("door_"));
+        EXPECT_EQ(draft->firstValue(from, "target"), name);
+        EXPECT_TRUE(target->isVisible() && target->text().contains(name));
+        EXPECT_FALSE(pin->isVisible());
+        const auto connected = draft->document().originalBytes();
+        undo->click();
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        ASSERT_TRUE(pin->isVisible() && redo->isEnabled());
+        ASSERT_TRUE(QTest::qWaitFor([&] { return dialog.isActiveWindow(); }));
+        QTest::keyClick(&dialog, Qt::Key_Y, Qt::ControlModifier);
+        ASSERT_TRUE(QTest::qWaitFor([&] { return draft->revision() == revision + 3; }));
+        EXPECT_EQ(draft->document().originalBytes(), connected);
+        const auto pos = graphWirePoint(center, target);
+        graphDelay(board, pos, "-1");
+        EXPECT_EQ(draft->revision(), revision + 3);
+        graphDelay(board, pos, "1.25");
+        ASSERT_EQ(draft->firstValue(from, "delay"), "1.25");
+        EXPECT_TRUE(target->text().contains("1.25 s"));
+        if (!screenshots.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(screenshots).filePath("connected.png")));
+        graphDetach(board, pos);
+        EXPECT_TRUE(draft->firstValue(from, "target").isEmpty());
+        EXPECT_EQ(draft->firstValue(from, "delay"), "1.25");
+        EXPECT_EQ(draft->firstValue(to, "targetname"), name);
+        ASSERT_TRUE(pin->isVisible() && !target->isVisible());
+        undo->click();
+        EXPECT_EQ(draft->firstValue(from, "target"), name);
+        undo->click();
+        EXPECT_EQ(draft->document().originalBytes(), connected);
+        graphDelay(board, pos, "2");
+        EXPECT_FALSE(redo->isEnabled());
+        undo->click();
+        undo->click();
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        ASSERT_TRUE(draft->createPoint(draft->revision(), {{"classname","light"},{"origin","0 0 64"}}));
+        graphDrag(center, pin);
+        EXPECT_TRUE(draft->firstValue(to, "targetname").isEmpty());
+        EXPECT_EQ(dialog.result(), QDialog::Rejected);
+    });
+}
+TEST_F(EditorLayoutTest, EntityGraphEditsOnlyChosenTimedPairAndProtectsSharedTargets) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    const auto ids = draft->createPoints(draft->revision(), {
+        {{"classname","multi_manager"},{"origin","0 0 16"},{"lamp","1"},{"lamp#1","2"}},
+        {{"classname","light"},{"origin","0 0 32"},{"targetname","lamp"}},
+        {{"classname","light"},{"origin","0 0 48"},{"targetname","lamp"}}
+    });
+    ASSERT_TRUE(ids);
+    studio->refreshDraft();
+    const auto manager = ids.value().first();
+    editor->locateEntity(ids.value().last(), false);
+    const auto before = draft->document().originalBytes();
+    inspectDialog(window, "entityGraph", [&](QDialog& dialog) {
+        auto* board = dialog.findChild<QWidget*>("graphBoard");
+        auto* center = dialog.findChild<QAbstractButton*>("graphCenter");
+        auto incoming = dialog.findChildren<QAbstractButton*>("graphIn");
+        auto* next = dialog.findChild<QToolButton*>("graphInNext");
+        auto* undo = dialog.findChild<QPushButton*>("graphUndo");
+        ASSERT_TRUE(board && center && next && undo && incoming.size() >= 2);
+        if (!incoming[1]->isVisible()) next->click();
+        auto* card = incoming[1]->isVisible() ? incoming[1] : incoming[0];
+        ASSERT_TRUE(card->text().contains("lamp#1"));
+        if (incoming[1]->isVisible()) {
+            const QPoint overlap(center->x() - 8, center->geometry().center().y());
+            QTest::mouseMove(board, overlap);
+            EXPECT_NE(board->cursor().shape(), Qt::PointingHandCursor);
+        }
+        const auto pos = graphWirePoint(card, center);
+        graphDelay(board, pos, "4.5");
+        EXPECT_EQ(draft->firstValue(manager, "lamp"), "1");
+        EXPECT_EQ(draft->firstValue(manager, "lamp#1"), "4.5");
+        const auto rev = draft->revision();
+        graphDetach(board, pos, true);
+        EXPECT_EQ(draft->revision(), rev);
+        undo->click();
+        EXPECT_EQ(draft->document().originalBytes(), before);
+    });
+}
+TEST_F(EditorLayoutTest, EntityGraphAddsTimedOutputOnLaterPageAndRefusesToOverwriteTarget) {
+    Window window;
+    openRoom(window);
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* draft = studio->activeDraft();
+    const auto ids = draft->createPoints(draft->revision(), {
+        {{"classname","multi_manager"},{"origin","0 0 16"},{"a","1"},{"b","2"},{"c","3"},{"d","4"},{"e","5"}},
+        {{"classname","trigger_relay"},{"origin","0 0 32"}},
+        {{"classname","trigger_auto"},{"origin","0 0 48"},{"target","keep_me"}}
+    });
+    ASSERT_TRUE(ids);
+    studio->refreshDraft();
+    const auto before = draft->document().originalBytes();
+    editor->locateEntity(ids.value().first(), false);
+    inspectDialog(window, "entityGraph", [&](QDialog& dialog) {
+        auto* board = dialog.findChild<QWidget*>("graphBoard");
+        auto* center = dialog.findChild<QAbstractButton*>("graphCenter");
+        auto* add = dialog.findChild<QPushButton*>("graphAdd");
+        auto* prev = dialog.findChild<QToolButton*>("graphOutPrev");
+        auto* undo = dialog.findChild<QPushButton*>("graphUndo");
+        auto* status = dialog.findChild<QLabel*>("graphStatus");
+        ASSERT_TRUE(board && center && add && prev && undo && status);
+        QTimer::singleShot(0, &dialog, [&] {
+            auto* picker = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(picker && picker != &dialog);
+            const auto guard = qScopeGuard([&] { if (picker->isVisible()) picker->reject(); });
+            auto* query = picker->findChild<QLineEdit*>("graphPickSearch");
+            auto* list = picker->findChild<QListView*>("graphPickList");
+            ASSERT_TRUE(query && list);
+            query->setText("trigger_");
+            list->selectAll();
+            picker->accept();
+        });
+        add->click();
+        auto* relay = dialog.findChild<QAbstractButton*>("graphPin");
+        auto* automatic = relay;
+        for (auto* pin : dialog.findChildren<QAbstractButton*>("graphPin")) {
+            if (pin->text().contains("trigger_relay")) relay = pin;
+            if (pin->text().contains("trigger_auto")) automatic = pin;
+        }
+        ASSERT_TRUE(relay && automatic && relay != automatic);
+        graphDrag(automatic, center);
+        EXPECT_TRUE(status->text().contains("keep_me"));
+        EXPECT_EQ(draft->document().originalBytes(), before);
+        graphDrag(center, relay);
+        ASSERT_TRUE(prev->isEnabled() && prev->isVisible());
+        const auto name = draft->firstValue(ids.value()[1], "targetname");
+        ASSERT_TRUE(name.startsWith("relay_"));
+        ASSERT_EQ(draft->firstValue(ids.value()[0], name), "0");
+        QAbstractButton* output = nullptr;
+        for (auto* card : dialog.findChildren<QAbstractButton*>("graphOut"))
+            if (card->isVisible() && card->text().contains(name)) output = card;
+        ASSERT_TRUE(output);
+        const auto pos = graphWirePoint(center, output);
+        graphDelay(board, pos, "0.7");
+        EXPECT_EQ(draft->firstValue(ids.value()[0], name), "0.7");
+        graphDetach(board, pos);
+        EXPECT_EQ(managerOutputs(*draft, ids.value()[0]).size(), 5);
+        EXPECT_EQ(draft->firstValue(ids.value()[1], "targetname"), name);
+        for (int i = 0; i < 3; ++i) undo->click();
+        EXPECT_EQ(draft->document().originalBytes(), before);
+    });
+}
 TEST_F(EditorLayoutTest, ReportFiltersLocatesHidesAndEditsWorldAtomically) {
     Window window;
     openRoom(window);
@@ -5356,6 +5988,16 @@ TEST_F(EditorLayoutTest, ReportFiltersLocatesHidesAndEditsWorldAtomically) {
         auto* table = dialog.findChild<QTableWidget*>("reportEntities");
         ASSERT_TRUE(table);
         EXPECT_EQ(table->rowCount(),3);
+        auto* count = dialog.findChild<QLabel*>("reportEntityCount");
+        auto* classes = dialog.findChild<QComboBox*>("reportClassFilter");
+        ASSERT_TRUE(count && classes);
+        EXPECT_TRUE(count->text().contains("3 / 共 3"));
+        const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!shots.isEmpty()) EXPECT_TRUE(dialog.grab().save(shots+"/entity-report.png"));
+        classes->setCurrentText("worldspawn");
+        EXPECT_EQ(table->rowCount(),1);
+        EXPECT_TRUE(count->text().contains("1 / 共 3"));
+        classes->setCurrentIndex(0);
         dialog.findChild<QLineEdit*>("entitySearch")->setText("_light");
         ASSERT_EQ(table->rowCount(),1);
         ASSERT_EQ(table->item(0,0)->data(Qt::UserRole).toInt(),light);
@@ -5370,6 +6012,7 @@ TEST_F(EditorLayoutTest, ReportFiltersLocatesHidesAndEditsWorldAtomically) {
         auto* hidden = dialog.findChild<QCheckBox*>("includeHiddenEntities");
         hidden->setChecked(false);
         EXPECT_EQ(table->rowCount(),0);
+        EXPECT_TRUE(count->text().contains("0 / 共 3"));
         hidden->setChecked(true);
         click("转到");
     });
@@ -7149,6 +7792,97 @@ TEST_F(EditorLayoutTest, SelectedLightShowsPurpleMarkerInAllFourViews) {
     EXPECT_EQ(draft->revision(), revision);
 }
 
+TEST_F(EditorLayoutTest, EntityMarkersUseInheritedFgdBoundsColorAndKeepAuthoredSprites) {
+    const auto catalog = FgdCatalog::parse(R"fgd(
+        @BaseClass size(-6 -12 -4, 6 12 20) color(210 28 112) = Base []
+        @PointClass base(Base) iconsprite("fake.spr") = qa_icon []
+        @PointClass sprite() = qa_default [ model(sprite) : "Image" : "fake.spr" ]
+        @PointClass color(260 -1 0) = qa_bad []
+    )fgd");
+    ASSERT_TRUE(catalog);
+    QTemporaryDir tmp;
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/sdk_signal.spr"),tmp.filePath("fake.spr")));
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"}
+        {"classname" "qa_icon" "origin" "128 0 0"}
+        {"classname" "env_sprite" "origin" "128 56 0" "model" "fake.spr"}
+        {"classname" "qa_bad" "origin" "128 -56 0"}
+        {"classname" "cycler_sprite" "origin" "-128 0 0" "model" "fake.spr"})").value(),tmp.filePath("scene.map"));
+    auto scene = BrushScene::build(draft);
+    MapModels models;
+    models.editorIcons=false;
+    models.roots={tmp.path()};
+    EXPECT_TRUE(models.preloadLocalFgdAssets(catalog.value()).result().sprites.isEmpty());
+    models.refresh(draft,scene.points,catalog.value());
+    EXPECT_FALSE(models.sprite(1));
+    ASSERT_TRUE(models.sprite(2));
+    EXPECT_FALSE(models.sprite(2)->editorIcon);
+    ASSERT_TRUE(models.sprite(4));
+    EXPECT_FALSE(models.sprite(4)->editorIcon);
+    ASSERT_TRUE(models.marker(1) && models.marker(3));
+    EXPECT_EQ(models.marker(1)->half,QVector3D(6,12,12));
+    EXPECT_EQ(models.marker(1)->center,QVector3D(0,0,8));
+    EXPECT_EQ(models.marker(1)->colors[0],qRgb(210,28,112));
+    EXPECT_EQ(models.marker(3)->half,QVector3D(8,8,8));
+    EXPECT_EQ(models.marker(3)->colors[0],qRgb(220,0,220));
+    WalkGpu gpu(BrushApi::Vulkan);
+    QImage ids;
+    EditorCamera camera{{},0,0};
+    camera.models = &models;
+    camera.pointIds = &ids;
+    const QSize size(480,320);
+    const auto frame = renderMapGpu(gpu,scene,camera,size,{},-1,-1,{}, {},RenderStyle::Shaded,false);
+    ASSERT_TRUE(gpu.isVulkan() && !frame.isNull() && !ids.isNull());
+    const auto pixel = frame.pixelColor(240,124);
+    EXPECT_NEAR(pixel.red(),210,1);
+    EXPECT_NEAR(pixel.green(),28,1);
+    EXPECT_NEAR(pixel.blue(),112,1);
+    EXPECT_EQ(ids.pixel(240,124),2u);
+    EXPECT_EQ(pickMapPoint(scene,camera,size,{240,124},{},0,RenderStyle::Shaded),1);
+    EXPECT_EQ(pickMapPoint(scene,camera,size,{240,182},{},0,RenderStyle::Shaded),-1);
+    const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!shots.isEmpty()) EXPECT_TRUE(frame.save(shots+"/markers.png"));
+}
+
+TEST_F(EditorLayoutTest, NearbyEntityNamesRespectDistanceWallsAndToolbar) {
+    Window window;
+    window.resize(1380,850);
+    window.show();
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    auto* view = window.findChild<QWidget*>("cameraView");
+    auto* names = window.findChild<QToolButton*>("showEntityNames");
+    ASSERT_TRUE(studio && editor && names && view);
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.createPoints(draft.revision(),{
+        {{"classname","env_laser"},{"origin","160 -48 0"},{"targetname","laser2"}},
+        {{"classname","info_target"},{"origin","160 0 0"},{"targetname","laser3"}},
+        {{"classname","ambient_generic"},{"origin","160 48 0"},{"targetname","laser4"}}
+    }));
+    studio->refreshDraft();
+    editor->setViewRenderer(ViewRenderer::Vulkan);
+    auto sample = [&](int x, bool on) {
+        names->setChecked(on);
+        editor->setPerspectivePose({float(x),0,0},0,0,85);
+        QTest::qWait(80);
+        return view->grab().toImage();
+    };
+    const auto nearImage = sample(0,true);
+    ASSERT_TRUE(view->property("gpuFrameSize").toSize().isValid());
+    EXPECT_NE(nearImage,sample(0,false));
+    const auto farImage = sample(-400,true);
+    EXPECT_EQ(farImage,sample(-400,false));
+    const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!shots.isEmpty()) {
+        EXPECT_TRUE(nearImage.save(shots+"/near.png"));
+        EXPECT_TRUE(farImage.save(shots+"/far.png"));
+    }
+    ASSERT_TRUE(draft.addBox({64,-120,-80},{80,120,80},"BRICK"));
+    studio->refreshDraft();
+    const auto wall = sample(0,true);
+    EXPECT_EQ(wall,sample(0,false));
+}
+
 TEST_F(EditorLayoutTest, PurplePointCubeProjectsFacesAndPicksOnlyVisiblePixels) {
     BrushScene scene;
     const QVector3D origin(100, 0, 0);
@@ -7192,10 +7926,10 @@ TEST_F(EditorLayoutTest, PurplePointCubeProjectsFacesAndPicksOnlyVisiblePixels) 
     }
     EXPECT_FALSE(pickMapSurface(scene, camera, size, {160, 120}, {}, 0, RenderStyle::Shaded));
     aim(0, 0);
-    camera.farClip = 96; // The front face is visible even though the origin is clipped.
+    camera.farClip = 100 - pointCubeHalfSize + 1; // Only the front of the cube is in range.
     renderMap(scene, camera, size, {}, -1, -1);
     EXPECT_EQ(ids.pixel(160, 120), 8u);
-    camera.farClip = 94;
+    camera.farClip = 100 - pointCubeHalfSize - 1;
     renderMap(scene, camera, size, {}, -1, -1);
     EXPECT_EQ(ids.pixel(160, 120), 0u);
     camera.farClip = 0;
@@ -8830,6 +9564,15 @@ TEST_F(EditorLayoutTest, WalkKeepsRenderingAtRestWithoutAnimatedSurfaces) {
     EXPECT_FALSE(fps->isVisible());
 }
 TEST_F(EditorLayoutTest, WalkFpsCountsFreshFramesAndResetsBetweenSessions) {
+    // An actual cursor move or wheel jump on a shared Windows desktop
+    // invalidates the idle condition. Free look has its own input test.
+    const QString lookKey="editor/navigation/walkMouseLook";
+    const auto previousLook=prefs.value(lookKey);
+    const auto restoreLook=qScopeGuard([&] {
+        if (previousLook.isValid()) prefs.setValue(lookKey,previousLook);
+        else prefs.remove(lookKey);
+    });
+    prefs.setValue(lookKey,false);
     prefs.setValue("editor/render/limitFps", true);
     prefs.setValue("editor/render/fps", 10);
     prefs.setValue("editor/render/animateTextures", false);
@@ -8842,6 +9585,13 @@ TEST_F(EditorLayoutTest, WalkFpsCountsFreshFramesAndResetsBetweenSessions) {
     auto* fps = camera->findChild<QLabel*>("walkFpsReadout");
     ASSERT_TRUE(fps);
     EXPECT_FALSE(fps->isVisible());
+    struct IdleMouse final : QObject {
+        bool eventFilter(QObject*,QEvent* event) override {
+            return event->spontaneous() && (event->type()==QEvent::Wheel ||
+                event->type()==QEvent::MouseButtonPress || event->type()==QEvent::MouseMove);
+        }
+    } idle;
+    camera->installEventFilter(&idle);
     camera->setFocus();
     QTest::keyClick(camera, Qt::Key_F5);
     ASSERT_TRUE(fps->isVisible());
@@ -9383,6 +10133,9 @@ TEST_F(EditorLayoutTest, ClosingLastMapFromMenuBarLeavesWorkspaceEmptyUntilNewOr
         EXPECT_TRUE(host.isVisible());
         EXPECT_EQ(host.activeDocument(), nullptr);
         EXPECT_FALSE(host.windowTitle().contains(".map"));
+        auto* welcome = host.findChild<QWidget*>("mapStartPage");
+        ASSERT_TRUE(welcome && welcome->isVisible());
+        EXPECT_EQ(host.findChildren<QWidget*>("mapStartPage").size(), 1);
         if (cycle == 0) {
             QTest::keyClick(&host, Qt::Key_N, Qt::ControlModifier);
         } else if (cycle == 1) {
@@ -9750,8 +10503,13 @@ TEST_F(EditorLayoutTest, MapTabsTrackSameNamesDirtyStateAndProjectReopen) {
     EXPECT_EQ(host.activeDocument(), second.value());
     QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->tabRect(0).center());
     EXPECT_EQ(host.activeDocument(), first);
-    if (const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"); !dir.isEmpty())
+    if (const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"); !dir.isEmpty()) {
+        // Let Qt finish reparenting and resizing the shared MDI area before
+        // forcing all child views to paint into a high-DPI pixmap.
+        QApplication::processEvents();
+        ASSERT_EQ(host.activeDocument(),first);
         EXPECT_TRUE(host.grab().save(QDir(dir).filePath("map-tabs.png")));
+    }
     ASSERT_TRUE(studio->activeDraft()->undo());
     studio->refreshDraft();
     EXPECT_FALSE(tabs->tabText(0).contains('*'));

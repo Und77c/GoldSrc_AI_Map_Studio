@@ -2,6 +2,8 @@
 #include "assistant_questions.h"
 #include "game_fgd_profiles.h"
 #include "fgd_class_field.h"
+#include "entity_kit_graph.h"
+#include "entity_library.h"
 #include "map_editor.h"
 #include "door_lesson.h"
 #include "resource_file_dialog.h"
@@ -396,16 +398,36 @@ class YawCompass final : public QWidget {
             point(ev->position());
     }
 };
-} // namespace
-void Window::showMapProperties(int id) {
-    auto* draft = studio.activeDraft();
-    if (!draft || draft->rowOfEntity(id) < 0 || editor->walkingPosition())
-        return;
-    const bool chineseFgd = studio.gameFgdPaths().contains(csFgdChinese);
+Result<bool> applyKitFields(MapDraft& draft, quint64 revision, const QList<PairEdit>& edits) {
+    auto trial = draft.forkForBrushEdit();
+    const auto result = trial->apply(revision, edits);
+    if (!result || !result.value()) return result;
+    const auto checked = BrushClipboard::readAssembly(trial->document().originalBytes());
+    if (!checked) return checked.error();
+    return draft.commitBrushEdit(revision, *trial);
+}
+
+// Only map properties have a live editor. Kit IDs belong to a separate document.
+struct PropertyForm {
+    const FgdCatalog& catalog;
+    bool chineseFgd;
+    std::function<MapDraft*()> activeDraft;
+    std::function<QStringList(bool sky)> resourceRoots;
+    MapEditor* editor{};
+    EntityStudio* studio{};
+    QPointer<AssistantQuestions> assistant;
+    bool exec(int id, QWidget* parent);
+};
+
+bool PropertyForm::exec(int id, QWidget* parent) {
+    auto* draft = activeDraft();
+    if (!draft || draft->rowOfEntity(id) < 0 || (editor && editor->walkingPosition()))
+        return false;
     const auto document = draft->documentId();
     const auto revision = draft->revision();
     const auto classname = draft->firstValue(id, "classname");
-    QDialog dialog(this);
+    QDialog dialog(parent);
+    bool applied = false;
     auto bindings = std::make_unique<QObject>();
     const bool world = classname.compare("worldspawn", Qt::CaseInsensitive) == 0;
     dialog.setWindowTitle(world ? uiText("地图属性 · worldspawn") : uiText("对象属性"));
@@ -429,7 +451,7 @@ void Window::showMapProperties(int id) {
         choices += point ? QStringList{"info_player_start", "info_player_deathmatch", "info_target", "light"} +
                                pointTriggerClasses()
                          : bindableBrushClasses();
-        for (const auto& cls : studio.catalog().classes())
+        for (const auto& cls : catalog.classes())
             if (cls.kind == (point ? "pointclass" : "solidclass") &&
                 cls.name.compare("worldspawn", Qt::CaseInsensitive))
                 choices << cls.name;
@@ -444,7 +466,7 @@ void Window::showMapProperties(int id) {
     smart.setCheckable(true);
     smart.setChecked(!world);
     heading.addWidget(&classLabel);
-    heading.addWidget(fgdClassField(classes, studio.catalog()), 1);
+    heading.addWidget(fgdClassField(classes, catalog), 1);
     heading.addWidget(&browseAsset);
     heading.addWidget(&smart);
     heading.addWidget(&help);
@@ -470,7 +492,7 @@ void Window::showMapProperties(int id) {
     table.verticalHeader()->hide();
     table.setSelectionBehavior(QAbstractItemView::SelectRows);
     table.setSelectionMode(QAbstractItemView::SingleSelection);
-    PropertyDisplay labels(studio.catalog(), classes);
+    PropertyDisplay labels(catalog, classes);
     table.setItemDelegate(&labels);
     table.setObjectName("mapFields");
     const auto& pairs = draft->document().entities()[draft->rowOfEntity(id)].pairs;
@@ -499,7 +521,6 @@ void Window::showMapProperties(int id) {
     const auto refreshFieldSource = [&] {
         const auto* item = table.item(table.currentRow(), 0);
         const QString key = item ? item->text().trimmed() : QString{};
-        const auto& catalog = studio.catalog();
         const auto name = classes.currentText();
         QString path, text;
         if (key.compare("classname", Qt::CaseInsensitive) == 0) {
@@ -518,7 +539,7 @@ void Window::showMapProperties(int id) {
         fieldSource->setText(text);
         fieldSource->setToolTip(path);
     };
-    connect(&table, &QTableWidget::currentCellChanged, bindings.get(), refreshFieldSource);
+    QObject::connect(&table, &QTableWidget::currentCellChanged, bindings.get(), refreshFieldSource);
     auto rowFor = [&](QString key) {
         for (int row = 0; row < table.rowCount(); ++row)
             if (table.item(row, 0)->text().compare(key, Qt::CaseInsensitive) == 0)
@@ -534,7 +555,7 @@ void Window::showMapProperties(int id) {
     auto resourceType = [&](const QString& key) -> QString {
         if (isLightColor(key) || key.compare("rendercolor", Qt::CaseInsensitive) == 0)
             return "color255";
-        const auto* field = studio.catalog().field(classes.currentText(), key);
+        const auto* field = catalog.field(classes.currentText(), key);
         if (field && field->type != "string") return field->type;
         if (key.compare("message", Qt::CaseInsensitive) == 0 &&
             classes.currentText().compare("ambient_generic", Qt::CaseInsensitive) == 0)
@@ -555,9 +576,7 @@ void Window::showMapProperties(int id) {
         const QString filter = studioModel ? QStringLiteral("MDL / SPR (*.mdl *.spr)") :
                                sound ? QStringLiteral("WAV (*.wav)") : uiText("GoldSrc 精灵 (*.spr)");
         QStringList roots;
-        auto directories = editorAssetRoots;
-        directories.prepend(QFileInfo(studio.openedPath()).absolutePath());
-        if (editorAssetRoots.isEmpty()) directories << editorAssetProject().root;
+        const auto directories = resourceRoots(false);
         for (const auto& directory : directories) {
             const QFileInfo info(directory);
             if (info.isDir()) roots << info.canonicalFilePath();
@@ -636,8 +655,7 @@ void Window::showMapProperties(int id) {
     };
     auto isSky = [&](const QString& key) { return world && key.compare("skyname", Qt::CaseInsensitive) == 0; };
     auto pickSky = [&](const QPersistentModelIndex& target) {
-        auto roots = editorAssetRoots;
-        if (roots.isEmpty()) roots << editorAssetProject().root << QFileInfo(studio.openedPath()).absolutePath();
+        const auto roots = resourceRoots(true);
         const auto name = chooseSkyBox(&dialog, roots, table.item(target.row(), 1)->text());
         if (name.isEmpty() || !target.isValid()) return;
         table.item(target.row(), 1)->setText(name);
@@ -662,7 +680,7 @@ void Window::showMapProperties(int id) {
             button = new QToolButton;
             const QPersistentModelIndex target(table.model()->index(row, 0));
             table.setCellWidget(row, 2, button);
-            connect(button, &QToolButton::clicked, bindings.get(), [&, target] {
+            QObject::connect(button, &QToolButton::clicked, bindings.get(), [&, target] {
                 if (!target.isValid()) return;
                 const auto key = target.data().toString();
                 const auto pickerType = resourceType(key);
@@ -678,7 +696,7 @@ void Window::showMapProperties(int id) {
             auto* action = menu->addAction(uiText("声音浏览器"));
             action->setObjectName("chooseEntitySound");
             const QPersistentModelIndex target(table.model()->index(row, 0));
-            connect(action, &QAction::triggered, bindings.get(), [&, target] {
+            QObject::connect(action, &QAction::triggered, bindings.get(), [&, target] {
                 if (target.isValid() && resourceType(target.data().toString()) == "sound")
                     pickResource(target.row(), "sound", true);
             });
@@ -705,8 +723,8 @@ void Window::showMapProperties(int id) {
         return only;
     };
     auto refreshSound = [&] { browseSound.setVisible(soundRow() >= 0); };
-    connect(&table, &QTableWidget::currentCellChanged, bindings.get(), refreshSound);
-    connect(&browseSound, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&table, &QTableWidget::currentCellChanged, bindings.get(), refreshSound);
+    QObject::connect(&browseSound, &QPushButton::clicked, bindings.get(), [&] {
         const int row = soundRow();
         if (row >= 0) pickResource(row, "sound", true);
     });
@@ -724,7 +742,7 @@ void Window::showMapProperties(int id) {
     auto refreshChoiceEditor = [&](int row) {
         const auto* key = table.item(row, 0);
         const auto* value = table.item(row, 1);
-        const auto* field = key && smart.isChecked() ? studio.catalog().field(classes.currentText(), key->text()) : nullptr;
+        const auto* field = key && smart.isChecked() ? catalog.field(classes.currentText(), key->text()) : nullptr;
         if (!value || !field || field->type != "choices" || !(value->flags() & Qt::ItemIsEditable)) {
             if (table.cellWidget(row, 1)) table.removeCellWidget(row, 1);
             return;
@@ -750,7 +768,7 @@ void Window::showMapProperties(int id) {
         }
         syncChoice(*box, value->text());
         table.setCellWidget(row, 1, box);
-        connect(box, &QComboBox::activated, bindings.get(), [&, box, target](int index) {
+        QObject::connect(box, &QComboBox::activated, bindings.get(), [&, box, target](int index) {
             if (index < 0 || !target.isValid() || table.cellWidget(target.row(), 1) != box) return;
             table.item(target.row(), 1)->setText(box->itemData(index).toString());
             table.setCurrentCell(target.row(), 1);
@@ -786,7 +804,7 @@ void Window::showMapProperties(int id) {
         compass.setEnabled(valid);
         yaw.setValue(valid ? value : 0);
     };
-    connect(&yaw, &QDoubleSpinBox::valueChanged, bindings.get(), [&](double value) {
+    QObject::connect(&yaw, &QDoubleSpinBox::valueChanged, bindings.get(), [&](double value) {
         const int row = angleRow();
         if (row < 0)
             return;
@@ -798,7 +816,7 @@ void Window::showMapProperties(int id) {
             item->setText(parts.join(' '));
         }
     });
-    connect(&table, &QTableWidget::itemChanged, bindings.get(), [&](QTableWidgetItem* item) {
+    QObject::connect(&table, &QTableWidget::itemChanged, bindings.get(), [&](QTableWidgetItem* item) {
         if (item->column() == 0) {
             if (item->row() == table.currentRow()) refreshFieldSource();
             refreshPickerButton(item->row());
@@ -815,15 +833,15 @@ void Window::showMapProperties(int id) {
         }
     });
     auto selectedValue = [&]() { return table.item(table.currentRow(), 1); };
-    connect(&clear, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&clear, &QPushButton::clicked, bindings.get(), [&] {
         if (auto* value = selectedValue(); value && (value->flags() & Qt::ItemIsEditable))
             value->setText({});
     });
-    connect(&copy, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&copy, &QPushButton::clicked, bindings.get(), [&] {
         if (auto* value = selectedValue())
             QApplication::clipboard()->setText(value->text());
     });
-    connect(&paste, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&paste, &QPushButton::clicked, bindings.get(), [&] {
         if (auto* value = selectedValue(); value && (value->flags() & Qt::ItemIsEditable))
             value->setText(QApplication::clipboard()->text());
     });
@@ -836,8 +854,8 @@ void Window::showMapProperties(int id) {
     schema.setPlaceholderText(uiText("输入属性名或从 FGD 选择"));
     auto completeFields = [&] {
         const QSignalBlocker block(table);
-        const auto cls = studio.catalog().classes().constFind(classes.currentText().toLower());
-        if (cls != studio.catalog().classes().cend()) {
+        const auto cls = catalog.classes().constFind(classes.currentText().toLower());
+        if (cls != catalog.classes().cend()) {
             for (const auto& field : cls->fields)
                 if (rowFor(field.key) < 0)
                     addImplicit(field.key, propertyDefault(field));
@@ -860,15 +878,15 @@ void Window::showMapProperties(int id) {
         table.horizontalHeader()->setVisible(!labels.smart);
         const QSignalBlocker block(table);
         schema.clear();
-        const auto cls = studio.catalog().classes().constFind(classes.currentText().toLower());
-        classes.setToolTip(cls == studio.catalog().classes().cend() ? QString() : cls->description);
-        if (cls != studio.catalog().classes().cend())
+        const auto cls = catalog.classes().constFind(classes.currentText().toLower());
+        classes.setToolTip(cls == catalog.classes().cend() ? QString() : cls->description);
+        if (cls != catalog.classes().cend())
             schema.addItems(cls->fields.keys());
         schema.setCurrentIndex(-1);
         for (int row = 0; row < table.rowCount(); ++row) {
             auto* item = table.item(row, 0);
             const auto key = item->text();
-            const auto* field = studio.catalog().field(classes.currentText(), key);
+            const auto* field = catalog.field(classes.currentText(), key);
             QString label = field ? field->label : QString{};
             if (chineseFgd && label.isEmpty()) {
                 static const QMap<QString, QString> builtins{{"classname", "实体类名"}, {"origin", "原点坐标"},
@@ -890,12 +908,12 @@ void Window::showMapProperties(int id) {
         refreshSound();
         syncYaw();
     };
-    connect(&browseAsset, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&browseAsset, &QPushButton::clicked, bindings.get(), [&] {
         const int row = rowFor("model");
         if (row >= 0) pickResource(row, resourceType("model"));
     });
-    connect(&smart, &QPushButton::toggled, bindings.get(), refreshLabels);
-    connect(&classes, &QComboBox::currentTextChanged, bindings.get(), [&](const QString& value) {
+    QObject::connect(&smart, &QPushButton::toggled, bindings.get(), refreshLabels);
+    QObject::connect(&classes, &QComboBox::currentTextChanged, bindings.get(), [&](const QString& value) {
         // Keep MAP keys and staged edits. Rebuild untouched defaults for the new class.
         for (int row = table.rowCount() - 1; row >= 0; --row) {
             auto* key = table.item(row, 0);
@@ -913,7 +931,7 @@ void Window::showMapProperties(int id) {
     });
     completeFields();
     refreshLabels();
-    if (auto* lesson = static_cast<DoorLesson*>(editor->findChild<QDialog*>("doorLesson"));
+    if (auto* lesson = editor ? static_cast<DoorLesson*>(editor->findChild<QDialog*>("doorLesson")) : nullptr;
         lesson && lesson->guidingBeginner()) {
         const auto* room = lesson->roomProgress();
         const auto* issue = room ? room->current() : nullptr;
@@ -931,9 +949,9 @@ void Window::showMapProperties(int id) {
     actions.addWidget(&schema, 1);
     actions.addWidget(&add);
     actions.addWidget(&remove);
-    connect(&add, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&add, &QPushButton::clicked, bindings.get(), [&] {
         const auto key = schema.currentText().trimmed();
-        const auto* field = studio.catalog().field(classes.currentText(), key);
+        const auto* field = catalog.field(classes.currentText(), key);
         int row = field ? rowFor(key) : -1;
         if (row < 0) {
             append(key, {}, 0);
@@ -948,7 +966,7 @@ void Window::showMapProperties(int id) {
         else
             table.editItem(table.currentItem());
     });
-    connect(&remove, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&remove, &QPushButton::clicked, bindings.get(), [&] {
         const int row = table.currentRow();
         if (row >= 0 && table.item(row, 0)->text() != "classname")
             table.removeRow(row);
@@ -994,7 +1012,7 @@ void Window::showMapProperties(int id) {
         bool valid;
         const auto bits = flagBits(&valid);
         QMap<quint32, QString> labelsByMask;
-        const auto* field = studio.catalog().field(classes.currentText(), "spawnflags");
+        const auto* field = catalog.field(classes.currentText(), "spawnflags");
         if (field && field->type == "flags")
             for (const auto& option : field->options) {
                 const auto mask = option.value.toUInt();
@@ -1023,7 +1041,7 @@ void Window::showMapProperties(int id) {
             const int row = i < 24 ? i % 8 : 8 + (i - 24) / 3;
             const int column = i < 24 ? i / 8 : (i - 24) % 3;
             checks.addWidget(check, row, column);
-            connect(check, &QCheckBox::toggled, bindings.get(), [&, mask](bool on) {
+            QObject::connect(check, &QCheckBox::toggled, bindings.get(), [&, mask](bool on) {
                 bool ok;
                 const auto old = flagBits(&ok);
                 if (!ok) return;
@@ -1039,22 +1057,29 @@ void Window::showMapProperties(int id) {
         }
         syncChecks(bits, valid);
     };
-    connect(&pages, &QTabWidget::currentChanged, bindings.get(), [&](int index) {
+    QObject::connect(&pages, &QTabWidget::currentChanged, bindings.get(), [&](int index) {
         if (index == 1)
             refreshFlags();
         if (index == 0)
             refreshLabels();
     });
     QVBoxLayout groupLayout(&groups);
-    groupLayout.addWidget(new QLabel(editor->visibilityGroupText(id)));
-    QCheckBox visible(uiText("在编辑器中显示此实体"));
-    visible.setChecked(!editor->isEntityHidden(id));
-    visible.setEnabled(!world);
-    groupLayout.addWidget(&visible);
+    QCheckBox visible(uiText("在编辑器中显示此实体"), &groups);
+    if (editor) {
+        groupLayout.addWidget(new QLabel(editor->visibilityGroupText(id)));
+        visible.setChecked(!editor->isEntityHidden(id));
+        visible.setEnabled(!world);
+        groupLayout.addWidget(&visible);
+    } else {
+        visible.hide();
+        auto* note = new QLabel(uiText("组合放置到地图后，可在对象属性中设置可见组。"));
+        note->setWordWrap(true);
+        groupLayout.addWidget(note);
+    }
     groupLayout.addStretch();
-    connect(&help, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&help, &QPushButton::clicked, bindings.get(), [&] {
         const auto* key = table.item(table.currentRow(), 0);
-        const auto* field = key ? studio.catalog().field(classes.currentText(), key->text()) : nullptr;
+        const auto* field = key ? catalog.field(classes.currentText(), key->text()) : nullptr;
         message.setText(
             field ? field->description(chineseFgd)
                   : uiText("双击属性值进行编辑。智能按钮切换字段名称，标志页编辑 spawnflags，Yaw 调整水平方向。"));
@@ -1070,11 +1095,11 @@ void Window::showMapProperties(int id) {
     buttons.button(QDialogButtonBox::Ok)->setDefault(true);
     buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
     layout.addWidget(&buttons);
-    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    connect(&buttons, &QDialogButtonBox::accepted, bindings.get(), [&] {
-        auto* current = studio.activeDraft();
+    QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QObject::connect(&buttons, &QDialogButtonBox::accepted, bindings.get(), [&] {
+        auto* current = activeDraft();
         if (!current || current->documentId() != document || current->revision() != revision) {
-            message.setText(uiText("地图已变更，请重新打开属性。"));
+            message.setText(editor ? uiText("地图已变更，请重新打开属性。") : uiText("草稿已变化，请重新执行操作。"));
             return;
         }
         QList<PairEdit> edits;
@@ -1101,29 +1126,52 @@ void Window::showMapProperties(int id) {
         for (auto pair : removed.keys())
             edits.append({PairAction::Remove, id, pair, {}, {}});
         if (!edits.isEmpty()) {
-            auto saved = current->apply(revision, edits);
+            auto saved = editor ? current->apply(revision, edits) : applyKitFields(*current, revision, edits);
             if (!saved) {
                 message.setText(saved.error().message);
                 return;
             }
+            applied = saved.value();
         }
-        if (!pickedPath.isEmpty() && current->firstValue(id, "model") == pickedReference)
+        if (editor && !pickedPath.isEmpty() && current->firstValue(id, "model") == pickedReference)
             editor->rememberPickedAsset(id, pickedReference, pickedPath);
-        if (!edits.isEmpty()) studio.refreshDraft();
-        if (!world)
+        if (applied && studio) studio->refreshDraft();
+        if (editor && !world)
             editor->setEntityHidden(id, !visible.isChecked());
         dialog.accept();
     });
-    QPointer<AssistantQuestions> assistant = static_cast<AssistantQuestions*>(findChild<QDockWidget*>("assistantQuestions"));
     if (assistant)
         assistant->guideProperties(id, table, schema, add, *buttons.button(QDialogButtonBox::Ok), fixTip);
     const int extraRows = qBound(0, table.rowCount() - 5, 10);
     const QSize preferred(560, 390 + fieldSource->fontMetrics().height() + fields.spacing()
                                   + extraRows * table.verticalHeader()->defaultSectionSize());
-    dialog.resize(preferred.boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
+    dialog.resize(preferred.boundedTo(dialog.screen()->availableGeometry().size() - QSize(24, 64)));
     dialog.exec();
     bindings.reset();
     if (assistant && !fixTip.isHidden()) assistant->sync();
+    return applied;
+}
+} // namespace
+
+bool Window::showMapProperties(int id, QWidget* parent) {
+    PropertyForm form{studio.catalog(), studio.gameFgdPaths().contains(csFgdChinese),
+        [&] { return studio.activeDraft(); },
+        [&](bool sky) {
+            auto roots = editorAssetRoots;
+            if (roots.isEmpty()) roots << editorAssetProject().root;
+            const auto directory = QFileInfo(studio.openedPath()).absolutePath();
+            if (!sky) roots.prepend(directory);
+            else if (editorAssetRoots.isEmpty()) roots.append(directory);
+            return roots;
+        }, editor, &studio, static_cast<AssistantQuestions*>(findChild<QDockWidget*>("assistantQuestions"))};
+    return form.exec(id, parent ? parent : this);
+}
+
+bool KitGraph::editProperties(QDialog& parent, int id, const FgdCatalog& catalog, const KitPropertyContext& context) {
+    if (!draft || id <= 0 || !draft->editable(id)) return false;
+    PropertyForm form{catalog, context.chineseFgd, [&] { return draft.get(); },
+                      [&](bool) { return context.assetRoots; }};
+    return form.exec(id, &parent);
 }
 
 } // namespace gams

@@ -1766,6 +1766,16 @@ TEST(ViewPerformance, VulkanAnimatedPoseUpdatesOnlyChangedBones) {
             if (seconds == .1) EXPECT_EQ(first,frame);
         }
     }
+    // Hidden animated instances must catch up to the current pose on return.
+    camera.yaw=180;
+    camera.modelSeconds=.4;
+    ASSERT_FALSE(render(gpu,true).isNull());
+    EXPECT_EQ(gpu.stats().visibleModels,0);
+    EXPECT_EQ(gpu.stats().modelBytes,0);
+    camera.yaw=0;
+    camera.modelSeconds=.55;
+    EXPECT_EQ(render(gpu,true),render(reference,false));
+    EXPECT_EQ(gpu.stats().visibleModels,1);
 }
 
 TEST(ViewPerformance, VulkanAnimatedPoseStaysResidentAfterLeadingMarkers) {

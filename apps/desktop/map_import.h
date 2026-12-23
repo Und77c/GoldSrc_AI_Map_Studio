@@ -10,7 +10,14 @@ QStringList pickMapFiles(QWidget* parent, const QString& projectRoot, QString& f
 QString mapOpenFilters();
 bool openBspIfSelected(QWidget* parent, const QString& path);
 QString mapOpenDirectory(const QString& fallback);
-void rememberOpenedMapDirectory(const QString& sourcePath);
+struct RecentMap {
+    QString path;
+    QString filter;
+};
+QList<RecentMap> recentMaps();
+void rememberRecentMap(const QString& sourcePath, const QString& filter = {});
+void forgetRecentMap(const QString& sourcePath);
+void rememberOpenedMap(const QString& sourcePath, const QString& filter = {});
 struct OpenedMap {
     MapDocument document;
     QString draftPath;

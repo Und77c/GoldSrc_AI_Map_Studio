@@ -47,9 +47,21 @@ void main() {
     diffuseCoord = uv;
     lightCoord = lightUv;
     color = base;
+    if (camera.tint.y < 0.0) {
+        // Reuse original texel-space coordinates even across image sizes.
+        diffuseIndex = 0;
+        diffuseCoord = (grid.zw + camera.picking.z) * camera.picking.xy;
+        color.rgb = vec3(1);
+        pickingId = vec4(0);
+    }
     // F5 light arrays encode the slice and selection bit in negative tint.
     // Negative indices still select diffuse sampler zero in the fragment stage.
-    if (base.a < 0.0) {
+    if (base.a < 0.0 && base.a > -1.0) {
+        // Atlas UVs occupy both components. Fractional negative tint stores
+        // the diffuse slot, leaving integer negative tints for F5 layers.
+        diffuseIndex = int(-base.a*8.0);
+        color.a = 0.0;
+    } else if (base.a < 0.0) {
         int packedLight = int(-base.a)-1;
         diffuseIndex = -1-(packedLight >> 1);
         color.a = float(packedLight & 1)*(2.0/3.0);

@@ -4,6 +4,7 @@
 #include "game_fgd_profiles.h"
 #include "window.h"
 #include "map_workspace.h"
+#include "map_import.h"
 #include "user_preferences.h"
 #include "compile_options.h"
 #include "compile_file_copies.h"
@@ -251,9 +252,11 @@ void Window::showToolWindow(QWidget* content) {
 Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt::Widget : Qt::Window),
     mapWorkspace(workspace), settings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio") {
     if (workspace) setWindowFlags(Qt::Widget);
-    applyAppearance();
-    connect(QApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Window::updateAppearanceStyle,
-            Qt::QueuedConnection);
+    else {
+        applyAppearance(settings);
+        connect(QApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, &Window::updateAppearanceStyle,
+                Qt::QueuedConnection);
+    }
     setWindowTitle(studioTitle());
     resize(1110, 730);
     if (!workspace) restoreGeometry(settings.value("editor/layout/windowGeometry").toByteArray());
@@ -270,6 +273,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
                 if (!input) return alert(this, input.error());
                 if (auto* existing = mapWorkspace->findDocument(input.value().map, input.value().root)) {
                     mapWorkspace->reuse(existing, input.value());
+                    rememberRecentMap(input.value().map);
                     return;
                 }
             }
@@ -1009,6 +1013,7 @@ Result<bool> Window::openProject(const QString& path) {
     if (!studio.openMap(mapPath))
         return Error{"project.map", uiText("未切换工程。请检查地图文件或保留当前草稿。"), mapPath};
     bindProject(p.value(), path);
+    rememberRecentMap(source);
 #ifdef GAMS_QA_TRACE
     trace.result = "opened";
 #endif

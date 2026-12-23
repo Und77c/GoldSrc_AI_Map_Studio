@@ -228,6 +228,18 @@ QStringList ShapeLibrary::savedNames(const QString& category) const {
     return names;
 }
 
+Result<bool> ShapeLibrary::removeSavedKit(const QString& name) const {
+    const auto path = entryPath(name, {});
+    if (!path) return path.error();
+    // Never let trimming or a case-insensitive lookup redirect a deletion.
+    const QFileInfo file(path.value());
+    if (name != name.trimmed() || !savedNames().contains(name) || !file.isFile() || file.isSymLink())
+        return Error{"kit.missing", uiText("未找到可删除的组合文件。"), path.value()};
+    QFile entry(path.value());
+    if (!entry.remove()) return Error{"kit.remove", entry.errorString(), path.value()};
+    return true;
+}
+
 Result<bool> ShapeLibrary::save(QString name, const MapDraft& draft, const BrushKeys& keys, const QString& category) const {
     auto clip = BrushClipboard::capture(draft, keys);
     if (!clip) return clip.error();
@@ -236,6 +248,7 @@ Result<bool> ShapeLibrary::save(QString name, const MapDraft& draft, const Brush
 
 // One atomic file keeps the type with its MAP, even if the user moves the library.
 static const QByteArray typeHeader = "// GAMS-SHAPE-TYPE-V1 ";
+static const QByteArray kitHeader = "// GAMS-KIT-GRAPH-V1 ";
 Result<bool> ShapeLibrary::saveFragment(QString name, const BrushClipboard& clip, const QString& category,
                                         TerrainKind kind) const {
     const auto path = entryPath(name, category);
@@ -247,7 +260,10 @@ Result<bool> ShapeLibrary::saveFragment(QString name, const BrushClipboard& clip
         return Error{"shape.mkdir", uiText("无法创建对象库目录。"), folder.absolutePath()};
     QTemporaryFile file(folder.filePath(".saving-XXXXXX"));
     if (kind == TerrainKind::Auto) kind = detectTerrain(clip);
-    const auto bytes = typeHeader + terrainKindId(kind) + '\n' + clip.bytes();
+    auto bytes = typeHeader + terrainKindId(kind) + '\n';
+    if (clip.isAssembly() && !clip.kitMetadata().isEmpty())
+        bytes += kitHeader + clip.kitMetadata().toBase64() + '\n';
+    bytes += clip.bytes();
     if (!file.open() || file.write(bytes) != bytes.size() || !file.flush())
         return Error{"shape.write", file.errorString(), path.value()};
     // Publish only the complete fragment. A concurrent save cannot replace an existing entry.
@@ -269,7 +285,16 @@ Result<ShapeLibrary::StoredShape> ShapeLibrary::storedShape(QString name, const 
     const auto end = bytes.indexOf('\n');
     if (end < 0) return Error{"shape.read",uiText("请选择形态。"),path.value()};
     const auto id = bytes.mid(typeHeader.size(),end-typeHeader.size()).trimmed();
-    return StoredShape{bytes.mid(end+1),terrainKindFromId(id)};
+    auto start = end+1;
+    QByteArray metadata;
+    if (QByteArrayView(bytes).sliced(start).startsWith(kitHeader)) {
+        const auto lineEnd = bytes.indexOf('\n',start);
+        if (lineEnd < 0) return Error{"shape.read",uiText("请选择形态。"),path.value()};
+        const auto data = start+kitHeader.size();
+        metadata = QByteArray::fromBase64(bytes.mid(data,lineEnd-data).trimmed(),QByteArray::AbortOnBase64DecodingErrors);
+        start = lineEnd+1;
+    }
+    return StoredShape{bytes.mid(start),terrainKindFromId(id),metadata};
 }
 
 Result<QByteArray> ShapeLibrary::readEntry(QString name, const QString& category) const {

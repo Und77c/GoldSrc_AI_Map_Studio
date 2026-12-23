@@ -21,6 +21,17 @@ class EntityBrowser final : public QDialog {
     friend class BspPage;
     void keyPressEvent(QKeyEvent* event) override;
     void copyEntities();
+    void copyRows(const QSet<int>& ids);
+    void copyBspChain(const QSet<int>& ids);
+    void setupBspSelection(BspView* perspective, const QString& shapeLibraryDirectory = {});
+    void showBspEntityMenu(int row, QPoint globalPosition, const QString& shapeLibraryDirectory);
+    void showBspProperties(int row);
+    void saveBspEntities(const QSet<int>& rows, const QString& shapeLibraryDirectory);
+    void showBspFeedback(const QString& message);
+    void showBspGraph(const QString& shapeLibraryDirectory = {}, int focusRow = -1);
+    void setupReport();
+    void filterEntities();
+    void clearFilters();
     BspView* view{};
     QLabel feedback;
     void showProperties(int index);

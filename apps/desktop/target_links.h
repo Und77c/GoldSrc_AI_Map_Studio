@@ -5,15 +5,36 @@
 #include <QSet>
 #include <QVector3D>
 #include <algorithm>
+#include <cmath>
+#include <functional>
 #include <optional>
 #include <utility>
 
 namespace gams {
 struct TargetLine {
     QVector3D from, to;
-    enum Kind { Overview, Incoming, Outgoing } kind{Overview};
-    QRgb color() const {
+    enum Kind { Overview, Incoming, Outgoing, Both } kind{Overview};
+    static QRgb colorFor(Kind kind) {
+        if (kind==Both) return qRgb(75,255,127);
         return kind==Outgoing ? qRgb(255,196,54) : kind==Incoming ? qRgb(69,216,255) : qRgb(0,255,0);
+    }
+    QRgb color() const { return colorFor(kind); }
+    // Aiming at the centre of a wide door buries the arrowhead inside it.
+    // Terminate focused links at the box faces, retaining the centre line
+    // when overlapping bounds leave no usable segment.
+    void trimBrushEnds(QVector3D fromHalf, QVector3D toHalf) {
+        const auto delta = to-from;
+        auto exit = [&](QVector3D half) {
+            if (half.isNull()) return 0.f;
+            float t = 1;
+            for (int i=0;i<3;++i)
+                if (delta[i]!=0) t = std::min(t,half[i]/std::abs(delta[i]));
+            return t;
+        };
+        const auto a = exit(fromHalf), b = exit(toHalf);
+        if (a+b>=1) return;
+        from += a*delta;
+        to -= b*delta;
     }
     // Leave the target marker visible. The two wings point from the tip back towards the source.
     struct Arrow { QPointF tip, left, right; double fraction; };
@@ -40,8 +61,11 @@ class TargetLinks {
   public:
     static constexpr int limit = 8192;
     QList<TargetLine> visible;
-    QSet<int> destinations, origins;
-    void build(const MapDraft& draft, const EntityIndex& index, QHash<int,QVector3D> points) {
+    QSet<int> destinations, origins, anchors;
+    // BSP rows are stable. Editable MAPs translate rows to persistent draft IDs.
+    // Keep the groups compact when only selection-based display is needed.
+    void buildFocused(const EntityIndex& index, QHash<int,QVector3D> points,
+                      const std::function<int(int)>& idForRow = {}) {
         *this = {};
         positions = std::move(points);
         auto names = index.references.keys();
@@ -53,7 +77,7 @@ class TargetLinks {
                 QList<int> result;
                 // EntityIndex visits all fields of an entity consecutively.
                 for (const auto& field : fields) {
-                    const int id = draft.entityIdAt(field.entity);
+                    const int id = idForRow ? idForRow(field.entity) : field.entity;
                     if (positions.contains(id) && (result.isEmpty() || result.last()!=id)) result.append(id);
                 }
                 return result;
@@ -65,6 +89,9 @@ class TargetLinks {
             for (int id : group.targets) incoming[id].append(slot);
             groups.append(std::move(group));
         }
+    }
+    void build(const MapDraft& draft, const EntityIndex& index, QHash<int,QVector3D> points) {
+        buildFocused(index,std::move(points),[&](int row) { return draft.entityIdAt(row); });
         QSet<QPair<int,int>> seen;
         for (const auto& group : std::as_const(groups)) {
             for (int source : group.sources) {
@@ -77,26 +104,59 @@ class TargetLinks {
             }
         }
     }
-    void select(int id) {
+    TargetLine::Kind relation(int id) const {
+        if (destinations.contains(id)) return origins.contains(id) ? TargetLine::Both : TargetLine::Outgoing;
+        return origins.contains(id) ? TargetLine::Incoming : TargetLine::Overview;
+    }
+    void select(const QSet<int>& ids, const std::function<QVector3D(int)>& brushHalf = {}) {
         destinations.clear();
         origins.clear();
+        anchors.clear();
         visible = {};
-        if (id<0) { visible = overview; return; }
-        const auto at = positions.value(id);
-        for (int slot : outgoing.value(id))
-            for (int other : groups.at(slot).targets) {
-                if (visible.size()>=limit) return;
-                if (other==id || destinations.contains(other)) continue;
-                destinations.insert(other);
-                visible.append(TargetLine{at,positions.value(other),TargetLine::Outgoing});
+        auto ordered = ids.values();
+        std::sort(ordered.begin(),ordered.end());
+        QSet<int> processed;
+        for (int id : std::as_const(ordered)) {
+            if (visible.size()>=limit) break;
+            if (!positions.contains(id)) continue;
+            processed.insert(id);
+            const auto at = positions.value(id);
+            const auto half = brushHalf ? brushHalf(id) : QVector3D{};
+            // Only combine opposite edges of the same pair. Two selected
+            // buttons can independently point to the same door.
+            QHash<int,qsizetype> neighbours;
+            for (int slot : outgoing.value(id)) {
+                for (int other : groups.at(slot).targets) {
+                    if (visible.size()>=limit) break;
+                    if (processed.contains(other) || neighbours.contains(other)) continue;
+                    neighbours.insert(other,visible.size());
+                    destinations.insert(other);
+                    visible.append(TargetLine{at,positions.value(other),TargetLine::Outgoing});
+                    if (brushHalf) visible.last().trimBrushEnds(half,brushHalf(other));
+                }
             }
-        for (int slot : incoming.value(id))
-            for (int other : groups.at(slot).sources) {
-                if (visible.size()>=limit) return;
-                if (other==id || origins.contains(other)) continue;
-                origins.insert(other);
-                visible.append(TargetLine{positions.value(other),at,TargetLine::Incoming});
+            for (int slot : incoming.value(id)) {
+                for (int other : groups.at(slot).sources) {
+                    if (processed.contains(other)) continue;
+                    const auto found = neighbours.constFind(other);
+                    if (found!=neighbours.cend()) {
+                        auto& line = visible[*found];
+                        if (line.kind==TargetLine::Outgoing) {
+                            line.kind = TargetLine::Both;
+                            origins.insert(other);
+                        }
+                    } else if (visible.size()<limit) {
+                        neighbours.insert(other,visible.size());
+                        origins.insert(other);
+                        visible.append(TargetLine{positions.value(other),at,TargetLine::Incoming});
+                        if (brushHalf) visible.last().trimBrushEnds(brushHalf(other),half);
+                    }
+                }
             }
+            if (!neighbours.isEmpty()) anchors.insert(id);
+        }
+        // World geometry and unconnected entities have no links to focus on.
+        if (visible.isEmpty()) visible = overview;
     }
 };
 } // namespace gams

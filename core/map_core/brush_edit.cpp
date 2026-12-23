@@ -406,6 +406,15 @@ Result<bool> MapDraft::paintFace(int id, int index, int face, const QString& tex
 Result<bool> MapDraft::paintFaces(quint64 expectedRevision, const QList<SurfaceEdit>& edits) {
     if (expectedRevision != revision_ || rootLocked_)
         return invalid("草稿已改变或已锁定，请重新选面。");
+    if (edits.size()>=256) {
+        if (auto painted = renameMapTextures(*this,edits)) {
+            if (painted->originalBytes().isSharedWith(document().originalBytes())) return true;
+            auto next = current_;
+            next.document = std::move(*painted);
+            publish(std::move(next),nextId_,"edit_brush");
+            return true;
+        }
+    }
     MapReplacements changes;
     QSet<int> owners;
     QSet<qsizetype> seen;

@@ -28,6 +28,9 @@ Result<int> fieldRow(const MapDraft& d, int id, const QString& key) {
     return found;
 }
 } // namespace
+QString managerOutputTarget(const QString& key) {
+    return managerProperty(key) ? QString{} : key.section('#', 0, 0);
+}
 QList<ManagerOutput> managerOutputs(const MapDraft& d, int manager) {
     QList<ManagerOutput> outputs;
     const auto row = d.rowOfEntity(manager);
@@ -36,8 +39,8 @@ QList<ManagerOutput> managerOutputs(const MapDraft& d, int manager) {
     const auto& pairs = d.document().entities()[row].pairs;
     for (int i = 0; i < pairs.size(); ++i) {
         const QString key = d.display(pairs[i].key);
-        const auto target = key.section('#', 0, 0);
-        if (!target.isEmpty() && !managerProperty(key))
+        const auto target = managerOutputTarget(key);
+        if (!target.isEmpty())
             outputs.append(ManagerOutput{i, key, target, d.display(pairs[i].value)});
     }
     return outputs;
@@ -101,23 +104,24 @@ Result<bool> setTriggerAutoDelay(MapDraft& d, quint64 revision, int id, const QS
     return d.apply(revision, {{PairAction::Set, id, d.pairId(id, row.value()), "delay", delay}});
 }
 bool DoorConnection::validFor(const MapDraft& d) const {
-    if (source == door || !d.editable(source) || !d.editable(door))
+    if (source == door || !d.editable(door))
         return false;
-    const auto& entities = d.document().entities();
-    const auto& from = entities[d.rowOfEntity(source)];
-    const auto& to = entities[d.rowOfEntity(door)];
-    if (from.region != MapRegion::Known || to.region != MapRegion::Known)
-        return false;
-    const auto destination = d.firstValue(door, "classname");
+    const auto& to = d.document().entities()[d.rowOfEntity(door)];
+    return to.region == MapRegion::Known && accepts(d, source, d.firstValue(door, "classname"), !to.brushes.isEmpty());
+}
+bool DoorConnection::accepts(const MapDraft& d, int source, const QString& destination, bool solid) {
+    if (!d.editable(source)) return false;
+    const auto& from = d.document().entities()[d.rowOfEntity(source)];
+    if (from.region != MapRegion::Known) return false;
     const auto type = d.firstValue(source, "classname");
     if (((type == "trigger_auto" || type == "trigger_relay") && destination == "multi_manager") ||
         (type == "multi_manager" && (destination == "trigger_relay" || destination == "multi_manager" ||
                                      destination == "multisource")))
-        return from.brushes.isEmpty() && to.brushes.isEmpty();
+        return from.brushes.isEmpty() && !solid;
     if (destination == "trigger_counter" || destination == "trigger_relay" ||
         destination == "multi_manager" || destination == "multisource")
-        return to.brushes.isEmpty() && !from.brushes.isEmpty() && brushSources.contains(type);
-    if (to.brushes.isEmpty() || (destination != "func_door" && destination != "func_door_rotating"))
+        return !solid && !from.brushes.isEmpty() && brushSources.contains(type);
+    if (!solid || (destination != "func_door" && destination != "func_door_rotating"))
         return false;
     return from.brushes.isEmpty() ? pointTriggerClasses().contains(type) : brushSources.contains(type);
 }
@@ -212,5 +216,62 @@ Result<QString> DoorConnection::apply(MapDraft& d, quint64 expectedRevision, std
     if (!result)
         return result.error();
     return proposed.value().name;
+}
+
+Result<bool> MapDraft::removeGraphEntity(quint64 expected, int id, bool keepBrushes,
+                                         const QList<PairEdit>& references) {
+    return removeGraphEntities(expected, {id}, keepBrushes, references);
+}
+
+PointFields pointCreationFields(const QString& type, const QString& origin) {
+    PointFields fields{{"classname", type}, {"origin", origin}};
+    if (type == "trigger_relay" || type == "trigger_auto")
+        fields.emplaceBack("delay", "0");
+    if (type == "trigger_counter")
+        fields.emplaceBack("count", QString::number(defaultCounterCount));
+    return fields;
+}
+
+Result<int> MapDraft::createGraphEntity(quint64 expected, const QString& type, const QString& origin,
+                                        const BrushKeys& brushes, std::optional<int> sender) {
+    if (expected != revision() || type.trimmed().isEmpty() || type.compare("worldspawn", Qt::CaseInsensitive) == 0)
+        return invalid("请重新选择当前草稿中的实体类型。");
+    const bool solid = !brushes.isEmpty();
+    if (solid != bindableBrushClasses().contains(type.toLower()))
+        return invalid("固体实体需要绑定已有的世界固体。");
+    if (sender) {
+        if (!DoorConnection::accepts(*this, *sender, type, solid))
+            return invalid("这两个实体不能按此方向连接。");
+        if (firstValue(*sender, "classname") != "multi_manager" && !firstValue(*sender, "target").isEmpty())
+            return invalid("请先断开原连接。");
+    }
+    auto staged = forkForBrushEdit();
+    int id;
+    if (solid) {
+        for (const auto& key : brushes)
+            if (firstValue(key.first, "classname") != "worldspawn")
+                return invalid("请选择世界固体。");
+        auto result = staged->convertBrushes(brushes, type);
+        if (!result) return result.error();
+        id = result.value().cbegin()->first;
+    } else {
+        const auto coordinates = origin.simplified().split(' ');
+        if (coordinates.size() != 3) return invalid("请输入三个坐标。");
+        for (const auto& component : coordinates) {
+            bool ok = false;
+            const auto value = component.toFloat(&ok);
+            if (!ok || !std::isfinite(value)) return invalid("坐标无效。");
+        }
+        auto result = staged->createPoint(expected, pointCreationFields(type, coordinates.join(' ')));
+        if (!result) return result.error();
+        id = result.value();
+    }
+    if (sender) {
+        const auto linked = DoorConnection{*sender, id}.apply(*staged, staged->revision());
+        if (!linked) return linked.error();
+    }
+    nextEntityId_ = staged->nextEntityId_;
+    publish(std::move(staged->current_), staged->nextId_, solid ? "convert_brush" : "create_point");
+    return id;
 }
 } // namespace gams

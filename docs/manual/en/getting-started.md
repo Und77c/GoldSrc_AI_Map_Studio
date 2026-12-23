@@ -2,7 +2,9 @@
 
 A GoldSrc map starts as a MAP file containing geometry and entities. The compiler turns it into a BSP for the game. If you already have a BSP, open Tools → Build and Inspection → BSP Inspector.
 
-**Portable edition.** Extract the release ZIP, open `gams.exe` and press Ctrl+O to select your map. Press F1 for the built-in manual. The sample room below comes with the source tree and the mock compilers come with a test build.
+**Portable edition.** Extract the release ZIP and run `gams.exe`. Choose Load Map (Ctrl+O) or New Map (Ctrl+N). You can also drop one or more MAP files onto the welcome screen, a viewport, the tab bar or the executable icon. Dropping an open map again selects its tab and keeps your edits. Press F1 for the built-in manual. The sample room below comes with the source tree and the mock compilers come with a test build.
+
+**Recent maps** shows up to 10 maps. Click a row to open the map. Check the folder below the name to tell files apart. New maps appear after their first save. Click × to remove an entry and keep the file on disk. Closing the last map returns you to the welcome screen and refreshes the list.
 
 ## Find a command
 

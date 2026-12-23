@@ -132,6 +132,10 @@ class MapDraft {
     int rowOfEntity(int id) const;
     Result<bool> removePoint(int id);
     Result<bool> removeEntity(int id);
+    // Remove the receiver and its now-orphaned incoming fields in one history step.
+    Result<bool> removeGraphEntity(quint64 expected, int id, bool keepBrushes, const QList<PairEdit>& references);
+    Result<bool> removeGraphEntities(quint64 expected, const QSet<int>& ids, bool keepBrushes,
+                                     const QList<PairEdit>& references);
     Result<int> pastePoint(const PointStamp& stamp, const std::array<double, 3>& origin);
     PairId pairId(int entity, int row) const {
         const int index = rowOfEntity(entity);
@@ -143,6 +147,9 @@ class MapDraft {
     // Validate the exact transaction on a disposable copy, preserving stable IDs.
     Result<MapDocument> preview(quint64 expectedRevision, const QList<PairEdit>& edits) const;
     Result<int> createPoint(quint64 expectedRevision, const QList<QPair<QString, QString>>& explicitFields);
+    // Append a point or bind world brushes, optionally wiring the new receiver in the same history step.
+    Result<int> createGraphEntity(quint64 expectedRevision, const QString& type, const QString& origin,
+                                  const BrushKeys& brushes, std::optional<int> sender = {});
     // Bounded append-only batch. Preview preserves allocated IDs but never publishes to this draft.
     Result<std::shared_ptr<const MapDraft>> previewPoints(quint64 expectedRevision,
                                                         const QList<PointFields>& points) const;

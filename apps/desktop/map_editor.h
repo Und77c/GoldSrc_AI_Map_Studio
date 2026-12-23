@@ -59,12 +59,16 @@ class QuickShapePanel;
 class ViewportLayout;
 class SurfacePanel;
 class DistanceTool;
+class ShapeLibrary;
 class MapEditor final : public QWidget {
   public:
     explicit MapEditor(EntityStudio& studio, QWidget* parent = nullptr, QString shapeLibraryDirectory = {});
     ~MapEditor() override;
     int selectedEntity() const;
+    const BrushKeys& selectedBrushes() const { return solids; }
     const BrushScene& brushScene() const { return scene; }
+    ShapeLibrary entityLibrary() const;
+    std::function<void(const MapDraft&, const QByteArray&, const PastedSelection&)> kitPlaced;
     void showEntityGuide();
     void showDoorLesson();
     void showQuestions();
@@ -84,6 +88,7 @@ class MapEditor final : public QWidget {
     void populateCommandBar(QToolBar*, QMenu* windows, QAction* build);
     void addBrushActions(QMenu*);
     void beginPaste(const QMimeData* mime);
+    void specialPaste(const QMimeData* mime);
     bool hasPendingEdit() const { return bool(pendingSelection); }
     void saveSelectionSnapshot(std::function<void(std::shared_ptr<MapDraft>)>);
     QAction* distanceAction() const;
@@ -223,6 +228,7 @@ class MapEditor final : public QWidget {
     QVector3D cordonLow{-256,-256,-256}, cordonHigh{256,256,256};
     TargetLinks entityLinks;
     void rebuildTargetLinks(bool pointEdit = false);
+    void selectTargetLinks();
     void configureViewTimers();
     void rebuildVisibility();
     void hideSelection(bool others);
@@ -435,6 +441,8 @@ class MapEditor final : public QWidget {
     QMenu* selectionMenu{};
     void convertToMdl();
     void openSelectionMenu(const QPoint& globalPosition, MapViewport* pane);
+    void handleEntityChain(const QSet<int>& ids, bool save);
+    QSet<int> selectedEntityIds() const;
     void openSelectionProperties();
     void goToBrush();
     void ensureProblemPanel();
@@ -481,9 +489,10 @@ class MapEditor final : public QWidget {
     int activePlaneH{0}, activePlaneV{1};
     void updateBrushActions();
     bool copySelection();
+    bool writeSelectionClipboard(const char* format, const QByteArray& raw);
     QAction *cutAction{}, *propertiesAction{};
     QAction* specialPasteAction{};
-    void specialPaste();
+    std::optional<PastePreview> specialPreview;
     QAction *bindAction{}, *detachAction{}, *componentAction{};
     void transformComponents();
     void editTriggerSetting();

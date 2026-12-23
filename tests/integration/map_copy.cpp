@@ -1,4 +1,5 @@
 #include "apps/desktop/entity_studio.h"
+#include "apps/desktop/map_import.h"
 #include "apps/desktop/window.h"
 #include "apps/desktop/backup_retention.h"
 #include "apps/desktop/user_preferences.h"
@@ -145,6 +146,8 @@ TEST(CopyDesktop, FirstSaveBindsPathThenCtrlSBacksUpWithoutPicker) {
     QTest::keySequence(view,QKeySequence::Save);
     ASSERT_EQ(pickers,1);
     ASSERT_EQ(studio->openedPath(),path);
+    ASSERT_EQ(recentMaps().size(),1);
+    EXPECT_EQ(recentMaps().first().path,path);
     EXPECT_EQ(draft->sourcePath(),path);
     EXPECT_EQ(draft->documentId(),doc);
     EXPECT_FALSE(draft->dirty());

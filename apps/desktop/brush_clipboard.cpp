@@ -5,10 +5,39 @@
 #include "core/map_core/document_edit.h"
 #include "core/map_core/source.h"
 #include <cmath>
+#include <set>
 
 namespace gams {
 namespace {
 Error invalid(QString why) { return {"brush.clipboard", std::move(why), "MAP"}; }
+
+// Use the same accumulated XYZ rotation and world-space offset for display and insertion.
+struct PasteSteps {
+    explicit PasteSteps(const PasteSeries& options) : step(BrushRotation::xyz(options.degrees)), offset(options.offset) {}
+    BrushRotation step, rotation;
+    QVector3D offset;
+    QVector3D next(int copy) {
+        rotation = rotation.followedBy(step);
+        return offset * copy;
+    }
+};
+
+Result<BrushRotation> pointRotation(QByteArrayView key, QByteArrayView value) {
+    QVector3D xyz;
+    if (key == "angles") {
+        auto v = parseMapVector(value);
+        if (!v) return v.error();
+        xyz = QVector3D(std::remainder(v.value()[2], 360.), std::remainder(v.value()[0], 360.),
+                        std::remainder(v.value()[1], 360.));
+    } else {
+        bool ok;
+        const auto a = value.toDouble(&ok);
+        if (!ok || !std::isfinite(a)) return invalid(uiText("实体 angle 无效。"));
+        if (a == -1 || a == -2) xyz.setY(a == -1 ? -90 : 90);
+        else xyz.setZ(std::remainder(a, 360.0));
+    }
+    return BrushRotation::xyz(xyz);
+}
 } // namespace
 Result<BrushClipboard> BrushClipboard::capture(const MapDraft& d, const BrushKeys& keys) {
     QByteArray world = "{\n\"classname\" \"worldspawn\"\n", entities;
@@ -148,7 +177,93 @@ Result<BrushClipboard> BrushClipboard::fromPoint(const QByteArray& raw) {
     auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n" + raw);
     if (!parsed)
         return parsed.error();
-    return BrushClipboard(parsed.value());
+    BrushClipboard clip(parsed.value());
+    const auto& origin = point.value().origin();
+    clip.points.append(QVector3D(origin[0], origin[1], origin[2]));
+    return clip;
+}
+
+PastePreview BrushClipboard::previewSeries(const PasteSeries& options) const {
+    PastePreview out;
+    if (options.copies < 1 || options.copies > PasteSeries::maxCopies) return out;
+    // Bound the live overlay independently of the number of objects being pasted.
+    const int budget = 32768 / options.copies;
+    out.boundsOnly = points.size() * 2 + stamps.size() * 6 > budget;
+    for (const auto& stamp : stamps) {
+        if (out.boundsOnly) break;
+        std::set<std::array<float, 6>> seen;
+        for (const auto& face : stamp.mesh_.faces) {
+            const auto& v = face.vertices;
+            for (qsizetype i = 0; i < v.size(); ++i) {
+                auto a = v[i], b = v[(i + 1) % v.size()];
+                if (std::array{a.x(),a.y(),a.z()} > std::array{b.x(),b.y(),b.z()}) std::swap(a,b);
+                if (seen.insert({a.x(),a.y(),a.z(),b.x(),b.y(),b.z()}).second)
+                    out.sourceEdges.append({a,b});
+            }
+            if (out.sourceEdges.size() + 2 * points.size() > budget) {
+                out.boundsOnly = true;
+                break;
+            }
+        }
+    }
+    if (out.boundsOnly) {
+        out.sourceEdges.clear();
+        for (int mask = 0; mask < 8; ++mask) {
+            auto a = anchor - extent;
+            for (int j = 0; j < 3; ++j)
+                if (mask & (1 << j)) a[j] = anchor[j] + extent[j];
+            for (int j = 0; j < 3; ++j) {
+                if (mask & (1 << j)) continue;
+                auto b = a;
+                b[j] = anchor[j] + extent[j];
+                out.sourceEdges.append({a,b});
+            }
+        }
+    } else {
+        out.sourcePoints = points;
+    }
+    const auto rotate = [](const BrushRotation& rotation, QVector3D v) {
+        const auto q = rotation.apply({v.x(),v.y(),v.z()});
+        return QVector3D(q[0],q[1],q[2]);
+    };
+    const auto brushEdges = out.sourceEdges.size();
+    // Point entities translate in world space. Only their facing rotates.
+    if (!out.sourcePoints.isEmpty()) {
+        int index = 0;
+        for (int row = 1; row < source.entities().size(); ++row) {
+            const auto& entity = source.entities()[row];
+            if (!entity.brushes.isEmpty()) continue;
+            const auto origin = out.sourcePoints.at(index++);
+            std::optional<BrushRotation> orientation;
+            for (const auto& pair : entity.pairs) {
+                const auto key = source.view(pair.key);
+                if (key != "angles" && key != "angle") continue;
+                auto r = pointRotation(key,source.view(pair.value));
+                if (r) orientation = r.value();
+                break;
+            }
+            if (orientation || (options.rotatePointAngles && !options.preserveMissingAngles))
+                out.sourceEdges.append({origin,origin + rotate(orientation.value_or(BrushRotation{}),{16,0,0})});
+        }
+    }
+    out.edges.reserve(options.copies * out.sourceEdges.size());
+    out.points.reserve(options.copies * out.sourcePoints.size());
+    PasteSteps steps(options);
+    for (int i = 1; i <= options.copies; ++i) {
+        const auto delta = steps.next(i);
+        const auto moved = [&](QVector3D p) { return anchor + rotate(steps.rotation,p-anchor) + delta; };
+        for (qsizetype k = 0; k < out.sourceEdges.size(); ++k) {
+            const auto& [a,b] = out.sourceEdges.at(k);
+            if (k < brushEdges && !stamps.isEmpty())
+                out.edges.append({moved(a),moved(b)});
+            else if (!out.boundsOnly && options.rotatePointAngles)
+                out.edges.append({a+delta,a+delta+rotate(steps.rotation,b-a)});
+            else
+                out.edges.append({a+delta,b+delta});
+        }
+        for (const auto& p : std::as_const(out.sourcePoints)) out.points.append(p+delta);
+    }
+    return out;
 }
 void BrushClipboard::appendPreview(BrushScene& scene) const {
     for (int i = 0; i < stamps.size(); ++i) {
@@ -248,8 +363,7 @@ Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeri
         }
     }
     QByteArray worldBrushes, owners;
-    const auto step = BrushRotation::xyz(options.degrees);
-    BrushRotation rotation;
+    PasteSteps steps(options);
     QSet<QByteArray> occupied;
     QList<QByteArray> internal;
     if (options.relinkClones) {
@@ -267,7 +381,7 @@ Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeri
     }
     QHash<QByteArray,int> nextSuffix;
     for (int i = 1; i <= options.copies; ++i) {
-        rotation = rotation.followedBy(step);
+        const auto delta = steps.next(i);
         QHash<QByteArray,QByteArray> names;
         // A cut moves the first instance. Existing entities may still target its original name.
         if (!movingFirst || i > 1) {
@@ -279,7 +393,7 @@ Result<PastedSelection> BrushClipboard::pasteCopies(MapDraft& d, const PasteSeri
                 names.insert(base, candidate);
             }
         }
-        auto result = appendCopy(d, world, options.offset * i, rotation, options, names, worldBrushes, owners);
+        auto result = appendCopy(d, world, delta, steps.rotation, options, names, worldBrushes, owners);
         if (!result)
             return invalid(uiText("第 %1 份：%2").arg(i).arg(result.error().message));
     }
@@ -389,24 +503,9 @@ Result<bool> BrushClipboard::appendCopy(const MapDraft& d, int world, QVector3D 
                 patches.insert(p.value.begin, {p.value, moved.value()});
             }
             if (point && options.rotatePointAngles && !rotation.isIdentity() && (key == "angles" || key == "angle")) {
-                QVector3D xyz;
-                if (key == "angles") {
-                    auto v = parseMapVector(source.view(p.value));
-                    if (!v)
-                        return v.error();
-                    xyz = QVector3D(std::remainder(v.value()[2], 360.), std::remainder(v.value()[0], 360.),
-                                    std::remainder(v.value()[1], 360.));
-                } else {
-                    bool ok;
-                    const auto a = source.view(p.value).toDouble(&ok);
-                    if (!ok || !std::isfinite(a))
-                        return invalid(uiText("实体 angle 无效。"));
-                    if (a == -1 || a == -2)
-                        xyz.setY(a == -1 ? -90 : 90);
-                    else
-                        xyz.setZ(std::remainder(a, 360.0));
-                }
-                const auto angles = BrushRotation::xyz(xyz).followedBy(rotation).entityAngles();
+                auto facing = pointRotation(key,source.view(p.value));
+                if (!facing) return facing.error();
+                const auto angles = facing.value().followedBy(rotation).entityAngles();
                 if (key == "angle" && std::abs(angles[0]) < 1e-9 && std::abs(angles[2]) < 1e-9) {
                     const auto yaw = std::fmod(angles[1] + 360.0, 360.0);
                     patches.insert(p.value.begin, {p.value, QByteArray::number(yaw, 'g', 17)});

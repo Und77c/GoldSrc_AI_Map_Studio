@@ -495,8 +495,8 @@ void Window::updateAppearanceStyle() {
         QApplication::setStyle(style);
 }
 
-void Window::applyAppearance() {
-    const auto key = settings.value(themeSetting).toString();
+void Window::applyAppearance(const QSettings& preferences) {
+    const auto key = preferences.value(themeSetting).toString();
     auto scheme = Qt::ColorScheme::Unknown;
     for (const auto& theme : themes)
         if (key == theme.key) scheme = theme.scheme;
@@ -714,10 +714,10 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     perf->addStretch();
     auto* quality = row(perf);
     edits.toggle(quality, uiText("节能模式"), "editor/render/powerSaving");
-    auto* native = edits.toggle(quality, uiText("原生分辨率"), "editor/render/nativePixels");
+    auto* native = edits.toggle(quality, uiText("原生分辨率"), "editor/render/nativePixels",true);
     native->setToolTip(uiText("按视口尺寸渲染，单边上限 4096。节能模式优先。高分辨率会增加显存占用。"));
 #ifdef Q_OS_WIN
-    auto* direct = edits.toggle(row(perf), uiText("Vulkan 直接呈现（测试）"), "editor/render/directPresent");
+    auto* direct = edits.toggle(row(perf), uiText("Vulkan 直接呈现（测试）"), "editor/render/directPresent",true);
     direct->setToolTip(uiText("原生分辨率下让显卡直接显示 MAP 浏览画面。需要绘制编辑辅助线或使用超采样时，自动恢复常规合成。"));
 #endif
     auto* aa = edits.toggle(row(perf), uiText("2×2 超采样抗锯齿"), "editor/render/antialias");
@@ -1318,7 +1318,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         settings.setValue("editor/compiler/programs", programs);
         if (settings.value(themeSetting).toString() != themeChoice->currentData().toString()) {
             settings.setValue(themeSetting, themeChoice->currentData());
-            applyAppearance();
+            applyAppearance(settings);
         }
 #ifdef GAMS_GEMINI_ASSISTANT
         gemini->apply();

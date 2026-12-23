@@ -152,6 +152,7 @@ class BrushVulkan final : public BrushBackend {
         return h->commandBuffer;
     }
     Resource<QRhiBuffer> walls, selectionWalls, terrain, actors, wallIndices, actorIndices, instanceBuffer, spriteStream;
+    Resource<QRhiBuffer> wireFill;
     // Fingerprints cover final, material-packed bytes, including offsets
     // affected by insertions. Keep no second copy of the resident vertices.
     std::vector<QByteArray> wallPages;
@@ -173,6 +174,14 @@ class BrushVulkan final : public BrushBackend {
     decltype(UniformPage::materials) spriteMaterials;
     Resource<QRhiShaderResourceBindings> layoutBinding;
     Resource<QRhiTexture> color, depth, ids, reciprocalDepth;
+    struct GuidePass {
+        Resource<QRhiRenderPassDescriptor> pass;
+        Resource<QRhiTextureRenderTarget> target;
+        Resource<QRhiShaderResourceBindings> bindings;
+        Resource<QRhiGraphicsPipeline> pipeline;
+    };
+    std::unique_ptr<GuidePass> guidePass;
+    Resource<QRhiBuffer> guideBuffer;
     Resource<QRhiRenderPassDescriptor> pass;
     Resource<QRhiTextureRenderTarget> target;
     Resource<QRhiGraphicsPipeline> twoSided, frontOnly, wire, instanced;
@@ -180,12 +189,15 @@ class BrushVulkan final : public BrushBackend {
     Resource<QRhiRenderPassDescriptor> overlayPass;
     Resource<QRhiTextureRenderTarget> overlayTarget;
     Resource<QRhiGraphicsPipeline> overlayPipeline, overlaySprites;
+    Resource<QRhiGraphicsPipeline> flatBlend, flatSprites;
+    bool independentBlend{};
     // A presented frame never consumes the ID and reciprocal-depth planes.
     // Keep the MRT path separate for picking and exact CPU-compatible readback.
     struct DisplayPass {
         Resource<QRhiRenderPassDescriptor> pass;
         Resource<QRhiTextureRenderTarget> target;
-        Resource<QRhiGraphicsPipeline> twoSided, frontOnly, blend, sprites, wire, instanced;
+        Resource<QRhiGraphicsPipeline> twoSided, frontOnly, blend, sprites, wire, wireMask, instanced;
+        Resource<QRhiGraphicsPipeline> wireFill;
     } display;
     QShader vertexShader, fragmentShader, instanceShader, wireVertex, wireFragment;
     QShader presentVertex, presentFragment, guideFragment;
@@ -464,6 +476,9 @@ class BrushVulkan final : public BrushBackend {
             }
             if (initialized) {
                 const auto& h = *static_cast<const QRhiVulkanNativeHandles*>(rhi->nativeHandles());
+                VkPhysicalDeviceFeatures features{};
+                instance->functions()->vkGetPhysicalDeviceFeatures(h.physDev,&features);
+                independentBlend = features.independentBlend;
                 initClock(h,properties);
                 description = QString("%1 · vendor %2 · Vulkan %3 · driver %4")
                     .arg(QString::fromUtf8(properties.deviceName)).arg(properties.vendorID,0,16)
@@ -552,7 +567,7 @@ class BrushVulkan final : public BrushBackend {
             binding.reset();
         return binding.get();
     }
-    enum class Input { Vertices, Models, Sprites };
+    enum class Input { Vertices, Models, Sprites, WireMask, WorldFill };
     bool pipeline(Resource<QRhiGraphicsPipeline>& result, bool cull, QRhiRenderPassDescriptor* descriptor,
                   bool singleColor = false, bool blend = false, bool lines = false, Input input = Input::Vertices) {
         if (!layoutBinding) {
@@ -576,7 +591,9 @@ class BrushVulkan final : public BrushBackend {
             layout.setBindings({{sizeof(BrushGpuVertex)},{sizeof(Instance),QRhiVertexInputBinding::PerInstance}});
             for (int i=0; i<6; ++i) attributes.emplace_back(1,5+i,A::Float4,16*i);
         }
-        const bool colorLines = lines && singleColor;
+        const bool fill = input==Input::WorldFill;
+        if (fill) layout.setBindings({{sizeof(QVector3D)}});
+        const bool colorLines = (lines || fill) && singleColor;
         if (colorLines) {
             if (!wireVertex.isValid()) wireVertex = loadShader(":/shaders/brush_wire.vert.qsb");
             if (!wireFragment.isValid()) wireFragment = loadShader(":/shaders/brush_wire.frag.qsb");
@@ -589,8 +606,8 @@ class BrushVulkan final : public BrushBackend {
         result->setShaderStages({{QRhiShaderStage::Vertex, vertex},
                                  {QRhiShaderStage::Fragment, colorLines ? wireFragment : fragmentShader}});
         if (lines) result->setTopology(QRhiGraphicsPipeline::Lines);
-        result->setDepthTest(!lines);
-        result->setDepthWrite(!lines);
+        result->setDepthTest(!lines && !fill && input!=Input::WireMask);
+        result->setDepthWrite(!lines && !fill && input!=Input::WireMask);
         result->setDepthOp(QRhiGraphicsPipeline::Greater);
         result->setCullMode(cull ? QRhiGraphicsPipeline::Back : QRhiGraphicsPipeline::None);
         result->setFrontFace(QRhiGraphicsPipeline::CW);
@@ -600,6 +617,10 @@ class BrushVulkan final : public BrushBackend {
             state.srcColor = QRhiGraphicsPipeline::One;
             state.dstColor = QRhiGraphicsPipeline::OneMinusSrcAlpha;
             result->setTargetBlends({state});
+        } else if (blend) {
+            QRhiGraphicsPipeline::TargetBlend colorBlend;
+            colorBlend.enable = true;
+            result->setTargetBlends({colorBlend, {}, {}});
         } else {
             result->setTargetBlends({{}, {}, {}});
         }
@@ -626,6 +647,40 @@ class BrushVulkan final : public BrushBackend {
         display = std::move(next);
         return true;
     }
+    bool ensureGuidePass() {
+        if (guidePass) return true;
+        const auto vert = loadShader(":/shaders/paint_guide.vert.qsb");
+        const auto frag = loadShader(":/shaders/paint_guide.frag.qsb");
+        if (!vert.isValid() || !frag.isValid()) return false;
+        auto next = std::make_unique<GuidePass>();
+        // End the world pass first. Depth is sampled, never bound as a
+        // writable attachment while it is being used for guide visibility.
+        QRhiTextureRenderTargetDescription desc;
+        desc.setColorAttachments({color.get()});
+        next->target.reset(rhi->newTextureRenderTarget(desc,QRhiTextureRenderTarget::PreserveColorContents));
+        next->pass.reset(next->target->newCompatibleRenderPassDescriptor());
+        if (!next->pass) return false;
+        next->target->setRenderPassDescriptor(next->pass.get());
+        if (!next->target->create()) return false;
+        using B = QRhiShaderResourceBinding;
+        next->bindings.reset(rhi->newShaderResourceBindings());
+        next->bindings->setBindings({B::sampledTexture(0,B::VertexStage | B::FragmentStage,depth.get(),nearest.get())});
+        if (!next->bindings->create()) return false;
+        next->pipeline.reset(rhi->newGraphicsPipeline());
+        auto& pipe = *next->pipeline;
+        pipe.setShaderStages({{QRhiShaderStage::Vertex,vert},{QRhiShaderStage::Fragment,frag}});
+        pipe.setTopology(QRhiGraphicsPipeline::Points);
+        QRhiVertexInputLayout layout;
+        using A = QRhiVertexInputAttribute;
+        layout.setBindings({{sizeof(WalkGpu::PaintDot)}});
+        layout.setAttributes({{0,0,A::UInt,0},{0,1,A::Float,offsetof(WalkGpu::PaintDot,inverseDepth)}});
+        pipe.setVertexInputLayout(layout);
+        pipe.setShaderResourceBindings(next->bindings.get());
+        pipe.setRenderPassDescriptor(next->pass.get());
+        if (!createViewResource(&pipe,"paint-guides")) return false;
+        guidePass = std::move(next);
+        return true;
+    }
     bool ensureOverlayTarget() {
         if (overlayPipeline) return true;
         previousColor.reset(rhi->newTexture(QRhiTexture::BGRA8, target->pixelSize()));
@@ -647,11 +702,16 @@ class BrushVulkan final : public BrushBackend {
             return true;
         releaseTransfer();
         presenter.resize();
+        guidePass.reset();
         display.blend.reset();
         display.sprites.reset();
         display.instanced.reset();
         instanced.reset();
         display.wire.reset();
+        display.wireMask.reset();
+        display.wireFill.reset();
+        flatBlend.reset();
+        flatSprites.reset();
         wire.reset();
         display.frontOnly.reset();
         display.twoSided.reset();
@@ -714,6 +774,10 @@ class BrushVulkan final : public BrushBackend {
         presenter.configure(parent, area, clip, guides);
         onScreen = false;
     }
+    bool compactPresentation() override {
+        onScreen = false;
+        return presenter.compact();
+    }
     bool presented() const override { return onScreen; }
     bool reserveWorld(size_t bytes) override {
         if (!walls || walls->type()!=QRhiBuffer::Static || bytes > walls->size()) wallPages.clear();
@@ -735,6 +799,8 @@ class BrushVulkan final : public BrushBackend {
         otherPages.clear();
     }
     void discardGeometry() override {
+        guideBuffer.reset();
+        wireFill.reset();
         dropOtherWorld();
         // The entire document is leaving. Drop bindings once before releasing
         // individual textures, instead of searching every material for each ID.
@@ -930,6 +996,10 @@ class BrushVulkan final : public BrushBackend {
         const bool readIds = pointIds && (models.hasInstances || !models.draws.empty() ||
             std::any_of(models.overlays.begin(),models.overlays.end(),[](const auto& o) { return o.batch.sprite; }));
         const bool colorOnly = !readDepth && !readIds;
+        const size_t dotBytes = size_t(models.paintDotCount)*sizeof(WalkGpu::PaintDot);
+        if (dotBytes && (!ensureGuidePass() ||
+            (models.paintDots.empty() ? (!guideBuffer || guideBuffer->size()<dotBytes)
+                                      : !vertexBuffer(guideBuffer,dotBytes,QRhiBuffer::Static,65536)))) return false;
         // Keep Qt compositing when direct presentation is disabled. If no
         // auxiliary plane is consumed, blend transparent surfaces in draw
         // order on the color attachment before reading it back once.
@@ -987,10 +1057,25 @@ class BrushVulkan final : public BrushBackend {
             if (!elements(wallIndices,indexCapacity,walkFans ? QRhiBuffer::Dynamic : QRhiBuffer::Static) ||
                 !elements(actorIndices,actorBytes,QRhiBuffer::Dynamic)) return false;
         }
+        const auto fillBytes = quint32(models.wireFillCount * sizeof(QVector3D));
+        if (!fillBytes) wireFill.reset();
+        else if (!models.wire || !displayReadback ||
+                 (models.wireFillUpload.empty() && (!wireFill || wireFill->size()<fillBytes)) ||
+                 !vertexBuffer(wireFill,fillBytes,QRhiBuffer::Static) ||
+                 (!display.wireFill && !pipeline(display.wireFill,false,display.pass.get(),true,true,false,Input::WorldFill))) {
+            display.wireFill.reset();
+            return false;
+        }
         if (models.wire) {
+            if (overlays && (!displayReadback || (!display.wireMask &&
+                !pipeline(display.wireMask,false,display.pass.get(),true,true,false,Input::WireMask)))) {
+                display.wireMask.reset();
+                return false;
+            }
             if (displayReadback && !display.wire && !pipeline(display.wire,false,display.pass.get(),true,false,true)) {
                 display.wire.reset();
                 displayReadback = false;
+                if (overlays || fillBytes) return false;
             }
             if (!displayReadback && !wire && !pipeline(wire,false,pass.get(),false,false,true)) return false;
         }
@@ -1052,9 +1137,21 @@ class BrushVulkan final : public BrushBackend {
         const auto acquireNs = tracePresent ? clock.nsecsElapsed()-beforeAcquire : 0;
         const bool present = cb != nullptr;
         const bool single = present || displayReadback;
+        // Avoid a framebuffer copy and pass break per overlapping tool face.
+        // Only color blends. The nearest surviving fragment owns both auxiliary planes.
+        bool blendLayers = single;
+        if (!single && models.flatFacePaint && independentBlend && overlays>=256) {
+            if ((flatBlend || pipeline(flatBlend,false,pass.get(),false,true)) &&
+                (flatSprites || pipeline(flatSprites,false,pass.get(),false,true,false,Input::Sprites))) {
+                blendLayers = true;
+            } else {
+                flatBlend.reset();
+                flatSprites.reset();
+            }
+        }
         if (!present) {
             presenter.hide();
-            if (!single && !models.overlays.empty() && !ensureOverlayTarget()) return false;
+            if (!blendLayers && !models.overlays.empty() && !ensureOverlayTarget()) return false;
             if (rhi->beginOffscreenFrame(&cb) != QRhi::FrameOpSuccess) return false;
         }
         bool timing = false;
@@ -1139,6 +1236,13 @@ class BrushVulkan final : public BrushBackend {
                 buffer->endFullDynamicBufferUpdateForCurrentFrame();
             } else upload->updateDynamicBuffer(buffer,0,bytes,data);
         };
+        if (dotBytes) {
+            frame.bufferBytes += guideBuffer->size();
+            if (!models.paintDots.empty()) {
+                upload->uploadStaticBuffer(guideBuffer.get(),0,quint32(dotBytes),models.paintDots.data());
+                frame.modelBytes += dotBytes;
+            }
+        }
         if (walkFans) {
             stream(wallIndices.get(),wallBytes,models.wallIndices.data());
             frame.geometryBytes += wallBytes;
@@ -1231,9 +1335,25 @@ class BrushVulkan final : public BrushBackend {
         auto uploadBlock = [&](quint32 slot, const CameraBlock& data) {
             upload->updateDynamicBuffer(pages[slot / blocksPerPage].buffer.get(), uniformOffset(slot), sizeof(data), &data);
         };
+        if (fillBytes) {
+            frame.bufferBytes += wireFill->size();
+            if (!models.wireFillUpload.empty()) {
+                upload->uploadStaticBuffer(wireFill.get(),0,fillBytes,models.wireFillUpload.data());
+                frame.geometryBytes += fillBytes;
+            }
+            auto fillCamera = camera;
+            fillCamera.tint.setY(1.f/3.f);
+            uploadBlock(overlaySlot,fillCamera);
+        }
         auto wall = camera;
         if (camera.worldSpace) wall.tint.setZ(1);
         if (models.shadeWorld) wall.tint.setW(1);
+        if (models.paintMask) wall.tint.setX(2);
+        if (models.paintUv.x()>0) {
+            // Dense material previews have no picking attachment.
+            wall.tint.setY(-1);
+            wall.picking = models.paintUv;
+        }
         uploadBlock(wallSlot, wall);
         if (models.liveTerrain) {
             auto fixed = camera;
@@ -1249,7 +1369,7 @@ class BrushVulkan final : public BrushBackend {
         if (!models.overlays.empty()) {
             auto overlayCamera = camera;
             overlayCamera.worldSpace = 0;
-            overlayCamera.tint.setY(single ? 2 : 1);
+            overlayCamera.tint.setY(blendLayers ? 2 : 1);
             uploadBlock(overlaySlot, overlayCamera);
         }
         if (useInstances) {
@@ -1329,7 +1449,7 @@ class BrushVulkan final : public BrushBackend {
             auto* resources = modelBatch < 0 ? nullptr : modelBindings[modelBatch];
             if (!resources) {
                 resources = material(pages[slot / blocksPerPage], batch.diffuse, batch.light,
-                                       !single && slot == overlaySlot, batch.extra, slot == overlaySlot && batch.extra[0]);
+                                       !blendLayers && slot == overlaySlot, batch.extra, slot == overlaySlot && batch.extra[0]);
                 if (modelBatch >= 0) modelBindings[modelBatch] = resources;
             }
             if (!resources) {
@@ -1350,6 +1470,15 @@ class BrushVulkan final : public BrushBackend {
         auto* lines = single ? display.wire.get() : wire.get();
         auto* front = single ? display.frontOnly.get() : frontOnly.get();
         auto* both = single ? display.twoSided.get() : twoSided.get();
+        // The wire mask covers both sides of each selected face. Put all
+        // masks underneath the resident edges so even dense selections stay legible.
+        if (fillBytes) {
+            bind(wireFill.get(),display.wireFill.get());
+            drawBatch({white,white,0,models.wireFillCount},overlaySlot);
+        } else if (models.wire && overlays) {
+            bind(actors.get(),display.wireMask.get());
+            drawBatch(models.overlays.front().batch,overlaySlot);
+        }
         if (!batches.empty()) {
             QRhiBuffer* current = nullptr;
             for (const auto& batch : batches) {
@@ -1398,6 +1527,7 @@ class BrushVulkan final : public BrushBackend {
         QRhiGraphicsPipeline* overlayBound = nullptr;
         auto drawOverlay = [&](const BrushGpuBatch& group) {
             auto* pipe = single ? (group.sprite ? display.sprites.get() : display.blend.get())
+                                : blendLayers ? (group.sprite ? flatSprites.get() : flatBlend.get())
                                 : (group.sprite ? overlaySprites.get() : overlayPipeline.get());
             if (pipe != overlayBound) {
                 bind(spriteBytes ? spriteStream.get() : actors.get(),pipe);
@@ -1405,7 +1535,7 @@ class BrushVulkan final : public BrushBackend {
             }
             drawBatch(group,overlaySlot);
         };
-        if (single && !models.overlays.empty()) {
+        if (blendLayers && !models.wire && !models.overlays.empty()) {
             auto group = models.overlays.front().batch;
             for (size_t i = 1; i < models.overlays.size(); ++i) {
                 const auto& next = models.overlays[i].batch;
@@ -1422,7 +1552,7 @@ class BrushVulkan final : public BrushBackend {
         // Each tile carries the first pass that can read its updated color.
         // Disjoint faces may share a snapshot even with intervening faces. Any
         // pixel overlap imposes the original back-to-front dependency.
-        if (!single && !models.overlays.empty()) {
+        if (!blendLayers && !models.overlays.empty()) {
             constexpr int tile = 32;
             const int columns = (size.width() + tile-1)/tile;
             std::vector<int> nextPass(columns * ((size.height()+tile-1)/tile));
@@ -1472,6 +1602,17 @@ class BrushVulkan final : public BrushBackend {
                 }
                 drawOverlay(run);
             }
+        }
+        if (dotBytes) {
+            cb->endPass();
+            cb->beginPass(guidePass->target.get(),{}, {0,0});
+            cb->setGraphicsPipeline(guidePass->pipeline.get());
+            cb->setViewport({0,0,float(size.width()),float(size.height())});
+            cb->setShaderResources(guidePass->bindings.get());
+            const QRhiCommandBuffer::VertexInput input(guideBuffer.get(),0);
+            cb->setVertexInput(0,1,&input);
+            cb->draw(models.paintDotCount);
+            ++frame.draws;
         }
         QRhiReadbackResult rgb, z, id;
         const qsizetype bytes = pixels * 4;
@@ -1584,8 +1725,17 @@ class BrushVulkan final : public BrushBackend {
             // Only the clear value is zero. Even a black fragment has opaque alpha.
             auto* colors = reinterpret_cast<QRgb*>(rgb.data.data());
             const auto clear = background.rgb();
-            for (qsizetype i = 0; i < pixels; ++i)
-                colors[i] = colors[i] ? colors[i] : clear;
+            for (qsizetype i = 0; i < pixels; ++i) {
+                const auto c = colors[i];
+                if (!c) colors[i] = clear;
+                else if (blendLayers && qAlpha(c)!=255) {
+                    // MRT clears all three planes to zero. Composite the
+                    // premultiplied layers over the editor background once.
+                    const int a = 255-qAlpha(c);
+                    auto over = [a](int src,int dst) { return std::min(255,src+(dst*a+127)/255); };
+                    colors[i] = qRgb(over(qRed(c),qRed(clear)),over(qGreen(c),qGreen(clear)),over(qBlue(c),qBlue(clear)));
+                }
+            }
         }
         // BGRA8 already matches RGB32. Keep the readback alive through the last
         // QImage copy, including frames that receive software overlays.

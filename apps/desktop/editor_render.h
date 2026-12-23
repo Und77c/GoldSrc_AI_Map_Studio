@@ -34,7 +34,7 @@ inline bool hiddenMapTexture(int groups, const QString& upperName) {
            name == u"NULLNOCLIP" || name == u"BOUNDINGBOX" || name == u"BLACK_HIDDEN" ||
            name == u"CONTENTEMPTY" || name == u"CONTENTWATER";
 }
-inline constexpr float pointCubeHalfSize = 5.f;
+inline constexpr float pointCubeHalfSize = 8.f;
 inline constexpr QRgb pointMarkerLight = qRgb(204, 138, 255);
 inline constexpr QRgb pointMarkerDark = qRgb(132, 68, 185);
 inline constexpr std::array<QRgb, 3> pointMarkerColors{pointMarkerDark, qRgb(168, 96, 218), pointMarkerLight};

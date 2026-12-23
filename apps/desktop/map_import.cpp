@@ -36,8 +36,64 @@ QString mapOpenDirectory(const QString& fallback) {
     return !saved.isEmpty() && QFileInfo(saved).isDir() ? saved : fallback;
 }
 
-void rememberOpenedMapDirectory(const QString& sourcePath) {
+namespace {
+constexpr auto recentKey = "editor/files/recentMaps";
+constexpr int recentLimit = 10;
+bool forcedMapImport(const QString& filter) {
+    return filter.startsWith("Quake II ") || filter.startsWith("Quake III ");
+}
+void saveRecentMaps(const QList<RecentMap>& entries) {
+    QVariantList records;
+    for (const auto& entry : entries)
+        records.append(QVariantMap{{"path",entry.path},{"filter",entry.filter}});
+    userPreferences::store().setValue(recentKey,records);
+}
+}
+
+QList<RecentMap> recentMaps() {
+    QList<RecentMap> result;
+    const auto records = userPreferences::store().value(recentKey).toList();
+    for (const auto& record : records) {
+        const auto data = record.toMap();
+        const auto path = data.value("path").toString();
+        // Avoid probing removable or disconnected drives during startup.
+        if (path.isEmpty() || !QDir::isAbsolutePath(path)) continue;
+        result.append({path,data.value("filter").toString()});
+        if (result.size()==recentLimit) break;
+    }
+    return result;
+}
+
+static void removePath(QList<RecentMap>& entries, const QString& path) {
+    entries.removeIf([&](const RecentMap& entry) {
+#ifdef Q_OS_WIN
+        return entry.path.compare(path,Qt::CaseInsensitive)==0;
+#else
+        return entry.path==path;
+#endif
+    });
+}
+
+void rememberRecentMap(const QString& sourcePath, const QString& filter) {
+    if (sourcePath.isEmpty()) return;
+    const auto path = QDir::cleanPath(QFileInfo(sourcePath).absoluteFilePath());
+    auto entries = recentMaps();
+    removePath(entries,path);
+    // Only explicit Quake dialects change how an ambiguous .map is opened.
+    entries.prepend({path,forcedMapImport(filter) ? filter : QString{}});
+    if (entries.size()>recentLimit) entries.removeLast();
+    saveRecentMaps(entries);
+}
+
+void forgetRecentMap(const QString& sourcePath) {
+    auto entries = recentMaps();
+    removePath(entries,sourcePath);
+    saveRecentMaps(entries);
+}
+
+void rememberOpenedMap(const QString& sourcePath, const QString& filter) {
     userPreferences::store().setValue(lastMapDirectoryKey, QFileInfo(sourcePath).absolutePath());
+    rememberRecentMap(sourcePath,filter);
 }
 
 QString mapOpenFilters() {
@@ -60,7 +116,7 @@ bool openBspIfSelected(QWidget* parent, const QString& path) {
     };
     const auto opened = open();
     if (opened)
-        rememberOpenedMapDirectory(path);
+        rememberOpenedMap(path);
     else
         QMessageBox::warning(parent, uiText("无法打开地图"), QFileInfo(path).fileName() + "\n" + opened.error().message);
     return true;
@@ -107,7 +163,7 @@ Result<OpenedMap> readEditorMap(const QString& path, const QString& filter, Prep
     if (ext == "bsp")
         return fail(uiText("BSP 仅供浏览和复制实体，请从“打开地图”进入。"));
     if (ext == "map" || (ext != "jmf" && ext != "rmf" && ext != "ent" && ext != "vmf")) {
-        const bool forced = filter.startsWith("Quake II ") || filter.startsWith("Quake III ");
+        const bool forced = forcedMapImport(filter);
         if (prepared && !forced && original.size() >= 1024 * 1024) {
             // Keep the synchronous open contract for project and tab callers. Let
             // Windows paint and deliver timers, but queue user edits until commit.

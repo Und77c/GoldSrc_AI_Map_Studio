@@ -17,6 +17,12 @@ struct PastedSelection {
     int lastPoint{-1};
     QSet<int> points;
 };
+struct PastePreview {
+    using Edge = QPair<QVector3D, QVector3D>;
+    QList<Edge> sourceEdges, edges;
+    QList<QVector3D> sourcePoints, points;
+    bool boundsOnly{};
+};
 // Portable MAP fragment. Row zero carries world geometry, other rows carry brush entities.
 class BrushClipboard {
   public:
@@ -29,9 +35,13 @@ class BrushClipboard {
     static Result<BrushClipboard> read(const QByteArray&, std::stop_token stop = {});
     static Result<BrushClipboard> readAssembly(const QByteArray&);
     bool isAssembly() const { return assembly_; }
+    // Optional library-only view data. Never part of the MAP payload.
+    const QByteArray& kitMetadata() const { return kitMetadata_; }
+    void setKitMetadata(QByteArray data) { kitMetadata_ = std::move(data); }
     const QList<QVector3D>& previewPoints() const { return points; }
     static Result<BrushClipboard> fromSingleBrush(const QByteArray&);
     static Result<BrushClipboard> fromPoint(const QByteArray&);
+    PastePreview previewSeries(const PasteSeries&) const;
     Result<PastedSelection> pasteSeries(MapDraft&, const PasteSeries&, const BrushScene* previous=nullptr,
                                        BrushScene* prepared=nullptr) const;
     Result<PastedSelection> pasteCut(MapDraft&, const PasteSeries&, const BrushKeys& originals, int originalPoint) const;
@@ -67,6 +77,7 @@ class BrushClipboard {
     QList<BrushStamp> stamps;
     QList<QVector3D> points;
     bool assembly_{};
+    QByteArray kitMetadata_;
     BrushKeys ghosts;
     QVector3D anchor, extent;
 };

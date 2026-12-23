@@ -36,6 +36,9 @@ struct BspSource {
     BspTextures textures;
     static Result<BspSource> read(const QString& path);
 };
+class BrushClipboard;
+Result<BrushClipboard> bspAssembly(const QJsonArray& records, const QList<int>& rows, const BrushScene* scene,
+                                   const BspCells* cells);
 Result<QByteArray> bspSelection(const QJsonArray& records, const QList<int>& rows, const BrushScene* scene,
                                 const BspCells* cells = nullptr);
 } // namespace gams

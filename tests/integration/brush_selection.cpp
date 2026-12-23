@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QTimer>
 #include <QGroupBox>
+#include <QLineEdit>
 #include <QDoubleSpinBox>
 #include <QDialogButtonBox>
 #include "apps/desktop/editor_render.h"
@@ -3458,6 +3459,49 @@ TEST(BrushSelection, DISABLED_MarqueeToolPanelTiming) {
         if (i>=0) qInfo() << "panel" << i << ns << back;
     }
     EXPECT_EQ(studio->activeDraft()->revision(),revision);
+}
+
+TEST(BrushSelection, BulkMaterialPreviewSupportsUndoRedoAndMappingBeforeApply) {
+    Window w;
+    w.show();
+    w.activateWindow();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& d = *studio->activeDraft();
+    for (int i=0;i<48;++i) {
+        const double x = (i%8-4)*32, y = (i/8-3)*32;
+        ASSERT_TRUE(d.addBox({x,y,0},{x+16,y+16,16},"GRID"));
+    }
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    QTest::mousePress(top,Qt::LeftButton,{},QPoint(4,4));
+    QTest::mouseMove(top,top->rect().bottomRight()-QPoint(4,4));
+    QTest::mouseRelease(top,Qt::LeftButton,{},top->rect().bottomRight()-QPoint(4,4));
+    ASSERT_EQ(editor->selectedBrushes().size(),48);
+    editor->findChild<QComboBox*>("editorTool")->setCurrentText("纹理应用模式");
+    const auto before = d.document().originalBytes();
+    const auto revision = d.revision();
+    auto* panel = editor->findChild<QGroupBox*>("faceMappingPanel");
+    auto* name = panel->findChild<QLineEdit*>("faceMaterialName");
+    name->setText("BRICK");
+    name->setText("PANEL");
+    editor->undo(false);
+    EXPECT_EQ(name->text(),"GRID");
+    EXPECT_EQ(d.revision(),revision);
+    editor->undo(true);
+    EXPECT_EQ(name->text(),"PANEL");
+    EXPECT_EQ(d.revision(),revision);
+    panel->findChild<QDoubleSpinBox*>("faceMapping0")->setValue(17);
+    panel->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
+    ASSERT_EQ(d.revision(),revision+1);
+    for (const auto& b : d.document().entities().first().brushes) for (const auto& f : b.faces) {
+        EXPECT_EQ(d.display(f.texture),"PANEL");
+        EXPECT_EQ(f.shift[0],17);
+    }
+    editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(),before);
 }
 
 TEST(BrushSelection, MarqueeToTextureApplicationSelectsAndEditsEveryFace) {

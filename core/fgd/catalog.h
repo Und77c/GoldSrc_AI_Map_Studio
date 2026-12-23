@@ -33,6 +33,7 @@ struct FgdClass {
     QMap<QString, FgdField> fields;
     std::optional<FgdBounds> bounds;
     std::optional<FgdVisual> visual;
+    std::optional<std::array<int,3>> color;
 };
 class FgdCatalog {
   public:

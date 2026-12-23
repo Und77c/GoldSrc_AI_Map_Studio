@@ -438,6 +438,112 @@ TEST(VulkanPreview, LargeStreamSelectionMatchesSerialPixelsAcrossChunks) {
     }
 }
 
+TEST(VulkanPreview, ResidentLightingTracksLampMaterialsAndSelection) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({80,-64,-60},{92,0,60},"WALL"));
+    ASSERT_TRUE(draft.addBox({80,0,-60},{92,64,60},"ROCK"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"targetname","lamp"},
+        {"origin","16 24 18"},{"_light","255 170 100 500"}}));
+    auto scene=BrushScene::build(draft);
+    WalkLighting lighting(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    scene.points.clear();
+    EditorCamera camera{{0,0,0},0,0};
+    camera.lighting=&lighting;
+    camera.largeCache=camera.batchTextures=camera.profile=true;
+    WalkGpu cached, streamed;
+    QImage tile(8,8,QImage::Format_RGBA8888);
+    tile.fill(qRgb(200,160,88));
+    QHash<QString,QImage> textures{{"WALL",tile}};
+    tile.fill(qRgb(33,148,220));
+    textures.insert("ROCK",tile);
+    auto draw=[&](bool reuse,int brush=-1) {
+        camera.cacheStaticBrushes=reuse;
+        return renderMapGpu(reuse ? cached : streamed,scene,camera,{160,96},textures,0,brush,
+                            {},{},RenderStyle::LegacyLighting,true).convertToFormat(QImage::Format_RGB32);
+    };
+    auto compare=[&](const QImage& actual, const QImage& reference) {
+        ASSERT_FALSE(actual.isNull());
+        ASSERT_EQ(actual.size(),reference.size());
+        int worst=0;
+        for (int y=0;y<actual.height();++y)
+            for (int x=0;x<actual.width()*4;++x)
+                worst=std::max(worst,std::abs(actual.constScanLine(y)[x]-reference.constScanLine(y)[x]));
+        EXPECT_LE(worst,1);
+    };
+    const auto initial=draw(true);
+    compare(initial,draw(false));
+    ASSERT_GT(cached.staticBufferBytes(),0);
+    EXPECT_EQ(cached.stats().draws,1);
+    camera.eye.setY(5);
+    compare(draw(true),draw(false));
+    EXPECT_EQ(cached.stats().geometryBytes,0);
+    EXPECT_EQ(cached.stats().textureBytes,0);
+    compare(draw(true,1),draw(false,1));
+    EXPECT_EQ(cached.stats().geometryBytes,0);
+    camera.eye.setY(0);
+    ASSERT_TRUE(lighting.toggle("lamp"));
+    const auto dark=draw(true);
+    EXPECT_NE(initial,dark);
+    EXPECT_EQ(cached.stats().geometryBytes,0);
+    EXPECT_GT(cached.stats().textureBytes,0);
+    compare(dark,draw(false));
+    textures["ROCK"].fill(Qt::magenta);
+    compare(draw(true),draw(false));
+    auto relit=BrushScene::build(draft);
+    WalkLighting replacement(draft,relit,{},WalkLighting::Shadows::DirectLight);
+    camera.lighting=&replacement;
+    compare(draw(true),draw(false));
+    cached.discardDocument();
+    compare(draw(true),draw(false));
+}
+
+TEST(VulkanPreview, ResidentLightingRayShadowMatchesStreamedOccluder) {
+    WalkGpu gpu, reference;
+    const auto device=gpu.rayDevice();
+    if (!device) GTEST_SKIP() << "Viewport has no Vulkan ray-query device";
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({96,-100,-80},{100,100,80},"WALL"));
+    ASSERT_TRUE(draft.addBox({55,-12,-16},{65,12,16},"BLOCK"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","10 44 4"},
+                                                          {"_light","255 196 145 240"}}));
+    auto scene=BrushScene::build(draft);
+    WalkLighting rays(draft,scene,{},WalkLighting::Shadows::HardwareOnly,device);
+    WalkLighting check(draft,scene,{},WalkLighting::Shadows::HardwareOnly,device);
+    WalkLighting direct(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    ASSERT_TRUE(rays.hardwareShadows() && check.hardwareShadows());
+    scene.points.clear();
+    EditorCamera camera{{0,0,0},0,0};
+    camera.largeCache=camera.profile=true;
+    const QHash<QString,QImage> textures;
+    auto draw=[&](WalkGpu& renderer,WalkLighting& light,bool cache) {
+        camera.cacheStaticBrushes=cache;
+        camera.lighting=&light;
+        const auto style=&light==&direct ? RenderStyle::LegacyLighting : RenderStyle::RayLighting;
+        return renderMapGpu(renderer,scene,camera,{192,120},textures,-1,-1,{},{},style,false)
+            .convertToFormat(QImage::Format_RGB32);
+    };
+    const auto lit=draw(gpu,direct,true);
+    ASSERT_FALSE(lit.isNull());
+    for (int frame=0;frame<3;++frame) {
+        camera.eye.setY(float(frame*3));
+        const auto actual=draw(gpu,rays,true);
+        const auto expected=draw(reference,check,false);
+        ASSERT_FALSE(actual.isNull());
+        ASSERT_EQ(expected.size(),actual.size());
+        if (!frame) EXPECT_NE(lit,actual);
+        else {
+            EXPECT_EQ(gpu.stats().geometryBytes,0);
+            EXPECT_EQ(gpu.stats().textureBytes,0);
+        }
+        int worst=0;
+        for (int y=0;y<actual.height();++y)
+            for (int x=0;x<actual.width()*4;++x)
+                worst=std::max(worst,std::abs(actual.constScanLine(y)[x]-expected.constScanLine(y)[x]));
+        EXPECT_LE(worst,1);
+        EXPECT_TRUE(rays.hardwareShadows() && check.hardwareShadows());
+    }
+}
+
 TEST(VulkanPreview, WalkShadingReusesTexturedWorldAndMatchesStreamedPixels) {
     MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
     ASSERT_TRUE(draft.addBox({90,-60,-60}, {110,60,60}, "WALL"));
@@ -1448,6 +1554,12 @@ TEST_P(BrushRendererTest, SelectedTargetArrowKeepsDirectionAndRespectsDepth) {
         EXPECT_EQ(reversed.pixel(71,76),link.color());
         EXPECT_EQ(reversed.pixel(169,76),plain.pixel(169,76));
     }
+    const TargetLine both{{180,120,0},{120,-80,0},TargetLine::Both};
+    camera.targetLinks = {both};
+    const auto mutual = frame();
+    EXPECT_EQ(mutual.pixel(120,80),plain.pixel(120,80));
+    EXPECT_EQ(mutual.pixel(71,76),both.color());
+    EXPECT_EQ(mutual.pixel(169,76),both.color());
 }
 
 TEST_P(BrushRendererTest, DepthOrientationMaskAndLightmapMatchAcrossFrames) {
@@ -2469,6 +2581,385 @@ TEST(VulkanFaceSelection, SelectedToolsStayOnVulkanWithMaskedHolesAndPointIds) {
     EXPECT_EQ(ids.pixel(160,120),14u);
     faces.clear();
     EXPECT_EQ(draw(),holes);
+}
+
+TEST(VulkanFaceSelection, WirePaintKeepsEdgesMaskAndGuidesOnVulkan) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({128,-48,-48},{144,48,48},"PANEL"));
+    const auto scene = BrushScene::build(draft);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.largeCache = true;
+    WalkGpu gpu(BrushApi::Vulkan);
+    QList<FaceKey> faces;
+    auto draw = [&](bool mask) {
+        return renderMapGpu(gpu,scene,camera,{320,240},{},0,0,{{0,0}},{},RenderStyle::Wireframe,true,0,&faces,mask);
+    };
+    ASSERT_TRUE(supportsGpuWire(scene,camera,{},&faces));
+    const auto plain = draw(true);
+    ASSERT_FALSE(plain.isNull());
+    EXPECT_TRUE(gpu.isVulkan());
+    for (int i=0; i<6; ++i)
+        if (scene.brushes.first().faces[i].inward.x()>.99f) faces.append({0,0,i});
+    ASSERT_EQ(faces.size(),1);
+    const auto red = draw(true);
+    ASSERT_FALSE(red.isNull());
+    EXPECT_GT(gpu.stats().lines,0);
+    EXPECT_GT(gpu.stats().overlayDraws,0);
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    const auto hidden = draw(false);
+    ASSERT_FALSE(hidden.isNull());
+    EXPECT_GT(qRed(red.pixel(140,100)),qRed(hidden.pixel(140,100))+50);
+    EXPECT_EQ(plain.pixel(140,100),hidden.pixel(140,100));
+    for (const auto& image : {red,hidden}) {
+        int yellow=0,cyan=0;
+        for (int y=80;y<160;++y) for (int x=120;x<200;++x) {
+            yellow += image.pixel(x,y)==qRgb(255,211,60);
+            cyan += image.pixel(x,y)==qRgb(58,235,255);
+        }
+        EXPECT_GT(yellow,5);
+        EXPECT_GT(cyan,5);
+    }
+    camera.targetLinks = {{{180,-32,0},{180,32,0}}};
+    EXPECT_EQ(draw(true),red);
+    faces.clear();
+    EXPECT_EQ(draw(true),plain);
+    EXPECT_FALSE(supportsGpuWire(scene,camera,{1,0,0},&faces));
+}
+
+TEST(VulkanFaceSelection, WireSurfacePreviewReusesEdgesAndRestoresGuides) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({128,-48,-48},{144,48,48},"PANEL"));
+    const auto scene = BrushScene::build(draft);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.largeCache = true;
+    WalkGpu gpu(BrushApi::Vulkan);
+    QList<FaceKey> faces;
+    for (int i=0;i<6;++i)
+        if (scene.brushes.first().faces[i].inward.x()>.99f) faces.append({0,0,i});
+    ASSERT_EQ(faces.size(),1);
+    const int f = faces.first()[2];
+    QHash<QString,QImage> materials;
+    auto draw = [&](const BrushScene& source, int hidden = 0) {
+        return renderMapGpu(gpu,source,camera,{320,240},materials,0,0,{{0,0}},{},RenderStyle::Wireframe,true,hidden,&faces,true);
+    };
+    const auto original = draw(scene);
+    ASSERT_FALSE(original.isNull());
+    SurfacePreview preview;
+    auto& face = preview[faces.first()] = scene.brushes.first().faces[f];
+    face.texture = "HINT";
+    std::swap(face.u,face.v);
+    camera.surfacePreview = &preview;
+    ASSERT_TRUE(supportsGpuWire(scene,camera,{},&faces));
+    const auto live = draw(scene);
+    ASSERT_FALSE(live.isNull());
+    EXPECT_NE(live,original);
+    EXPECT_GT(gpu.stats().lines,0);
+    EXPECT_GT(gpu.stats().overlayDraws,0);
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    materials.insert("HINT",QImage(4,4,QImage::Format_ARGB32));
+    materials["HINT"].fill(Qt::green);
+    EXPECT_EQ(draw(scene),live);
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    materials = {};
+    camera.surfacePreview = nullptr;
+    EXPECT_EQ(draw(scene),original);
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    auto applied = scene;
+    applied.brushes.first().faces[f] = face;
+    EXPECT_EQ(draw(applied),live);
+    const auto filtered = draw(applied,HintGroup);
+    camera.surfacePreview = &preview;
+    EXPECT_EQ(draw(scene,HintGroup),filtered);
+    for (int i=0;i<6;++i) {
+        auto& surface = preview[{0,0,i}] = scene.brushes.first().faces[i];
+        surface.texture = "HINT";
+        applied.brushes.first().faces[i] = surface;
+    }
+    const auto hidden = draw(scene,HintGroup);
+    SurfacePreview uniform;
+    uniform.texture = "HINT";
+    for (int i=0;i<6;++i) uniform.selection.append({0,0,i});
+    camera.surfacePreview = &uniform;
+    EXPECT_EQ(draw(scene,HintGroup),hidden);
+    camera.surfacePreview = nullptr;
+    EXPECT_EQ(hidden,draw(applied,HintGroup));
+    EXPECT_NE(hidden,draw(scene,HintGroup));
+}
+
+TEST(VulkanFaceSelection, DensePaintRebindsDifferentSizedTextureAndInvalidatesGuides) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({128,-48,-48},{132,48,48},"WALL"));
+    BrushScene scene;
+    auto box = BrushScene::build(draft).brushes.first();
+    QList<FaceKey> keys;
+    for (int i=0;i<350;++i) {
+        if (i==1) {
+            const QVector3D delta(0,800,0);
+            box.low+=delta;
+            box.high+=delta;
+            for (auto& face : box.faces) {
+                for (auto& p : face.vertices) p+=delta;
+                face.distance+=QVector3D::dotProduct(face.inward,delta);
+            }
+        }
+        box.index=i;
+        scene.brushes.append(box);
+        for (int j=0;j<6;++j) keys.append({0,i,j});
+    }
+    QImage wall(8,8,QImage::Format_RGB32), brick(32,16,QImage::Format_RGB32);
+    wall.fill(Qt::blue);
+    brick.fill(Qt::green);
+    for (int y=0;y<8;++y) for (int x=0;x<12;++x) brick.setPixel(x,y,qRgb(255,150,60));
+    QHash<QString,QImage> textures{{"WALL",wall},{"BRICK",brick}};
+    SurfacePreview preview;
+    preview.selection = keys;
+    preview.texture = "BRICK";
+    for (auto style : {RenderStyle::Flat,RenderStyle::Textured,RenderStyle::Shaded}) {
+        EditorCamera camera{{0,0,0},0,0};
+        camera.largeCache = true;
+        WalkGpu gpu, reference;
+        const auto draw = [&](WalkGpu& renderer,bool cached,bool mask) {
+            camera.cacheStaticBrushes = cached;
+            return renderMapGpu(renderer,scene,camera,{320,200},textures,-1,-1,{},{},style,true,0,&keys,mask);
+        };
+        const auto first = draw(gpu,true,true);
+        ASSERT_FALSE(first.isNull());
+        EXPECT_EQ(first,draw(reference,false,true));
+        EXPECT_GT(gpu.stats().geometryBytes,0);
+        EXPECT_GT(gpu.stats().modelBytes,0);
+        EXPECT_EQ(gpu.stats().readbackBytes,320*200*4);
+        camera.surfacePreview=&preview;
+        const auto next = draw(gpu,true,false);
+        EXPECT_EQ(gpu.stats().geometryBytes,0);
+        EXPECT_EQ(gpu.stats().readbackBytes,320*200*4);
+        EXPECT_EQ(next,draw(reference,false,false));
+        EXPECT_NE(next,first);
+        const auto original = scene.brushes;
+        for (auto& solid : scene.brushes)
+            for (auto& face : solid.faces) face.texture = "BRICK";
+        camera.surfacePreview=nullptr;
+        EXPECT_EQ(draw(gpu,true,false),next);
+        EXPECT_EQ(gpu.stats().geometryBytes,0);
+        EXPECT_EQ(gpu.stats().readbackBytes,320*200*4);
+        scene.brushes = original;
+        camera.surfacePreview=&preview;
+        camera.yaw=3;
+        ASSERT_FALSE(draw(gpu,true,true).isNull());
+        EXPECT_EQ(gpu.stats().geometryBytes,0);
+        EXPECT_EQ(gpu.stats().readbackBytes,320*200*4);
+        EXPECT_GT(gpu.stats().modelBytes,0);
+        const auto moved = draw(gpu,true,true);
+        EXPECT_EQ(gpu.stats().modelBytes,0);
+        EXPECT_EQ(moved,draw(reference,false,true));
+        if (style!=RenderStyle::Flat) {
+            QImage holes(32,16,QImage::Format_ARGB32);
+            holes.fill(Qt::transparent);
+            for (int y=0;y<8;++y) for (int x=0;x<16;++x) holes.setPixel(x,y,qRgb(60,170,60));
+            textures["BRICK"] = holes;
+            EXPECT_EQ(draw(gpu,true,true),draw(reference,false,true));
+            EXPECT_EQ(gpu.stats().modelBytes,0);
+            textures["BRICK"] = brick;
+        }
+        camera.yaw=0;
+        camera.surfacePreview=nullptr;
+        EXPECT_EQ(draw(gpu,true,true),first);
+        for (float angle : {0.f, .25f, -2.f}) {
+            camera.eye = {-1840,0,0};
+            camera.yaw = angle;
+            EXPECT_EQ(draw(gpu,true,true),draw(reference,false,true));
+            EXPECT_EQ(gpu.stats().readbackBytes,320*200*4);
+        }
+        camera.eye = {};
+        camera.yaw=0;
+        keys.removeLast();
+        EXPECT_EQ(draw(gpu,true,true),draw(reference,false,true));
+        keys = preview.selection;
+    }
+}
+
+TEST(VulkanFaceSelection, WireDenseMaskStaysResidentThroughCameraAndMaterialChanges) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({128,-4,-4},{132,4,4},"WALL"));
+    const auto box = BrushScene::build(draft).brushes.first();
+    BrushScene scene;
+    QList<FaceKey> keys;
+    const int n = qEnvironmentVariableIsSet("GAMS_WIRE_BENCH") ? 13089 : 512;
+    for (int i=0;i<n;++i) {
+        auto b = box;
+        b.index = i;
+        const QVector3D offset(0,10*(i%128-64),10*(i/128-n/256));
+        b.low += offset;
+        b.high += offset;
+        for (int j=0;j<6;++j) {
+            auto& face = b.faces[j];
+            for (auto& p : face.vertices) p += offset;
+            face.distance += QVector3D::dotProduct(face.inward,offset);
+            keys.append({0,i,j});
+        }
+        scene.brushes.append(std::move(b));
+    }
+    EditorCamera camera{{-float(n>512 ? 1024 : 0),0,0},0,0};
+    camera.largeCache = true;
+    WalkGpu gpu(BrushApi::Vulkan);
+    auto draw = [&](bool mask = true, int hidden = 0) {
+        return renderMapGpu(gpu,scene,camera,{658,372},{},-1,-1,{},{},RenderStyle::Wireframe,true,hidden,&keys,mask);
+    };
+    const auto reference = draw(true,HintGroup);
+    ASSERT_FALSE(reference.isNull());
+    const auto first = draw();
+    ASSERT_FALSE(first.isNull());
+    EXPECT_EQ(first,reference);
+    EXPECT_GT(gpu.stats().overlayDraws,0);
+    const auto cold = gpu.stats();
+    QList<double> frames;
+    for (int i=0;i<(n>512 ? 42 : 3);++i) {
+        camera.yaw = float(i%9-4)*.5f;
+        QElapsedTimer clock;
+        clock.start();
+        const auto frame = draw();
+        frames.append(clock.nsecsElapsed()/1.e6);
+        ASSERT_FALSE(frame.isNull());
+        EXPECT_EQ(gpu.stats().geometryBytes,0);
+        EXPECT_EQ(gpu.stats().modelBytes,0);
+        EXPECT_EQ(gpu.stats().overlayDraws,1);
+    }
+    if (n>512) {
+        std::sort(frames.begin(),frames.end());
+        qInfo("WIRE_BENCH n=%d frames=%d cold=%lld warm=%lld median=%.3f p95=%.3f",n,int(frames.size()),
+              qlonglong(cold.geometryBytes+cold.modelBytes),qlonglong(gpu.stats().modelBytes+gpu.stats().geometryBytes),
+              (frames[20]+frames[21])*.5,frames[39]);
+    }
+    camera.yaw = 0;
+    SurfacePreview preview;
+    preview[keys.first()] = scene.brushes.first().faces.first();
+    preview[keys.first()].texture = "BRICK";
+    camera.surfacePreview = &preview;
+    EXPECT_EQ(draw(),first);
+    EXPECT_EQ(gpu.stats().modelBytes,0);
+    camera.surfacePreview = nullptr;
+    for (auto& b : scene.brushes)
+        for (auto& face : b.faces) face.texture = "PANEL";
+    EXPECT_EQ(draw(),first);
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    EXPECT_EQ(gpu.stats().modelBytes,0);
+    EXPECT_NE(draw(false),first);
+    EXPECT_EQ(draw(),first);
+    keys.remove(6*(128*(n/256)+60),6*8);
+    const auto partial = draw();
+    EXPECT_NE(partial,first);
+    EXPECT_EQ(partial,draw(true,HintGroup));
+    gpu.discardDocument();
+    EXPECT_EQ(draw(),partial);
+}
+
+TEST(VulkanFaceSelection, DenseFlatLayersKeepDepthAndPicking) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({64,-40,-40},{66,40,40},"HINT"));
+    auto scene = BrushScene::build(draft);
+    scene.points = {{13,{90,0,0},"info_target"},{14,{90,62,0},"info_target"}};
+    EditorCamera camera{{0,0,0},0,0};
+    camera.transparentToolTextures = true;
+    QImage ids;
+    camera.pointIds = &ids;
+    WalkGpu gpu(BrushApi::Vulkan);
+    QList<FaceKey> faces;
+    for (int f=0;f<6;++f) faces.append({0,0,f});
+    auto draw = [&] {
+        return renderMapGpu(gpu,scene,camera,{320,240},{},0,0,{}, {},RenderStyle::Flat,true,0,&faces,true);
+    };
+    const auto reference = draw();
+    ASSERT_FALSE(reference.isNull());
+    const auto expectedIds = ids;
+    const auto expectedDepth = gpu.overlayDepth();
+    ASSERT_FALSE(expectedDepth.isEmpty());
+    EXPECT_EQ(expectedIds.pixel(10,120),15u);
+    const auto box = scene.brushes.first();
+    for (int i=1;i<320;++i) {
+        auto b = box;
+        b.index = i;
+        scene.brushes.append(b);
+    }
+    const auto dense = draw();
+    ASSERT_FALSE(dense.isNull());
+    EXPECT_LT(gpu.stats().overlayDraws,10);
+    EXPECT_EQ(ids,expectedIds);
+    EXPECT_EQ(ids.pixel(160,120),0u);
+    EXPECT_EQ(gpu.overlayDepth(),expectedDepth);
+    for (auto p : {QPoint(120,80),QPoint(173,143),QPoint(12,12)}) {
+        const auto a = reference.pixelColor(p), b = dense.pixelColor(p);
+        EXPECT_NEAR(a.red(),b.red(),1);
+        EXPECT_NEAR(a.green(),b.green(),1);
+        EXPECT_NEAR(a.blue(),b.blue(),1);
+    }
+    // Identical coplanar faces exercise both sides of the parallel guide
+    // threshold. Depth ties keep the first face, and all guides coincide.
+    for (int i=320;i<1100;++i) {
+        auto b = box;
+        b.index = i;
+        scene.brushes.append(b);
+    }
+    for (int i=1;i<1100;++i)
+        for (int f=0;f<6;++f) faces.append({0,i,f});
+    EXPECT_EQ(draw(),dense);
+    EXPECT_EQ(ids,expectedIds);
+    faces.resize(6);
+    scene.brushes.resize(1);
+    EXPECT_EQ(draw(),reference);
+}
+
+TEST(VulkanFaceSelection, DISABLED_DensePaintRoute) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({512,-7,-7},{522,7,7},"HINT"));
+    auto scene = BrushScene::build(draft);
+    const auto box = scene.brushes.takeFirst();
+    QList<FaceKey> faces;
+    BrushKeys keys;
+    for (int i=0;i<13089;++i) {
+        auto b = box;
+        b.index = i;
+        const QVector3D offset(20*(i/3200),16*(i%80-40),16*((i/80)%40-20));
+        b.low += offset;
+        b.high += offset;
+        for (auto& face : b.faces) {
+            face.distance += QVector3D::dotProduct(face.inward,offset);
+            for (auto& v : face.vertices) v += offset;
+            if (i%3==1) face.texture = "PANEL";
+        }
+        keys.insert({0,i});
+        for (int f=0;f<b.faces.size();++f) faces.append({0,i,f});
+        scene.brushes.append(b);
+    }
+    const QSize size(671,368);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.largeCache = camera.cacheStaticBrushes = camera.transparentToolTextures = true;
+    camera.spatialCulling = true;
+    WalkGpu gpu(BrushApi::Vulkan);
+    QImage ids;
+    for (auto style : {RenderStyle::Wireframe,RenderStyle::Flat}) {
+        const bool wire = style==RenderStyle::Wireframe;
+        camera.pointIds = wire ? nullptr : &ids;
+        const bool hardware = !wire || supportsGpuWire(scene,camera,{},&faces);
+        for (int i=-3;i<20;++i) {
+            camera.yaw = (i+10)%10-5;
+            camera.pitch = (i+5)%5-2;
+            QElapsedTimer timer;
+            timer.start();
+            const auto frame = hardware
+                ? renderMapGpu(gpu,scene,camera,size,{},0,0,keys,{},style,true,0,&faces,true)
+                : renderMap(scene,camera,size,{},0,0,0,keys,{},style,true,&faces,true);
+            const auto ns = timer.nsecsElapsed();
+            ASSERT_FALSE(frame.isNull());
+            if (hardware) ASSERT_TRUE(gpu.isVulkan());
+            if (i==-3) qInfo().noquote() << "device" << (wire?"wire":"flat") << (hardware?gpu.stats().device:QString("CPU"));
+            if (i<0) continue;
+            timer.restart();
+            const auto hit = pickMapSurface(scene,camera,size,{335,184},{},0,style);
+            const auto pick = timer.nsecsElapsed();
+            qInfo().noquote() << "paint" << (wire?"wire":"flat") << i << ns << pick
+                              << (hardware?gpu.stats().overlayDraws:0) << (hardware?gpu.stats().lines:0)
+                              << (hit?hit->brush:-1);
+        }
+    }
 }
 
 TEST(VulkanFaceSelection, DISABLED_ToolSwitchRoute) {

@@ -172,7 +172,7 @@ class FgdReader {
                 if (!c.take(u"("))
                     continue;
                 int depth = 1;
-                QStringList sizeValues;
+                QStringList values;
                 const bool visual = helper == "studio" || helper == "sprite" || helper == "iconsprite";
                 if (visual) {
                     // Empty studio()/sprite() use the entity's model field.
@@ -190,15 +190,25 @@ class FgdReader {
                         cls.bases << c.pop().toLower();
                     else if (c.at(u"@"))
                         return fail("Unclosed class helper");
-                    else if (helper == "size" && sizeValues.size() < 7)
-                        sizeValues << c.pop();
+                    else if ((helper == "size" || helper == "color") && values.size() < 7)
+                        values << c.pop();
                     else
                         c.pop();
                 }
                 if (depth)
                     return fail("Unclosed class helper");
                 if (helper == "size")
-                    cls.bounds = parseSize(sizeValues);
+                    cls.bounds = parseSize(values);
+                if (helper == "color" && values.size()==3) {
+                    std::array<int,3> rgb{};
+                    bool valid = true;
+                    for (int axis=0; axis<3; ++axis) {
+                        bool ok{};
+                        rgb[axis] = values.at(axis).toInt(&ok);
+                        valid &= ok && rgb[axis]>=0 && rgb[axis]<=255;
+                    }
+                    if (valid) cls.color = rgb;
+                }
             }
             if (!c.scalar())
                 return fail("Missing classname");
@@ -317,6 +327,7 @@ class FgdReader {
         auto fields = cls.fields;
         auto bounds = cls.bounds;
         auto visual = cls.visual;
+        auto color = cls.color;
         for (const auto& baseName : cls.bases) {
             ClassKey base{baseName, true};
             if (!definitions.contains(base)) base.second = false;
@@ -333,6 +344,7 @@ class FgdReader {
             const auto parent = definitions.constFind(base);
             if (!bounds) bounds = parent->bounds;
             if (!visual) visual = parent->visual;
+            if (!color) color = parent->color;
             const auto& inherited = parent->fields;
             for (auto it = inherited.cbegin(); it != inherited.cend(); ++it) {
                 if (++expanded > 1000000)
@@ -352,6 +364,7 @@ class FgdReader {
             cls.fields = std::move(fields);
             cls.bounds = bounds;
             cls.visual = visual;
+            cls.color = color;
         }
         resolving.remove(key);
         resolved.insert(key);

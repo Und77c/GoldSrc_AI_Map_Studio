@@ -11,6 +11,16 @@
 #include "viewport_layout.h"
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QPainter>
+#include <QLabel>
+#include <QPushButton>
+#include <QScrollArea>
+#include <QStyle>
+#include <QStyleHints>
+#include <QUrl>
 #include <QDir>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -29,10 +39,203 @@
 #include <memory>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <dwmapi.h>
 #endif
 
 namespace gams {
-MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this)) {
+namespace {
+constexpr auto welcomeBackground = "#101923";
+constexpr auto welcomeText = "#dcebf6";
+
+class RecentMapButton final : public QPushButton {
+    QString name, directory, type;
+  public:
+    explicit RecentMapButton(const QString& path) {
+        const QFileInfo file(path);
+        name = file.fileName();
+        type = file.suffix().toUpper();
+        directory = QDir::toNativeSeparators(file.path());
+        setObjectName("recentMapOpen");
+        setAccessibleName(name + "  " + directory);
+        setToolTip(QDir::toNativeSeparators(path));
+        setCursor(Qt::PointingHandCursor);
+        setSizePolicy(QSizePolicy::Expanding,QSizePolicy::Expanding);
+    }
+    void paintEvent(QPaintEvent* event) override {
+        QPushButton::paintEvent(event);
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        const bool bsp = type=="BSP";
+        const QRect badge(10,(height()-24)/2,44,24);
+        p.setPen(Qt::NoPen);
+        p.setBrush(bsp ? QColor("#48392b") : QColor("#143e50"));
+        p.drawRoundedRect(badge,4,4);
+        p.setPen(bsp ? QColor("#ffcc86") : QColor("#83d9f3"));
+        p.drawText(badge,Qt::AlignCenter,type);
+        const int width = this->width()-74;
+        p.setPen(QColor("#edf6ff"));
+        p.drawText(QRect(64,0,width,height()/2),Qt::AlignLeft|Qt::AlignBottom,
+                   p.fontMetrics().elidedText(name,Qt::ElideMiddle,width));
+        auto font = p.font();
+        font.setBold(false);
+        font.setPixelSize(12);
+        p.setFont(font);
+        p.setPen(QColor("#a7bfd2"));
+        p.drawText(QRect(64,height()/2+2,width,height()/2),Qt::AlignLeft|Qt::AlignTop,
+                   p.fontMetrics().elidedText(directory,Qt::ElideMiddle,width));
+    }
+};
+
+class MapStartPage final : public QWidget {
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.fillRect(rect(),QColor(welcomeBackground));
+        p.setPen(QColor("#1b2a38"));
+        for (int x=width()/2%32; x<width(); x+=32) p.drawLine(x,0,x,height());
+        for (int y=height()/2%32; y<height(); y+=32) p.drawLine(0,y,width(),y);
+    }
+  public:
+    MapStartPage(QAction* load, QAction* create, const std::function<void(const RecentMap&)>& openRecent) {
+        setObjectName("mapStartPage");
+        auto* layout = new QVBoxLayout(this);
+        auto* panel = new QFrame;
+        panel->setObjectName("mapStartPanel");
+        panel->setMinimumWidth(504);
+        panel->setStyleSheet(
+            "QFrame#mapStartPanel { background:#182633; border:1px solid #34495b; border-radius:12px; }"
+            "QLabel { color:#b2c6d8; background:transparent; }"
+            "QLabel#brand { color:#f2f7fb; font-size:30px; font-weight:bold; }"
+            "QPushButton { color:#edf6ff; background:#24394b; border:1px solid #49657d;"
+            " border-radius:6px; padding:13px 16px; font-size:15px; font-weight:bold; }"
+            "QPushButton:hover { background:#314e65; }"
+            "QPushButton#startLoad { background:#1069a8; border-color:#359bda; }"
+            "QPushButton#startLoad:hover { background:#127bbf; }"
+            "QPushButton:focus, QPushButton#startLoad:focus { border:2px solid #94dbff; padding:12px 15px; }"
+            "QPushButton:pressed, QPushButton#startLoad:pressed { background:#0d507e; }"
+            "QLabel#recentTitle { color:#edf6ff; font-size:14px; font-weight:bold; }"
+            "QLabel#recentError { color:#ffc488; }"
+            "QScrollArea, QScrollArea > QWidget, QWidget#recentRows { background:transparent; border:0; }"
+            "QPushButton#recentMapOpen { background:#14202c; padding:0; border:1px solid #293e50; font-size:13px; }"
+            "QPushButton#recentMapOpen:hover, QPushButton#recentMapOpen:focus { background:#21394c; border-color:#459bc9; }"
+            "QToolButton#recentMapRemove { color:#90a8ba; font-size:18px; background:transparent; border:0; }"
+            "QToolButton#recentMapRemove:hover, QToolButton#recentMapRemove:focus { color:white; background:#34495b; }");
+        auto* content = new QVBoxLayout(panel);
+        content->setContentsMargins(36,32,36,28);
+        content->setSpacing(6);
+        auto* branding = new QHBoxLayout;
+        branding->setSpacing(14);
+        auto* logo = new QLabel;
+        logo->setPixmap(QApplication::windowIcon().pixmap(54,54));
+        branding->addWidget(logo);
+        auto* titles = new QVBoxLayout;
+        titles->setSpacing(0);
+        auto* brand = new QLabel("GAMS");
+        brand->setObjectName("brand");
+        titles->addWidget(brand);
+        titles->addWidget(new QLabel("GoldSrc AI Map Studio"));
+        branding->addLayout(titles);
+        branding->addStretch();
+        content->addLayout(branding);
+        content->addSpacing(18);
+        auto* choices = new QHBoxLayout;
+        choices->setSpacing(14);
+        auto button = [&](const char* name, const QString& label, QAction* action, QStyle::StandardPixmap icon) {
+            auto* item = new QPushButton(style()->standardIcon(icon),label);
+            item->setObjectName(name);
+            item->setMinimumWidth(164);
+            item->setIconSize(QSize(20,20));
+            item->setToolTip(action->shortcut().toString(QKeySequence::NativeText));
+            connect(item,&QPushButton::clicked,action,&QAction::trigger);
+            choices->addWidget(item,1);
+        };
+        button("startLoad",uiText("加载地图"),load,QStyle::SP_DirOpenIcon);
+        button("startNew",uiText("新建地图"),create,QStyle::SP_FileIcon);
+        content->addLayout(choices);
+        content->addSpacing(12);
+        auto* hint = new QLabel(uiText("也可以将一个或多个 MAP 文件拖到此窗口"));
+        hint->setAlignment(Qt::AlignCenter);
+        hint->setWordWrap(true);
+        content->addWidget(hint);
+        content->addSpacing(14);
+        auto* title = new QLabel(uiText("最近打开的地图"));
+        title->setObjectName("recentTitle");
+        content->addWidget(title);
+        auto* empty = new QLabel(uiText("打开或保存地图后，会显示在这里。"));
+        empty->setObjectName("recentEmpty");
+        empty->setWordWrap(true);
+        content->addWidget(empty);
+        auto* list = new QScrollArea;
+        list->setObjectName("recentMaps");
+        list->setWidgetResizable(true);
+        list->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        auto* rows = new QWidget;
+        rows->setObjectName("recentRows");
+        auto* entries = new QVBoxLayout(rows);
+        entries->setContentsMargins(0,0,4,0);
+        entries->setSpacing(4);
+        entries->setAlignment(Qt::AlignTop);
+        list->setWidget(rows);
+        content->addWidget(list);
+        auto* error = new QLabel;
+        error->setObjectName("recentError");
+        error->setWordWrap(true);
+        error->hide();
+        content->addWidget(error);
+        auto resizeList = [=] {
+            const int n = entries->count();
+            empty->setVisible(n==0);
+            list->setVisible(n>0);
+            list->setMinimumHeight(std::min(n,2)*56);
+            list->setMaximumHeight(std::min(n,5)*56);
+        };
+        for (const auto& entry : recentMaps()) {
+            auto* row = new QWidget;
+            row->setFixedHeight(52);
+            auto* line = new QHBoxLayout(row);
+            line->setContentsMargins(0,0,0,0);
+            line->setSpacing(4);
+            auto* file = new RecentMapButton(entry.path);
+            auto* remove = new QToolButton;
+            remove->setObjectName("recentMapRemove");
+            remove->setText("×");
+            remove->setToolTip(uiText("从列表移除，保留地图文件"));
+            remove->setAccessibleName(remove->toolTip()+" "+QFileInfo(entry.path).fileName());
+            remove->setFixedSize(26,26);
+            line->addWidget(file,1);
+            line->addWidget(remove);
+            entries->addWidget(row);
+            connect(file,&QPushButton::clicked,this,[=] {
+                if (!QFileInfo(entry.path).isFile()) {
+                    error->setText(uiText("找不到 %1，请检查文件位置或重新加载地图。").arg(QFileInfo(entry.path).fileName()));
+                    error->show();
+                    return;
+                }
+                error->hide();
+                openRecent(entry);
+            });
+            connect(remove,&QToolButton::clicked,this,[=] {
+                forgetRecentMap(entry.path);
+                entries->removeWidget(row);
+                row->hide();
+                row->deleteLater();
+                error->hide();
+                resizeList();
+            });
+        }
+        resizeList();
+        layout->addWidget(panel,0,Qt::AlignCenter);
+    }
+};
+}
+
+MapWorkspace::MapWorkspace(Start start) : pages(new QStackedWidget), area(new QMdiArea(this)) {
+    // The welcome page and BSP-only sessions have no Window document.
+    Window::applyAppearance(userPreferences::store());
+    connect(QApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
+        Window::updateAppearanceStyle();
+        updateTitleBar();
+    }, Qt::QueuedConnection);
+    setAcceptDrops(true);
     auto* body = new QWidget;
     setCentralWidget(body);
     auto* column = new QVBoxLayout(body);
@@ -91,27 +294,17 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
     area->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
     area->setOption(QMdiArea::DontMaximizeSubWindowOnActivation);
     emptyFileMenu = new QMenu(uiText("文件(&F)"), this);
-    emptyFileMenu->addAction(uiText("新建地图"), QKeySequence::New, this, [this] {
+    createMapAction = emptyFileMenu->addAction(uiText("新建地图"), QKeySequence::New, this, [this] {
         const auto result = open([](Window& target) -> Result<bool> {
             if (!target.studio.draft()) return Error{"map.new", target.statusBar()->currentMessage(), {}};
             return true;
         });
         if (!result) QMessageBox::warning(this, uiText("新建地图"), result.error().message);
     });
-    emptyFileMenu->addAction(uiText("打开地图…"), QKeySequence::Open, this, [this] {
+    loadMapAction = emptyFileMenu->addAction(uiText("打开地图…"), QKeySequence::Open, this, [this] {
         QString filter;
         const auto paths = pickMapFiles(this, {}, filter);
-        for (const auto& path : paths) {
-            if (auto* current = activeDocument()) {
-                current->showMapFile(path, filter, false);
-                continue;
-            }
-            if (openBspIfSelected(this, path)) continue;
-            const auto result = open([&](Window& target) { return target.loadMapFile(path, filter); });
-            if (result) rememberOpenedMapDirectory(path);
-            else if (!result.error().message.isEmpty())
-                QMessageBox::warning(this, uiText("无法打开地图"), QFileInfo(path).fileName() + "\n" + result.error().message);
-        }
+        openFiles(paths, filter);
     });
     connect(area, &QMdiArea::subWindowActivated, this, [this](QMdiSubWindow* sub) {
         if (!sub || switching) return;
@@ -120,13 +313,129 @@ MapWorkspace::MapWorkspace() : pages(new QStackedWidget), area(new QMdiArea(this
             activatePage(page);
         }
     });
-    open([](Window&) -> Result<bool> { return true; });
+    if (start==Start::Choose) {
+        showStartPage();
+    } else {
+        open([](Window&) -> Result<bool> { return true; });
+    }
     resize(1110, 730);
-    restoreGeometry(activeDocument()->settings.value("editor/layout/windowGeometry").toByteArray());
+    restoreGeometry(userPreferences::store().value("editor/layout/windowGeometry").toByteArray());
+}
+
+void MapWorkspace::updateTitleBar() {
+#ifdef Q_OS_WIN
+    if (!internalWinId() || QApplication::platformName() != "windows") return;
+    const auto hwnd = reinterpret_cast<HWND>(internalWinId());
+    HIGHCONTRASTW contrast{sizeof(HIGHCONTRASTW)};
+    const bool highContrast = SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0)
+                              && (contrast.dwFlags & HCF_HIGHCONTRASTON);
+    const auto background = welcome ? QColor(welcomeBackground) : palette().color(QPalette::Active, QPalette::Window);
+    const auto text = welcome ? QColor(welcomeText) : palette().color(QPalette::Active, QPalette::WindowText);
+    const BOOL dark = !highContrast && background.lightness() < 128;
+    DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
+    // Windows 11 supports exact colors. Keep the system colors in high contrast.
+    const auto nativeColor = [highContrast](QColor color) -> COLORREF {
+        return highContrast ? DWMWA_COLOR_DEFAULT : RGB(color.red(), color.green(), color.blue());
+    };
+    const COLORREF caption = nativeColor(background), label = nativeColor(text);
+    if (SUCCEEDED(DwmSetWindowAttribute(hwnd, DWMWA_CAPTION_COLOR, &caption, sizeof(caption)))) {
+        DwmSetWindowAttribute(hwnd, DWMWA_TEXT_COLOR, &label, sizeof(label));
+    } else if (IsWindowVisible(hwnd)) {
+        // Windows 10 caches caption colors until the frame changes activation.
+        // Redraw just the non-client area without switching focus or activating the window.
+        const bool active = GetActiveWindow() == hwnd;
+        DefWindowProcW(hwnd, WM_NCACTIVATE, !active, 0);
+        DefWindowProcW(hwnd, WM_NCACTIVATE, active, 0);
+    }
+#endif
+}
+
+void MapWorkspace::showStartPage() {
+    setWindowModified(false);
+    setWindowTitle(studioTitle());
+    menuBar()->clear();
+    menuBar()->setStyleSheet(QStringLiteral("QMenuBar { color:%1; background:%2; }"
+                                            "QMenuBar::item:selected { background:#24394b; }")
+                                 .arg(welcomeText, welcomeBackground));
+    menuBar()->addMenu(emptyFileMenu);
+    auto* body = centralWidget();
+    body->setObjectName("startBody");
+    body->setStyleSheet(QStringLiteral("QWidget#startBody { background:%1; }").arg(welcomeBackground));
+    pages->hide();
+    area->hide();
+    updateBspLayout();
+    // Rebuild from the current history, including maps opened or saved this session.
+    welcome = new MapStartPage(loadMapAction,createMapAction,[this](const RecentMap& entry) {
+        openFiles({entry.path},entry.filter);
+    });
+    body->layout()->addWidget(welcome);
+    welcome->show();
+    updateTitleBar();
+}
+
+void MapWorkspace::openFiles(const QStringList& paths, const QString& filter) {
+    for (const auto& path : paths) {
+        if (auto* current = activeDocument()) {
+            current->showMapFile(path,filter,false);
+            continue;
+        }
+        if (openBspIfSelected(this,path)) continue;
+        if (auto* existing = findDocument(path)) {
+            reuse(existing);
+            rememberOpenedMap(path,filter);
+            continue;
+        }
+        const auto result = open([&](Window& target) { return target.loadMapFile(path,filter); });
+        if (result) rememberOpenedMap(path,filter);
+        else if (!result.error().message.isEmpty())
+            QMessageBox::warning(this,uiText("无法打开地图"),QFileInfo(path).fileName()+"\n"+result.error().message);
+    }
+}
+
+void MapWorkspace::openStartupMaps(const QStringList& paths) {
+    QStringList maps;
+    for (const auto& path : paths) {
+        const QFileInfo file(path);
+        if (file.suffix().compare("map",Qt::CaseInsensitive)==0 && !file.isDir())
+            maps << file.absoluteFilePath();
+    }
+    maps.removeDuplicates();
+    openFiles(maps);
+}
+
+namespace {
+QStringList droppedMaps(const QDropEvent& event) {
+    QStringList paths;
+    if (!(event.possibleActions() & Qt::CopyAction) || !event.mimeData()->hasUrls()) return paths;
+    for (const auto& url : event.mimeData()->urls()) {
+        if (!url.isLocalFile()) continue;
+        const QFileInfo file(url.toLocalFile());
+        if (file.suffix().compare("map",Qt::CaseInsensitive)==0 && file.isFile())
+            paths << file.absoluteFilePath();
+    }
+    paths.removeDuplicates();
+    return paths;
+}
+}
+
+void MapWorkspace::dragEnterEvent(QDragEnterEvent* event) {
+    if (droppedMaps(*event).isEmpty()) return event->ignore();
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+}
+
+void MapWorkspace::dropEvent(QDropEvent* event) {
+    const auto paths = droppedMaps(*event);
+    if (paths.isEmpty()) return event->ignore();
+    event->setDropAction(Qt::CopyAction);
+    event->accept();
+    // Leave the native drag loop before opening files or displaying a warning.
+    QTimer::singleShot(0,this,[this,paths] { openFiles(paths); });
 }
 
 void MapWorkspace::showEvent(QShowEvent* event) {
     QMainWindow::showEvent(event);
+    updateTitleBar();
     if (firstShow) {
         firstShow = false;
         if (auto* current = pageAt(pages->currentIndex())) views(current)->mapWindow()->showMaximized();
@@ -135,14 +444,16 @@ void MapWorkspace::showEvent(QShowEvent* event) {
 
 void MapWorkspace::changeEvent(QEvent* event) {
     QMainWindow::changeEvent(event);
+    if (event->type() == QEvent::PaletteChange) updateTitleBar();
     if (event->type() == QEvent::WindowStateChange) updateBspLayout();
 }
 
 void MapWorkspace::updateBspLayout() {
     auto* bsp = activeBsp();
     const bool compact = bsp && isFullScreen();
-    tabs->setVisible(!compact);
-    mapList->setVisible(!compact);
+    const bool showTabs = pages->count() > 0 && !compact;
+    tabs->setVisible(showTabs);
+    mapList->setVisible(showTabs);
     if (bsp) bsp->setCompact(compact);
 }
 
@@ -320,6 +631,17 @@ Result<BspPage*> MapWorkspace::openBsp(const QString& path) {
 }
 
 void MapWorkspace::addPage(QMainWindow* document) {
+    if (welcome) {
+        welcome->hide();
+        welcome->deleteLater();
+        welcome = nullptr;
+        menuBar()->setStyleSheet({});
+        centralWidget()->setStyleSheet({});
+        centralWidget()->setObjectName({});
+        updateTitleBar();
+        pages->show();
+        QTimer::singleShot(0,this,&MapWorkspace::offerBeginnerGuide);
+    }
     auto* previous = pageAt(pages->currentIndex());
     auto* previousSub = previous ? views(previous)->mapWindow() : nullptr;
     QRect previousRect;
@@ -345,8 +667,17 @@ void MapWorkspace::addPage(QMainWindow* document) {
     if (cascade) {
         sub->showNormal();
         auto rect = previousRect.translated(24, 24);
-        if (!area->viewport()->rect().contains(rect)) rect.moveTopLeft(QPoint(0, 0));
+        const auto available = area->viewport()->rect();
+        if (!available.contains(rect)) {
+            // A restored window can fill the work area at high DPI. Putting
+            // both at (0,0) then hides the older map's entire title bar.
+            const auto origin = previousRect.topLeft().isNull() ? QPoint(24,24) : QPoint();
+            rect.moveTopLeft(origin);
+            rect.setSize(rect.size().boundedTo(available.adjusted(origin.x(),origin.y(),0,0).size()));
+        }
         sub->setGeometry(rect);
+        // Restoring a maximized MDI child also restores the host's old title.
+        setWindowTitle(document->windowTitle());
     } else if (isVisible()) {
         sub->showMaximized();
     }
@@ -423,16 +754,13 @@ void MapWorkspace::closePage(QMainWindow* document) {
     if (pages->count() == 1) {
         // The shared MDI area must outlive the last page that displayed it.
         area->setParent(this);
-        menuBar()->clear();
-        menuBar()->addMenu(emptyFileMenu);
-        setWindowModified(false);
-        setWindowTitle(studioTitle());
     }
     pages->removeWidget(document);
-    updateBspLayout();
     refreshTabs();
     views(document)->detachMapArea();
     document->deleteLater();
+    if (pages->count() == 0) showStartPage();
+    else updateBspLayout();
 }
 
 QDialog* MapWorkspace::activeDialog() const {

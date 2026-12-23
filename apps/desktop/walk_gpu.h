@@ -61,15 +61,34 @@ class WalkGpu {
         QList<int> animated;
     };
     WireDepth& wireDepth();
+    struct PaintDot { quint32 pixel; float inverseDepth; };
+    struct PaintGuides {
+        QList<SceneBrush> source;
+        QList<SceneBrush> resident;
+        QHash<QString,QImage> materials;
+        QVector3D eye;
+        float yaw{}, pitch{}, focal{}, farClip{};
+        QSize size;
+        int count{};
+    };
+    PaintGuides& paintGuides();
+    void stagePaintDots(std::vector<PaintDot> dots);
+    bool presentingPaint() const;
+    void presentPaint(const QImage& guides);
+    void densePaint(bool mask, const QImage* replacement);
     std::shared_ptr<VulkanRayDevice> rayDevice();
     bool begin(QSize size, float focalRatio, bool filter, bool masked, int gridStep = 0, bool uvGrid = false);
     enum class BrushPass { Stream, Upload, Reuse, StreamSelection };
+    BrushPass prepareLitBrushes(const BrushScene&, const EditorCamera&, const QHash<QString,QImage>&,
+                                RenderStyle);
     BrushPass prepareStaticBrushes(const BrushScene&, const EditorCamera&, const QHash<QString, QImage>&,
                                    RenderStyle, int hiddenGroups, int selectedBspEntity = -1,
                                    bool denseSelection = false);
     bool prepareLiveTerrain(const BrushScene&, const EditorCamera&, const QHash<QString,QImage>&);
     bool submitTerrain(qsizetype index, const SceneBrush&, QVector3D eye);
     void wireBrush(const SceneBrush&, int hiddenGroups);
+    void wireMask(std::span<const QVector3D> triangles, int alpha);
+    bool prepareWireFill(const BrushScene&, const QList<FaceKey>&, int hiddenGroups);
     void wireSprite(QRectF bounds, float z, bool selected);
     void stationaryHighlight(const BrushKeys& selection, int entity, int brush);
     qsizetype staticBufferBytes() const;
@@ -114,7 +133,9 @@ class WalkGpu {
                        int alpha, quint32 id, bool selected, bool joinCube);
     void configurePresentation(QWindow* parent, const QRect& area = {}, const QRegion& mask = {});
     void configurePresentation(QWindow* parent, const QRect& area, const QRegion& mask, const QImage& guides);
+    bool compactPresentation();
     void setDisplayBlending(bool enabled);
+    void enableFlatFacePaint();
     bool presented() const;
     bool isVulkan() const;
     // Scratch for software overlays, overwritten by resolve on every mixed frame.

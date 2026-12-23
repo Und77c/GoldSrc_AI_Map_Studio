@@ -379,8 +379,8 @@ Result<BspSource> BspSource::read(const QString& path) {
     return source;
 }
 
-Result<QByteArray> bspSelection(const QJsonArray& records, const QList<int>& rows, const BrushScene* scene,
-                                const BspCells* cells) {
+Result<BrushClipboard> bspAssembly(const QJsonArray& records, const QList<int>& rows, const BrushScene* scene,
+                                   const BspCells* cells) {
     QByteArray raw = "{\n\"classname\" \"worldspawn\"\n}\n";
     for (int row : rows) {
         auto fail = [&](QString message) {
@@ -453,9 +453,14 @@ Result<QByteArray> bspSelection(const QJsonArray& records, const QList<int>& row
         }
         raw += "}\n";
     }
-    const auto validated = BrushClipboard::readAssembly(raw);
+    return BrushClipboard::readAssembly(raw);
+}
+
+Result<QByteArray> bspSelection(const QJsonArray& records, const QList<int>& rows, const BrushScene* scene,
+                                const BspCells* cells) {
+    const auto validated = bspAssembly(records, rows, scene, cells);
     if (!validated)
         return validated.error();
-    return raw;
+    return validated.value().bytes();
 }
 } // namespace gams

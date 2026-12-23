@@ -1,5 +1,25 @@
 # MAP Core
 
+用于实体连接的 `managerOutputTarget` 从 multi_manager 的键名提取输出，忽略普通属性并去掉重复目标的 # 后缀。MAP 的输出编辑与 BSP 只读连线共用这一规则，延迟值仍由原字段保存。[验证记录](../../docs/qa/bsp-links.md)
+
+## 大批量纹理改名
+
+改名时记录每个纹理名结束位置的累计长度变化。至少 65,536 个名称实际变化且位置需要调整时，完整新字节生成后并行计算文档摘要与位置。单个实体有 8,192 个以上固体时分为四段，各自从原始偏移查找起点。所有任务完成后才允许发布新快照。专项测试 `SurfaceProperties.BulkRenameRebasesAcrossWorkerBoundariesAndFields` 对照完整解析结果，检查分段边界、长短名称交替、固体间字段和撤销重做。
+
+有序写入按连续实体复用验证结果，连续相同的新名称只编码和存储一次。先计算最终字节数，再一次分配目标缓冲并逐段复制。不同长度的名称仍逐项修正源位置。桌面专项测试 `SurfaceProperties.BulkPaintSharesOnlyMatchingPlanesAndUpdatesToolGroups` 覆盖交替名称、显示组切换和几何变动。
+
+`MapDraft::paintFaces` 在版本和锁定检查后，对至少 256 个按文件顺序提交的面尝试批量写入。仅当文档完整、选面可编辑、纹理名合法且贴图参数不变时，才按原字节范围替换纹理名并重算 SHA-256。各名称等长时共享原有实体和面。长度变化时分别按原文件顺序校正几何和键值字段的位置，保留夹在固体间的键值、注释、引号及原换行。
+
+乱序、重复选面、修改贴图参数或不满足上述条件时，沿用通用写入流程及其错误提示。内容未改变时不新增撤销记录。专项测试 `SurfaceProperties.BulkTextureEditsMatchFullParseAndUndo` 对照完整重读结果，并检查原快照、撤销和重做。
+
+## 从关联图删除实体
+
+关联图按整组选区判断哪些静态引用将失去最后一个目标，把幸存实体的来源 ID 和字段 ID 交给 `MapDraft::removeGraphEntities`。单个实体的 `removeGraphEntity` 也走这条路径。先检查修订号、所有成员的可编辑性、结构及世界实体保护，再在临时草稿中清理引用。默认用 `convertBrushes` 一次将所选实体的全部固体转回 `worldspawn`。其余待删除实体按原文范围一起移除，保留其他实体及字段的编号。核对解析结果和数量后只发布一次，任一步失败都保留原草稿及历史。[单个删除验证](../../docs/qa/entity-graph-delete.md) · [批量删除验证](../../docs/qa/entity-graph-select.md)
+
+## 从关联图创建实体
+
+`MapDraft::createGraphEntity` 校验修订号、类型、坐标或世界固体归属。点实体与视口共用 `pointCreationFields`，固体实体复用 `convertBrushes`。传入发送方时按 `DoorConnection::accepts` 筛选配对，保留已有普通目标，定时输出沿用原有数量限制。先在临时草稿创建并连接，全部成功才发布一次。失败保留原始字节、实体编号和撤销历史，撤销一次可还原绑定前的几何和字段。[专项验证](../../docs/qa/entity-graph-create.md)
+
 ## 保存当前 MAP
 
 `PendingMapCopy::publishedBackups()` 在保存成功后返回本次 MAP 和 WAD 的原路径、备份路径及内容摘要。失败或还原时不返回可清理的记录。`removeVerifiedBackup` 只接受与原路径匹配的备份名。Windows 使用同一文件句柄核对 SHA-256 并移除旧备份，拒绝重解析点、多重硬链接和内容变化的文件。保留份数与顺序由桌面端维护。[专项验证](../../docs/qa/backup-keep-1221.md)

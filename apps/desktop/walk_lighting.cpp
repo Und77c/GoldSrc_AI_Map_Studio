@@ -124,6 +124,8 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
                            std::shared_ptr<VulkanRayDevice> device, const QHash<QString, QVector3D>* liveEmission,
                            const QHash<QString, QImage>* bounceMaterials)
     : shadowMode(mode), emission(liveEmission ? *liveEmission : readEmission(radPath, bounceCount)) {
+    static std::atomic<quint64> nextPreview{1};
+    previewSerial = nextPreview.fetch_add(1, std::memory_order_relaxed);
     const int steady = channel({}, "m", true);
     QHash<QString, QVector3D> origins;
     for (const auto& p : scene.points) {
@@ -689,6 +691,80 @@ static WalkLightmap lightmapLayout(const BrushSurface& face, int axis) {
     return m;
 }
 
+void WalkLighting::setPreviewBudget(qsizetype brushes, bool large) {
+    // Keep the small-map and 32-bit budgets. A large streaming preview must
+    // be able to revisit its visible tiles even when no atlas fits.
+    const int mib = large && sizeof(void*)==8 && brushes>=32768 ? 128 : 32;
+    if (cache.maxCost()!=mib*1024*1024) cache.setMaxCost(mib*1024*1024);
+}
+
+bool WalkLighting::bakePreview(const BrushScene& scene, WalkLightmap& atlas, std::vector<AtlasTile>& tiles) {
+    // Plan in source order before issuing any shadow queries. Keep the
+    // original sample spacing and RGBA32F filtering, also for sloped walls.
+    constexpr int width = 2048, maxHeight = 4096;
+    int x=0, y=0, row=0;
+    tiles.clear();
+    auto axisOf = [](const BrushSurface& face) {
+        int axis=0;
+        for (int j=1;j<3;++j)
+            if (std::abs(face.inward[j])>std::abs(face.inward[axis])) axis=j;
+        return axis;
+    };
+    for (const auto& brush : scene.brushes) {
+        for (const auto& face : brush.faces) {
+            if (face.vertices.size()<3) continue;
+            const bool sky=face.texture.compare("SKY",Qt::CaseInsensitive)==0;
+            const auto m=sky ? WalkLightmap{0,0,0,0,1,1,{}} : lightmapLayout(face,axisOf(face));
+            if (x+m.width>width) { x=0; y+=row; row=0; }
+            if (y+m.height>maxHeight) return false;
+            tiles.push_back({m.u0,m.v0,m.us,m.vs,x,y});
+            x+=m.width;
+            row=std::max(row,m.height);
+        }
+    }
+    if (tiles.empty()) return false;
+    atlas.width=width;
+    atlas.height=y+row;
+    atlas.colors.resizeForOverwrite(width*atlas.height);
+    std::vector<SurfaceRequest> requests;
+    requests.reserve(4096);
+    size_t next=0;
+    auto flush = [&] {
+        if (requests.empty()) return true;
+        // The finished atlas is itself the cache. Skip hundreds of thousands
+        // of LRU insertions and evictions for a single static upload.
+        sampleSurfaces(requests,true,false);
+        if (hardwareFailed()) return false;
+        for (const auto& request : requests) {
+            const auto& m=request.result;
+            const auto& tile=tiles[next++];
+            if (!request.brush) {
+                atlas.colors[tile.y*width+tile.x]={.18f,.18f,.18f};
+                continue;
+            }
+            if (m.colors.isEmpty() || m.colors.size()!=m.width*m.height ||
+                tile.x+m.width>width || tile.y+m.height>atlas.height) return false;
+            for (int j=0;j<m.height;++j)
+                std::copy_n(m.colors.constData()+j*m.width,m.width,
+                            atlas.colors.data()+(tile.y+j)*width+tile.x);
+        }
+        requests.clear();
+        return true;
+    };
+    for (const auto& brush : scene.brushes) {
+        int index=0;
+        for (const auto& face : brush.faces) {
+            if (face.vertices.size()>=3) {
+                const bool sky=tiles[next+requests.size()].us==0;
+                requests.push_back({sky ? nullptr : &brush,index,axisOf(face),{}});
+                if (requests.size()==4096 && !flush()) return false;
+            }
+            ++index;
+        }
+    }
+    return flush();
+}
+
 // Extend a fixed set of paths one segment per bounce. Each hit samples the emitters
 // into their original colour channels, so recolouring can reuse all path lengths.
 void WalkLighting::sampleBounce(const SceneBrush& brush, QVector3D normal, const QList<QVector3D>& positions,
@@ -1006,7 +1082,7 @@ static bool blocksTile(const SceneBrush& brush, QVector3D center, QVector3D half
     return outside;
 }
 
-void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool shareAmbient) {
+void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool shareAmbient, bool retain) {
     if (hardwareFailed()) {
         for (auto& request : requests) request.result = {};
         return;
@@ -1341,7 +1417,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
                 continue;
             }
             const auto cost = tile->costBytes();
-            if (cache.insert(key, item.tile.release(), cost))
+            if (!retain || cache.insert(key, item.tile.release(), cost))
                 request.result = resolve(*tile);
         }
         pending.clear();

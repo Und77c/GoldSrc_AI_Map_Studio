@@ -3,6 +3,7 @@
 #include "apps/desktop/bsp_assets.h"
 #include "apps/desktop/bsp_page.h"
 #include "apps/desktop/bsp_view.h"
+#include "apps/desktop/entity_graph_save.h"
 #include "apps/desktop/map_import.h"
 #include "apps/desktop/map_workspace.h"
 #include "apps/desktop/user_preferences.h"
@@ -12,6 +13,8 @@
 #include "core/wad_core/archive.h"
 #include "tests/fixtures/synthetic.h"
 #include <QClipboard>
+#include <QComboBox>
+#include <QContextMenuEvent>
 #include <QDialogButtonBox>
 #include <QDockWidget>
 #include <QDoubleSpinBox>
@@ -20,10 +23,14 @@
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QMenuBar>
+#include <QMenu>
 #include <QMimeData>
 #include <QMouseEvent>
+#include <QPlainTextEdit>
 #include <QScopeGuard>
 #include <QSpinBox>
+#include <QSplitter>
+#include <QStatusBar>
 #include <QTabBar>
 #include <QTest>
 #include <QTextDocument>
@@ -272,6 +279,9 @@ TEST(BspWorkspace, VulkanInvisibleTriggerCanBePickedHiddenAndLocated) {
     EXPECT_TRUE(list->item(1)->text().contains("healingdoor"));
     QTest::mouseClick(view, Qt::LeftButton, {}, view->labelRect(1).center());
     EXPECT_EQ(list->currentRow(), 1);
+    ASSERT_EQ(view->targetLinks().visible.size(),1);
+    EXPECT_EQ(view->targetLinks().visible.first().kind,TargetLine::Outgoing);
+    EXPECT_FLOAT_EQ(view->targetLinks().visible.first().from.x(),64.f);
     QTest::mouseDClick(view, Qt::LeftButton, {}, view->labelRect(1).center());
     QApplication::processEvents();
     const auto& cam = view->currentCamera();
@@ -282,9 +292,11 @@ TEST(BspWorkspace, VulkanInvisibleTriggerCanBePickedHiddenAndLocated) {
     ASSERT_TRUE(visibility);
     auto shown = view->grab().toImage();
     visibility->click();
+    EXPECT_TRUE(view->targetLinks().visible.isEmpty());
     EXPECT_NE(view->grab().toImage(), shown);
     EXPECT_TRUE(view->labelRect(1).isEmpty());
     visibility->click();
+    EXPECT_EQ(view->targetLinks().visible.size(),1);
     page->findChild<QCheckBox*>("bspLabels")->click();
     list->setCurrentRow(0);
     QApplication::processEvents();
@@ -343,12 +355,12 @@ TEST(BspWorkspace, VulkanGameCompilerFgdAndExplicitModelsUseConfiguredRoots) {
     EXPECT_TRUE(assets.paths.contains(game));
     EXPECT_TRUE(assets.paths.contains(compiler));
     EXPECT_EQ(assets.mdlCount, 2);
-    EXPECT_EQ(assets.spriteCount, 2);
+    EXPECT_EQ(assets.spriteCount, 1);
     const auto& models = assets.models;
-    ASSERT_TRUE(models.get(1) && models.get(3) && models.sprite(2) && models.sprite(4));
+    ASSERT_TRUE(models.get(1) && models.get(3) && models.marker(2) && models.sprite(4));
     EXPECT_FLOAT_EQ(models.get(1)->scale, .5f);
     EXPECT_EQ(models.get(1)->mesh, models.get(3)->mesh);
-    EXPECT_TRUE(models.sprite(2)->editorIcon);
+    EXPECT_FALSE(models.sprite(2));
     EXPECT_FALSE(models.sprite(4)->editorIcon);
     EXPECT_FALSE(models.get(5));
     EXPECT_FALSE(models.get(6));
@@ -362,7 +374,7 @@ TEST(BspWorkspace, VulkanGameCompilerFgdAndExplicitModelsUseConfiguredRoots) {
         return counts->width() >= counts->sizeHint().width() && position->width() >= position->sizeHint().width()
                && !view->labelRect(1).isEmpty();
     }));
-    EXPECT_TRUE(counts->text().contains("SPR 2"));
+    EXPECT_TRUE(counts->text().contains("SPR 1"));
     const auto shot = view->grab().toImage();
     ASSERT_FALSE(shot.isNull());
     if (const auto file = qEnvironmentVariable("GAMS_ASSET_SCREENSHOT"); !file.isEmpty())
@@ -750,6 +762,808 @@ TEST(BspTransfer, VulkanFlightInsideCompiledRoomUpdatesAfterExternalWadArrives) 
         EXPECT_TRUE(browser->grab().save(file));
 }
 
+void inspectBspEntity(QWidget* target, QPoint point, bool fromReport, bool world = false) {
+    QObject callbacks;
+    bool activated = false;
+    QTimer::singleShot(0, &callbacks, [&] {
+        auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+        ASSERT_TRUE(menu);
+        const auto close = qScopeGuard([&] { if (menu->isVisible()) menu->close(); });
+        ASSERT_EQ(menu->objectName(), "bspEntityMenu");
+        auto* inspect = menu->findChild<QAction*>("bspEntityProperties");
+        ASSERT_TRUE(inspect && inspect->isEnabled());
+        EXPECT_EQ(menu->findChild<QAction*>("bspOpenEntityGraph") == nullptr, world);
+        EXPECT_EQ(menu->findChild<QAction*>("bspSaveKit") == nullptr, world);
+        EXPECT_EQ(menu->findChild<QAction*>("bspCopySelected") == nullptr, world);
+        EXPECT_EQ(menu->findChild<QAction*>("bspCopyChain") == nullptr, world);
+        menu->setActiveAction(inspect);
+        const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!fromReport && !shots.isEmpty()) EXPECT_TRUE(menu->grab().save(shots + "/properties-menu.png"));
+        QTest::keyClick(menu, Qt::Key_Return);
+        activated = true;
+    });
+    if (fromReport) {
+        QContextMenuEvent event(QContextMenuEvent::Mouse, point, target->mapToGlobal(point));
+        QApplication::sendEvent(target, &event);
+    } else {
+        QTest::mouseClick(target, Qt::RightButton, {}, point);
+    }
+    ASSERT_TRUE(activated);
+    QApplication::processEvents();
+}
+
+TEST(BspWorkspace, VulkanRightClickPropertiesRevealsReportAndKeepsOtherSelections) {
+    if (QGuiApplication::platformName() == "offscreen") GTEST_SKIP() << "Requires native Vulkan";
+    QTemporaryDir dir;
+    const auto path = dir.filePath("properties.bsp");
+    const auto bytes = fixture::bspWithEntities(R"({"classname" "worldspawn" "skyname" "desert"}
+        {"classname" "trigger_relay" "origin" "-96 96 32" "targetname" "button" "target" "relay"}
+        {"classname" "multi_manager" "origin" "0 0 48" "targetname" "relay" "lamp" "1" "lamp" "2.50"
+          "message" "一号通道 <test> 0001 01234567890123456789012345678901234567890123456789"}
+        {"classname" "light" "origin" "80 -80 32" "targetname" "lamp" "_light" "255 240 190 200"})");
+    ASSERT_TRUE(writeInput(path,bytes));
+    const auto source = BspSource::read(path);
+    ASSERT_TRUE(source);
+    BspPage page(path,source.value(),{},nullptr,dir.path());
+    page.resize(1180,760);
+    page.show();
+    page.activateWindow();
+    auto* view = page.perspective;
+    auto* report = page.findChild<QDockWidget*>("bspEntitiesDock");
+    auto* list = page.findChild<QListWidget*>("entityList");
+    auto* details = page.findChild<QPushButton*>("bspDetails");
+    auto* props = page.findChild<QTableWidget*>("entityProperties");
+    auto* title = page.findChild<QLabel*>("bspPropertyTitle");
+    auto* value = page.findChild<QPlainTextEdit*>("bspPropertyValue");
+    auto* fold = page.findChild<QToolButton*>("bspFoldReport");
+    auto* toggle = page.findChild<QAction*>("bspToggleReport");
+    ASSERT_TRUE(report && list && details && props && title && value && fold && toggle);
+    const int listWidth = report->width();
+    list->setCurrentRow(1);
+    list->item(2)->setSelected(true);
+    fold->click();
+    toggle->setChecked(false);
+    ASSERT_FALSE(report->isVisible());
+    ASSERT_TRUE(view->locate(2));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->property("vulkanFrame").toBool() && view->labelRect(2).isValid(); }));
+    const auto camera = view->currentCamera();
+    inspectBspEntity(view,view->labelRect(2).center(),false);
+    EXPECT_EQ(view->currentCamera().eye,camera.eye);
+    EXPECT_EQ(view->currentCamera().yaw,camera.yaw);
+    EXPECT_TRUE(toggle->isChecked() && !fold->isChecked() && details->isChecked());
+    EXPECT_TRUE(props->isVisible() && !list->isVisible());
+    EXPECT_GT(report->width(),listWidth);
+    EXPECT_EQ(list->currentRow(),2);
+    EXPECT_EQ(list->selectedItems().size(),2);
+    EXPECT_TRUE(title->text().contains("#2") && title->text().contains("multi_manager"));
+    EXPECT_EQ(props->editTriggers(),QAbstractItemView::NoEditTriggers);
+    EXPECT_TRUE(value->isReadOnly());
+    ASSERT_EQ(props->rowCount(),6);
+    EXPECT_EQ(value->toPlainText(),"multi_manager");
+    EXPECT_EQ(props->item(3,0)->text(),"lamp");
+    EXPECT_EQ(props->item(4,0)->text(),"lamp");
+    EXPECT_EQ(props->item(4,1)->text(),"2.50");
+    EXPECT_FALSE(props->item(4,1)->flags().testFlag(Qt::ItemIsEditable));
+    props->setCurrentCell(5,1);
+    EXPECT_EQ(value->toPlainText(),"一号通道 <test> 0001 01234567890123456789012345678901234567890123456789");
+    const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!shots.isEmpty()) EXPECT_TRUE(report->grab().save(shots + "/properties-value.png"));
+    props->setCurrentCell(2,0);
+    auto* links = page.findChild<QListWidget*>("entityLinks");
+    ASSERT_TRUE(links && links->count()==1);
+    if (!shots.isEmpty()) EXPECT_TRUE(report->grab().save(shots + "/properties-panel.png"));
+    view->picked(3,false);
+    EXPECT_EQ(value->toPlainText(),"light");
+    details->click();
+    EXPECT_EQ(report->width(),listWidth);
+    auto* search = page.findChild<QLineEdit*>("bspSearch");
+    search->setText("relay");
+    inspectBspEntity(list->viewport(),list->visualItemRect(list->item(1)).center(),true);
+    EXPECT_EQ(search->text(),"relay");
+    EXPECT_EQ(value->toPlainText(),"trigger_relay");
+    EXPECT_TRUE(details->isChecked());
+    search->setText("no_entities_match_here");
+    EXPECT_TRUE(value->toPlainText().isEmpty());
+    EXPECT_EQ(props->rowCount(),0);
+    details->click();
+    search->clear();
+    inspectBspEntity(list->viewport(),list->visualItemRect(list->item(0)).center(),true,true);
+    EXPECT_EQ(value->toPlainText(),"worldspawn");
+    EXPECT_EQ(props->item(1,1)->text(),"desert");
+    EXPECT_EQ(readBspBytes(path).value(),bytes);
+}
+
+TEST(BspWorkspace, StandaloneRightClickPropertiesRestoresCollapsedColumn) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("column.bsp");
+    ASSERT_TRUE(writeInput(path,points()));
+    QWidget host;
+    const auto opened = EntityBrowser::openBsp(&host,path);
+    ASSERT_TRUE(opened);
+    auto* browser = opened.value();
+    auto* split = browser->findChild<QSplitter*>();
+    auto* list = browser->findChild<QListWidget*>("entityList");
+    auto* value = browser->findChild<QPlainTextEdit*>("bspPropertyValue");
+    ASSERT_TRUE(split && list && value);
+    QApplication::processEvents();
+    split->setSizes({250,650,0});
+    ASSERT_EQ(split->sizes().last(),0);
+    inspectBspEntity(list->viewport(),list->visualItemRect(list->item(2)).center(),true);
+    EXPECT_GT(split->sizes().last(),0);
+    EXPECT_EQ(value->toPlainText(),"light");
+    browser->findChild<QTableWidget*>("entityProperties")->setCurrentCell(3,1);
+    EXPECT_EQ(value->toPlainText(),"255 240 190 200");
+    if (QGuiApplication::platformName() == "offscreen") {
+        value->setFocus();
+        value->selectAll();
+        QTest::keyClick(value,Qt::Key_C,Qt::ControlModifier);
+        EXPECT_EQ(QApplication::clipboard()->text(),value->toPlainText());
+    }
+    browser->close();
+}
+
+TEST(BspWorkspace, VulkanRightClickSavesSelectionChainAndIsolatedEntityWithoutGraph) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("direct.bsp");
+    const auto bytes = fixture::bspWithEntities(R"({"classname" "worldspawn"}
+        {"classname" "trigger_relay" "origin" "-96 96 32" "targetname" "button" "target" "relay"}
+        {"classname" "multi_manager" "origin" "0 0 48" "targetname" "relay" "lamp" "1" "lamp#2" "2"}
+        {"classname" "light" "origin" "80 -80 32" "targetname" "lamp" "target" "reset"}
+        {"classname" "trigger_relay" "origin" "40 -40 136" "targetname" "reset" "target" "lamp"}
+        {"classname" "info_target" "origin" "24 32 -48" "targetname" "alone"})");
+    ASSERT_TRUE(writeInput(path, bytes));
+    const auto source = BspSource::read(path);
+    ASSERT_TRUE(source);
+    BspPage page(path, source.value(), {}, nullptr, dir.path());
+    page.resize(1240, 800);
+    page.show();
+    page.activateWindow();
+    auto* view = page.perspective;
+    auto* list = page.findChild<QListWidget*>("entityList");
+    auto* search = page.findChild<QLineEdit*>("bspSearch");
+    ASSERT_TRUE(list && search);
+    search->setText("multi_manager");
+    ASSERT_TRUE(list->item(1)->isHidden());
+    ASSERT_TRUE(view->locate(2));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->property("vulkanFrame").toBool() && view->labelRect(2).isValid(); }));
+    const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    auto save = [&](QWidget* widget, QPoint point, const QString& name, int selected, int scopes) {
+        QObject callbacks;
+        bool finished = false;
+        QTimer::singleShot(0, &callbacks, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            ASSERT_TRUE(menu);
+            auto dismiss = qScopeGuard([&] { if (menu->isVisible()) menu->close(); });
+            ASSERT_EQ(menu->objectName(), "bspEntityMenu");
+            auto* chain = menu->findChild<QAction*>("bspCopyChain");
+            ASSERT_TRUE(chain && chain->isEnabled());
+            if (name == "Chain" && !shots.isEmpty()) {
+                menu->setActiveAction(chain);
+                EXPECT_TRUE(menu->grab().save(shots + "/copy-chain.png"));
+            }
+            auto* action = menu->findChild<QAction*>("bspSaveKit");
+            ASSERT_TRUE(action && action->isEnabled());
+            menu->setActiveAction(action);
+            if (name == "Chain" && !shots.isEmpty()) EXPECT_TRUE(menu->grab().save(shots + "/menu.png"));
+            QTimer::singleShot(0, &callbacks, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                ASSERT_TRUE(dialog);
+                auto cancel = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+                ASSERT_EQ(dialog->objectName(), "graphSaveKitDialog");
+                EXPECT_FALSE(page.findChild<QDialog*>("bspEntityGraphDialog"));
+                auto* scope = dialog->findChild<QComboBox*>("graphKitScope");
+                auto* confirm = dialog->findChild<QPushButton*>("graphKitConfirm");
+                auto* input = dialog->findChild<QLineEdit*>("graphKitName");
+                ASSERT_TRUE(scope && confirm && input);
+                ASSERT_EQ(scope->count(), scopes);
+                EXPECT_TRUE(scope->currentText().contains(QString::number(selected)));
+                input->setText(name);
+                if (name == "Chain") {
+                    scope->setCurrentIndex(2);
+                    EXPECT_EQ(dialog->findChild<QListWidget*>("graphKitMembers")->count(), 4);
+                    if (!shots.isEmpty()) EXPECT_TRUE(dialog->grab().save(shots + "/chain.png"));
+                }
+                ASSERT_TRUE(confirm->isEnabled());
+                confirm->click();
+                finished = !dialog->isVisible();
+            });
+            QTest::keyClick(menu, Qt::Key_Return);
+        });
+        QTest::mouseClick(widget, Qt::RightButton, {}, point);
+        if (widget != view && !finished) {
+            QContextMenuEvent context(QContextMenuEvent::Mouse, point, widget->mapToGlobal(point));
+            QApplication::sendEvent(widget, &context);
+        }
+        EXPECT_TRUE(finished);
+    };
+    const auto eye = view->currentCamera().eye;
+    const auto yaw = view->currentCamera().yaw;
+    save(view, view->labelRect(2).center(), "Chain", 1, 3);
+    EXPECT_EQ(view->currentCamera().eye, eye);
+    EXPECT_EQ(view->currentCamera().yaw, yaw);
+    EXPECT_EQ(search->text(), "multi_manager");
+    const auto library = entityKitLibrary(dir.path());
+    const auto chain = library.storedShape("Chain");
+    ASSERT_TRUE(chain);
+    EXPECT_EQ(chain.value().bytes.count("\"classname\""), 5);
+    EXPECT_TRUE(chain.value().bytes.contains("\"lamp#2\" \"2\""));
+    EXPECT_FALSE(chain.value().bytes.contains("alone"));
+    search->clear();
+    list->setCurrentRow(2);
+    list->item(3)->setSelected(true);
+    view->repaint();
+    save(view, view->rect().center(), "Group", 2, 2);
+    EXPECT_EQ(list->selectedItems().size(), 2);
+    const auto group = library.storedShape("Group");
+    ASSERT_TRUE(group);
+    EXPECT_EQ(group.value().bytes.count("\"classname\""), 3);
+    EXPECT_TRUE(group.value().bytes.contains("multi_manager"));
+    EXPECT_TRUE(group.value().bytes.contains("\"light\""));
+    save(list->viewport(), list->visualItemRect(list->item(2)).center(), "ReportGroup", 2, 2);
+    const auto report = library.storedShape("ReportGroup");
+    ASSERT_TRUE(report);
+    EXPECT_EQ(report.value().bytes, group.value().bytes);
+    save(list->viewport(), list->visualItemRect(list->item(5)).center(), "Single", 1, 1);
+    const auto single = library.storedShape("Single");
+    ASSERT_TRUE(single);
+    EXPECT_EQ(single.value().bytes.count("\"classname\""), 2);
+    EXPECT_TRUE(single.value().bytes.contains("alone"));
+    EXPECT_EQ(readBspBytes(path).value(), bytes);
+}
+
+TEST(BspWorkspace, VulkanBspGraphSavesMixedChainAndSelectionWithoutAnOpenMap) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("chain.bsp");
+    // A recovered trigger, a repeated output and a cycle. Leave gaps in the row
+    // numbers so an incorrect layout remapping cannot pass by coincidence.
+    auto bytes = hullBox(true);
+    QByteArray lump = R"({"classname" "worldspawn"}
+        {"classname" "trigger_multiple" "model" "*1" "target" "relay"}
+        {"classname" "info_target" "origin" "10 20 30" "targetname" "unused"}
+        {"classname" "multi_manager" "origin" "120 24 48" "targetname" "relay" "lamp" "1" "lamp#2" "2"}
+        {"classname" "light" "origin" "190 52 108" "targetname" "lamp" "target" "reset"}
+        {"classname" "trigger_relay" "origin" "208 36 28" "targetname" "reset" "target" "lamp"})";
+    lump.append(char(0));
+    fixture::put(bytes, 4, int(bytes.size()));
+    fixture::put(bytes, 8, int(lump.size()));
+    bytes += lump;
+    ASSERT_TRUE(writeInput(path, bytes));
+    auto loaded = BspSource::read(path);
+    ASSERT_TRUE(loaded);
+    BspPage page(path, loaded.value(), {}, nullptr, dir.path());
+    page.resize(1150, 760);
+    page.show();
+    page.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&page));
+    auto* list = page.findChild<QListWidget*>("entityList");
+    auto* open = page.findChild<QAction*>("bspEntityGraph");
+    ASSERT_TRUE(list && open);
+    list->setCurrentRow(1);
+    const auto library = entityKitLibrary(dir.path());
+    const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    bool saved = false, shortcut = false;
+    QTimer::singleShot(0, &page, [&] {
+        auto* graph = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(graph);
+        auto close = qScopeGuard([&] { graph->reject(); });
+        auto* save = graph->findChild<QPushButton*>("graphSaveKit");
+        auto* board = graph->findChild<QWidget*>("graphBoard");
+        ASSERT_TRUE(board && save && save->isEnabled());
+        if (!shots.isEmpty()) EXPECT_TRUE(graph->grab().save(shots + "/bsp-save.png"));
+        QTimer::singleShot(0, graph, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog && dialog != graph);
+            auto cancel = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* scope = dialog->findChild<QComboBox*>("graphKitScope");
+            auto* members = dialog->findChild<QListWidget*>("graphKitMembers");
+            auto* confirm = dialog->findChild<QPushButton*>("graphKitConfirm");
+            auto* name = dialog->findChild<QLineEdit*>("graphKitName");
+            auto* usage = dialog->findChild<QLineEdit*>("graphKitDescription");
+            auto* preview = dialog->findChild<QWidget*>("kitPreview");
+            ASSERT_TRUE(scope && members && confirm && name && usage && preview);
+            ASSERT_EQ(scope->count(), 3);
+            EXPECT_FALSE(confirm->isEnabled());
+            EXPECT_EQ(scope->currentIndex(), 0);
+            EXPECT_EQ(members->count(), 2);
+            EXPECT_FALSE(members->item(1)->flags().testFlag(Qt::ItemIsEnabled));
+            scope->setCurrentIndex(1);
+            EXPECT_EQ(members->count(), 2);
+            EXPECT_TRUE(members->item(1)->flags().testFlag(Qt::ItemIsEnabled));
+            scope->setCurrentIndex(2);
+            ASSERT_EQ(members->count(), 4);
+            EXPECT_TRUE(members->item(1)->text().startsWith("#3"));
+            EXPECT_TRUE(members->item(3)->text().startsWith("#5"));
+            name->setText("Relay");
+            usage->setText("触发灯光与复位");
+            ASSERT_TRUE(confirm->isEnabled());
+            const auto image = dialog->grab();
+            EXPECT_EQ(preview->property("renderer").toString(), "Vulkan");
+            if (!shots.isEmpty()) EXPECT_TRUE(image.save(shots + "/bsp-chain.png"));
+            confirm->click();
+            saved = !dialog->isVisible();
+        });
+        save->click();
+        ASSERT_TRUE(saved);
+        auto* center = board->findChild<QAbstractButton*>("graphCenter");
+        auto* out = board->findChild<QAbstractButton*>("graphOut");
+        ASSERT_TRUE(center && out && out->isVisible());
+        ASSERT_TRUE(QTest::qWaitFor([&] { return graph->isActiveWindow(); }));
+        QTest::mouseClick(center, Qt::LeftButton, Qt::ControlModifier);
+        QTest::mouseClick(out, Qt::LeftButton, Qt::ControlModifier);
+        board->setFocus();
+        QTimer::singleShot(150, graph, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog && dialog != graph);
+            auto cancel = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* scope = dialog->findChild<QComboBox*>("graphKitScope");
+            auto* name = dialog->findChild<QLineEdit*>("graphKitName");
+            auto* confirm = dialog->findChild<QPushButton*>("graphKitConfirm");
+            ASSERT_TRUE(scope && name && confirm);
+            EXPECT_TRUE(scope->currentText().contains("2"));
+            name->setText("Relay");
+            confirm->click();
+            ASSERT_TRUE(dialog->isVisible()); // Duplicate name cannot replace the whole chain.
+            name->setText("Partial");
+            confirm->click();
+            shortcut = !dialog->isVisible();
+        });
+        QTest::keyClick(board, Qt::Key_S, Qt::ControlModifier | Qt::ShiftModifier);
+        EXPECT_TRUE(QTest::qWaitFor([&] { return shortcut; }, 1000));
+    });
+    open->trigger();
+    ASSERT_TRUE(saved && shortcut);
+    EXPECT_EQ(readBspBytes(path).value(), bytes);
+    EXPECT_EQ(list->currentRow(), 1);
+    ASSERT_EQ(library.savedNames().size(), 2);
+    const auto part = library.storedShape("Partial");
+    ASSERT_TRUE(part);
+    EXPECT_EQ(part.value().bytes.count("\"classname\""), 3);
+    EXPECT_FALSE(part.value().bytes.contains("\"light\""));
+    const auto whole = library.storedShape("Relay");
+    ASSERT_TRUE(whole);
+    const auto& kit = whole.value();
+    EXPECT_FALSE(kit.bytes.contains("unused"));
+    EXPECT_FALSE(kit.bytes.contains("\"*1\""));
+    EXPECT_EQ(kit.bytes.count("\"classname\""), 5);
+    EXPECT_EQ(kitDescription(kit.kitMetadata), "触发灯光与复位");
+    const auto prefs = kitGraphLayout(kit.kitMetadata, {11, 21, 31, 41});
+    EXPECT_EQ(prefs.focus, 11);
+    EXPECT_TRUE(prefs.layout.positions.contains("a/21"));
+    MapDraft map(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
+    const auto prepared = prepareKit(map.document(), {EntityKit::Saved, "demo"}, kit.bytes);
+    ASSERT_TRUE(prepared);
+    ASSERT_TRUE(prepared.value().clip.pasteSeries(map, {}));
+    ASSERT_EQ(map.document().entities().size(), 5);
+    EXPECT_EQ(map.document().entities().at(1).brushes.size(), 1);
+    EXPECT_EQ(map.firstValue(map.entityIdAt(1), "target"), "demo_relay");
+    EXPECT_EQ(map.firstValue(map.entityIdAt(2), "demo_lamp#2"), "2");
+    EXPECT_EQ(map.firstValue(map.entityIdAt(3), "targetname"), "demo_lamp");
+    EXPECT_EQ(map.firstValue(map.entityIdAt(4), "target"), "demo_lamp");
+    EXPECT_TRUE(map.undo());
+}
+
+TEST(BspWorkspace, BspGraphSaveRejectsInvalidChainAndContextSavesOnlyValidCardWithoutClipboard) {
+    if (QGuiApplication::platformName() != "offscreen") GTEST_SKIP() << "Uses the isolated clipboard";
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("incomplete.bsp");
+    const auto original = hullBox(true, false);
+    ASSERT_TRUE(writeInput(path, original));
+    const auto loaded = BspSource::read(path);
+    ASSERT_TRUE(loaded);
+    BspPage page(path, loaded.value(), {}, nullptr, dir.path());
+    page.show();
+    page.findChild<QListWidget*>("entityList")->setCurrentRow(2);
+    QApplication::clipboard()->setText("unchanged");
+    bool checked = false;
+    QTimer::singleShot(0, &page, [&] {
+        auto* graph = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(graph);
+        auto close = qScopeGuard([&] { graph->reject(); });
+        QTimer::singleShot(0, graph, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog && dialog != graph);
+            auto cancel = qScopeGuard([&] { dialog->reject(); });
+            auto* scope = dialog->findChild<QComboBox*>("graphKitScope");
+            auto* confirm = dialog->findChild<QPushButton*>("graphKitConfirm");
+            auto* error = dialog->findChild<QLabel*>("graphKitError");
+            ASSERT_TRUE(scope && confirm && error);
+            dialog->findChild<QLineEdit*>("graphKitName")->setText("Invalid");
+            EXPECT_TRUE(confirm->isEnabled());
+            ASSERT_EQ(scope->count(), 2);
+            scope->setCurrentIndex(1);
+            EXPECT_FALSE(confirm->isEnabled());
+            EXPECT_TRUE(error->text().contains("#1"));
+            scope->setCurrentIndex(0);
+            EXPECT_TRUE(confirm->isEnabled());
+            checked = true;
+        });
+        graph->findChild<QPushButton*>("graphSaveKit")->click();
+        ASSERT_TRUE(checked);
+        EXPECT_TRUE(entityKitLibrary(dir.path()).savedNames().isEmpty());
+        auto* center = graph->findChild<QAbstractButton*>("graphCenter");
+        ASSERT_TRUE(center);
+        QTimer::singleShot(0, graph, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            ASSERT_TRUE(menu);
+            auto dismiss = qScopeGuard([&] { if (menu->isVisible()) menu->close(); });
+            auto* save = menu->findChild<QAction*>("graphSaveKitAction");
+            ASSERT_TRUE(save && save->isEnabled());
+            menu->setActiveAction(save);
+            QTimer::singleShot(0, graph, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                ASSERT_TRUE(dialog && dialog != graph);
+                auto cancel = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+                dialog->findChild<QLineEdit*>("graphKitName")->setText("Point");
+                dialog->findChild<QPushButton*>("graphKitConfirm")->click();
+            });
+            QTest::keyClick(menu, Qt::Key_Return);
+        });
+        const auto point = center->rect().center();
+        QContextMenuEvent event(QContextMenuEvent::Mouse, point, center->mapToGlobal(point));
+        QApplication::sendEvent(center, &event);
+    });
+    page.findChild<QAction*>("bspEntityGraph")->trigger();
+    EXPECT_TRUE(checked);
+    const auto library = entityKitLibrary(dir.path());
+    ASSERT_EQ(library.savedNames(), QStringList{"Point"});
+    const auto saved = library.storedShape("Point");
+    ASSERT_TRUE(saved);
+    EXPECT_TRUE(saved.value().bytes.contains("info_target"));
+    EXPECT_FALSE(saved.value().bytes.contains("trigger_multiple"));
+    EXPECT_EQ(QApplication::clipboard()->text(), "unchanged");
+    EXPECT_EQ(readBspBytes(path).value(), original);
+}
+
+TEST(BspWorkspace, VulkanRightClickGraphFocusesHitInViewAndReportWithoutMovingCamera) {
+    if (QGuiApplication::platformName() == "offscreen") GTEST_SKIP() << "Requires native Vulkan";
+    QTemporaryDir dir;
+    const auto path = dir.filePath("graph-menu.bsp");
+    const auto bytes = fixture::bspWithEntities(R"({"classname" "worldspawn"}
+        {"classname" "trigger_relay" "origin" "-96 96 32" "targetname" "button" "target" "relay"}
+        {"classname" "multi_manager" "origin" "0 0 48" "targetname" "relay" "lamp" "1"}
+        {"classname" "light" "origin" "80 -80 32" "targetname" "lamp"}
+        {"classname" "light" "origin" "64 112 64" "targetname" "lamp"}
+        {"classname" "info_target" "origin" "24 32 -48" "targetname" "alone"})");
+    ASSERT_TRUE(writeInput(path,bytes));
+    const auto source = BspSource::read(path);
+    ASSERT_TRUE(source);
+    BspPage page(path,source.value(),{},nullptr,dir.path());
+    page.resize(1240,800);
+    page.show();
+    page.activateWindow();
+    auto* view = page.perspective;
+    auto* list = page.findChild<QListWidget*>("entityList");
+    auto* search = page.findChild<QLineEdit*>("bspSearch");
+    ASSERT_TRUE(list && search);
+    ASSERT_TRUE(view->locate(2));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->property("vulkanFrame").toBool() && view->labelRect(2).isValid(); }));
+    const auto camera = view->currentCamera();
+    const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    auto choose = [&](int expected, bool linked, auto open) {
+        QObject callbacks;
+        bool activated = false, focused = false;
+        QTimer::singleShot(0, &callbacks, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            ASSERT_TRUE(menu);
+            auto dismiss = qScopeGuard([&] { if (menu->isVisible()) menu->close(); });
+            auto* action = menu->findChild<QAction*>("bspOpenEntityGraph");
+            ASSERT_TRUE(action && action->isEnabled());
+            menu->setActiveAction(action);
+            if (expected == 2 && !shots.isEmpty()) EXPECT_TRUE(menu->grab().save(shots + "/graph-menu.png"));
+            QTimer::singleShot(0, &callbacks, [&] {
+                auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+                ASSERT_TRUE(dialog);
+                auto close = qScopeGuard([&] { dialog->reject(); });
+                ASSERT_TRUE(linked);
+                ASSERT_EQ(dialog->objectName(),"bspEntityGraphDialog");
+                auto* center = dialog->findChild<QAbstractButton*>("graphCenter");
+                auto* matches = dialog->findChild<QComboBox*>("graphMatches");
+                ASSERT_TRUE(center && center->isVisible() && matches);
+                EXPECT_TRUE(center->text().contains(QString("\n#%1 ").arg(expected)));
+                EXPECT_TRUE(matches->currentText().startsWith(QString("#%1 ").arg(expected)));
+                EXPECT_EQ(matches->count(),4);
+                if (expected == 2) {
+                    EXPECT_TRUE(dialog->findChild<QAbstractButton*>("graphIn")->isVisible());
+                    EXPECT_TRUE(dialog->findChild<QAbstractButton*>("graphOut")->isVisible());
+                    if (!shots.isEmpty()) EXPECT_TRUE(dialog->grab().save(shots + "/graph-focus.png"));
+                }
+                focused = true;
+            });
+            QTest::keyClick(menu,Qt::Key_Return);
+            activated = true;
+        });
+        open();
+        EXPECT_TRUE(activated);
+        EXPECT_EQ(focused,linked);
+        EXPECT_EQ(view->currentCamera().eye,camera.eye);
+        EXPECT_EQ(view->currentCamera().yaw,camera.yaw);
+    };
+    auto report = [&](int row) {
+        const auto pos = list->visualItemRect(list->item(row)).center();
+        QContextMenuEvent event(QContextMenuEvent::Mouse,pos,list->viewport()->mapToGlobal(pos));
+        QApplication::sendEvent(list->viewport(),&event);
+    };
+    list->setCurrentRow(1);
+    list->item(2)->setSelected(true);
+    choose(2,true,[&] { QTest::mouseClick(view,Qt::RightButton,{},view->labelRect(2).center()); });
+    EXPECT_EQ(list->selectedItems().size(),2);
+    EXPECT_EQ(list->currentRow(),1);
+    // The two lights have identical names. The filter hides their upstream timer.
+    search->setText("light");
+    list->item(4)->setSelected(true);
+    choose(4,true,[&] { report(4); });
+    EXPECT_EQ(list->currentRow(),3);
+    EXPECT_EQ(list->selectedItems().size(),2);
+    EXPECT_EQ(search->text(),"light");
+    choose(3,true,[&] { view->entityMenu(-1,view->mapToGlobal(view->rect().center())); });
+    search->clear();
+    choose(5,false,[&] { report(5); });
+    EXPECT_TRUE(page.statusBar()->currentMessage().contains("#5"));
+    EXPECT_TRUE(page.statusBar()->currentMessage().contains("无关联"));
+    EXPECT_EQ(readBspBytes(path).value(),bytes);
+}
+
+TEST(BspWorkspace, VulkanBspGraphOpensLinkedOverviewAndFocusFromReport) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("overview.bsp");
+    ASSERT_TRUE(writeInput(path, fixture::bspWithEntities(R"({"classname" "worldspawn"}
+        {"classname" "multi_manager" "origin" "0 0 48" "targetname" "relay" "lamp" "1" "reset" "2"}
+        {"classname" "trigger_relay" "origin" "56 166 -12" "targetname" "button" "target" "relay"}
+        {"classname" "light" "origin" "166 56 -12" "targetname" "lamp"}
+        {"classname" "trigger_relay" "origin" "120 120 60" "targetname" "reset" "target" "relay"}
+        {"classname" "info_target" "origin" "0 80 10" "targetname" "unused" "target" "unused"})")));
+    MapWorkspace host(MapWorkspace::Start::Choose);
+    host.resize(1260, 800);
+    host.show();
+    ASSERT_TRUE(host.openBsp(path));
+    auto* page = host.activeBsp();
+    auto* action = page->findChild<QAction*>("bspEntityGraph");
+    auto* list = page->findChild<QListWidget*>("entityList");
+    ASSERT_TRUE(action && list);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return page->perspective->property("vulkanFrame").toBool(); }));
+    for (int row : {0, 1}) {
+        list->setCurrentRow(row);
+        bool visited = false;
+        QTimer::singleShot(0, &host, [&] {
+            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto guard = qScopeGuard([&] { dialog->reject(); });
+            auto* matches = dialog->findChild<QComboBox*>("graphMatches");
+            auto* center = dialog->findChild<QAbstractButton*>("graphCenter");
+            auto* toggle = dialog->findChild<QPushButton*>("bspGraphOverview");
+            ASSERT_TRUE(matches && center && toggle);
+            EXPECT_EQ(matches->count(), 4);
+            EXPECT_EQ(center->isVisible(), row == 1);
+            if (const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"); !shots.isEmpty())
+                EXPECT_TRUE(dialog->grab().save(shots + (row ? "/graph.png" : "/overview.png")));
+            toggle->click();
+            EXPECT_EQ(center->isVisible(), row == 0);
+            visited = true;
+        });
+        action->trigger();
+        ASSERT_TRUE(visited);
+        EXPECT_EQ(list->currentRow(), row);
+    }
+}
+
+TEST(BspWorkspace, RightClickCopiesWholeChainFromViewAndReportToMapWithoutGraph) {
+    if (QGuiApplication::platformName() != "offscreen") GTEST_SKIP() << "Uses the isolated clipboard";
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("right-click.bsp");
+    auto bytes = hullBox(true);
+    QByteArray lump = R"({"classname" "worldspawn"}
+        {"classname" "trigger_multiple" "model" "*1" "target" "relay"}
+        {"classname" "multi_manager" "origin" "120 24 48" "targetname" "relay" "lamp" "1" "lamp#2" "2"}
+        {"classname" "light" "origin" "190 52 108" "targetname" "lamp" "target" "reset"}
+        {"classname" "trigger_relay" "origin" "208 36 28" "targetname" "reset" "target" "lamp"}
+        {"classname" "light" "origin" "10 40 120" "targetname" "lamp"}
+        {"classname" "info_target" "origin" "80 90 60" "targetname" "other"}
+        {"classname" "env_laser" "origin" "60 80 30" "LaserTarget" "other"}
+        {"classname" "trigger_relay" "origin" "10 20 30" "target" "invalid"}
+        {"classname" "info_target" "origin" "broken" "targetname" "invalid"})";
+    lump.append(char(0));
+    fixture::put(bytes, 4, int(bytes.size()));
+    fixture::put(bytes, 8, int(lump.size()));
+    bytes += lump;
+    ASSERT_TRUE(writeInput(path, bytes));
+    MapWorkspace host;
+    host.resize(1280, 800);
+    host.show();
+    host.activateWindow();
+    auto* map = host.activeDocument();
+    auto* studio = static_cast<EntityStudio*>(map->findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    const auto before = draft.document().originalBytes();
+    ASSERT_TRUE(host.openBsp(path));
+    auto* page = host.activeBsp();
+    auto* view = page->perspective;
+    auto* list = page->findChild<QListWidget*>("entityList");
+    auto* search = page->findChild<QLineEdit*>("bspSearch");
+    ASSERT_TRUE(list && search);
+    QApplication::processEvents();
+    QApplication::clipboard()->setText("before");
+    auto data = [] { return QApplication::clipboard()->mimeData()->data(bspEntitiesMime); };
+    auto choose = [&](const QString& actionName, int reportRow) {
+        QObject callbacks;
+        bool activated = false;
+        QTimer::singleShot(0, &callbacks, [&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            ASSERT_TRUE(menu);
+            auto close = qScopeGuard([&] { if (menu->isVisible()) menu->close(); });
+            ASSERT_EQ(menu->objectName(), "bspEntityMenu");
+            auto* action = menu->findChild<QAction*>(actionName);
+            ASSERT_TRUE(action && action->isEnabled());
+            menu->setActiveAction(action);
+            QTimer::singleShot(0, &callbacks, [] {
+                if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+                    ADD_FAILURE() << "Direct copy opened a dialog";
+                    dialog->reject();
+                }
+            });
+            QTest::keyClick(menu, Qt::Key_Return);
+            activated = true;
+        });
+        if (reportRow < 0) {
+            QTest::mouseClick(view, Qt::RightButton, {}, view->rect().center());
+        } else {
+            auto* item = list->item(reportRow);
+            list->scrollToItem(item);
+            const auto point = list->visualItemRect(item).center();
+            QContextMenuEvent event(QContextMenuEvent::Mouse, point, list->viewport()->mapToGlobal(point));
+            QApplication::sendEvent(list->viewport(), &event);
+        }
+        EXPECT_TRUE(activated);
+        EXPECT_FALSE(host.findChild<QDialog*>("bspEntityGraphDialog"));
+    };
+
+    // Only the timer is visible in the report. Its upstream brush, two lamps
+    // sharing a name and the cycle are still part of the requested chain.
+    search->setText("multi_manager");
+    ASSERT_EQ(list->currentRow(), 2);
+    ASSERT_TRUE(list->item(1)->isHidden() && list->item(3)->isHidden());
+    choose("bspCopySelected", 2);
+    EXPECT_EQ(data().count("\"classname\""), 2); // Envelope and selected timer only.
+    choose("bspCopyChain", 2);
+    const auto chain = data();
+    ASSERT_EQ(chain.count("\"classname\""), 6);
+    EXPECT_TRUE(chain.contains("AAATRIGGER"));
+    EXPECT_FALSE(chain.contains("other") || chain.contains("invalid"));
+    EXPECT_TRUE(page->statusBar()->currentMessage().contains("5"));
+    EXPECT_EQ(list->selectedItems().size(), 1);
+    EXPECT_EQ(search->text(), "multi_manager");
+    search->clear();
+    list->setCurrentRow(2);
+    list->item(3)->setSelected(true);
+    list->item(6)->setSelected(true);
+    choose("bspCopyChain", 2);
+    EXPECT_EQ(list->selectedItems().size(), 3);
+    EXPECT_EQ(data().count("\"classname\""), 8);
+    EXPECT_TRUE(data().contains("env_laser"));
+    // A right click on a different entity switches the seed to that entity.
+    list->setCurrentRow(6, QItemSelectionModel::ClearAndSelect);
+    ASSERT_TRUE(view->locate(2));
+    choose("bspCopyChain", -1);
+    EXPECT_EQ(list->currentRow(), 2);
+    ASSERT_EQ(data(), chain);
+    choose("bspCopyChain", 8);
+    EXPECT_TRUE(page->statusBar()->currentMessage().contains("#9"));
+    ASSERT_EQ(data(), chain); // Bad origin cannot overwrite the previous successful copy.
+    EXPECT_EQ(readBspBytes(path).value(), bytes);
+
+    // Switch with a real tab click so keyboard focus returns from the popup.
+    auto* tabs = host.findChild<QTabBar*>("mapDocumentTabs");
+    ASSERT_TRUE(tabs);
+    host.activateWindow();
+    QTest::mouseClick(tabs, Qt::LeftButton, {}, tabs->tabRect(0).center());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return host.activeDocument() == map && QApplication::focusWidget(); }));
+    EXPECT_EQ(draft.document().originalBytes(), before);
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_V, Qt::ControlModifier);
+    ASSERT_EQ(draft.document().entities().size(), 6);
+    EXPECT_EQ(draft.document().entities().at(1).brushes.size(), 1);
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(1), "target"), "relay");
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(2), "origin"), "120 24 48");
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(2), "lamp#2"), "2");
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(3), "target"), "reset");
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(4), "target"), "lamp");
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(5), "targetname"), "lamp");
+    ASSERT_TRUE(QApplication::focusWidget());
+    QTest::keyClick(QApplication::focusWidget(), Qt::Key_Z, Qt::ControlModifier);
+    EXPECT_EQ(draft.document().originalBytes(), before);
+}
+
+TEST(BspWorkspace, BspGraphCopiesSelectionAndTimedChainToMapWithoutEditingSource) {
+    if (QGuiApplication::platformName() != "offscreen") GTEST_SKIP() << "Uses the isolated clipboard";
+    QTemporaryDir dir;
+    const auto path = dir.filePath("chain.bsp");
+    const auto bytes = fixture::bspWithEntities(R"({"classname" "worldspawn"}
+        {"classname" "multi_manager" "origin" "0 0 48" "targetname" "relay" "lamp" "1" "lamp#2" "2"}
+        {"classname" "trigger_relay" "origin" "56 166 -12" "targetname" "button" "target" "relay"}
+        {"classname" "light" "origin" "166 56 -12" "targetname" "lamp"}
+        {"classname" "info_target" "origin" "0 80 10" "targetname" "unused"}
+        {"classname" "info_target" "origin" "broken" "targetname" "invalid"}
+        {"classname" "env_laser" "origin" "80 90 60" "LaserTarget" "invalid"})");
+    ASSERT_TRUE(writeInput(path, bytes));
+    MapWorkspace host;
+    host.resize(1280, 800);
+    host.show();
+    host.activateWindow();
+    auto* map = host.activeDocument();
+    auto* studio = static_cast<EntityStudio*>(map->findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(host.openBsp(path));
+    auto* page = host.activeBsp();
+    auto* action = page->findChild<QAction*>("bspEntityGraph");
+    auto* list = page->findChild<QListWidget*>("entityList");
+    ASSERT_TRUE(action && list);
+    list->setCurrentRow(1);
+    bool tested = false;
+    QTimer::singleShot(0, &host, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        auto guard = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        ASSERT_EQ(dialog->objectName(), "bspEntityGraphDialog");
+        auto* board = dialog->findChild<QWidget*>("graphBoard");
+        auto* matches = dialog->findChild<QComboBox*>("graphMatches");
+        auto* search = dialog->findChild<QLineEdit*>("graphSearch");
+        auto* copy = dialog->findChild<QPushButton*>("bspGraphCopy");
+        auto* chain = dialog->findChild<QPushButton*>("bspGraphCopyChain");
+        ASSERT_TRUE(board && matches && search && copy && chain);
+        EXPECT_EQ(matches->count(), 5);
+        EXPECT_TRUE(matches->currentText().contains("multi_manager"));
+        EXPECT_FALSE(dialog->findChild<QPushButton*>("graphCreate"));
+        auto* center = board->findChild<QAbstractButton*>("graphCenter");
+        auto* upstream = board->findChild<QAbstractButton*>("graphIn");
+        ASSERT_TRUE(center && upstream && upstream->isVisible() && center->isVisible());
+        auto data = [] { return QApplication::clipboard()->mimeData()->data(bspEntitiesMime); };
+        copy->click();
+        EXPECT_TRUE(data().contains("multi_manager"));
+        EXPECT_FALSE(data().contains("trigger_relay"));
+        QTest::mouseClick(center, Qt::LeftButton, Qt::ControlModifier);
+        QTest::mouseClick(upstream, Qt::LeftButton, Qt::ControlModifier);
+        QTest::keyClick(board, Qt::Key_C, Qt::ControlModifier);
+        EXPECT_TRUE(data().contains("trigger_relay") && data().contains("multi_manager"));
+        EXPECT_FALSE(data().contains("\"light\""));
+        for (auto key : {Qt::Key_V, Qt::Key_D}) QTest::keyClick(board, key, Qt::ControlModifier);
+        QTest::keyClick(board, Qt::Key_Delete);
+        EXPECT_EQ(matches->count(), 5);
+        chain->click();
+        const auto all = data();
+        EXPECT_TRUE(all.contains("\"light\""));
+        EXPECT_FALSE(all.contains("unused") || all.contains("env_laser"));
+        QTest::mouseClick(center, Qt::LeftButton, Qt::ControlModifier);
+        QTest::mouseClick(upstream, Qt::LeftButton, Qt::ControlModifier);
+        search->setText("env_laser");
+        ASSERT_EQ(matches->count(), 1);
+        QTest::keyClick(search, Qt::Key_Return);
+        EXPECT_TRUE(matches->currentText().contains("env_laser"));
+        chain->click();
+        EXPECT_EQ(data(), all); // Invalid origin in this component blocks the whole copy.
+        auto* locate = dialog->findChild<QPushButton*>("graphLocate");
+        ASSERT_TRUE(locate);
+        locate->click();
+        tested = true;
+    });
+    action->trigger();
+    ASSERT_TRUE(tested);
+    EXPECT_EQ(list->currentRow(), 6);
+    EXPECT_EQ(readBspBytes(path).value(), bytes);
+    host.findChild<QTabBar*>("mapDocumentTabs")->setCurrentIndex(0);
+    QApplication::processEvents();
+    ASSERT_EQ(host.activeDocument(), map);
+    auto* paste = map->findChild<QAction*>("pasteBrush");
+    ASSERT_TRUE(paste && paste->isEnabled());
+    paste->trigger();
+    ASSERT_EQ(draft.document().entities().size(), 4);
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(1), "lamp#2"), "2");
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(2), "target"), "relay");
+    EXPECT_EQ(draft.firstValue(draft.entityIdAt(3), "targetname"), "lamp");
+    EXPECT_TRUE(draft.undo());
+}
+
 TEST(BspWorkspace, OpenActionAddsReadOnlyTabCopiesToDirtyMapAndClosesWithoutChangingUndo) {
     if (QGuiApplication::platformName() != "offscreen")
         GTEST_SKIP() << "Uses the isolated clipboard";
@@ -913,6 +1727,7 @@ TEST(BspWorkspace, MultipleBspTabsSurviveLastMapClosingAndReturnToEmptyWorkspace
     ASSERT_EQ(tabs->count(), 2);
     ASSERT_TRUE(host.activeBsp());
     EXPECT_TRUE(host.documents().isEmpty());
+    EXPECT_FALSE(host.findChild<QWidget*>("mapStartPage"));
     tabs->setCurrentIndex(0);
     ASSERT_TRUE(host.activeBsp());
     EXPECT_EQ(host.activeBsp()->path, first);
@@ -924,8 +1739,12 @@ TEST(BspWorkspace, MultipleBspTabsSurviveLastMapClosingAndReturnToEmptyWorkspace
     EXPECT_EQ(tabs->count(), 0);
     EXPECT_TRUE(host.isVisible());
     EXPECT_EQ(host.activeBsp(), nullptr);
+    auto* start = host.findChild<QWidget*>("mapStartPage");
+    ASSERT_TRUE(start && start->isVisible());
+    EXPECT_FALSE(tabs->isVisible());
     ASSERT_TRUE(host.openBsp(first));
     ASSERT_TRUE(host.activeBsp());
+    EXPECT_TRUE(tabs->isVisible());
     ASSERT_TRUE(host.open([](Window&) -> Result<bool> { return true; }));
     ASSERT_TRUE(host.activeDocument());
     EXPECT_EQ(tabs->count(), 2);
@@ -996,6 +1815,293 @@ TEST(BspWorkspace, VulkanSingleViewPicksFliesAndKeepsMapLayoutAcrossTabs) {
     EXPECT_EQ(work->allViews().size(), 1);
 }
 
+TEST(BspWorkspace, SelectedTargetArrowsFollowViewportReportAndToggle) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("relay.bsp");
+    const auto input = fixture::bspWithEntities(R"({"classname" "worldspawn"}
+        {"classname" "multi_manager" "origin" "0 0 48" "targetname" "relay" "lamp" "1" "lamp#2" "2" "reset" "3"}
+        {"classname" "trigger_relay" "origin" "-65 65 16" "targetname" "button" "target" "relay"}
+        {"classname" "light" "origin" "80 -80 30" "targetname" "lamp"}
+        {"classname" "trigger_relay" "origin" "40 -40 136" "targetname" "reset" "target" "relay"}
+        {"classname" "info_target" "origin" "0 0 -36" "targetname" "unused" "target" "unused"}
+        {"classname" "light" "targetname" "lamp"}
+        {"classname" "info_target" "origin" "64 -64 -32" "targetname" "extra" "target" "lamp"})");
+    ASSERT_TRUE(writeInput(path,input));
+    MapWorkspace host(MapWorkspace::Start::Choose);
+    host.resize(1260,800);
+    host.show();
+    host.activateWindow();
+    ASSERT_TRUE(host.openBsp(path));
+    auto* page = host.activeBsp();
+    auto* view = page->perspective;
+    auto* list = page->findChild<QListWidget*>("entityList");
+    auto* toggle = page->findChild<QCheckBox*>("bspTargetLinks");
+    auto* names = page->findChild<QCheckBox*>("bspLabels");
+    auto* legend = page->findChild<QLabel*>("bspLinkLegend");
+    ASSERT_TRUE(list && toggle && toggle->isChecked() && names && legend);
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        return view->property("vulkanFrame").toBool() && view->assets() && view->labelRect(1).isValid();
+    }));
+    const auto& links = view->targetLinks();
+    EXPECT_TRUE(links.visible.isEmpty());
+    const auto eye = view->currentCamera().eye;
+    const auto center = projectSegment({0,0,48},{0,0,48},view->currentCamera(),view->size());
+    ASSERT_TRUE(center);
+    QTest::mouseClick(view,Qt::LeftButton,{},center->p1().toPoint());
+    ASSERT_EQ(list->currentRow(),1);
+    ASSERT_EQ(links.visible.size(),3);
+    EXPECT_EQ(links.relation(2),TargetLine::Incoming);
+    EXPECT_EQ(links.relation(3),TargetLine::Outgoing);
+    EXPECT_EQ(links.relation(4),TargetLine::Both);
+    EXPECT_EQ(links.relation(7),TargetLine::Overview);
+    EXPECT_EQ(view->currentCamera().eye,eye);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return legend->isVisible(); }));
+    const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!shots.isEmpty()) EXPECT_TRUE(host.grab().save(shots+"/links.png"));
+    names->click();
+    auto pixels = [&] {
+        const auto image = view->grab().toImage().convertToFormat(QImage::Format_RGB32);
+        QHash<QRgb,int> counts;
+        for (int y=0; y<image.height(); ++y) {
+            const auto* row = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            for (int x=0; x<image.width(); ++x)
+                if (row[x]==TargetLine::colorFor(TargetLine::Incoming) ||
+                    row[x]==TargetLine::colorFor(TargetLine::Outgoing) ||
+                    row[x]==TargetLine::colorFor(TargetLine::Both)) ++counts[row[x]];
+        }
+        return counts;
+    };
+    const auto rendered = pixels();
+    for (auto kind : {TargetLine::Incoming,TargetLine::Outgoing,TargetLine::Both})
+        EXPECT_GT(rendered.value(TargetLine::colorFor(kind)),100);
+    toggle->click();
+    EXPECT_TRUE(links.visible.isEmpty());
+    EXPECT_TRUE(pixels().isEmpty());
+    EXPECT_EQ(list->currentRow(),1);
+    toggle->click();
+    EXPECT_EQ(links.visible.size(),3);
+    names->click();
+    list->setCurrentRow(3);
+    EXPECT_EQ(links.visible.size(),2);
+    EXPECT_EQ(links.relation(1),TargetLine::Incoming);
+    EXPECT_EQ(links.relation(7),TargetLine::Incoming);
+    EXPECT_EQ(links.relation(2),TargetLine::Overview);
+    list->item(1)->setSelected(true);
+    EXPECT_EQ(links.visible.size(),4);
+    list->setCurrentRow(5,QItemSelectionModel::ClearAndSelect);
+    EXPECT_TRUE(links.visible.isEmpty());
+    list->setCurrentRow(0);
+    EXPECT_TRUE(links.visible.isEmpty());
+    EXPECT_EQ(readBspBytes(path).value(),input);
+}
+
+TEST(BspWorkspace, VulkanBspSpeedAffectsWasdVerticalAndBoostAcrossBrowsersAndDragSkipsMenu) {
+    auto settings = userPreferences::store();
+    const auto key = QStringLiteral("editor/bsp/flightSpeed");
+    const auto before = settings.value(key);
+    auto restore = qScopeGuard([&] {
+        if (before.isValid()) settings.setValue(key, before);
+        else settings.remove(key);
+    });
+    settings.setValue(key, -200);
+    QTemporaryDir dir;
+    const auto path = dir.filePath("speed.bsp");
+    ASSERT_TRUE(writeInput(path, points()));
+    MapWorkspace host(MapWorkspace::Start::Choose);
+    host.resize(1210, 740);
+    host.show();
+    host.activateWindow();
+    ASSERT_TRUE(host.openBsp(path));
+    auto* page = host.activeBsp();
+    auto* view = page->perspective;
+    auto* speed = page->findChild<QSpinBox*>("bspFlightSpeed");
+    auto* options = page->findChild<QToolButton*>("bspDisplayOptions");
+    ASSERT_TRUE(speed && options && options->menu());
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->property("vulkanFrame").toBool(); }));
+    options->menu()->popup(options->mapToGlobal(QPoint(0,options->height())));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return speed->isVisible(); }));
+    EXPECT_EQ(speed->value(), 320);
+    const auto eye = view->currentCamera().eye;
+    speed->selectAll();
+    QTest::keyClicks(speed, "64");
+    EXPECT_EQ(speed->value(), 64);
+    EXPECT_EQ(view->currentCamera().eye, eye);
+    if (const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"); !shots.isEmpty())
+        EXPECT_TRUE(options->menu()->grab().save(shots + "/speed.png"));
+    options->menu()->hide();
+    view->setFocus();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->hasFocus(); }));
+    // Hold without pumping timer events so key release integrates exactly one
+    // step. The viewport caps that step at 100 ms even if the OS stalls.
+    auto travel = [&](Qt::Key k, Qt::KeyboardModifiers modifiers = {}) {
+        const auto from = view->currentCamera().eye;
+        QTest::keyPress(view, k, modifiers);
+        QTest::qSleep(110);
+        QTest::keyRelease(view, k, modifiers);
+        return (view->currentCamera().eye - from).length();
+    };
+    EXPECT_NEAR(travel(Qt::Key_W), 6.4f, .1f);
+    speed->setValue(640);
+    EXPECT_EQ(settings.value(key).toInt(), 640);
+    EXPECT_NEAR(travel(Qt::Key_D), 64.f, .1f);
+    EXPECT_NEAR(travel(Qt::Key_E), 64.f, .1f);
+    EXPECT_NEAR(travel(Qt::Key_S, Qt::ShiftModifier), 240.f, .1f);
+    page->findChild<QListWidget*>("entityList")->setCurrentRow(1);
+    const auto start = view->rect().center();
+    const auto end = start + QPoint(80, 20);
+    const auto yaw = view->currentCamera().yaw;
+    int menus = 0;
+    view->entityMenu = [&](int, QPoint) { ++menus; };
+    QTest::mousePress(view, Qt::RightButton, {}, start);
+    QMouseEvent drag(QEvent::MouseMove, QPointF(end), QPointF(view->mapToGlobal(end)),
+                     Qt::NoButton, Qt::RightButton, Qt::NoModifier);
+    QApplication::sendEvent(view, &drag);
+    QTest::mouseRelease(view, Qt::RightButton, {}, start);
+    EXPECT_NE(view->currentCamera().yaw, yaw);
+    EXPECT_EQ(menus, 0);
+    const auto opened = EntityBrowser::openBsp(&host, path);
+    ASSERT_TRUE(opened);
+    auto* other = opened.value()->findChild<QSpinBox*>("bspFlightSpeed");
+    ASSERT_TRUE(other);
+    EXPECT_EQ(other->value(), 640);
+    opened.value()->close();
+}
+
+TEST(BspWorkspace, DirectWasdMovesFromCurrentViewWithoutStealingSearchInput) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("movement.bsp");
+    ASSERT_TRUE(writeInput(path,fixture::bspWithEntities(R"({"classname" "worldspawn"}
+        {"classname" "info_player_start" "origin" "16 32 48"}
+        {"classname" "light" "origin" "72 8 48" "targetname" "east"})")));
+    MapWorkspace host(MapWorkspace::Start::Choose);
+    host.show();
+    host.activateWindow();
+    ASSERT_TRUE(host.openBsp(path));
+    auto* page = host.activeBsp();
+    auto* view = page->perspective;
+    auto* fly = page->findChild<QPushButton*>("bspFreeFlight");
+    auto* search = page->findChild<QLineEdit*>("bspSearch");
+    ASSERT_TRUE(search && fly);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return view->property("vulkanFrame").toBool(); }));
+    QTest::mouseClick(view,Qt::LeftButton,{},QPoint(view->width()-30,80));
+    ASSERT_TRUE(view->hasFocus());
+    EXPECT_FALSE(view->flying());
+    const auto& camera = view->currentCamera();
+    QTest::keyClick(view,Qt::Key_D,Qt::ControlModifier);
+    EXPECT_FALSE(view->flying());
+    for (auto key : {Qt::Key_W,Qt::Key_A,Qt::Key_S,Qt::Key_D}) {
+        const auto start = camera.eye;
+        const auto direction = key==Qt::Key_W ? camera.forward() : key==Qt::Key_S ? -camera.forward() :
+                               key==Qt::Key_D ? camera.right() : -camera.right();
+        QTest::keyPress(view,key);
+        EXPECT_EQ(camera.eye,start);
+        EXPECT_TRUE(fly->isChecked() && view->flying());
+        const bool moved = QTest::qWaitFor([&] { return QVector3D::dotProduct(camera.eye-start,direction)>1; },1000);
+        QTest::keyRelease(view,key);
+        ASSERT_TRUE(moved);
+    }
+    QTest::keyPress(view,Qt::Key_W);
+    search->setFocus();
+    QApplication::processEvents();
+    const auto stopped = camera.eye;
+    QTest::keyClicks(search,"wasd");
+    QTest::qWait(60);
+    EXPECT_EQ(search->text(),"wasd");
+    EXPECT_EQ(camera.eye,stopped);
+    view->setFocus();
+    QTest::keyClick(view,Qt::Key_Escape);
+    EXPECT_FALSE(fly->isChecked() || view->flying());
+}
+
+TEST(BspWorkspace, OverlayReportFiltersPairsAndFollowsTheView) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("report.bsp");
+    ASSERT_TRUE(writeInput(path,points()));
+    MapWorkspace host(MapWorkspace::Start::Choose);
+    host.resize(1110,730);
+    host.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&host));
+    const auto result = host.openBsp(path);
+    ASSERT_TRUE(result);
+    auto* page = result.value();
+    auto* view = page->perspective;
+    auto* report = page->findChild<QDockWidget*>("bspEntitiesDock");
+    ASSERT_TRUE(report && report->parentWidget()==view);
+    auto* list = report->findChild<QListWidget*>("entityList");
+    auto* classes = report->findChild<QComboBox*>("bspClassFilter");
+    auto* key = report->findChild<QLineEdit*>("bspKey");
+    auto* value = report->findChild<QLineEdit*>("bspValue");
+    auto* count = report->findChild<QLabel*>("bspEntityCount");
+    auto* partial = report->findChild<QCheckBox*>("bspPartial");
+    auto* invert = report->findChild<QCheckBox*>("bspInvert");
+    ASSERT_TRUE(list && classes && key && value && count && partial && invert);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return list->isVisible() && view->width()>host.width()-30; }));
+    EXPECT_TRUE(view->rect().contains(report->geometry()));
+    EXPECT_LT(report->x(),40);
+    classes->setCurrentText("info_target");
+    EXPECT_EQ(count->text(),"显示 2 / 共 4 个实体");
+    key->setText("tag");
+    value->setText("B");
+    EXPECT_EQ(count->text(),"显示 1 / 共 4 个实体");
+    EXPECT_EQ(list->currentRow(),1);
+    value->setText("房间");
+    EXPECT_EQ(list->currentRow(),-1);
+    EXPECT_EQ(count->text(),"显示 0 / 共 4 个实体");
+    classes->setCurrentIndex(0);
+    key->setText("target");
+    value->setText("lamp");
+    EXPECT_EQ(count->text(),"显示 2 / 共 4 个实体");
+    partial->click();
+    EXPECT_EQ(list->currentRow(),2);
+    EXPECT_EQ(count->text(),"显示 1 / 共 4 个实体");
+    invert->click();
+    EXPECT_EQ(count->text(),"显示 3 / 共 4 个实体");
+    view->picked(2,false);
+    EXPECT_EQ(count->text(),"显示 4 / 共 4 个实体");
+    EXPECT_EQ(list->currentRow(),2);
+    auto* details = report->findChild<QPushButton*>("bspDetails");
+    auto* props = report->findChild<QTableWidget*>("entityProperties");
+    ASSERT_TRUE(details && props);
+    details->click();
+    EXPECT_TRUE(props->isVisible() && !list->isVisible());
+    EXPECT_EQ(props->item(0,1)->text(),"light");
+    props->setCurrentCell(2,0);
+    auto* links = report->findChild<QListWidget*>("entityLinks");
+    ASSERT_TRUE(links && links->count()==1);
+    links->itemActivated(links->item(0));
+    EXPECT_EQ(list->currentRow(),1);
+    details->click();
+    classes->setCurrentText("light");
+    report->findChild<QPushButton*>("bspResetFilters")->click();
+    EXPECT_EQ(count->text(),"显示 4 / 共 4 个实体");
+    auto* grip = report->findChild<QLabel*>("reportDrag");
+    ASSERT_TRUE(grip);
+    const auto before = report->pos();
+    QTest::mousePress(grip,Qt::LeftButton,{},QPoint(10,10));
+    QTest::mouseMove(grip,QPoint(120,40));
+    QTest::mouseRelease(grip,Qt::LeftButton);
+    EXPECT_NE(report->pos(),before);
+    auto* fold = report->findChild<QToolButton*>("bspFoldReport");
+    ASSERT_TRUE(fold);
+    fold->click();
+    QApplication::processEvents();
+    EXPECT_FALSE(list->isVisible());
+    EXPECT_LT(report->height(),50);
+    fold->click();
+    EXPECT_TRUE(list->isVisible());
+    report->findChild<QToolButton*>("bspHideReport")->click();
+    EXPECT_FALSE(report->isVisible());
+    page->setCompact(true);
+    page->setCompact(false);
+    EXPECT_FALSE(report->isVisible());
+    page->findChild<QAction*>("bspToggleReport")->trigger();
+    EXPECT_TRUE(list->isVisible());
+    host.resize(806,520);
+    QApplication::processEvents();
+    EXPECT_TRUE(view->rect().contains(report->geometry()));
+    EXPECT_TRUE(list->isVisible() && value->isVisible());
+}
+
 TEST(BspWorkspace, VulkanNamedLabelsPickAndLocateWhileFlying) {
     if (QGuiApplication::platformName() == "offscreen")
         GTEST_SKIP() << "Requires native Vulkan";
@@ -1026,6 +2132,14 @@ TEST(BspWorkspace, VulkanNamedLabelsPickAndLocateWhileFlying) {
     auto* view = bsp->perspective;
     auto* list = bsp->findChild<QDockWidget*>("bspEntitiesDock")->findChild<QListWidget*>("entityList");
     // Start inside the room, close enough to read the second entity's name.
+    auto* count = bsp->findChild<QLabel*>("bspEntityCount");
+    auto* search = bsp->findChild<QLineEdit*>("bspSearch");
+    ASSERT_TRUE(count && search);
+    EXPECT_EQ(count->text(),"显示 7 / 共 7 个实体");
+    search->setText("info_target");
+    EXPECT_EQ(count->text(),"显示 3 / 共 7 个实体");
+    search->clear();
+    EXPECT_EQ(count->text(),"显示 7 / 共 7 个实体");
     ASSERT_TRUE(view->locate(1));
     ASSERT_TRUE(QTest::qWaitFor([&] {
         return view->property("vulkanFrame").toBool() && view->materials().images.contains("GRID") &&
@@ -1044,7 +2158,7 @@ TEST(BspWorkspace, VulkanNamedLabelsPickAndLocateWhileFlying) {
         return (c.eye + 96 * c.forward() - p).length() < .01f;
     };
     EXPECT_TRUE(centered({66, -12, 35}));
-    view->setFreeFlight(true);
+    bsp->findChild<QPushButton*>("bspFreeFlight")->click();
     auto jump = [&](int row) {
         auto pos = list->visualItemRect(list->item(row)).center();
         QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, pos);
@@ -1071,7 +2185,7 @@ TEST(BspWorkspace, VulkanNamedLabelsPickAndLocateWhileFlying) {
     QTest::keyClick(view, Qt::Key_F11);
     ASSERT_TRUE(QTest::qWaitFor([&] {
         return !host.isFullScreen() && tabs->isVisible() && list->isVisible() &&
-               view->width() < host.width() - 260;
+               view->width() >= host.width() - 30;
     }));
     jump(6);
     EXPECT_TRUE(centered({0, 0, 48}));
@@ -1083,6 +2197,14 @@ TEST(BspWorkspace, VulkanNamedLabelsPickAndLocateWhileFlying) {
     EXPECT_TRUE(view->labelRect(1).isEmpty());
     names->click();
     ASSERT_TRUE(QTest::qWaitFor([&] { return view->labelRect(1).isValid(); }));
+    jump(3);
+    if (const auto shot = qEnvironmentVariable("GAMS_BSP_LAYOUT_SCREENSHOT"); !shot.isEmpty()) {
+        QApplication::processEvents();
+        EXPECT_TRUE(host.grab().save(QFileInfo(shot).dir().filePath("report.png")));
+        bsp->findChild<QPushButton*>("bspDetails")->click();
+        QApplication::processEvents();
+        EXPECT_TRUE(host.grab().save(QFileInfo(shot).dir().filePath("properties.png")));
+    }
 }
 
 TEST(BspWorkspace, VulkanLabelDistanceAppliesImmediatelyAndPersistsAcrossBrowsers) {
@@ -1107,10 +2229,14 @@ TEST(BspWorkspace, VulkanLabelDistanceAppliesImmediatelyAndPersistsAcrossBrowser
     auto* view = page->perspective;
     auto* distance = page->findChild<QSpinBox*>("bspLabelDistance");
     ASSERT_TRUE(distance);
+    auto* options = page->findChild<QToolButton*>("bspDisplayOptions");
+    ASSERT_TRUE(options && options->menu() && options->isVisible());
+    options->menu()->popup(options->mapToGlobal(QPoint(0,options->height())));
     EXPECT_EQ(distance->value(), 512);
     ASSERT_TRUE(QTest::qWaitFor([&] {
         return distance->isVisible() && view->property("vulkanFrame").toBool() && view->labelRect(1).isValid();
     }));
+    EXPECT_GT(distance->height(),distance->fontMetrics().height());
     const auto eye = view->currentCamera().eye;
     distance->selectAll();
     QTest::keyClicks(distance, "128");
@@ -1123,6 +2249,9 @@ TEST(BspWorkspace, VulkanLabelDistanceAppliesImmediatelyAndPersistsAcrossBrowser
     EXPECT_EQ(settings.value(key).toInt(), 1024);
     if (const auto file = qEnvironmentVariable("GAMS_BSP_DISTANCE_SCREENSHOT"); !file.isEmpty())
         EXPECT_TRUE(host.grab().save(file));
+    if (const auto shot = qEnvironmentVariable("GAMS_BSP_LAYOUT_SCREENSHOT"); !shot.isEmpty())
+        EXPECT_TRUE(options->menu()->grab().save(QFileInfo(shot).dir().filePath("display.png")));
+    options->menu()->hide();
     auto opened = EntityBrowser::openBsp(&host, path);
     ASSERT_TRUE(opened);
     auto* other = opened.value()->findChild<QSpinBox*>("bspLabelDistance");
@@ -1132,6 +2261,129 @@ TEST(BspWorkspace, VulkanLabelDistanceAppliesImmediatelyAndPersistsAcrossBrowser
     distance->setValue(0);
     EXPECT_FALSE(distance->specialValueText().isEmpty());
     EXPECT_EQ(settings.value(key).toInt(), 0);
+}
+
+static SceneBrush wallAt(SceneBrush wall, float x) {
+    wall.entity = 0;
+    wall.displayGroups = wall.renderMode = 0;
+    wall.low = {x, -512, -512};
+    wall.high = {x + 8, 512, 512};
+    for (auto& face : wall.faces) {
+        face.texture = "BRICK";
+        for (auto& p : face.vertices)
+            for (int axis = 0; axis < 3; ++axis)
+                p[axis] = p[axis] > 32 ? wall.high[axis] : wall.low[axis];
+        face.distance = QVector3D::dotProduct(face.inward, face.vertices.first());
+    }
+    return wall;
+}
+
+TEST(BspWorkspace, VulkanAnimatedViewSleepsInBackgroundAndResumes) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    QTemporaryDir dir;
+    const auto path=dir.filePath("idle.bsp");
+    ASSERT_TRUE(writeInput(path,hullBox(true)));
+    const auto loaded=BspSource::read(path);
+    ASSERT_TRUE(loaded);
+    BspView view(loaded.value(),nullptr);
+    auto assets=std::make_shared<BspAssets>();
+    assets->animated=true;
+    view.setAssets(assets);
+    view.show();
+    view.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&view));
+    ASSERT_TRUE(QTest::qWaitFor([&]{return view.renderedFrames()>3;}));
+    ASSERT_TRUE(view.property("vulkanFrame").toBool());
+    QWidget other;
+    other.show();
+    other.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&other));
+    QTest::qWait(200);
+    const auto frames=view.renderedFrames();
+    QTest::qWait(450);
+    EXPECT_EQ(view.renderedFrames(),frames);
+    other.hide();
+    view.activateWindow();
+    ASSERT_TRUE(QTest::qWaitForWindowActive(&view));
+    const auto back=view.renderedFrames();
+    EXPECT_TRUE(QTest::qWaitFor([&]{return view.renderedFrames()>back+3;},1000));
+}
+
+TEST(BspWorkspace, VulkanLinkedEndpointsAndArrowsCrossWallWhileUnrelatedEntitiesStayHidden) {
+    if (QGuiApplication::platformName() == "offscreen") GTEST_SKIP() << "Requires native Vulkan";
+    QTemporaryDir dir;
+    const auto path = dir.filePath("relay.bsp");
+    ASSERT_TRUE(writeInput(path, hullBox(true)));
+    const auto cube = BspSource::read(path);
+    ASSERT_TRUE(cube);
+    ASSERT_TRUE(writeInput(path, fixture::bspWithEntities(R"({"classname" "worldspawn"}
+        {"classname" "multi_manager" "origin" "0 0 48" "targetname" "relay" "lamp" "1" "reset" "2"}
+        {"classname" "trigger_relay" "origin" "56 166 -12" "targetname" "button" "target" "relay"}
+        {"classname" "light" "origin" "166 56 -12" "targetname" "lamp"}
+        {"classname" "trigger_relay" "origin" "120 120 60" "targetname" "reset" "target" "relay"}
+        {"classname" "info_target" "origin" "80 80 -70" "targetname" "unused"})")));
+    auto loaded = BspSource::read(path);
+    ASSERT_TRUE(loaded);
+    auto source = loaded.value();
+    source.scene.brushes = {wallAt(cube.value().scene.brushes.first(), 22)};
+    BspView view(source, nullptr);
+    view.resize(1000, 640);
+    view.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&view));
+    view.setTargetLinksVisible(false);
+    view.setLabelDistance(0);
+    ASSERT_TRUE(view.locate(1));
+    view.repaint();
+    ASSERT_TRUE(view.property("vulkanFrame").toBool());
+    EXPECT_TRUE(view.labelRect(1).isValid());
+    for (int row = 2; row <= 5; ++row) EXPECT_TRUE(view.labelRect(row).isEmpty());
+    view.setTargetLinksVisible(true);
+    const auto frame = view.grab();
+    if (const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS"); !shots.isEmpty())
+        EXPECT_TRUE(frame.save(shots + "/through.png"));
+    for (int row = 2; row <= 4; ++row) EXPECT_TRUE(view.labelRect(row).isValid()) << row;
+    EXPECT_TRUE(view.labelRect(5).isEmpty());
+    int picked = -1;
+    view.picked = [&](int row, bool) { picked = row; };
+    QTest::mouseClick(&view, Qt::LeftButton, {}, view.labelRect(3).center());
+    EXPECT_EQ(picked, 3);
+    view.setLabelDistance(16);
+    view.select(3);
+    view.repaint();
+    EXPECT_TRUE(view.labelRect(3).isValid()); // Selected end behind the wall.
+    EXPECT_TRUE(view.labelRect(1).isValid());
+    EXPECT_TRUE(view.labelRect(2).isEmpty());
+    EXPECT_TRUE(view.labelRect(4).isEmpty());
+    view.select(1);
+    view.setLabelsVisible(false);
+    const auto pixels = view.grab().toImage();
+    const auto scale = pixels.devicePixelRatio();
+    const QList<QVector3D> endpoints{{56,166,-12}, {166,56,-12}, {120,120,60}};
+    for (int i = 0; i < endpoints.size(); ++i) {
+        const auto ray = projectSegment({0,0,48}, endpoints.at(i), view.currentCamera(), view.size());
+        ASSERT_TRUE(ray);
+        const auto color = TargetLine::colorFor(view.targetLinks().relation(i + 2));
+        // Sample the far end of each line behind the wall, outside its handle.
+        auto containsColor = [&](QPointF point) {
+            const auto p = (point * scale).toPoint();
+            const auto area = QRect(p - QPoint(4,4), QSize(9,9)).intersected(pixels.rect());
+            for (int y = area.top(); y <= area.bottom(); ++y)
+                for (int x = area.left(); x <= area.right(); ++x)
+                    if (pixels.pixel(x,y) == color) return true;
+            return false;
+        };
+        EXPECT_TRUE(containsColor(ray->pointAt(.84))) << i;
+        EXPECT_TRUE(containsColor(ray->p2())) << i;
+        picked = -1;
+        QTest::mouseClick(&view, Qt::LeftButton, {}, ray->p2().toPoint());
+        EXPECT_EQ(picked, i + 2);
+    }
+    view.setTargetLinksVisible(false);
+    view.repaint();
+    const auto center = projectSegment(endpoints.first(), endpoints.first(), view.currentCamera(), view.size());
+    ASSERT_TRUE(center);
+    QTest::mouseClick(&view, Qt::LeftButton, {}, center->p1().toPoint());
+    EXPECT_EQ(picked, 0);
 }
 
 TEST(BspWorkspace, VulkanLabelsRequireNearbyUnobstructedEntitiesEvenWhenSelected) {
@@ -1172,24 +2424,14 @@ TEST(BspWorkspace, VulkanLabelsRequireNearbyUnobstructedEntitiesEvenWhenSelected
     view.hide();
 
     // Insert an opaque wall between the same camera and both entities.
-    auto wall = source.scene.brushes.first();
-    wall.entity = 0;
-    wall.displayGroups = wall.renderMode = 0;
-    wall.low = {-24, -512, -512};
-    wall.high = {-16, 512, 512};
-    for (auto& face : wall.faces) {
-        face.texture = "BRICK";
-        for (auto& p : face.vertices)
-            for (int axis = 0; axis < 3; ++axis)
-                p[axis] = p[axis] > 32 ? wall.high[axis] : wall.low[axis];
-        face.distance = QVector3D::dotProduct(face.inward, face.vertices.first());
-    }
+    auto wall = wallAt(source.scene.brushes.first(), -24);
     source.scene.brushes.prepend(wall);
     BspView blocked(source, nullptr);
     blocked.resize(800, 600);
     blocked.show();
     ASSERT_TRUE(QTest::qWaitForWindowExposed(&blocked));
     blocked.setLabelDistance(0);
+    blocked.setTargetLinksVisible(false);
     ASSERT_TRUE(blocked.locate(2));
     const auto behindWall = blocked.grab().toImage();
     ASSERT_TRUE(blocked.property("vulkanFrame").toBool());

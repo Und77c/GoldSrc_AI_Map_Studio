@@ -10,6 +10,10 @@
 
 namespace gams {
 struct EditorCamera;
+struct EntityMarker {
+    QVector3D center, half{8,8,8};
+    std::array<QRgb,3> colors{qRgb(220,0,220),qRgb(178,0,178),qRgb(255,80,255)};
+};
 struct ModelLoadRow {
     QString path;
     int instances{}, unresolved{}, inView{};
@@ -76,6 +80,11 @@ class MapModels {
     ~MapModels();
     QStringList roots, installedRoots;
     bool invertPitch{};
+    bool editorIcons{true};
+    const EntityMarker* marker(int id) const {
+        const auto it = markers.constFind(id);
+        return it==markers.cend() ? nullptr : &it.value();
+    }
     QVector3D rotationXYZ(const MapDraft& draft, int entity) const;
     QMap<QPair<int, QString>, QString> pickedFiles;
     bool animatedSprites{};
@@ -113,6 +122,7 @@ class MapModels {
         }
     };
     PointAssets<MapModel> instances;
+    QHash<int,EntityMarker> markers;
     QHash<int, QString> loadPaths;
     QHash<QString, std::shared_ptr<const mdl::Model>> files;
     QFuture<FgdAssetCache> localFgdAssets;

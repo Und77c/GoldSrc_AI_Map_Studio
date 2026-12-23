@@ -27,8 +27,8 @@ Click a map view and press Shift+S for the selection tool. Click an object to se
 | Task | How |
 | --- | --- |
 | Copy or cut and place | Press Ctrl+C or Ctrl+X, then Ctrl+V. Move the preview to the target grid position and click. Esc cancels placement. |
-| Make several copies | Ctrl+D duplicates one grid step to the right. Ctrl+Shift+V opens Paste Special for a count, offset and rotation per copy. |
-| Transform | Ctrl+M opens numeric movement, rotation and scaling. Ctrl+R rotates counterclockwise by 90°. Ctrl+Shift+R rotates clockwise. |
+| Make several copies | Ctrl+D duplicates one grid step to the right. Ctrl+Shift+V previews each copy. Offset and rotation use one decimal place. The offset arrows change the value by 1 regardless of grid size. Dashed blue lines show the original and yellow lines show the copies. Drag the 3D preview or choose XY, XZ or YZ. Click Paste to apply. Ctrl+Z undoes the batch. |
+| Transform | In 2D, click a selected solid again and drag a corner dot to rotate in 1° steps. Dimensions and coordinates display rounded values. Ctrl+M opens numeric movement, rotation and scaling. Ctrl+R rotates counterclockwise by 90°. Ctrl+Shift+R rotates clockwise. |
 | Group | Select several solids and press Ctrl+G. Selecting one now selects the group. Ctrl+U ungroups it. |
 | Hollow or carve | Select the outside shape and press Ctrl+H to specify wall thickness. To cut an opening, overlap the wall with a cutter, select only the cutter and press Ctrl+Shift+C. |
 | Delete and undo | Del removes selected objects. Ctrl+Z undoes the last change. Redo reapplies it. |
@@ -74,11 +74,27 @@ Choose Top (XY), Side (XZ) or Front (YZ) for each image. The saved copy includes
 
 Select the group to reshape, then Ctrl-click the group that should stay fixed. Choose **Current selection → Vertex snap**. If several edges are available, select one to preview the dashed yellow edge moving to the solid cyan edge. Click **Apply Docking**. Ctrl+Z undoes the operation. **Flip Objects** mirrors the selection along an axis. For rotation use Ctrl+R (counterclockwise) or Ctrl+Shift+R (clockwise).
 
+## Copy or save linked MAP entities
+
+With the Select tool, right-click an entity in a 2D or 3D MAP view. Choose **Copy entire chain**, press Ctrl+V in the destination MAP and click the grid to place the group. Copies get new names and keep their internal links. Choose **Save to entity library…** to save the selection or expand it to the entire chain. Check the preview and enter a name.
+
 ## Check definitions and copy from a BSP
+
+Right-click an entity or its name in the 3D view, or a row in the report, and choose **Entity Graph…**. The entity you clicked appears in the center, with inputs on the left and outputs on the right. Other selected entities stay selected. If the entity has no links, use the toolbar to open the overview.
+
+Right-click an entity or its name in the 3D view, or a row in the report, and choose **Entity Properties…**. The report expands and keeps the rest of your selection. Click a field to read or copy its full value below the table. Double-click a reference to inspect the linked entity. You can inspect worldspawn in the report. The BSP stays read-only.
 
 Select classname or a property to see the FGD that declares it, including inherited fields from an @include. The first matching definition wins. Hover over its filename for the full path. A custom key can have no definition.
 
 Open the receiving MAP, then use Ctrl+O to open a GoldSrc BSP v30 in a read-only tab. F11 switches full screen. A still view without animation can show 0 FPS. Select linked entities together and press Ctrl+C. Return to the MAP and use Ctrl+V for the original coordinates or Ctrl+Shift+V for an offset. Ctrl+Z undoes the group. Point entities need a valid origin. Recovered brushes may lose splits and textures. Check names, links and assets before saving.
+
+Right-click an entity in the BSP viewport or entity report and choose **Copy entire chain to MAP**. This includes upstream and downstream entities, even when filtered out of the report. Ctrl+click to select multiple chains, then right-click a selected entity. Shared entities are copied once. Switch to the MAP and press Ctrl+V to paste at the original coordinates. Ctrl+C still copies only the selection.
+
+In the BSP view or entity report, right-click an entity and choose **Save to entity library…**. Right-click a member of a multi-selection to keep the group. You can save the whole chain without opening the graph. Right-drag to turn. Set **Display options → Flight speed** for WASD and Q/E. The range is 16 to 4096 map units per second, with a default of 320. Hold Shift for 3.75 times the selected speed.
+
+To save a reusable set directly from the BSP graph, select one or more cards and press Ctrl+Shift+S. Choose **All connected entities** to include the entire chain in both directions. Check the list and preview, enter a name and save. Open **My sets** in the MAP entity library to place it. Saving leaves the BSP and clipboard unchanged.
+
+Select an entity to see its direct links through walls. Blue arrows come from upstream entities, gold arrows lead downstream, and green arrows go both ways. Click a name or center square to follow a link. Open the entity graph on the BSP toolbar. Ctrl+click cards and press Ctrl+C to copy the selection, or copy the entire chain to include indirect links. If any entity cannot be recovered safely, the clipboard stays unchanged.
 
 ## Timers and sound
 

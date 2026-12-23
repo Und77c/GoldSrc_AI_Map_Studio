@@ -48,6 +48,14 @@ class WalkLighting {
     bool toggle(const QString& name);
     bool advance(double seconds);
     quint64 revision() const { return generation; }
+    // Independent of the address of the editor's replaceable lighting job.
+    quint64 previewId() const { return previewSerial; }
+    void setPreviewBudget(qsizetype brushes, bool large);
+    struct AtlasTile {
+        float u0, v0, us, vs;
+        int x, y;
+    };
+    bool bakePreview(const BrushScene&, WalkLightmap& atlas, std::vector<AtlasTile>& tiles);
     const WalkLightmap* cachedLightmap(const SceneBrush&, int faceIndex);
     const WalkLightmap* surface(const SceneBrush&, int faceIndex, int axis);
     struct SurfaceRequest {
@@ -55,7 +63,7 @@ class WalkLighting {
         int faceIndex{}, axis{};
         WalkLightmap result; // Shared samples stay valid if a later face evicts this tile.
     };
-    void sampleSurfaces(std::span<SurfaceRequest> requests, bool shareAmbient = false);
+    void sampleSurfaces(std::span<SurfaceRequest> requests, bool shareAmbient = false, bool retain = true);
     const WalkLightmap* takePrepared(FaceKey& key);
     void prepareAhead(std::span<const SurfaceRequest> candidates, const BrushScene&, const EditorCamera&);
     void preparePreviewEdges(std::span<const SurfaceRequest> visible, const BrushScene&, const EditorCamera&);
@@ -150,7 +158,7 @@ class WalkLighting {
     QHash<QString, QVector3D> emission;
     QHash<QString, int> emissionChannels;
     qint64 tick{};
-    quint64 generation{1};
+    quint64 generation{1}, previewSerial{};
     int channel(const QString&, const QByteArray&, bool);
     bool updateGains();
     QVector3D contribution(const Source&, QVector3D position, QVector3D normal, ShadowRay& ray) const;

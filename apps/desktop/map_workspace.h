@@ -11,9 +11,11 @@ class BspPage;
 class ViewportLayout;
 class MapWorkspace final : public QMainWindow {
   public:
-    MapWorkspace();
+    enum class Start { Blank, Choose };
+    explicit MapWorkspace(Start start = Start::Blank);
     ~MapWorkspace() override;
     void offerBeginnerGuide();
+    void openStartupMaps(const QStringList& paths);
     Window* activeDocument() const;
     BspPage* activeBsp() const;
     Result<BspPage*> openBsp(const QString& path);
@@ -26,6 +28,8 @@ class MapWorkspace final : public QMainWindow {
     void closeEvent(QCloseEvent* event) override;
     void showEvent(QShowEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void dragEnterEvent(QDragEnterEvent* event) override;
+    void dropEvent(QDropEvent* event) override;
 #ifdef Q_OS_WIN
     bool nativeEvent(const QByteArray& type, void* message, qintptr* result) override;
 #endif
@@ -37,6 +41,12 @@ class MapWorkspace final : public QMainWindow {
     QTabBar* tabs;
     QToolButton* mapList;
     QMenu* emptyFileMenu;
+    QAction* createMapAction;
+    QAction* loadMapAction;
+    QWidget* welcome{};
+    void updateTitleBar();
+    void showStartPage();
+    void openFiles(const QStringList& paths, const QString& filter = {});
     bool switching{}, closing{}, firstShow{true};
     bool confirmingExit{}, exitApproved{};
     QDialog* activeDialog() const;
