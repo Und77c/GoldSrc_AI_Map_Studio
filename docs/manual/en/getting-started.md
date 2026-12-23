@@ -1,5 +1,7 @@
 # Getting started with GAMS
 
+To upgrade from Beta 21 or later to Beta 25, open Help → Check for updates. Save your maps before restarting to install the update.
+
 A GoldSrc map starts as a MAP file containing geometry and entities. The compiler turns it into a BSP for the game. If you already have a BSP, open Tools → Build and Inspection → BSP Inspector.
 
 **Portable edition.** Extract the release ZIP and run `gams.exe`. Choose Load Map (Ctrl+O) or New Map (Ctrl+N). You can also drop one or more MAP files onto the welcome screen, a viewport, the tab bar or the executable icon. Dropping an open map again selects its tab and keeps your edits. Press F1 for the built-in manual. The sample room below comes with the source tree and the mock compilers come with a test build.

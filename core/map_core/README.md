@@ -1,5 +1,9 @@
 # MAP Core
 
+### 32 位大地图测试
+
+在 64 位 Windows 上用 MSVC 构建 x86 时，`gams_tests` 和主程序使用相同的 `/LARGEADDRESSAWARE` 设置。`MapDocument.LargeBrushFacesHaveBoundedHeadroomOnReadAndAppend` 使用 1,171,456 个合成笔刷，分阶段检查追加和超限拒绝，完成一个阶段就释放不再需要的解析结果。[Beta 25 验证记录](../../docs/qa/beta25.md)
+
 用于实体连接的 `managerOutputTarget` 从 multi_manager 的键名提取输出，忽略普通属性并去掉重复目标的 # 后缀。MAP 的输出编辑与 BSP 只读连线共用这一规则，延迟值仍由原字段保存。[验证记录](../../docs/qa/bsp-links.md)
 
 ## 大批量纹理改名

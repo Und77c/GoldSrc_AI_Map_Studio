@@ -464,17 +464,22 @@ TEST(MapDocument, LargeBrushFacesHaveBoundedHeadroomOnReadAndAppend) {
     const QByteArray box = "{\n" + face.repeated(6) + "}\n";
     // Syntax only. The independent editor workload checks actual closed meshes.
     const auto input = "{\n" + box.repeated(1171456) + "}";
-    auto doc = MapDocument::parse(input);
-    ASSERT_TRUE(doc);
-    ASSERT_EQ(doc.value().entities().first().brushes.size(),1171456);
-    auto append = appendMapBrushes(doc.value(),0,box);
-    ASSERT_TRUE(append);
-    EXPECT_EQ(append.value().entities().first().brushes.size(),1171457);
     const auto extra = box.repeated(32000);
-    auto block = MapDocument::parse("{"+extra+"}");
-    ASSERT_TRUE(block);
-    EXPECT_FALSE(joinMapBrushes(doc.value(),{block.value()},true));
-    EXPECT_FALSE(appendMapBrushes(doc.value(),0,extra));
+    // Release each large result before the next independent allocation on x86.
+    {
+        auto doc = MapDocument::parse(input);
+        ASSERT_TRUE(doc);
+        ASSERT_EQ(doc.value().entities().first().brushes.size(),1171456);
+        {
+            auto append = appendMapBrushes(doc.value(),0,box);
+            ASSERT_TRUE(append);
+            EXPECT_EQ(append.value().entities().first().brushes.size(),1171457);
+        }
+        auto block = MapDocument::parse("{"+extra+"}");
+        ASSERT_TRUE(block);
+        EXPECT_FALSE(joinMapBrushes(doc.value(),{block.value()},true));
+        EXPECT_FALSE(appendMapBrushes(doc.value(),0,extra));
+    }
     EXPECT_FALSE(MapDocument::parse(input.left(input.size()-1)+extra+"}"));
 }
 

@@ -1,5 +1,9 @@
 # GAMS 更新与 GitHub 发布
 
+## Beta版 25
+
+版本 `0.1.0-beta.25` 使用更新序号 27。Windows x64 和 x86 共用[签名清单](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/latest.json)。内置工具和独立工具更新条目沿用 Beta 24 Fix 2。[升级验证](../../docs/qa/beta25.md)
+
 从 Beta 21 起，Windows x64 和 x86 统一使用[项目发布页](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/latest)。Beta 20 及更早的程序仍指向原来的服务，请手动下载适合系统的 ZIP，完整解压到新的可写目录并启动一次。
 
 启动约 2.5 秒后检查一次，此后每 6 小时检查，也可从「帮助 → 检查更新…」手动检查。离线时可照常编辑。客户端从 [GitHub 最新正式发布的 latest.json](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/latest/download/latest.json) 获取清单，允许最多五次 HTTPS 重定向。清单不超过 64 KiB。`payload` 和 `signature` 均为 Base64，Windows 客户端用内置的 RSA-3072 公钥验证原始 payload 的 PKCS#1 v1.5 / SHA-256 签名。程序按自身位数选择 `app` 的 x64 摘要或 `app.x86` 的 x86 摘要，再从同一仓库的 `v版本号` 标签下载对应 ZIP。缺少 x86 摘要时拒绝更新。

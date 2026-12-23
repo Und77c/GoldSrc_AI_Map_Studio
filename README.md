@@ -1,10 +1,14 @@
 # GoldSrc AI Map Studio
 
-**本地测试版 · 视口空闲降耗**　MAP、F5 和 BSP 视口约 5 秒没有操作时，自动刷新降到每秒约 10 次以内。切到其他窗口或最小化后暂停自动刷新，回来后恢复。画质和用户原有的限帧设置不变。[空闲和恢复测试](docs/qa/vk-idle-1223.md)
+**[Beta版 25](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25)**　现在可以用实体关联图查看和编辑机关，复制整条关联链，或把它存入实体仓库。特殊粘贴支持实时预览。欢迎页可直接打开最近使用的地图。
 
-**本地测试版 · F5 高刷新率漫游**　移动和碰撞保持每秒 100 步，显示跟随当前屏幕刷新率。Windows 默认开启 Vulkan 直接呈现。首次启动会将旧“兼容”档备份并切到“均衡”，之后可手动调整。[F5 压测和设置说明](docs/qa/gpu-f5-1222.md)
+**0.1.0-beta.25** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x86.zip) · [更新日志](CHANGELOG.md)
 
-**本地测试版 · Vulkan 光照预览**　静态地图在转动时可以复用显存里的几何和光照贴图。首次切换需要准备光照。[60 万面传统光照与硬件光追测试](docs/qa/gpu-lit-1222.md)
+**视口空闲降耗**　MAP、F5 和 BSP 视口约 5 秒没有操作时，自动刷新降到每秒约 10 次以内。切到其他窗口或最小化后暂停自动刷新，回来后恢复。画质和用户原有的限帧设置不变。[空闲和恢复测试](docs/qa/vk-idle-1223.md)
+
+**F5 高刷新率漫游**　移动和碰撞保持每秒 100 步，显示跟随当前屏幕刷新率。Windows 默认开启 Vulkan 直接呈现。首次启动会将旧“兼容”档备份并切到“均衡”，之后可手动调整。[F5 压测和设置说明](docs/qa/gpu-f5-1222.md)
+
+**Vulkan 光照预览**　静态地图在转动时可以复用显存里的几何和光照贴图。首次切换需要准备光照。[60 万面传统光照与硬件光追测试](docs/qa/gpu-lit-1222.md)
 
 **Beta版 24 Fix 2**　补齐多语言手册中的快捷键、资源保存与编译说明，修正教程标题和实体字段。x64 内置 HLTools 1.27.0，x86 保留 SDHLT。[下载](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.24-fix.2) · [原版验证](docs/qa/beta24.md) · [翻译修订](docs/qa/beta24-fix2.md)
 
@@ -90,7 +94,7 @@
 
 **互动跟练**　打开「帮助 → 互动跟练」，在顶部选课。可以从画方块开始，接着把它做成滑动门、连接按钮，也可以单独练习放灯。没找到对应操作时点「我卡住了」。想直接试门，选「按钮控制滑动门 → F5 练习场」，跟着提示连接现成的按钮和门，再按 F5。[操作说明](apps/desktop/README.md#互动跟练)
 
-**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.24-fix.2 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
+**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.25 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
 
 **M1 / M2 轻量版**　在右侧点「更多 → 选课 → 新开按钮练习场」。先点按钮，再按住 Ctrl 点门，按 Ctrl+K 连接。试试选反或按 Ctrl+Z 撤销，助手会根据草稿提示下一步。跟练由本机规则判断，不含模型和推理服务。[操作识别与测试](services/guidance/README.md)
 
@@ -185,7 +189,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 最新功能操作动图
 
-以下功能均已包含在 [beta.24-fix.2 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.24-fix.2) 中。
+以下功能均已包含在 [beta.25 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25) 中。
 
 ### 沿笔画续建山体
 
@@ -319,7 +323,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.24-fix.2** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.24-fix.2/GAMS-0.1.0-beta.24-fix.2-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.24-fix.2/GAMS-0.1.0-beta.24-fix.2-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.25** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 **Beta 20 及更早版本需从上方 GitHub 链接手动升级一次。** Beta 21 起，两种位数均可在「帮助 → 检查更新…」中下载后续版本，保存工作后选择「重启并安装更新」。
 
@@ -449,7 +453,7 @@ VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-从 GitHub [下载 beta.24-fix.2 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.24-fix.2)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
+从 GitHub [下载 beta.25 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
 
 在「编译 → 编译器设置… → 更新内置编译器…」或「帮助 → 检查更新…」选择 [SDHLT](https://github.com/seedee/SDHLT/releases/latest) 或 [HLTools](https://github.com/speedrun-16/hltools/releases/latest)，点「更新内置」。GAMS 从 GitHub 下载正式版 Windows ZIP。下载慢或失败时，可直接点「打开 GitHub 手动下载」。保持窗口打开，把提示的 ZIP 保存到系统“下载”目录，GAMS 会自动校验并切换。文件在别处时点「选择已下载的 ZIP…」，无需解压。
 

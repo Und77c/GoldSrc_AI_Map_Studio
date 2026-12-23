@@ -1,6 +1,6 @@
 # GoldSrc AI Map Studio
 
-**Бета 24, исправление 2** дополняет сведения о сочетаниях клавиш, резервных копиях WAD и сборке карт. Уточнены названия уроков и поля сущностей в примерах. Бета 24 улучшает каркасный режим Vulkan и редактирование вершин при большом выделении. В комплект x64 входит HLTools 1.27.0. В 32-разрядной версии используется SDHLT.
+**[Бета 25](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25)** позволяет редактировать связи сущностей на графе и копировать целые цепочки из MAP и BSP. Появились предварительный просмотр специальной вставки и список недавних карт. В режиме F5 частота кадров следует за частотой обновления экрана.
 
 [简体中文](README.md) · [English](README.en.md) · **Русский**　|　[Wiki · Руководство пользователя](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Руководство) · [Скачать](#скачать)
 
@@ -23,7 +23,7 @@
 
 ## Скачать
 
-**0.1.0-beta.24-fix.2** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.24-fix.2/GAMS-0.1.0-beta.24-fix.2-win-x64.zip) · [Windows x86 (ZIP, 32 бита)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.24-fix.2/GAMS-0.1.0-beta.24-fix.2-win-x86.zip)
+**0.1.0-beta.25** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x64.zip) · [Windows x86 (ZIP, 32 бита)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x86.zip)
 
 В архив x64 входят SDHLT и HLTools, в архив x86 — только SDHLT. Распакуйте архив целиком и запустите `gams.exe`. В [руководстве для начинающих](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/Руководство) показано, как открыть карту. Комната из примера входит в исходный код.
 

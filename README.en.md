@@ -1,6 +1,6 @@
 # GoldSrc AI Map Studio
 
-**Beta 24 Fix 2** restores missing shortcuts, WAD backup instructions and build steps in the manuals. Tutorial titles and entity examples now preserve the original field names and scope. Beta 24 improves Vulkan wireframe and vertex editing for large selections. The x64 package includes HLTools 1.27.0. The 32-bit package uses SDHLT.
+**[Beta 25](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25)** adds an entity graph for editing connections and copying entire chains from MAP or BSP files. Preview special paste operations before applying them, reopen recent maps from the welcome screen and use your display’s refresh rate for F5 navigation.
 
 [简体中文](README.md) · **English** · [Русский](README.ru.md)　|　[Wiki · User manual](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) · [Download](#download)
 
@@ -23,7 +23,7 @@ Change the language under **F2 → General → Appearance → Language**. Open t
 
 ## Download
 
-**0.1.0-beta.24-fix.2** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.24-fix.2/GAMS-0.1.0-beta.24-fix.2-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.24-fix.2/GAMS-0.1.0-beta.24-fix.2-win-x86.zip)
+**0.1.0-beta.25** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x86.zip)
 
 The x64 ZIP includes SDHLT and HLTools. The x86 ZIP includes SDHLT. Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map. The sample room comes with the source code.
 
