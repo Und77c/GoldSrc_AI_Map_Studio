@@ -1,3 +1,5 @@
+#include "tests/fixtures/brush_operations.h"
+#include "tests/fixtures/import_texture.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/stroke_drag.h"
 #include "apps/desktop/assistant_questions.h"
@@ -42,6 +44,7 @@
 #include <QScopeGuard>
 #include <QJsonDocument>
 #include <QTabBar>
+#include <QTabWidget>
 #include <QToolButton>
 #include <QTest>
 #include <QtEndian>
@@ -84,11 +87,12 @@ TEST(MapEditor, SolidTransactionGeometryUndoAndHitVolume) {
     EXPECT_EQ(scene.brushes.first().high, QVector3D(64, 32, 0));
     EXPECT_TRUE(scene.blocksCamera({0, 0, 35}));
     EXPECT_FALSE(scene.blocksCamera({0, 0, 36}));
-    ASSERT_TRUE(d.moveBrush(id, 0, {16, 16, 8}));
+    ASSERT_TRUE(BrushSelection::transform(d, BrushScene::build(d), {{id, 0}}, {16, 16, 8}, 0, 1, 0, false));
     EXPECT_EQ(BrushScene::build(d).brushes.first().low, QVector3D(-48, -16, -8));
     ASSERT_TRUE(d.undo());
     EXPECT_EQ(d.document().originalBytes(), original);
-    ASSERT_TRUE(d.transformBrush(id, 0, {-64, -32, -16}, {2, 1, 1}, {0, 0, 0}, "BRICK"));
+    ASSERT_TRUE(BrushSelection::transformComponents(d, BrushScene::build(d), {{id, 0}},
+        ComponentTransform{.scale = {2, 1, 1}, .lockMove = false, .lockScale = false, .pivot = QVector3D{-64, -32, -16}, .texture = "BRICK"}));
     const auto resized = BrushScene::build(d);
     EXPECT_EQ(resized.brushes.first().high, QVector3D(192, 32, 0));
     EXPECT_EQ(resized.brushes.first().faces.first().texture, "BRICK");
@@ -171,7 +175,7 @@ TEST(MapEditor, EntityConversionAndFaceTexturePreserveOtherBrushesAndIds) {
     ASSERT_TRUE(lamp);
     const auto field = d.pairId(lamp.value(), 1);
     const auto before = d.document().originalBytes();
-    auto entity = d.convertBrush(0, 0, "func_wall");
+    auto entity = gams::fixtures::bindBrush(d, 0, 0, "func_wall");
     ASSERT_TRUE(entity);
     EXPECT_EQ(d.firstValue(entity.value().first, "classname"), "func_wall");
     EXPECT_EQ(d.document().entities().first().brushes.size(), 1);
@@ -184,7 +188,7 @@ TEST(MapEditor, EntityConversionAndFaceTexturePreserveOtherBrushesAndIds) {
     ASSERT_EQ(scene.brushes.size(), 2);
     EXPECT_EQ(scene.brushes.last().faces[1].texture, "BRICK");
     EXPECT_EQ(scene.brushes.last().faces[0].texture, "GRID");
-    auto restored = d.convertBrush(entity.value().first, 0, "worldspawn");
+    auto restored = gams::fixtures::bindBrush(d, entity.value().first, 0, "worldspawn");
     ASSERT_TRUE(restored);
     EXPECT_EQ(restored.value(), std::make_pair(0, 1));
     EXPECT_EQ(d.rowOfEntity(entity.value().first), -1);
@@ -231,7 +235,7 @@ TEST(BrushOwnership, BindManyToOneAndDetachAcrossOwnersAreSingleHistoryEntries) 
         EXPECT_EQ(d.document().originalBytes(), bound.originalBytes());
         ASSERT_TRUE(d.apply(d.revision(), {{PairAction::Append, door, 0, "targetname", "door_a"}}));
         const auto field = d.pairId(door, 1);
-        auto wall = d.convertBrush(0, 0, "func_wall");
+        auto wall = gams::fixtures::bindBrush(d, 0, 0, "func_wall");
         ASSERT_TRUE(wall);
         const int wallId = wall.value().first;
         const auto beforeDetach = d.document().originalBytes();
@@ -302,13 +306,13 @@ TEST(MapEditor, ConvertingOneOfTwoBrushesPreservesOwnerFieldsBeforeWorldspawn) {
         "{\n\"classname\" \"func_wall\"\n\"targetname\" \"wall_a\"\n" + raw + "\n" + raw + "\n}\n" + emptyMap();
     MapDraft draft(MapDocument::parse(source).value());
     auto field = draft.pairId(0, 1);
-    auto one = draft.convertBrush(0, 0, "worldspawn");
+    auto one = gams::fixtures::bindBrush(draft, 0, 0, "worldspawn");
     ASSERT_TRUE(one);
     EXPECT_EQ(one.value(), std::make_pair(1, 0));
     EXPECT_EQ(draft.document().entities().first().brushes.size(), 1);
     EXPECT_EQ(draft.firstValue(0, "targetname"), "wall_a");
     EXPECT_EQ(draft.pairId(0, 1), field);
-    auto two = draft.convertBrush(0, 0, "worldspawn");
+    auto two = gams::fixtures::bindBrush(draft, 0, 0, "worldspawn");
     ASSERT_TRUE(two);
     EXPECT_EQ(two.value(), std::make_pair(1, 1));
     EXPECT_EQ(draft.entityIdAt(0), 1);
@@ -629,6 +633,14 @@ void dragPreview(QWidget* view, QPoint from, QPoint to) {
     QTest::mouseMove(view, to);
     QTest::mouseRelease(view, Qt::LeftButton, {}, to);
 }
+static std::optional<ObjectDistance> measureObjects(const BrushScene& scene, DistanceKey a, DistanceKey b) {
+    QWidget owner;
+    DistanceTool ruler(&owner);
+    ruler.pick(scene, a);
+    ruler.pick(scene, b);
+    return ruler.measurement();
+}
+
 TEST(ObjectDistance, BoxesMeasureBoundaryClearanceInThreeDimensions) {
     MapDraft draft(MapDocument::parse(emptyMap()).value());
     ASSERT_TRUE(draft.addBox({-64,-16,-16},{0,16,16},"GRID"));
@@ -659,8 +671,9 @@ TEST(ObjectDistance, SlopingFacesUseRealGeometryEvenWhenBoundsIntersect) {
     top.vertices = {{0,0,5},{10,0,5},{0,10,5}};
     prism.faces = {bottom,top};
     scene.brushes << prism;
-    // The near corner of the 10-unit marker lies at (8,8), outside the prism.
-    scene.points << ScenePoint{2,{13,13,0},"light"} << ScenePoint{3,{1,2,0},"light"};
+    // Keep the near corner at (8,8), outside the prism, for the current marker size.
+    constexpr float center = 8.f + pointCubeHalfSize;
+    scene.points << ScenePoint{2,{center,center,0},"light"} << ScenePoint{3,{1,2,0},"light"};
     const auto gap = measureObjects(scene,{1,0},{2,-1});
     ASSERT_TRUE(gap);
     EXPECT_NEAR(gap->from.x(),5,1e-5);
@@ -690,7 +703,9 @@ TEST(ObjectDistance, AsymmetricEntityBoundsAndPerspectiveEdgeSnapping) {
     QWidget owner;
     DistanceTool ruler(&owner);
     ruler.begin(scene,{},fgd.value(),models);
-    const auto result = measureObjects(scene,{1,-1},{2,-1},ruler.pointBoxes());
+    ruler.pick(scene, {1,-1});
+    ruler.pick(scene, {2,-1});
+    const auto result = ruler.measurement();
     ASSERT_TRUE(result);
     EXPECT_EQ(result->from.x(),16);
     EXPECT_EQ(result->to.x(),40);
@@ -1020,7 +1035,7 @@ TEST(MapEditor, StrokeExtensionReusesOnlyUnchangedSectionsAcrossBends) {
 TEST(MapEditor, StrokeExtensionKeepsTheSelectedBrushEntityAndLeftEnd) {
     MapDraft draft(MapDocument::parse(emptyMap()).value());
     ASSERT_TRUE(draft.addBox({-40,-8,7},{40,8,31},"BRICK"));
-    const auto converted=draft.convertBrush(draft.entityIdAt(0),0,"func_wall");
+    const auto converted=gams::fixtures::bindBrush(draft, draft.entityIdAt(0),0,"func_wall");
     ASSERT_TRUE(converted);
     const auto [id,index]=converted.value();
     const auto scene=BrushScene::build(draft);
@@ -1547,7 +1562,7 @@ TEST(MapEditor, AssistantStrokeChecksAndReversesPreviewOnlyForSelectedOwner) {
         auto* extend=editor->findChild<QPushButton*>("extendSelectedStroke");
         ASSERT_TRUE(page && xy && extend);
         ASSERT_TRUE(draft.addBox({-64,-32,0},{0,32,64},"GRID"));
-        if (bound) ASSERT_TRUE(draft.convertBrush(0,0,"func_wall"));
+        if (bound) ASSERT_TRUE(gams::fixtures::bindBrush(draft, 0,0,"func_wall"));
         studio->refreshDraft();
         QApplication::processEvents();
         editor->frame();
@@ -1634,7 +1649,7 @@ TEST(MapEditor, AssistantStrokeSeparatesPointEntitiesAndMixedOwners) {
     EXPECT_TRUE(page->toPlainText().contains("请先用选择工具"));
     ASSERT_TRUE(draft.addBox({-96,-32,0},{-48,32,64},"GRID"));
     ASSERT_TRUE(draft.addBox({48,-32,0},{96,32,64},"GRID"));
-    ASSERT_TRUE(draft.convertBrush(0,1,"func_wall"));
+    ASSERT_TRUE(gams::fixtures::bindBrush(draft, 0,1,"func_wall"));
     ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","0 0 0"}}));
     const auto before=draft.document().originalBytes();
     studio->refreshDraft();
@@ -3354,7 +3369,7 @@ TEST(MapEditor, ResegmentReopenedTransformedSpherePreservesOwnerGroupAndOtherBru
     MapDraft seed(MapDocument::parse(emptyMap()).value());
     ASSERT_TRUE(seed.addBox({0,0,0},{32,32,32},"PLAIN"));
     ASSERT_TRUE(seed.addPrimitive(BrushPrimitive::Sphere,{-32,-48,-64},{32,48,64},1,11,"BRICK"));
-    auto binding = seed.convertBrush(0,1,"func_wall");
+    auto binding = gams::fixtures::bindBrush(seed, 0,1,"func_wall");
     ASSERT_TRUE(binding);
     const auto owner = binding.value().first;
     const auto group = QUuid::createUuid();
@@ -3780,7 +3795,7 @@ TEST(MapEditor, SelectedModelAndSpriteArrowsMoveOnlyTheirWorldAxis) {
                 for (int y = center.y()-46; y <= center.y()+46; ++y)
                     for (int x = center.x()-46; x <= center.x()+46; ++x) {
                         const auto radius = QLineF(center,QPoint(x,y)).length();
-                        if (radius > 39 && radius < 45 && image.pixel(x,y) == colors[axis]) return QPoint(x,y);
+                        if (radius > 39 && radius < 45 && image.pixel(QPoint(x,y)*image.devicePixelRatio()) == colors[axis]) return QPoint(x,y);
                     }
                 return QPoint(-1,-1);
             };
@@ -4040,6 +4055,84 @@ TEST(MapEditor, RotateLegacyYawByTypedFractionAndPreserveLinkedSpotlight) {
     EXPECT_EQ(draft.document().originalBytes(),before);
 }
 
+TEST(MapEditor, ScaleHandleOptionDefaultsOffAndIsIndependentOfMoveAxes) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/spr/beacon.spr"),dir.filePath("beacon.spr")));
+    QFile map(dir.filePath("toggle.map"));
+    ASSERT_TRUE(map.open(QIODevice::WriteOnly));
+    map.write(emptyMap()+"{\n\"classname\" \"env_sprite\"\n\"origin\" \"0 0 16\"\n\"model\" \"beacon.spr\"\n\"scale\" \"1.25\"\n}\n");
+    map.close();
+    Window window;
+    window.resize(1480,920);
+    window.show();
+    auto* editor=static_cast<MapEditor*>(window.centralWidget());
+    auto* studio=static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* camera=editor->findChild<QWidget*>("cameraView");
+    auto* options=window.findChild<QAction*>("configureStudio");
+    ASSERT_TRUE(studio && camera && options && studio->openMap(map.fileName()));
+    QApplication::processEvents();
+    auto& draft=*studio->activeDraft();
+    const auto original=draft.document().originalBytes();
+    const auto screenshots=qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    const QString key="editor/render/scaleHandle";
+    QSettings prefs(QSettings::defaultFormat(),QSettings::UserScope,"GAMS","CompilerStudio");
+    bool scale=false, axes=true;
+    auto configure=[&](bool showScale,bool showAxes,bool save) {
+        bool opened=false;
+        QTimer::singleShot(0,&window,[&] {
+            auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(dialog);
+            auto guard=qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            auto* tabs=dialog->findChild<QTabWidget*>("configurationTabs");
+            ASSERT_TRUE(tabs);
+            tabs->setCurrentIndex(2);
+            auto* toggle=tabs->currentWidget()->findChild<QCheckBox*>(key);
+            auto* move=tabs->currentWidget()->findChild<QCheckBox*>("editor/render/moveAxes");
+            ASSERT_TRUE(toggle && move);
+            EXPECT_EQ(toggle->isChecked(),scale);
+            EXPECT_EQ(move->isChecked(),axes);
+            if (!save && !screenshots.isEmpty()) EXPECT_TRUE(dialog->grab().save(screenshots+"/options.png"));
+            toggle->setChecked(showScale);
+            move->setChecked(showAxes);
+            opened=true;
+            if (save) dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+            else dialog->reject();
+        });
+        options->trigger();
+        ASSERT_TRUE(opened);
+        if (save) { scale=showScale; axes=showAxes; }
+        EXPECT_EQ(prefs.value(key,false).toBool(),scale);
+    };
+    auto verify=[&](QString imageName) {
+        editor->locateEntity(1,true);
+        EXPECT_EQ(!previewPixels(camera,qRgb(104,222,220)).isEmpty(),scale);
+        EXPECT_EQ(!previewPixels(camera,qRgb(239,97,97)).isEmpty(),axes);
+        if (!screenshots.isEmpty() && !imageName.isEmpty())
+            EXPECT_TRUE(camera->grab().save(screenshots+"/"+imageName+".png"));
+    };
+    editor->frame();
+    verify("default");
+    configure(true,false,false);
+    verify({});
+    configure(true,false,true);
+    verify("scale-only");
+    const QPoint hit=QPointF(camera->width()*.5+72,camera->height()*.5+72).toPoint();
+    const auto enabled=camera->grab().toImage();
+    ASSERT_EQ(enabled.pixel(hit*enabled.devicePixelRatio()),qRgb(104,222,220));
+    QTest::keyClick(camera,Qt::Key_G);
+    EXPECT_TRUE(previewPixels(camera,qRgb(104,222,220)).isEmpty());
+    QTest::keyClick(camera,Qt::Key_Escape);
+    EXPECT_FALSE(previewPixels(camera,qRgb(104,222,220)).isEmpty());
+    configure(false,true,true);
+    verify({});
+    // Clicking the former square must not leave an invisible scaling hotspot.
+    QTest::mousePress(camera,Qt::LeftButton,{},hit);
+    QTest::mouseMove(camera,hit+QPoint(24,24));
+    QTest::mouseRelease(camera,Qt::LeftButton,{},hit+QPoint(24,24));
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+
 TEST(MapEditor, UniformScaleHandlePreviewsBothAssetsAndWritesOneScaleOnRelease) {
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
@@ -4065,10 +4158,17 @@ TEST(MapEditor, UniformScaleHandlePreviewsBothAssetsAndWritesOneScaleOnRelease) 
     editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(0);
     editor->frame();
     const auto original = draft.document().originalBytes();
+    QSettings scalePrefs(dir.filePath("handles.ini"),QSettings::IniFormat);
     for (int row : {1,2}) {
         SCOPED_TRACE(row);
         const int id = draft.entityIdAt(row);
         const auto origin = draft.firstValue(id,"origin"), angles = draft.firstValue(id,"angles");
+        scalePrefs.remove("editor/render/scaleHandle");
+        editor->restoreConfiguration(scalePrefs);
+        editor->locateEntity(id,true);
+        EXPECT_TRUE(previewPixels(camera,qRgb(104,222,220)).isEmpty());
+        scalePrefs.setValue("editor/render/scaleHandle",true);
+        editor->restoreConfiguration(scalePrefs);
         editor->locateEntity(id,true);
         const QPointF center(camera->width()*.5,camera->height()*.5);
         const auto image = camera->grab().toImage();
@@ -4078,13 +4178,14 @@ TEST(MapEditor, UniformScaleHandlePreviewsBothAssetsAndWritesOneScaleOnRelease) 
                 if (image.pixel(x,y) == qRgb(104,222,220)) handlePixels |= QRect(x,y,1,1);
         ASSERT_FALSE(handlePixels.isEmpty());
         // The square is the outer end of the short diagonal stem.
-        const auto direction = QPointF(handlePixels.center())-center;
+        const auto direction = QPointF(handlePixels.center())/image.devicePixelRatio()-center;
         const QPoint hit = (center+QPointF(direction.x()>0 ? 72 : -72,direction.y()>0 ? 72 : -72)).toPoint();
-        ASSERT_EQ(image.pixel(hit),qRgb(104,222,220));
+        ASSERT_EQ(image.pixel(hit*image.devicePixelRatio()),qRgb(104,222,220));
         const QPoint half(qRound((hit.x()-center.x())*.5),qRound((hit.y()-center.y())*.5));
         auto wireBounds = [&](QWidget* view) {
             QRect bounds;
-            for (int pixel : previewPixels(view)) bounds |= QRect(pixel%view->width(),pixel/view->width(),1,1);
+            const int stride=qRound(view->width()*view->devicePixelRatioF());
+            for (int pixel : previewPixels(view)) bounds |= QRect(pixel%stride,pixel/stride,1,1);
             return bounds;
         };
         const auto rev = draft.revision();
@@ -5151,7 +5252,7 @@ TEST(MapEditor, ImportsPngJpegAndBmpIntoAnUntitledDraft) {
         if (format == "PNG") pixels.setPixel(0, 0, qRgba(0, 0, 0, 0));
         const auto path = tmp.filePath("sample." + format.toLower());
         ASSERT_TRUE(pixels.save(path, format.toLatin1().constData()));
-        const auto saved = w.importTextureImage(path, format, tmp.path());
+        const auto saved = gams::testImport::importTexture(w, path, format);
         ASSERT_TRUE(saved) << saved.error().message.toStdString();
         EXPECT_TRUE(editor->hasMaterial(format == "PNG" ? "{PNG" : format));
         EXPECT_TRUE(studio->draft()->firstValue(0, "wad").contains(QFileInfo(saved.value()).fileName()));
@@ -5184,10 +5285,10 @@ TEST(MapEditor, ImportsImageAndEmbedsUsedTexturesThroughF9) {
     w.show();
     ASSERT_TRUE(w.createProject(p));
     auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
-    auto imported = w.importTextureImage(png, "GAMS_TILE", tmp.path());
+    auto imported = gams::testImport::importTexture(w, png, "GAMS_TILE");
     ASSERT_TRUE(imported) << imported.error().message.toStdString();
     ASSERT_TRUE(QFileInfo::exists(imported.value()));
-    EXPECT_FALSE(w.importTextureImage(png, "GAMS_TILE", tmp.path()));
+    EXPECT_FALSE(gams::testImport::importTexture(w, png, "GAMS_TILE"));
     auto* draft = studio->activeDraft();
     ASSERT_TRUE(draft);
     ASSERT_TRUE(draft->paintFace(0, 0, 5, "GAMS_TILE"));
@@ -5384,7 +5485,7 @@ TEST(MapEditor, F9BuildsExactEditedRoomThroughSelectedBackends) {
     ASSERT_TRUE(turn.value().commit(draft));
     ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Cylinder,{-96,40,0},{-48,88,48},2,8,"GRID"));
     auto pillar=BrushScene::build(draft).brushes.last();
-    auto pillarOwner = draft.convertBrush(pillar.entity, pillar.index, "func_wall");
+    auto pillarOwner = gams::fixtures::bindBrush(draft, pillar.entity, pillar.index, "func_wall");
     ASSERT_TRUE(pillarOwner);
     ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Wedge,{-112,-96,0},{-48,-64,32},2,4,"GRID"));
     studio->refreshDraft();
@@ -5437,7 +5538,7 @@ TEST(MapEditor, F9BuildsExactEditedRoomThroughSelectedBackends) {
     ASSERT_EQ(draft.document().entities()[draft.rowOfEntity(doorId)].brushes.size(),2);
     ASSERT_TRUE(draft.addBox({-52,8,40},{-44,12,48},"GRID"));
     const int switchBrush = int(draft.document().entities().first().brushes.size()) - 1;
-    auto button = draft.convertBrush(0, switchBrush, "func_button");
+    auto button = gams::fixtures::bindBrush(draft, 0, switchBrush, "func_button");
     ASSERT_TRUE(button);
     auto doorName = DoorConnection{button.value().first, doorId}.apply(draft, draft.revision());
     ASSERT_TRUE(doorName);
@@ -6446,7 +6547,7 @@ void verifySlopedSlitF9(const QString& native, bool missingResource, bool chaine
     const auto rows = issues->findItems("洞口坐标", Qt::MatchContains);
     ASSERT_EQ(rows.size(), 1) << w.findChild<QPlainTextEdit*>("console")->toPlainText().toStdString();
     EXPECT_TRUE(rows.first()->text().contains(missingResource ? "估算" : "点文件"));
-    w.findChild<QAction*>("open_compilerStudio")->trigger();
+    w.findChild<QAction*>("showBuildIssues")->trigger();
     issues->scrollToItem(rows.first());
     QApplication::processEvents();
     const QPoint rowCenter = issues->visualItemRect(rows.first()).center();
@@ -6528,7 +6629,7 @@ void openFaceTestRoom(Window& w, const QTemporaryDir& tmp, const QString& name, 
 void inspectFaceIssue(Window& w, QListWidgetItem* item, int brushIndex, const QList<int>& sides,
                       const char* evidenceKey, const std::function<void(QTextCursor)>& repair = {}) {
     auto* issues = w.findChild<QListWidget*>("issues");
-    w.findChild<QAction*>("open_compilerStudio")->trigger();
+    w.findChild<QAction*>("showBuildIssues")->trigger();
     issues->scrollToItem(item);
     QApplication::processEvents();
     const auto center = issues->visualItemRect(item).center();

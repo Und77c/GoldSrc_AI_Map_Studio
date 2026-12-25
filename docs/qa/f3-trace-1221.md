@@ -1,6 +1,6 @@
 # F3 详细记录专项 · 2026-12-22
 
-[Windows x64 测试版](../../build_qa/f3-trace-1221/gams.exe) · [7 项测试](../../build_qa/f3-trace-1221/deps-test.xml) · [计时汇总](../../build_qa/f3-trace-1221/results.txt) · [慢帧和前一项操作](../../build_qa/f3-trace-1221/slow.txt) · [合成场景记录样例](../../build_qa/f3-trace-1221/evidence/trace-20261222-002559-6db1ac87.jsonl)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-f3-trace-1221) · [7 项测试](../../build_qa/f3-trace-1221/deps-test.xml) · [计时汇总](../../build_qa/f3-trace-1221/results.txt) · [慢帧和前一项操作](../../build_qa/f3-trace-1221/slow.txt) · [合成场景记录样例](../../build_qa/f3-trace-1221/evidence/trace-20261222-002559-6db1ac87.jsonl)
 
 ## 怎样使用
 

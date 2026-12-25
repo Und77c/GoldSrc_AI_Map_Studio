@@ -6,7 +6,7 @@
 
 ## 实测
 
-在提交 `3ba57c9` 的工作区保留既有 AGENTS.md 修改。Windows x64、MSVC 2022 19.44、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。仅使用项目合成房间、内存中新增的实体和临时合成 FGD。[测试程序](../../build_qa/entity-graph/gams.exe) 的 SHA256 为 `FBDFCB78948F4879A87B0FD3EF5CE024B3C9F98795517DB6DC9191C0957C6791`。
+在提交 `3ba57c9` 的工作区保留既有 AGENTS.md 修改。Windows x64、MSVC 2022 19.44、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。仅使用项目合成房间、内存中新增的实体和临时合成 FGD。[测试程序（已清理）](refine-1224.md#archive-entity-graph) 的 SHA256 为 `FBDFCB78948F4879A87B0FD3EF5CE024B3C9F98795517DB6DC9191C0957C6791`。
 
 - 100% 缩放下三项全部通过，耗时 1.762 秒。[日志](../../build_qa/entity-graph/tests.log)和 [XML](../../build_qa/entity-graph/tests.xml)。
 - 150% 缩放下相同三项全部通过，耗时 1.899 秒。[日志](../../build_qa/entity-graph/scale150/tests.log)、[XML](../../build_qa/entity-graph/scale150/tests.xml)和[截图](../../build_qa/entity-graph/scale150/entity-graph.png)。查看两张中文截图，示例中的节点、箭头和文字均可辨认。

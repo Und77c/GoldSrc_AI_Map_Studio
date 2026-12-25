@@ -4,7 +4,7 @@
 
 ![合成 BSP 选中 relay 的实测画面](bsp-links.png)
 
-[150% 缩放截图](../../build_qa/bsp-links/final150/links.png) · [测试版 gams.exe](../../build_qa/bsp-links/gams.exe)
+[150% 缩放截图](../../build_qa/bsp-links/final150/links.png) · [测试版 gams.exe（已清理）](refine-1224.md#archive-bsp-links)
 
 参考 [bspguy 的选区与方向判定](https://github.com/wootguy/bspguy/blob/91dd3c93a5f82ee627ec2a2876fecd4e8c1973ef/src/editor/Editor_draw.cpp#L1551-L1660)和[实体目标解析](https://github.com/wootguy/bspguy/blob/91dd3c93a5f82ee627ec2a2876fecd4e8c1973ef/src/bsp/Entity.cpp)。沿用 GAMS 的 MAP 目标线颜色和箭头。BSP 按可定位的实体分组，处理 target、master、killtarget、LaserTarget、LightningStart、LightningEnd、FGD 标注的目标字段及 multi_manager 键名。跳过动态目标、自引用、没有坐标或模型的端点。每个选区上限 8192 条，按视图深度遮挡。
 

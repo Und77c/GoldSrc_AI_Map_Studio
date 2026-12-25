@@ -1,6 +1,6 @@
 # Vulkan 视口空闲降耗与恢复测试
 
-2026-12-23 · [本地测试版](../../build_qa/vk-idle-1223/gams.exe) · [每次测量的结果](../../build_qa/vk-idle-1223/phases.csv) · [10 项专项验证](../../build_qa/vk-idle-1223/targeted.log)
+2026-12-23 · [本地测试版（已清理）](refine-1224.md#archive-vk-idle-1223) · [每次测量的结果](../../build_qa/vk-idle-1223/phases.csv) · [10 项专项验证](../../build_qa/vk-idle-1223/targeted.log)
 
 ## 使用效果
 

@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "core/map_core/entity_link.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
@@ -12,7 +13,7 @@ namespace {
 TEST(EntityLink, GeneratesUnusedNameAndRestoresBothFieldsWithOneUndo) {
     MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(d.addBox({0, 0, 0}, {16, 8, 64}, "DOOR"));
-    auto door = d.convertBrush(0, 0, "func_door");
+    auto door = gams::fixtures::bindBrush(d, 0, 0, "func_door");
     ASSERT_TRUE(door);
     auto button = d.createPoint(
         d.revision(), {{"classname", "trigger_relay"}, {"origin", "-48 0 8"}, {"target", "old_target"}});
@@ -60,10 +61,10 @@ TEST(EntityLink, GeneratesUnusedNameAndRestoresBothFieldsWithOneUndo) {
 TEST(EntityLink, ReusesNamedDoorAndRejectsAmbiguousOrIncompatibleLinks) {
     MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(d.addBox({0, 0, 0}, {16, 16, 32}, "BUTTON"));
-    auto from = d.convertBrush(0, 0, "func_button");
+    auto from = gams::fixtures::bindBrush(d, 0, 0, "func_button");
     ASSERT_TRUE(from);
     ASSERT_TRUE(d.addBox({32, 0, 0}, {64, 16, 64}, "DOOR"));
-    auto to = d.convertBrush(0, 0, "func_door");
+    auto to = gams::fixtures::bindBrush(d, 0, 0, "func_door");
     ASSERT_TRUE(to);
     DoorConnection link{from.value().first, to.value().first};
     ASSERT_TRUE(d.apply(d.revision(), {{PairAction::Append, link.door, 0, "targetname", "MainDoor"}}));
@@ -100,10 +101,10 @@ void checkFourViewLink(const QString& doorClass, const QString& controller = "tr
     auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
     auto& d = *studio->activeDraft();
     ASSERT_TRUE(d.addBox({-64, -16, 0}, {-32, 16, 32}, "BTN"));
-    auto from = d.convertBrush(0, 0, "trigger_multiple");
+    auto from = gams::fixtures::bindBrush(d, 0, 0, "trigger_multiple");
     ASSERT_TRUE(from);
     ASSERT_TRUE(d.addBox({32, -16, 0}, {64, 16, 32}, "DOOR"));
-    auto to = d.convertBrush(0, 0, doorClass);
+    auto to = gams::fixtures::bindBrush(d, 0, 0, doorClass);
     ASSERT_TRUE(to);
     auto pointControl = d.createPoint(d.revision(), {{"classname", controller}, {"origin", "0 0 16"}});
     ASSERT_TRUE(pointControl);
@@ -215,7 +216,7 @@ TEST(EntityLink, AutoSetsEntryDelayAndConnectsToDoorWithoutAnInput) {
     auto point = d.createPoint(d.revision(), {{"classname", "trigger_auto"}, {"origin", "-64 0 16"}});
     ASSERT_TRUE(point);
     ASSERT_TRUE(d.addBox({32, -16, 0}, {64, 16, 32}, "DOOR"));
-    auto door = d.convertBrush(0, 0, "func_door_rotating");
+    auto door = gams::fixtures::bindBrush(d, 0, 0, "func_door_rotating");
     ASSERT_TRUE(door);
     studio->refreshDraft();
     editor->frame();
@@ -315,7 +316,7 @@ TEST(EntityLink, MultisourceConnectsTwoButtonsAndOneDoorInFourViews) {
     QList<int> ids;
     for (int pos : {-96, -32, 96}) {
         ASSERT_TRUE(d.addBox({double(pos - 8), -8, 0}, {double(pos + 8), 8, 32}, "BRUSH"));
-        auto solid = d.convertBrush(0, 0, pos < 0 ? "func_button" : "func_door_rotating");
+        auto solid = gams::fixtures::bindBrush(d, 0, 0, pos < 0 ? "func_button" : "func_door_rotating");
         ASSERT_TRUE(solid);
         ids.append(solid.value().first);
     }
@@ -394,7 +395,7 @@ void checkManagerLinks(const QString& sourceClass, const QString& secondClass = 
             ids.append(point.value());
         } else {
             ASSERT_TRUE(d.addBox({double(x - 8), -8, 0}, {double(x + 8), 8, 32}, "BRUSH"));
-            auto added = d.convertBrush(0, 0, type);
+            auto added = gams::fixtures::bindBrush(d, 0, 0, type);
             ASSERT_TRUE(added);
             ids.append(added.value().first);
         }
@@ -500,7 +501,7 @@ TEST(EntityLink, ManagerPreservesMetadataAndChecksOutputLimitAtomically) {
     auto manager = d.createPoint(d.revision(), {{"classname", "multi_manager"}, {"origin", "1 2 3"}});
     ASSERT_TRUE(manager);
     ASSERT_TRUE(d.addBox({0, 0, 0}, {8, 16, 64}, "DOOR"));
-    auto first = d.convertBrush(0, 0, "func_door");
+    auto first = gams::fixtures::bindBrush(d, 0, 0, "func_door");
     ASSERT_TRUE(first);
     DoorConnection link{manager.value(), first.value().first};
     ASSERT_TRUE(d.apply(d.revision(), {{PairAction::Append, link.door, 0, "targetname", "origin"}}));
@@ -513,7 +514,7 @@ TEST(EntityLink, ManagerPreservesMetadataAndChecksOutputLimitAtomically) {
     ASSERT_TRUE(d.apply(d.revision(), other));
     ASSERT_TRUE(link.apply(d, d.revision(), QStringLiteral("0")));
     ASSERT_TRUE(d.addBox({32, 0, 0}, {40, 16, 64}, "NEW"));
-    auto second = d.convertBrush(0, 0, "func_door_rotating");
+    auto second = gams::fixtures::bindBrush(d, 0, 0, "func_door_rotating");
     ASSERT_TRUE(second);
     const auto before = d.document().originalBytes();
     auto rev = d.revision();

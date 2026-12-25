@@ -360,8 +360,6 @@ void MapEditor::mergeBrushes() {
         hint->setText(result.error().message);
         return;
     }
-    if (operationCompleted)
-        operationCompleted("merge");
     studio.refreshDraft();
     setSelection({result.value()});
 }

@@ -144,6 +144,8 @@ QString doorConnections(const MapDraft& draft, int id, bool upstream);
 
 class AssistantQuestions final : public QDockWidget {
   public:
+    QWidget* mainPage() const { return assistantPage; }
+    void displayPage(QWidget* page);
     enum class SelectionAction { None, Mountains, Bend, Extend, Properties, Link };
     std::function<void(SelectionAction)> runSelectionAction;
     explicit AssistantQuestions(QWidget* parent, std::function<QuestionContext()> capture,
@@ -173,6 +175,7 @@ class AssistantQuestions final : public QDockWidget {
     std::function<TutorialAnswer(const QString&)> checkCarve;
     std::function<TutorialAnswer(const QString&)> checkInterior;
     std::function<QString(const QString&)> openInteriorDemo;
+    std::function<void()> openSelectionCheck;
     std::function<void(int, int)> guidePair;
     std::function<void(int)> locateIssueEntity;
     std::function<void(LessonCourse)> startCourse;
@@ -183,6 +186,7 @@ class AssistantQuestions final : public QDockWidget {
     void closeEvent(QCloseEvent* event) override;
     void hideEvent(QHideEvent* event) override;
   private:
+    QWidget* assistantPage{};
     void setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMenu* courses);
     void refreshMapOptions();
     void showOperationGuide();

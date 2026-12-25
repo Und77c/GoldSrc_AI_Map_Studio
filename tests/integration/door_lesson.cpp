@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/door_lesson.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/map_workspace.h"
@@ -15,10 +16,10 @@ namespace {
 TEST(DoorLesson, ChainSavedConnectionReadsBothEndsAgainAndRejectsDuplicateKeys) {
     MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(d.addBox({0,0,0}, {16,8,64}, "GATE"));
-    const auto gate = d.convertBrush(0,0,"func_door");
+    const auto gate = gams::fixtures::bindBrush(d, 0,0,"func_door");
     ASSERT_TRUE(gate);
     ASSERT_TRUE(d.addBox({32,0,0}, {48,16,16}, "BTN"));
-    const auto button = d.convertBrush(0,0,"func_button");
+    const auto button = gams::fixtures::bindBrush(d, 0,0,"func_button");
     ASSERT_TRUE(button);
     const int a = button.value().first, b = gate.value().first;
     ASSERT_TRUE(d.apply(d.revision(),{{PairAction::Append,a,0,"target","gate"},
@@ -51,10 +52,10 @@ TEST(DoorLesson, ChainSavedConnectionReadsBothEndsAgainAndRejectsDuplicateKeys) 
 TEST(DoorLesson, RepeatedPairsNeedDistinctSelectionsAndCurrentPendingConnection) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({0,0,0}, {16,8,64}, "GATE"));
-    const auto gate = draft.convertBrush(0, 0, "func_door");
+    const auto gate = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
     ASSERT_TRUE(gate);
     ASSERT_TRUE(draft.addBox({32,0,0}, {48,16,16}, "BTN"));
-    const auto button = draft.convertBrush(0, 0, "func_button");
+    const auto button = gams::fixtures::bindBrush(draft, 0, 0, "func_button");
     ASSERT_TRUE(button);
     QWidget owner;
     DoorLesson lesson(&owner, [] {}, {});
@@ -164,10 +165,10 @@ TEST(DoorLesson, FailedCreationAndPreviewRetriesDoNotSurviveCourseChanges) {
 TEST(DoorLesson, DistinguishesReversedSelectionFromMarqueeAndIgnoresStaleResults) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({0,0,0}, {16,8,64}, "DOOR"));
-    const auto door = draft.convertBrush(0, 0, "func_door");
+    const auto door = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
     ASSERT_TRUE(door);
     ASSERT_TRUE(draft.addBox({32,0,0}, {48,16,16}, "BUTTON"));
-    const auto button = draft.convertBrush(0, 0, "func_button");
+    const auto button = gams::fixtures::bindBrush(draft, 0, 0, "func_button");
     ASSERT_TRUE(button);
     QWidget owner;
     DoorLesson lesson(&owner, [] {}, {});
@@ -335,10 +336,10 @@ TEST(DoorLesson, NewPracticeMapFollowsRealPickingBindingLinkUndoAndRedo) {
 TEST(DoorLesson, RejectsAmbiguityAndWarnsBeforeReplacingAnExistingOutput) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({0, 0, 0}, {16, 8, 64}, "DOOR"));
-    auto door = draft.convertBrush(0, 0, "func_door");
+    auto door = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
     ASSERT_TRUE(door);
     ASSERT_TRUE(draft.addBox({32, 0, 0}, {48, 16, 16}, "BUTTON"));
-    auto button = draft.convertBrush(0, 0, "func_button");
+    auto button = gams::fixtures::bindBrush(draft, 0, 0, "func_button");
     ASSERT_TRUE(button);
     const int a = button.value().first, b = door.value().first;
     ASSERT_TRUE(draft.apply(draft.revision(), {{PairAction::Append, a, 0, "target", "old"},

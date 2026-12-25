@@ -74,9 +74,7 @@ static QVector3D modelRotation(const QString& rotation, const QString& angle, bo
     if (angles.size() != 3) return {0,0,angle.toFloat()};
     return {angles[2].toFloat(), (invertPitch ? -1 : 1)*angles[0].toFloat(), angles[1].toFloat()};
 }
-QVector3D MapModels::rotationXYZ(const MapDraft& draft, int entity) const {
-    return modelRotation(draft.firstValue(entity, "angles"), draft.firstValue(entity, "angle"), invertPitch);
-}
+
 void MapModels::preloadFgdAssets(const QStringList& fgdFiles) {
     bundledModels.clear();
     bundledSprites.clear();
@@ -109,6 +107,27 @@ void MapModels::preloadFgdAssets(const QStringList& fgdFiles) {
 
 MapModels::~MapModels() {
     localFgdAssets.cancel();
+}
+
+std::unique_ptr<MapModels> MapModels::copyForMovement() const {
+    // Share the immutable assets, never the editor's cancellable loading job.
+    auto models = std::make_unique<MapModels>();
+    models->instances = instances;
+    models->sprites = sprites;
+    models->markers = markers;
+    models->timelines = timelines;
+    models->animatedSprites = animatedSprites;
+    models->invertPitch = invertPitch;
+    models->editorIcons = editorIcons;
+    return models;
+}
+
+void MapModels::placeModel(int id, QVector3D position) {
+    const int index = instances.indexOf(id);
+    if (index < 0) return;
+    auto& model = instances.items[index];
+    model.transform.setColumn(3,QVector4D(position,1));
+    model.gridPose.reset();
 }
 
 QFuture<FgdAssetCache> MapModels::preloadLocalFgdAssets(const FgdCatalog& catalog) {

@@ -55,7 +55,9 @@ class WalkLighting {
         float u0, v0, us, vs;
         int x, y;
     };
-    bool bakePreview(const BrushScene&, WalkLightmap& atlas, std::vector<AtlasTile>& tiles);
+    // True requests another event-loop turn. Only complete atlases may be uploaded.
+    bool advancePreview(const BrushScene&, qsizetype maxTexels);
+    bool bakePreview(const BrushScene&, WalkLightmap& atlas, std::vector<AtlasTile>& tiles, qsizetype maxTexels = 2048 * 4096);
     const WalkLightmap* cachedLightmap(const SceneBrush&, int faceIndex);
     const WalkLightmap* surface(const SceneBrush&, int faceIndex, int axis);
     struct SurfaceRequest {
@@ -111,6 +113,17 @@ class WalkLighting {
     std::array<qsizetype,2> nextBrush{};
     std::deque<FaceKey> prepared;
     Shadows shadowMode;
+    struct PreviewBake {
+        QList<SceneBrush> brushes;
+        quint64 revision{};
+        WalkLightmap atlas;
+        std::vector<AtlasTile> tiles;
+        qsizetype brush{};
+        int face{};
+        size_t next{};
+    };
+    std::unique_ptr<PreviewBake> baking;
+    bool fillPreview(const BrushScene&, WalkLightmap&, std::vector<AtlasTile>&, qsizetype, PreviewBake*);
     std::unique_ptr<VulkanShadows> hardware;
     QList<Source> sources;
     QList<SceneBrush> occluders;

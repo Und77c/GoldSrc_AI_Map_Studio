@@ -1,6 +1,6 @@
 # Game Preview 与 Qt–Godot IPC v1
 
-本页为 P3 协议草案。现有 [IPC 预留说明](../../services/ipc/README.md) 只约定 BSP 的只读路径、哈希、版本与请求 ID。P3 由 Qt 显式启动独立 Godot 4.x 子进程并提供预览窗口，进程内渲染和输入循环由 Godot 管理；关闭该窗口释放快照租约，Qt 文档会话继续工作。
+本页为 P3 协议草案。现有 IPC 预留说明（历史路径 services/ipc/README.md，Git 版本 7db42e6） 只约定 BSP 的只读路径、哈希、版本与请求 ID。P3 由 Qt 显式启动独立 Godot 4.x 子进程并提供预览窗口，进程内渲染和输入循环由 Godot 管理；关闭该窗口释放快照租约，Qt 文档会话继续工作。
 
 ## 两种地图来源，两种显示模式
 

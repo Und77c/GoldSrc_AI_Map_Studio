@@ -20,7 +20,10 @@ TEST(WadBrowser, MainWindowFiltersConflictsAndInspectsStoredPixels) {
     gams::Window w;
     w.resize(1260, 770);
     w.show();
-    w.findChild<QAction*>("open_wadBrowser")->trigger();
+    w.findChild<QAction*>("open_resourceBrowser")->trigger();
+    auto* tabs = w.findChild<QTabWidget*>("resourceTabs");
+    ASSERT_TRUE(tabs);
+    tabs->setCurrentWidget(w.findChild<QWidget*>("wadBrowser"));
     auto* browser = dynamic_cast<gams::WadBrowser*>(w.findChild<QWidget*>("wadBrowser"));
     ASSERT_TRUE(browser);
     ASSERT_TRUE(browser->openWads({sample("workshop.wad"), sample("alternate.wad"), sample("sdk_tile.wad")}));

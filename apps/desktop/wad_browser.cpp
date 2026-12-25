@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "wad_browser.h"
+#include "editor_materials.h"
 #include "zhlt_texture_help.h"
 #include "user_preferences.h"
 #include "core/wad_core/archive.h"
@@ -190,7 +191,7 @@ class WadPalette final : public QWidget {
                      QPoint((col + 1) * width() / 32 - 1, (row + 1) * height() / 8 - 1));
     }
 };
-WadBrowser::WadBrowser(QWidget* parent) : QWidget(parent) {
+WadBrowser::WadBrowser(QWidget* parent, const std::function<void()>& reloadMap) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     auto* top = new QHBoxLayout;
     layout->addLayout(top);
@@ -200,6 +201,10 @@ WadBrowser::WadBrowser(QWidget* parent) : QWidget(parent) {
     reload->setObjectName("wadReload");
     top->addWidget(open);
     top->addWidget(reload);
+    followMap = new QPushButton(uiText("返回地图纹理包"));
+    followMap->setObjectName("wadFollowMap");
+    followMap->hide();
+    top->addWidget(followMap);
     filter = new QLineEdit;
     filter->setObjectName("wadFilter");
     filter->setPlaceholderText(uiText("按纹理名称筛选"));
@@ -296,12 +301,13 @@ WadBrowser::WadBrowser(QWidget* parent) : QWidget(parent) {
         if (!paths.isEmpty())
             openWads(paths);
     });
-    connect(reload, &QPushButton::clicked, this, [this] {
+    connect(reload, &QPushButton::clicked, this, [this, reloadMap] {
+        if (followingMap && reloadMap) return reloadMap();
         QStringList paths;
         for (const auto& a : catalog->archives)
             paths << a.path();
         if (!paths.isEmpty())
-            openWads(paths);
+            loadWads(paths, {}, -1, nullptr);
     });
     connect(filter, &QLineEdit::textChanged, this, [this](const QString& pattern) {
         proxy->setFilterFixedString(pattern);
@@ -316,10 +322,35 @@ WadBrowser::WadBrowser(QWidget* parent) : QWidget(parent) {
     selectEntry();
 }
 int WadBrowser::sourceRow() const { return proxy->mapToSource(table->currentIndex()).row(); }
-bool WadBrowser::openWads(const QStringList& paths,const QString& expectedHash,int entry) {
-    if (paths.isEmpty())
-        return false;
-    auto fail = [this](QString msg) {
+void WadBrowser::followMaterials(EditorMaterials& materials) {
+    const auto resume = [this, &materials] {
+        followingMap = true;
+        followMap->hide();
+        loadWads(materials.sourcePaths(), {}, -1, &materials);
+    };
+    connect(&materials, &QAbstractItemModel::modelReset, this, [this, resume] {
+        if (followingMap) resume();
+    });
+    connect(followMap, &QPushButton::clicked, &materials, resume);
+    resume();
+}
+bool WadBrowser::openWads(const QStringList& paths, const QString& expectedHash, int entry) {
+    if (paths.isEmpty() || !loadWads(paths, expectedHash, entry, nullptr)) return false;
+    if (followingMap) {
+        followingMap = false;
+        followMap->show();
+    }
+    return true;
+}
+bool WadBrowser::loadWads(const QStringList& paths, const QString& expectedHash, int entry,
+                          const EditorMaterials* materials) {
+    auto fail = [this, materials](QString msg) {
+        // A failed file-open preserves the previous independent preview. A map
+        // reset must never leave removed textures or their pixel data visible.
+        if (materials) {
+            catalog->replace({});
+            selectEntry();
+        }
         notice->setText(msg);
         notice->show();
         return false;
@@ -328,7 +359,8 @@ bool WadBrowser::openWads(const QStringList& paths,const QString& expectedHash,i
     int rows = 0;
     qint64 budget = wad::maxBytes;
     for (const auto& path : paths) {
-        auto a = wad::Archive::open(path, budget);
+        auto a = materials ? materials->sourceArchive(int(next.size()), budget)
+                           : wad::Archive::open(path, budget);
         if (!a)
             return fail(QFileInfo(path).fileName() + " · " + a.error().message);
         budget -= a.value().byteSize();

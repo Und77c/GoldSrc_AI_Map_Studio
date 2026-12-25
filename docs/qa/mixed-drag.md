@@ -28,7 +28,7 @@
 
 大图第二、三次拖动的第一条移动事件均明显变慢。换回固体仍有这个现象。尚未单独定位绘制、事件队列和缓存更新各自的开销。初测的[常规](../../build_qa/mixed-drag/first.log)与[大图](../../build_qa/mixed-drag/first-large.log)只测按下到第八次移动的合计，分段计时版调整了采样间距，保证第一次移动越过系统起拖阈值，两个版本的数据分开保存。
 
-[相关回归](../../build_qa/mixed-drag/reg.xml) 59 项通过，包含新增常规档。默认禁用的局部计时测试未计入。[日志](../../build_qa/mixed-drag/reg.log)核实旧 OpenGL 配置下 MAP 三维与 F5 均使用 Vulkan。[测试程序](../../build_qa/mixed-drag/gams.exe)与[增量构建日志](../../build_qa/mixed-drag/large-build.log)保留在本地 Git 忽略目录。
+[相关回归](../../build_qa/mixed-drag/reg.xml) 59 项通过，包含新增常规档。默认禁用的局部计时测试未计入。[日志](../../build_qa/mixed-drag/reg.log)核实旧 OpenGL 配置下 MAP 三维与 F5 均使用 Vulkan。[测试程序（已清理）](refine-1224.md#archive-mixed-drag)与[增量构建日志](../../build_qa/mixed-drag/large-build.log)保留在本地 Git 忽略目录。
 
 未验证混合选区在上一次后台提交结束前抢接下一次拖动、混合伸缩、真实地图、x86、BSP 或发布包。无加速估算，未运行游戏或 HLDS，未打包。
 

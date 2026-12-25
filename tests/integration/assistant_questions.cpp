@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/assistant_questions.h"
 #include "apps/desktop/door_lesson.h"
 #include "apps/desktop/map_editor.h"
@@ -1723,10 +1724,10 @@ TEST(AssistantQuestions, DistinguishesRawFieldsFromDefaultsAndFollowsSubject) {
 TEST(AssistantQuestions, ChecksOnlyDirectUnambiguousDoorLinks) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({0, 0, 0}, {16, 8, 64}, "DOOR"));
-    auto door = draft.convertBrush(0, 0, "func_door");
+    auto door = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
     ASSERT_TRUE(door);
     ASSERT_TRUE(draft.addBox({32, 0, 0}, {48, 16, 16}, "BUTTON"));
-    auto button = draft.convertBrush(0, 0, "func_button");
+    auto button = gams::fixtures::bindBrush(draft, 0, 0, "func_button");
     ASSERT_TRUE(button);
     const int a = button.value().first, b = door.value().first;
     QuestionContext c{&draft, nullptr, a};
@@ -2837,8 +2838,8 @@ TEST(MapAssistant, SelectionActionSwitchesBetweenExtensionBendAndEntityLink) {
     QTest::keyClick(top, Qt::Key_Escape);
     ASSERT_TRUE(editor->pendingCurveBrushes().value().isEmpty());
     editor->locateEntity(-1,false);
-    auto from = d.convertBrush(0,0,"func_button");
-    auto to = d.convertBrush(0,0,"func_door");
+    auto from = gams::fixtures::bindBrush(d, 0,0,"func_button");
+    auto to = gams::fixtures::bindBrush(d, 0,0,"func_door");
     ASSERT_TRUE(from && to);
     studio->refreshDraft();
     const auto bytes = d.document().originalBytes();
@@ -3045,6 +3046,39 @@ TEST(AssistantQuestions, RightSideStartsOfflineAndReopensWithEnabledChat) {
     EXPECT_EQ(window->findChildren<QDockWidget*>("assistantQuestions").size(), 1);
     EXPECT_EQ(window->dockWidgetArea(dock), Qt::RightDockWidgetArea);
     EXPECT_EQ(window->window()->focusWidget(), field);
+}
+
+TEST(AssistantQuestions, LearningAndChecksShareTheAssistantDock) {
+    MapWorkspace workspace;
+    workspace.resize(1440, 900);
+    workspace.show();
+    auto* window = workspace.activeDocument();
+    QApplication::processEvents();
+    window->findChild<QAction*>("openQuestions")->trigger();
+    auto* dock = window->findChild<QDockWidget*>("assistantQuestions");
+    ASSERT_TRUE(dock && dock->isVisible());
+    auto* tabs = dock->findChild<QTabBar*>("mapSections");
+    ASSERT_TRUE(tabs);
+    tabs->setCurrentIndex(1);
+    auto* check = dock->findChild<QPushButton*>("mapIssues");
+    ASSERT_TRUE(check && check->isVisible());
+    check->click();
+    auto* back = dock->findChild<QPushButton*>("tutorAsk");
+    ASSERT_TRUE(back && back->isVisible());
+    EXPECT_FALSE(tabs->isVisible());
+    back->click();
+    ASSERT_TRUE(tabs->isVisible());
+    tabs->setCurrentIndex(2);
+    auto* lesson = dock->findChild<QPushButton*>("mapLesson");
+    EXPECT_FALSE(dock->findChild<QPushButton*>("questionsLesson"));
+    EXPECT_FALSE(dock->findChild<QPushButton*>("questionsCheck"));
+    EXPECT_FALSE(dock->findChild<QPushButton*>("questionBeginner")->isVisible());
+    auto* beginner = dock->findChild<QPushButton*>("mapBeginner");
+    ASSERT_TRUE(lesson && lesson->isVisible() && beginner && beginner->isVisible() && beginner->isEnabled());
+    lesson->click();
+    auto* practice = window->findChild<QDialog*>("doorLesson");
+    ASSERT_TRUE(practice && practice->isVisible());
+    practice->close();
 }
 
 TEST(AssistantQuestions, SelectedPracticeButtonIntroducesItselfAndAcceptsFollowups) {
@@ -3271,7 +3305,8 @@ TEST(AssistantQuestions, EditorSelectionGuardAndLessonEntryRemainReadOnly) {
     EXPECT_TRUE(page->toPlainText().contains("<b>") && page->toPlainText().contains("环境音"));
     dialog->findChild<QPushButton*>("clearQuestions")->click();
     EXPECT_FALSE(page->toPlainText().contains("环境音"));
-    dialog->findChild<QPushButton*>("questionsLesson")->click();
+    dialog->findChild<QTabBar*>("mapSections")->setCurrentIndex(2);
+    dialog->findChild<QPushButton*>("mapLesson")->click();
     auto* pause = window.findChild<QPushButton*>("lessonPause");
     ASSERT_TRUE(pause);
     pause->click();

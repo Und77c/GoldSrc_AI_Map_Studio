@@ -4,6 +4,21 @@
 #include <QtEndian>
 #include <gtest/gtest.h>
 using namespace gams;
+TEST(Adapter, StageToolKeepsDefaultAndSharesCancellationWithOverrides) {
+    MockAdapter main;
+    main.architecture = ToolArchitecture::X64;
+    const QMap<Stage, StageBackend> overrides{{Stage::VIS, {Family::SDHLT, "custom"}}};
+    const StageTool ordinary(main, Stage::BSP, "base", overrides, {});
+    EXPECT_EQ(&ordinary.backend, &main);
+    EXPECT_EQ(ordinary.directory, "base");
+    EXPECT_EQ(ordinary.backend.architecture, ToolArchitecture::X64);
+    const StageTool custom(main, Stage::VIS, "base", overrides, {});
+    EXPECT_EQ(custom.backend.family(), Family::SDHLT);
+    EXPECT_EQ(custom.directory, "custom");
+    EXPECT_FALSE(custom.backend.isCancelled());
+    main.cancel();
+    EXPECT_TRUE(custom.backend.isCancelled());
+}
 TEST(Adapter, WindowsArchitectureSelectsActualStageBinary) {
     QTemporaryDir package;
     ASSERT_TRUE(QDir(package.path()).mkpath("tools/Win64"));
@@ -135,7 +150,7 @@ TEST(Adapter, FamilyVersionAndStageCapabilities) {
     EXPECT_FALSE(hl.buildCommand(p, o, false));
     o.fullVis = false;
     o.threads = 2;
-    EXPECT_EQ(hl.getCapabilities(p), QStringList({"-threads"}));
+    EXPECT_EQ(p.flags, QStringList({"-threads"}));
     EXPECT_EQ(hl.buildCommand(p, o, false).value().args, QStringList({"-threads", "2", "level"}));
 }
 TEST(Adapter, FastVisRequiresVerifiedSwitchAndExcludesFullVis) {

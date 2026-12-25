@@ -1,6 +1,7 @@
 #include "entity_browser.h"
 #include "bsp_assets.h"
 #include "bsp_page.h"
+#include "bsp_data.h"
 #include "bsp_report.h"
 #include "bsp_transfer.h"
 #include "bsp_view.h"
@@ -598,6 +599,21 @@ BspPage::BspPage(const QString& file, const BspSource& source, const BspProfile&
             [this] { window()->setWindowState(window()->windowState() ^ Qt::WindowFullScreen); });
     windowMenu->addAction(dock->toggle);
     windowMenu->addAction(graph);
+    auto* data = new QDockWidget(uiText("BSP 数据"), this);
+    data->setObjectName("bspDataDock");
+    data->setFeatures(QDockWidget::DockWidgetClosable);
+    auto* rows = new QTableWidget;
+    initBspTable(*rows, "bspLumpRows");
+    fillBspTable(*rows, source.lumpRows);
+    rows->horizontalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    rows->horizontalHeader()->setStretchLastSection(true);
+    data->setWidget(rows);
+    addDockWidget(Qt::RightDockWidgetArea, data);
+    data->hide();
+    auto* toggleData = data->toggleViewAction();
+    toggleData->setObjectName("toggleBspData");
+    toolbar->addAction(toggleData);
+    windowMenu->addAction(toggleData);
     windowMenu->addAction(toolbar->toggleViewAction());
     fly->setToolTip(uiText("WASD 移动，Q 降 E 升，Shift 加速，右键拖动转向，滚轮前后移动，Esc 退出自由浏览。"));
     connect(fly, &QPushButton::toggled, perspective, &BspView::setFreeFlight);
@@ -646,6 +662,7 @@ void BspPage::setCompact(bool enabled) {
         normalLayout = saveState();
         perspective->findChild<QDockWidget*>("bspEntitiesDock")->hide();
         findChild<QToolBar*>("bspViewTools")->hide();
+        findChild<QDockWidget*>("bspDataDock")->hide();
         perspective->setFocus();
     } else if (!enabled && !normalLayout.isEmpty()) {
         restoreState(normalLayout);

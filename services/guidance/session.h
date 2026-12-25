@@ -47,7 +47,6 @@ class Session {
     int matchingAttempts() const;
     // Hash the identity and the relevant field separately. Never keep a copy of draft text.
     using Clock = std::chrono::steady_clock;
-    void trackIssue(size_t key, size_t value, Clock::time_point now = Clock::now());
     void trackPlacement(Skill skill, int entity, size_t key, size_t value, Clock::time_point now = Clock::now());
     // Call only after a positive, per-object check in the next draft revision.
     void confirmPlacement(Skill skill, int entity, size_t value);

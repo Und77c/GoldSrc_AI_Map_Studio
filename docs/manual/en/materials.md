@@ -21,15 +21,15 @@ For example, put `demo.rmf` beside `art.wad`, with models under `demo/models/` a
 
 ## Browse models, sprites and sounds
 
-Open View → Map Asset Manager. Choose Add Directory and select a root containing `models`, `sprites` or `sound`. Filter the file list and select an item to see its available actions.
+Open View → Map Asset Index. Choose Add Directory and select a root containing `models`, `sprites` or `sound`. Filter the file list and select an item to see its available actions.
 
 Paste an indexed file path to select it. Click Show in folder or double-click the path column to select the file in Windows Explorer. Copy path copies the selected candidate's full path. Textures point to their WAD. Open in browser expands the file tree for models, sprites and sounds. If the scan exceeds 2 GiB, files marked Path only are read when opened.
 
-| Page under Tools → Assets and Preview | Use |
+| Page under Tools | Use |
 | --- | --- |
-| Asset Manager | Filter project assets by directory or type and find their locations |
+| Asset Index | Filter project assets by directory or type and find their locations |
 | Resource Browser → Model · MDL | Inspect a model and its animations |
-| WAD Browser | Browse textures inside a WAD |
+| Resource Browser → WAD Textures | Browse textures inside a WAD |
 | Resource Browser → Sprites · SPR | View frames and animation |
 | Resource Browser → Sounds · WAV | Inspect the waveform, duration, sample rate and loop point |
 | Resource Browser → Skyboxes | Inspect the six faces in `gfx/env` |
@@ -54,13 +54,13 @@ For example, searching for `WALL` and replacing it with `TRIM` can turn `WALL_A`
 
 ## Sprite preview messages
 
-Open an SPR in Object Properties or Tools → Assets and Preview → Resource Browser → Sprites. A file named `.spr` that contains an IDST v10 model opens as a model. Drag to rotate and scroll to zoom. Open a regular sprite to resume frame playback.
+Open an SPR in Object Properties or Tools → Resource Browser → Sprites. A file named `.spr` that contains an IDST v10 model opens as a model. Drag to rotate and scroll to zoom. Open a regular sprite to resume frame playback.
 
 Extra bytes after the last frame are ignored in the preview. The original stays unchanged. Truncated data, invalid indices and invalid frame sizes still cause errors. Placement and build checks can reject files that the preview can display.
 
 ## Loop ambient sound
 
-1. Choose Tools → Assets and Preview → Resource Browser → Sounds → **Open WAV…**, or double-click a WAV in Asset Manager. Click another file in the left pane to switch tracks.
+1. Choose Tools → Resource Browser → Sounds → **Open WAV…**, or double-click a WAV in Asset Index. Click another file in the left pane to switch tracks.
 2. Choose **Loop from start**, then **Play**. The white line follows playback. The yellow line marks where playback resumes at the end. To keep an intro, click the waveform and choose **Use playhead**, or enter a sample frame number.
 3. **Loop preview** only controls playback. **Save looped copy…** writes the cue to a new WAV. It updates only the first cue, preserving any others. It leaves existing files and the map unchanged.
 4. For `sound/ambience/wind_loop.wav`, set the `ambient_generic` field `message` to `ambience/wind_loop.wav`. Clear flag 32 (**Not Toggled**, called **Is NOT Looped** in some FGDs). Refresh the asset index to see the new file.

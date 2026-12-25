@@ -488,30 +488,6 @@ Result<bool> MapDraft::paintFacesWithWadField(quint64 expected, const QList<Surf
     publish(std::move(staged->current_), staged->nextId_, "edit_brush");
     return true;
 }
-Result<int> MapDraft::replaceTexture(quint64 expectedRevision, const QString& from, const QString& to) {
-    if (!validBrushTexture(from) || !validBrushTexture(to))
-        return invalid("请填写有效的原纹理名和新纹理名。");
-    QList<SurfaceEdit> edits;
-    const auto& entities = document().entities();
-    for (int row = 0; row < entities.size(); ++row) {
-        const auto& brushes = entities[row].brushes;
-        for (int b = 0; b < brushes.size(); ++b)
-            for (int f = 0; f < brushes[b].faces.size(); ++f) {
-                const auto name = display(brushes[b].faces[f].texture);
-                if (name != to && name.compare(from, Qt::CaseInsensitive) == 0)
-                    edits.append({{entityIdAt(row), b, f}, to, {}});
-            }
-    }
-    auto result = paintFaces(expectedRevision, edits);
-    if (!result) return result.error();
-    return int(edits.size());
-}
-Result<std::pair<int, int>> MapDraft::convertBrush(int id, int index, const QString& dest) {
-    auto result = convertBrushes({{id, index}}, dest);
-    if (!result)
-        return result.error();
-    return *result.value().cbegin();
-}
 Result<BrushKeys> MapDraft::convertBrushes(const BrushKeys& selected, const QString& dest) {
     if (rootLocked_ || selected.isEmpty())
         return invalid("请选择可编辑的固体。");
@@ -659,44 +635,6 @@ Result<bool> MapDraft::removeBrush(int entityId, int index) {
     if (index < 0)
         return invalid("请选择一个固体。");
     return patchBrush(entityId, index, {});
-}
-Result<bool> MapDraft::moveBrush(int id, int index, const Point& delta) {
-    return transformBrush(id, index, {0, 0, 0}, {1, 1, 1}, delta);
-}
-Result<bool> MapDraft::transformBrush(int id, int index, const Point& anchor, const Point& scale,
-                                      const Point& delta, const QString& newTexture) {
-    if (!newTexture.isEmpty() && !validBrushTexture(newTexture))
-        return invalid("纹理名无效。");
-    for (const auto factor : scale)
-        if (!std::isfinite(factor) || factor <= 0)
-            return invalid("尺寸必须为正数。");
-    int row = rowOfEntity(id);
-    if (!editable(id) || index < 0 || index >= document().entities()[row].brushes.size())
-        return invalid("请选择一个固体。");
-    const auto& brush = document().entities()[row].brushes[index];
-    if (brush.region != MapRegion::Known)
-        return invalid("无法移动未解析的固体。");
-    auto bytes = document().view(brush.span).toByteArray();
-    for (auto it = brush.faces.crbegin(); it != brush.faces.crend(); ++it) {
-        if (!newTexture.isEmpty())
-            bytes.replace(it->texture.begin - brush.span.begin, it->texture.end - it->texture.begin,
-                          newTexture.toLatin1());
-        auto start = it->span.begin - brush.span.begin;
-        for (auto p : it->points) {
-            for (int axis = 0; axis < 3; ++axis) {
-                p[axis] = anchor[axis] + (p[axis] - anchor[axis]) * scale[axis] + delta[axis];
-                if (!std::isfinite(p[axis]) || std::abs(p[axis]) > 32769)
-                    return invalid("移动超出了坐标范围。");
-            }
-            const auto a = bytes.indexOf('(', start), b = bytes.indexOf(')', a);
-            if (a < 0 || b < a)
-                return invalid("面坐标无效。");
-            const auto replacement = point(p);
-            bytes.replace(a, b - a + 1, replacement);
-            start = a + replacement.size();
-        }
-    }
-    return patchBrush(id, index, bytes);
 }
 Result<bool> MapDraft::patchBrush(int id, int index, const QByteArray& replacement, int extraBrushes, int replaceCount) {
     if (!editable(id))

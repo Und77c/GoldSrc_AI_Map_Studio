@@ -25,8 +25,8 @@ QString MapEditor::groupDisplayName(const QString& name) {
     return name;
 }
 BrushKeys MapEditor::regionMembers() const {
+    if (!regionPoints.isEmpty()) return regionRenderKeys;
     auto members = solids;
-    for (int id : regionPoints) members.insert({id, -1});
     const auto* d = studio.activeDraft();
     if (solids.isEmpty() && entity >= 0 && d && d->editable(entity) &&
         d->document().entities().at(d->rowOfEntity(entity)).brushes.isEmpty() &&

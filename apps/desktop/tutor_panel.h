@@ -1,6 +1,6 @@
 #pragma once
 #include "services/inspector/inspector.h"
-#include <QDockWidget>
+#include <QWidget>
 #include <functional>
 
 class QComboBox;
@@ -25,6 +25,7 @@ struct TutorReport {
     QList<TutorFinding> rows;
     QString notice;
     bool inspected{};
+    void sortByLevel();
 };
 TutorReport checkDoorLinks(const MapDraft& draft);
 TutorReport checkTutorSelection(const MapDraft& draft, const QList<int>& ids, const inspector::Inputs& inputs,
@@ -37,11 +38,12 @@ struct TutorContext {
     const FirstMapProgress* room{};
 };
 class EntityStudio;
-class TutorPanel final : public QDockWidget {
+class TutorPanel final : public QWidget {
   public:
     TutorPanel(QWidget* parent, EntityStudio& studio, std::function<TutorContext()> read,
                std::function<void(int)> locate);
     void sync(bool force = false);
+    void inspectSelection() { run(false); }
     std::function<void(int, int)> guidePair;
   protected:
     void hideEvent(QHideEvent* event) override;
@@ -58,7 +60,7 @@ class TutorPanel final : public QDockWidget {
     QLabel *context, *summary;
     QListWidget* results;
     QTextBrowser* description;
-    QPushButton *checkSelected, *checkDoors, *go, *goRelated, *coach;
+    QPushButton *checkSelected, *inspectDetails, *checkDoors, *go, *goRelated, *coach;
     QComboBox* related;
     QUuid document;
     quint64 revision{};

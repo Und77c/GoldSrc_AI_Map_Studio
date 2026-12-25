@@ -56,6 +56,23 @@ bool wait(Window& w) {
     }
     return !w.busy();
 }
+void probeConfiguredTools(Window& window, QString& report) {
+    QTimer::singleShot(0, &window, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto dismiss = qScopeGuard([&] { d->reject(); });
+        EXPECT_EQ(d->findChild<QPushButton*>("updateBundledCompilers")->text(), "在线更新编译器…");
+        EXPECT_EQ(d->findChild<QPushButton*>("updateCompiler")->text(), "选择本地编译器…");
+        auto* probe = d->findChild<QPushButton*>("probeConfiguredCompilers");
+        auto* results = d->findChild<QPlainTextEdit*>("configurationProbeResults");
+        ASSERT_TRUE(probe && probe->isVisible() && results);
+        probe->click();
+        ASSERT_TRUE(wait(window));
+        report = results->toPlainText();
+    });
+    window.findChild<QAction*>("configureCompiler")->trigger();
+    ASSERT_FALSE(report.isEmpty());
+}
 } // namespace
 TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
     Window window;
@@ -87,8 +104,7 @@ TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
         EXPECT_TRUE(map->isVisible() && bar->isVisible());
     };
     const QMap<QString, QStringList> groups{
-        {"编译与检查", {"编译工作台", "编译历史", "编译日志", "BSP 检查器", "检查报告"}},
-        {"资源与预览", {"资源管理器", "资源浏览器", "WAD 浏览器"}}};
+        {"编译与检查", {"编译历史", "检查报告"}}};
     for (auto* action : menu->actions()) {
         if (action->menu()) {
             QStringList entries;
@@ -101,26 +117,63 @@ TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
             check(action);
         }
     }
-    ASSERT_EQ(opened.size(), 11);
+    ASSERT_EQ(opened.size(), 4);
+    for (auto* id : {"open_console", "open_wadBrowser", "open_projectExplorer", "open_mapStudio", "open_toolDetection"})
+        EXPECT_FALSE(window.findChild<QAction*>(id)) << id;
+    auto* dock = window.findChild<QDockWidget*>("editorMessages");
+    ASSERT_TRUE(dock);
+    EXPECT_EQ(dock->widget(), window.findChild<QPlainTextEdit*>("console"));
     for (auto* dialog : opened) EXPECT_TRUE(dialog->isVisible());
-    auto* info = window.findChild<QPlainTextEdit*>("toolInfo");
     auto* issues = window.findChild<QListWidget*>("issues");
-    ASSERT_TRUE(info && issues);
-    EXPECT_GT(info->viewport()->height(), 60);
-    EXPECT_GT(issues->viewport()->height(), 60);
+    ASSERT_TRUE(issues);
     auto* last = opened.last();
     ASSERT_TRUE(QTest::qWaitFor([&] { return QApplication::activeWindow() == last; }));
     QTest::keyClick(last, Qt::Key_F2);
     EXPECT_TRUE(last->isHidden());
     EXPECT_TRUE(map->isVisible());
+    window.findChild<QAction*>("showBuildIssues")->trigger();
+    EXPECT_TRUE(issues->isVisible());
+    EXPECT_GT(issues->viewport()->height(), 60);
+    EXPECT_TRUE(opened.contains(issues->window()));
     const auto screenshots = qEnvironmentVariable("GAMS_TOOL_PAGE_SCREENSHOTS");
     if (!screenshots.isEmpty()) {
-        EXPECT_TRUE(info->window()->grab().save(QDir(screenshots).filePath("tool-detection.png")));
-        EXPECT_TRUE(issues->window()->grab().save(QDir(screenshots).filePath("compiler-studio.png")));
+        EXPECT_TRUE(issues->window()->grab().save(QDir(screenshots).filePath("build-diagnostics.png")));
         auto* studio = window.findChild<QWidget*>("mapStudio");
         EXPECT_TRUE(studio->window()->grab().save(QDir(screenshots).filePath("entity-studio.png")));
     }
 }
+TEST(Desktop, CompilerConfigurationProbesPendingSelectionWithoutSaving) {
+    Window window;
+    window.show();
+    auto* original = window.findChild<QLineEdit*>("toolDir");
+    const auto before = original->text();
+    bool visited = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto dismiss = qScopeGuard([&] { d->reject(); });
+        visited = true;
+        d->findChild<QComboBox*>("configurationMainFamily")->setCurrentIndex(int(Family::Mock));
+        d->findChild<QLineEdit*>("configurationToolDirectory")->setText(MOCK_DIR);
+        auto* probe = d->findChild<QPushButton*>("probeConfiguredCompilers");
+        auto* results = d->findChild<QPlainTextEdit*>("configurationProbeResults");
+        ASSERT_TRUE(probe && probe->isVisible() && results);
+        probe->click();
+        ASSERT_TRUE(wait(window));
+        EXPECT_TRUE(probe->isEnabled());
+        for (auto name : {"gams_mock_csg", "gams_mock_bsp", "gams_mock_vis", "gams_mock_rad"})
+            EXPECT_TRUE(results->toPlainText().contains(name)) << results->toPlainText().toStdString();
+        probe->click();
+        d->findChild<QLineEdit*>("configurationToolDirectory")->clear();
+        ASSERT_TRUE(wait(window));
+        EXPECT_FALSE(results->toPlainText().contains("gams_mock_csg"));
+        EXPECT_TRUE(results->toPlainText().contains("重新检测"));
+    });
+    window.findChild<QAction*>("configureCompiler")->trigger();
+    EXPECT_TRUE(visited);
+    EXPECT_EQ(original->text(), before);
+}
+
 TEST(Desktop, AutosaveAndViewportPreferencesApplyAndCancel) {
     QTemporaryDir dir;
     Window w;
@@ -287,7 +340,7 @@ TEST(Desktop, FgdAssetReportUsesCompletedPreloadResultsAndFiltersMissingFiles) {
         filter->setCurrentText("未找到");
         EXPECT_FALSE(table->isRowHidden(missing));
         EXPECT_TRUE(table->isRowHidden(local) && table->isRowHidden(bundled) && table->isRowHidden(failed));
-        studio->clearFgd();
+        ASSERT_TRUE(studio->importFgds({}));
         ASSERT_TRUE(QTest::qWaitFor([&] { return table->rowCount() == 0 && summary->text().contains("没有"); }, 5000));
     });
     action->trigger();
@@ -424,7 +477,7 @@ TEST(Desktop, ObjectPickerTracksActivePointDefinitions) {
     ASSERT_TRUE(studio->importFgd(extra));
     EXPECT_EQ(picker->count(), 0);
     EXPECT_FALSE(picker->isEnabled());
-    studio->clearFgd();
+    ASSERT_TRUE(studio->importFgds({}));
     EXPECT_TRUE(picker->isEnabled());
     EXPECT_EQ(picker->currentText(), "info_player_start");
     EXPECT_EQ(picker->findText("env_sprite"), -1);
@@ -740,9 +793,8 @@ TEST(Desktop, HltoolsX64SelectionSurvivesRestartAndProbesAllStages) {
     });
     window.findChild<QAction*>("configureCompiler")->trigger();
     Window restored;
-    restored.probe();
-    ASSERT_TRUE(wait(restored));
-    const auto report = restored.findChild<QPlainTextEdit*>("toolInfo")->toPlainText();
+    QString report;
+    ASSERT_NO_FATAL_FAILURE(probeConfiguredTools(restored, report));
     EXPECT_EQ(report.count(QFileInfo(program).canonicalFilePath()), 4) << report.toStdString();
 }
 TEST(Desktop, ChineseFgdEditionPreservesGameSchema) {
@@ -1591,8 +1643,8 @@ TEST(Desktop, RunMapUsesConfiguredProgramsAndOpensFailedStageLogs) {
         EXPECT_EQ(files->findData("VIS.stdout.log"), -1);
     });
     logs->click();
-    w.probe();
-    ASSERT_TRUE(wait(w));
+    QString probeOutput;
+    ASSERT_NO_FATAL_FAILURE(probeConfiguredTools(w, probeOutput));
     EXPECT_EQ(w.findChild<QLabel*>("buildStatus")->text(), "已检测到四个编译阶段");
     // Correct the failed check and update the same named profile in Shift+F9.
     QTimer::singleShot(0, &w, [&] {
@@ -1673,7 +1725,7 @@ TEST(Desktop, CompiledSyntheticRoomDisplaysAndExportsTopTenLightFaces) {
         EXPECT_EQ(cell(i + 1, 2), QString::number(counts[i]));
     }
 
-    auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+    auto* save = window.findChild<QPushButton*>("exportQa");
     ASSERT_TRUE(save && save->isEnabled());
     save->click();
     QDirIterator files(temp.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
@@ -1720,7 +1772,7 @@ TEST(Desktop, TJunctionReportClearsWhenTheSharedMidpointIsAddedToTheLongEdge) {
         const QString expected = "世界面 0 在接点 (32, 0, 0) 存在疑似 T 形接缝";
         EXPECT_EQ(page.count("bsp.t_junction"), split ? 0 : 1);
         EXPECT_EQ(page.contains(expected), !split);
-        auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+        auto* save = window.findChild<QPushButton*>("exportQa");
         ASSERT_TRUE(save && save->isEnabled());
         save->click();
         QDirIterator files(dir.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
@@ -1764,7 +1816,7 @@ TEST(Desktop, FaceGeometryWarningsAppearInTheReportAndClearAfterRepair) {
         EXPECT_EQ(text.count("bsp.face_geometry"), fixed ? 0 : 2);
         EXPECT_EQ(text.contains("BSP 面 1（纹理 STRIPE）的面积为零"), !fixed);
         EXPECT_EQ(text.contains("BSP 面 2（纹理 PANEL）的顶点偏离所属平面，最大距离 4 单位"), !fixed);
-        auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+        auto* save = window.findChild<QPushButton*>("exportQa");
         ASSERT_TRUE(save && save->isEnabled());
         save->click();
         QDirIterator reports(dir.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
@@ -1811,7 +1863,7 @@ TEST(Desktop, SyntheticBspReportsOnlyTheFaceUsingAllFourLightStyles) {
     EXPECT_EQ(styles->cellAt(1, 0).firstCursorPosition().block().text(), "2");
     EXPECT_EQ(styles->cellAt(1, 1).firstCursorPosition().block().text(), "GRID");
     EXPECT_EQ(styles->cellAt(1, 2).firstCursorPosition().block().text(), "0, 32, 7, 63");
-    auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+    auto* save = window.findChild<QPushButton*>("exportQa");
     ASSERT_TRUE(save && save->isEnabled());
     save->click();
     QDirIterator files(root.filePath("build_qa"), {"qa.html"}, QDir::Files, QDirIterator::Subdirectories);
@@ -1861,7 +1913,7 @@ TEST(Desktop, InspectsThreeLeafRankingAndExportsWithAndWithoutVis) {
         } else {
             EXPECT_EQ(ranking, nullptr);
         }
-        auto* save = window.findChild<QWidget*>("qaReport")->findChild<QPushButton*>();
+        auto* save = window.findChild<QPushButton*>("exportQa");
         ASSERT_TRUE(save && save->isEnabled());
         save->click();
         QDirIterator files(dir.filePath("build_qa"), {"qa.json"}, QDir::Files, QDirIterator::Subdirectories);
@@ -1906,8 +1958,8 @@ TEST(Desktop, ProjectProbeBuildInspectHistoryAndDiagnosticNavigation) {
     ASSERT_NE(table, nullptr);
     family->setCurrentIndex(int(Family::Mock));
     dir->setText(MOCK_DIR);
-    w.probe();
-    ASSERT_TRUE(wait(w));
+    QString probeOutput;
+    ASSERT_NO_FATAL_FAILURE(probeConfiguredTools(w, probeOutput));
     EXPECT_EQ(status->text(), "已检测到四个编译阶段");
     auto* buildButton = w.findChild<QPushButton*>("build");
     ASSERT_NE(buildButton, nullptr);
@@ -2369,7 +2421,7 @@ TEST(Desktop, BreakCancelsActiveBuildFromConsole) {
     ASSERT_TRUE(cancel);
     EXPECT_FALSE(cancel->isEnabled());
     auto* console = w.findChild<QPlainTextEdit*>("console");
-    w.findChild<QAction*>("open_console")->trigger();
+    w.findChild<QDockWidget*>("editorMessages")->show();
     console->setFocus();
     w.compile();
     ASSERT_TRUE(QTest::qWaitFor([&] { return console->toPlainText().contains("Starting csg"); }, 10000));
@@ -2961,34 +3013,44 @@ TEST(Desktop, OpensArchivedV1ReportAndNewEntityHistory) {
     EXPECT_TRUE(window.findChild<QLabel*>("entityIdentity")->text().contains(
         report.stats.value("entity_qa").toObject().value("bsp_sha256").toString()));
 }
-TEST(Desktop, InspectAndOpenGodotWindowWithoutProject) {
-    if (!QFileInfo::exists(qEnvironmentVariable("GAMS_GODOT_EXECUTABLE")))
-        GTEST_SKIP() << "Godot executable not configured";
+TEST(Desktop, InspectionSharesReportWithoutLegacyToolWindows) {
     QTemporaryDir dir;
-    const auto path=dir.filePath("preview.bsp");
-    const auto bytes=fixture::bsp();
-    ASSERT_TRUE(writeFile(path,bytes));
+    const auto path = dir.filePath("inspect.bsp");
+    const auto bytes = fixture::bsp();
+    ASSERT_TRUE(writeFile(path, bytes));
     Window window;
     window.show();
+    for (auto* id : {"open_compilerStudio", "open_assetManager", "open_bspInspector",
+                     "open3DPreview", "close3DPreview", "previewProgram"})
+        EXPECT_FALSE(window.findChild<QObject*>(id)) << id;
     window.inspect(path);
     ASSERT_TRUE(wait(window));
-    auto* open=window.findChild<QPushButton*>("open3DPreview");
-    auto* close=window.findChild<QPushButton*>("close3DPreview");
-    auto* status=window.findChild<QLabel*>("previewStatus");
-    ASSERT_TRUE(open && close && status);
-    open->click();
-    auto awaitStatus=[&](const QString& prefix){
-        QElapsedTimer t;t.start();
-        while (!status->text().startsWith(prefix) && t.elapsed()<15000) QTest::qWait(20);
-        return status->text().startsWith(prefix);
-    };
-    ASSERT_TRUE(awaitStatus("Active")) << status->text().toStdString();
-    close->click();
-    ASSERT_TRUE(awaitStatus("Scene closed"));
+    auto* tabs = window.findChild<QTabWidget*>("reportTabs");
+    ASSERT_TRUE(tabs && tabs->isVisible());
+    ASSERT_EQ(tabs->count(), 3);
+    tabs->setCurrentIndex(2);
+    auto* table = tabs->findChild<QTableWidget*>("lumps");
+    ASSERT_TRUE(table && table->isVisible());
+    EXPECT_EQ(table->rowCount(), 15);
+    EXPECT_EQ(table->item(0, 0)->text(), "Entities");
+    EXPECT_TRUE(window.findChild<QPushButton*>("openEntities")->isEnabled());
+    EXPECT_TRUE(window.findChild<QPushButton*>("viewReportBsp")->isEnabled());
+    window.findChild<QPushButton*>("reportBspAssets")->click();
+    auto* resources = window.findChild<QTabWidget*>("resourceTabs");
+    ASSERT_TRUE(resources && resources->isVisible());
+    EXPECT_EQ(resources->currentWidget()->objectName(), "assetManager");
+    const auto dirName = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!dirName.isEmpty()) {
+        EXPECT_TRUE(tabs->window()->grab().save(QDir(dirName).filePath("report.png")));
+        EXPECT_TRUE(resources->window()->grab().save(QDir(dirName).filePath("index.png")));
+    }
+    window.findChild<QAction*>("open_qaReport")->trigger();
+    EXPECT_EQ(tabs->currentIndex(), 0);
     QFile source(path);
     ASSERT_TRUE(source.open(QIODevice::ReadOnly));
-    EXPECT_EQ(source.readAll(),bytes);
+    EXPECT_EQ(source.readAll(), bytes);
 }
+
 // Windows within a test share preferences. Each test starts with its own user profile.
 class IsolatedPreferences final : public testing::EmptyTestEventListener {
     QTemporaryDir profiles;

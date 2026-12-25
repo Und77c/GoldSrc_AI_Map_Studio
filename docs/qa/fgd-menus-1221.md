@@ -1,6 +1,6 @@
 # 点实体和固体实体类下拉框 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/fgd-menus-1221/gams.exe) · [程序摘要](../../build_qa/fgd-menus-1221/hash.log) · [配置](../../build_qa/fgd-menus-1221/config.log) · [构建](../../build_qa/fgd-menus-1221/build.log) · [手册更新后构建](../../build_qa/fgd-menus-1221/rebuild.log)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-fgd-menus-1221) · [程序摘要](../../build_qa/fgd-menus-1221/hash.log) · [配置](../../build_qa/fgd-menus-1221/config.log) · [构建](../../build_qa/fgd-menus-1221/build.log) · [手册更新后构建](../../build_qa/fgd-menus-1221/rebuild.log)
 
 ## 条件和复现
 

@@ -1,6 +1,6 @@
 # 顶点对齐移动与方块练习专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/align-1221/gams.exe) · [助手入口](../../build_qa/align-1221/exercise/guide.png) · [起点引导](../../build_qa/align-1221/exercise/practice.png) · [练习图实时预览](../../build_qa/align-1221/exercise/practice-preview.png) · [两块一起跨高度预览](../../build_qa/align-1221/exercise/preview.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-align-1221) · [助手入口](../../build_qa/align-1221/exercise/guide.png) · [起点引导](../../build_qa/align-1221/exercise/practice.png) · [练习图实时预览](../../build_qa/align-1221/exercise/practice-preview.png) · [两块一起跨高度预览](../../build_qa/align-1221/exercise/preview.png)
 
 ## 条件与范围
 

@@ -1,6 +1,6 @@
 # 连续拖动顶点、松开和取消
 
-2026-12-20。基线 `56a1d5bc7aa667ddca336ad171d9879cbae60e49` 加[原有工作区](../../build_qa/vertex-drag-1220/baseline.txt)，暂存区为空，47 个已改、16 个未跟踪文件，包含前两轮顶点优化。[Windows x64 测试版](../../build_qa/vertex-drag-1220/gams.exe)
+2026-12-20。基线 `56a1d5bc7aa667ddca336ad171d9879cbae60e49` 加[原有工作区](../../build_qa/vertex-drag-1220/baseline.txt)，暂存区为空，47 个已改、16 个未跟踪文件，包含前两轮顶点优化。[Windows x64 测试版（已清理）](refine-1224.md#archive-vertex-drag-1220)
 
 ## 录屏与定位
 

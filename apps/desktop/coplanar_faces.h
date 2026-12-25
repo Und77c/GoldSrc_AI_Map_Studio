@@ -4,6 +4,7 @@
 #include "walk_coverage.h"
 #include <QtConcurrentMap>
 #include <QThreadPool>
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <limits>
@@ -64,13 +65,50 @@ class CoplanarFaces {
 
     QList<SceneBrush> source, result;
     ViewBvh tree;
+    // Pack spatially close runs in document order. A leaf is only a broad
+    // phase. Count individual intersections, including at the visit limit.
+    std::vector<int> starts;
+    ViewBounds leafBounds(int leaf, const QList<SceneBrush>& list) const {
+        const int first = starts[leaf];
+        ViewBounds box{list[first].low,list[first].high};
+        for (int j=first+1;j<starts[leaf+1];++j) box.include({list[j].low,list[j].high});
+        return box;
+    }
+    void buildTree(QThreadPool* pool) {
+        const int count = int(source.size());
+        const int width = pool && count>=4096 ? 8 : 1;
+        starts.clear();
+        for (int i=0;i<count;) {
+            starts.push_back(i);
+            const auto& first = source.at(i++);
+            const auto extent = first.high-first.low;
+            const auto limit = 12*extent.lengthSquared();
+            ViewBounds box{first.low,first.high};
+            while (i<count && i-starts.back()<width) {
+                const auto& next = source.at(i);
+                box.include({next.low,next.high});
+                if ((box.hi-box.lo).lengthSquared()>limit) break;
+                ++i;
+            }
+        }
+        starts.push_back(count);
+        tree.build(int(starts.size())-1,[&](int leaf) {return leafBounds(leaf,source);},pool);
+    }
+    template<class Test, class Visit> void query(const QList<SceneBrush>& list, const Test& test, const Visit& visit) const {
+        tree.query(test,[&](int leaf) {
+            for (int j=starts[leaf];j<starts[leaf+1];++j) {
+                const auto& b = list.at(j);
+                if (test(ViewBounds{b.low,b.high})) visit(j);
+            }
+        });
+    }
     QHash<QString,QImage> materials;
     int hidden{};
     bool masked{}, tools{};
 
     // An opaque cover can affect both earlier tool faces and later solids.
     // Revisit neighbours at both ends, including solids that no longer touch.
-    bool update(const QList<SceneBrush>& next) {
+    bool update(const QList<SceneBrush>& next, QThreadPool* pool) {
         if (source.size()!=next.size() || next.size()<1024 || materials.isEmpty()) return false;
         std::vector<int> moved;
         for (int i=0;i<next.size();++i) {
@@ -89,17 +127,23 @@ class CoplanarFaces {
             return true;
         }
         std::vector<unsigned char> dirty(next.size());
-        auto neighbours = [&](ViewBounds area) {
-            tree.query([&](const ViewBounds& b){return b.intersects(area);},
+        auto neighbours = [&](const QList<SceneBrush>& list, ViewBounds area) {
+            query(list,[&](const ViewBounds& b){return b.intersects(area);},
                        [&](int j){dirty[j] = 1;});
         };
+        // Query both complete snapshots. Several movers may share a leaf.
         for (int i : moved) {
             dirty[i] = 1;
-            neighbours(tree.bounds(i));
-            const ViewBounds bounds{next[i].low,next[i].high};
-            tree.refit(i,bounds);
-            neighbours(bounds);
+            neighbours(source,{source.at(i).low,source.at(i).high});
         }
+        int previousLeaf = -1;
+        for (int i : moved) {
+            const int leaf = int(std::upper_bound(starts.begin(),starts.end(),i)-starts.begin())-1;
+            if (leaf==previousLeaf) continue;
+            tree.refit(leaf,leafBounds(leaf,next));
+            previousLeaf = leaf;
+        }
+        for (int i : moved) neighbours(next,{next[i].low,next[i].high});
         // Identical instances below can inherit the preceding brush's cut.
         for (int i=1;i<next.size();++i)
             if (dirty[i-1] && (next[i].faces.isSharedWith(next[i-1].faces) ||
@@ -109,7 +153,9 @@ class CoplanarFaces {
         for (int i : moved) source[i] = next[i];
         for (int i=0;i<next.size();++i)
             if (dirty[i]) result[i] = next[i];
-        resolve(dirty);
+        // Keep small edits local. Larger selections can resolve independent
+        // neighbourhoods in parallel, then publish cuts in document order.
+        resolve(dirty,moved.size()>=128 ? pool : nullptr);
         return true;
     }
     struct Cut {
@@ -143,7 +189,7 @@ class CoplanarFaces {
             // three dimensions. Neighbours that merely touch cannot cover it.
             candidates.clear();
             int visits = 0;
-            tree.query([&](const ViewBounds& box) {
+            query(brushes,[&](const ViewBounds& box) {
                 if (visits>maxNeighbours) return false;
                 for (int k=0; k<3; ++k)
                     if (box.hi[k]<=solid.low[k] || box.lo[k]>=solid.high[k]) return false;
@@ -211,15 +257,29 @@ class CoplanarFaces {
         // Each worker reads the original solids and BVH. Only the caller
         // writes the shared Qt list, so identical runs may cross boundaries.
         const int count = int(source.size());
-        const int lanes = pool && count>=4096 && dirty.empty()
-            ? std::clamp(pool->maxThreadCount(),1,std::min(8,count/1024)) : 1;
+        const int work = !pool || dirty.empty() ? count : int(std::count(dirty.begin(),dirty.end(),1));
+        const int lanes = pool && count>=4096
+            ? std::clamp(pool->maxThreadCount(),1,std::clamp(work/(dirty.empty()?1024:64),1,8)) : 1;
         std::array<Cuts,8> parts;
         if (lanes==1) resolveRange(tools ? 0 : 1,count,dirty,parts[0]);
         else {
             constexpr std::array<int,8> indices{0,1,2,3,4,5,6,7};
+            // Neighbouring doors are often adjacent in the MAP. Split by
+            // affected entries while preserving the serial order of cuts.
+            std::array<int,9> boundaries{};
+            boundaries[lanes]=count;
+            int next=0,seen=0;
+            for (int lane=1;lane<lanes;++lane) {
+                const int target=int(qint64(lane)*work/lanes);
+                if (dirty.empty()) boundaries[lane]=target;
+                else {
+                    while (seen<target) seen+=dirty[next++];
+                    boundaries[lane]=next;
+                }
+            }
             QtConcurrent::blockingMap(pool,indices.begin(),indices.begin()+lanes,[&](int lane) {
-                resolveRange(lane==0 && !tools ? 1 : lane*count/lanes,
-                             (lane+1)*count/lanes,dirty,parts[lane]);
+                resolveRange(lane==0 && !tools ? 1 : boundaries[lane],
+                             boundaries[lane+1],dirty,parts[lane]);
             });
         }
         for (auto& part : parts) for (auto& cut : part) {
@@ -255,7 +315,7 @@ class CoplanarFaces {
                        const QHash<QString,QImage>& textures, int groups, QThreadPool* pool = nullptr) {
         const bool reset = !materials.isSharedWith(textures) || hidden!=groups ||
                            masked!=camera.masked || tools!=camera.transparentToolTextures;
-        if (reset || (!source.isSharedWith(scene.brushes) && !update(scene.brushes))) {
+        if (reset || (!source.isSharedWith(scene.brushes) && !update(scene.brushes,pool))) {
             source = scene.brushes;
             materials = textures;
             hidden = groups;
@@ -264,9 +324,7 @@ class CoplanarFaces {
             result = source;
             tree = {};
             if (source.size()>=2 && !materials.isEmpty()) {
-                tree.build(int(source.size()),[&](int i) {
-                    return ViewBounds{source.at(i).low,source.at(i).high};
-                });
+                buildTree(pool);
                 resolve({},pool);
             }
         }

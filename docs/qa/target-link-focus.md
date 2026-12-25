@@ -22,7 +22,7 @@
 
 ## 实测
 
-基于 3c8c9b9 的工作区，保留已有修改与未跟踪文件。Windows x64、MSVC 2022 19.44、C++20、Qt 6.8.1、Ninja Release、GoogleTest 1.15.2、NVIDIA GeForce RTX 5070。使用内存场景、项目固定样例和临时合成地图。测试版 [gams.exe](../../build_qa/target-link-focus/gams.exe) 的 SHA256 为 `C274EF948AE5E8ED98A6DBFF689F2BB2F4511C482BF5426612CE5CE389A7D8DC`。
+基于 3c8c9b9 的工作区，保留已有修改与未跟踪文件。Windows x64、MSVC 2022 19.44、C++20、Qt 6.8.1、Ninja Release、GoogleTest 1.15.2、NVIDIA GeForce RTX 5070。使用内存场景、项目固定样例和临时合成地图。测试版 [gams.exe（已清理）](refine-1224.md#archive-target-link-focus) 的 SHA256 为 `C274EF948AE5E8ED98A6DBFF689F2BB2F4511C482BF5426612CE5CE389A7D8DC`。
 
 - [配置](../../build_qa/target-link-focus/config.log)、[构建](../../build_qa/target-link-focus/build.log)及[首次增量编译](../../build_qa/target-link-focus/updated.log)后，宽 32 单位的方块在 [100%](../../build_qa/target-link-focus/initial/tests.log) 和 [150%](../../build_qa/target-link-focus/scale150/tests.log) 缩放下均通过 14 项。
 - 调整箭头位置和二维描边，扩大到宽 96 单位，[最终编译](../../build_qa/target-link-focus/arrows.log)后，100% 通过 14 项，用时 11.162 秒，见[日志](../../build_qa/target-link-focus/final100/tests.log)与 [XML](../../build_qa/target-link-focus/final100/tests.xml)。150% 通过相同 14 项，用时 10.786 秒，见[日志](../../build_qa/target-link-focus/final150/tests.log)与 [XML](../../build_qa/target-link-focus/final150/tests.xml)。

@@ -1,6 +1,6 @@
 # MAP 大选区线框、动画模型和顶点工具 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/wire-deep-1221/gams.exe) · [专项结果](../../build_qa/wire-deep-1221/verified.xml) · [实窗计时](../../build_qa/wire-deep-1221/ui-fast.txt) · [渲染计时](../../build_qa/wire-deep-1221/fast-results.txt) · [原始日志目录](../../build_qa/wire-deep-1221/)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-wire-deep-1221) · [专项结果](../../build_qa/wire-deep-1221/verified.xml) · [实窗计时](../../build_qa/wire-deep-1221/ui-fast.txt) · [渲染计时](../../build_qa/wire-deep-1221/fast-results.txt) · [原始日志目录](../../build_qa/wire-deep-1221/)
 
 ## 录屏和复现条件
 

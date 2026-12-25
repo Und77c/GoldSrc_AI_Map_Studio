@@ -13,7 +13,7 @@
 ## 本轮实测
 
 - [接入前](../../build_qa/tutorial-lessons-1220/before.log)目录入口和两处延伸阅读测试都未通过。[接入后](../../build_qa/tutorial-lessons-1220/focus.log)、[加入示意图后](../../build_qa/tutorial-lessons-1220/diagrams.log)、[最终专项测试](../../build_qa/tutorial-lessons-1220/verified.log)均为三项通过。遍历两个站点的文章，核对标题、链接、索引哈希前缀、两种答案的反馈、图片资源、筛选无结果、跳转返回及原草稿修订。另核对 33 个关联标题都能在基础操作中找到。
-- 界面查看了 [The303 砖缝示意](../../build_qa/tutorial-lessons-1220/the303.png)、[TWHL 拆分凸固体](../../build_qa/tutorial-lessons-1220/twhl.png)、[按钮控制门](../../build_qa/tutorial-lessons-1220/door.png)、[操作说明](../../build_qa/tutorial-lessons-1220/operation-guide.png)和[案例的延伸阅读](../../build_qa/tutorial-lessons-1220/lesson-1.png)。[测试版](../../build_qa/tutorial-lessons-1220/gams.exe)的[启动自检](../../build_qa/tutorial-lessons-1220/smoke.log)退出码为 0。
+- 界面查看了 [The303 砖缝示意](../../build_qa/tutorial-lessons-1220/the303.png)、[TWHL 拆分凸固体](../../build_qa/tutorial-lessons-1220/twhl.png)、[按钮控制门](../../build_qa/tutorial-lessons-1220/door.png)、[操作说明](../../build_qa/tutorial-lessons-1220/operation-guide.png)和[案例的延伸阅读](../../build_qa/tutorial-lessons-1220/lesson-1.png)。[测试版（已清理）](refine-1224.md#archive-tutorial-lessons-1220)的[启动自检](../../build_qa/tutorial-lessons-1220/smoke.log)退出码为 0。
 
 [教程检索测试](../../build_qa/tutorial-lessons-1220/core.xml)及[日志](../../build_qa/tutorial-lessons-1220/core.log)中 7 项均通过。[界面回归](../../build_qa/tutorial-lessons-1220/tutorials.xml)及[日志](../../build_qa/tutorial-lessons-1220/tutorials.log)中 196 项通过、3 项跳过，含三个教学入口、11 个工具连播和旧 OpenGL 设置下 MAP、F5 使用 Vulkan 的验证。未启用的性能测试是 CardPaintAndMemory、CoachTurnTiming、VulkanComparison。合计 203 项通过、0 项失败，专项复跑不重复计数。
 

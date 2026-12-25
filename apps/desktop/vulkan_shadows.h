@@ -17,6 +17,9 @@ class VulkanShadows {
     static std::unique_ptr<VulkanShadows> create(const QList<SceneBrush>& occluders,
                                                  std::shared_ptr<VulkanRayDevice> device = {});
     virtual ~VulkanShadows() = default;
+    // Two independent batches may be pending. Collect in submission order.
+    virtual bool enqueue(std::span<const ShadowRay> rays) = 0;
+    virtual bool collect(std::span<ShadowRay> rays) = 0;
     virtual bool trace(std::span<ShadowRay> rays) = 0;
     virtual bool sky(int triangle) const = 0;
 };

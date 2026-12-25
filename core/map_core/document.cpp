@@ -907,6 +907,7 @@ Result<MapDocument> joinMapBrushes(const MapDocument& source, QList<MapDocument>
 Result<MapDocument> appendMapBrushes(const MapDocument& source, int row, const QByteArray& block) {
     if (row<0 || row>=source.entities().size() || source.entities().at(row).region!=MapRegion::Known)
         return Error{"brush.edit","无法编辑未解析的实体。","MAP"};
+    if (block.isEmpty()) return source;
     auto bytes = source.originalBytes();
     if (block.size()>maxMapBytes-bytes.size()-2)
         return Error{"source.size", "MAP exceeds 768 MiB inspection limit", "MAP"};

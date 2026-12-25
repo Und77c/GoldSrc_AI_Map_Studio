@@ -1,6 +1,6 @@
 # 顶点对齐移动的完整轮廓和确认耗时 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/align-detail-1221/gams.exe) · [分次实测数据](../../build_qa/align-detail-1221/comparison.csv) · [各阶段输入和重绘](../../build_qa/align-detail-1221/summary.csv) · [原始 CSV、截图和构建日志](../../build_qa/align-detail-1221/)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-align-detail-1221) · [分次实测数据](../../build_qa/align-detail-1221/comparison.csv) · [各阶段输入和重绘](../../build_qa/align-detail-1221/summary.csv) · [原始 CSV、截图和构建日志](../../build_qa/align-detail-1221/)
 
 ## 实测
 

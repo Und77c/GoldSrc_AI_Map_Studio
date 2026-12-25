@@ -16,7 +16,7 @@
 
 ## 实测
 
-基于 `3c8c9b9` 和已有未提交改动，保留 AGENTS.md 和前几轮关联图功能。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。仅使用合成 MAP、内存草稿及临时组合库。[测试版](../../build_qa/entity-library-graph/gams.exe) SHA256 为 `56009E2ABB706D72417FDBD396D01213506D30A68612719CD6780802CB937595`。
+基于 `3c8c9b9` 和已有未提交改动，保留 AGENTS.md 和前几轮关联图功能。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。仅使用合成 MAP、内存草稿及临时组合库。[测试版（已清理）](refine-1224.md#archive-entity-library-graph) SHA256 为 `56009E2ABB706D72417FDBD396D01213506D30A68612719CD6780802CB937595`。
 
 | Qt 缩放 | 通过 | 用时 | 证据 |
 | --- | --- | --- | --- |

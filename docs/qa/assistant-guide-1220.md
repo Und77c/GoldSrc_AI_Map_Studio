@@ -8,7 +8,7 @@
 - [首次接入](../../build_qa/assistant-guide-1220/after.log)目录用例通过。新练习图已经打开，但测试在窗口恢复布局前就查找进度条，导致失败。核对 `editor_window.cpp` 的零延迟定时器后，让测试处理已排队事件再检查。[修正后](../../build_qa/assistant-guide-1220/focused.log)两项通过。
 - [第一轮界面回归](../../build_qa/assistant-guide-1220/guide.xml)和[明细](../../build_qa/assistant-guide-1220/guide.log)共 161 项通过，3 项跳过。随后把可播放项排到前面，补充每项演示的观察要点。对照[默认目录](../../build_qa/assistant-guide-1220/operation-home.png)与[搜索画墙](../../build_qa/assistant-guide-1220/operation-guide.png)，后者在用例里将方块工具改为 Ctrl+Alt+B。
 - [最终专项测试](../../build_qa/assistant-guide-1220/focused-final.log)两项通过。逐项检查 88 项操作的步骤显示、12 个可播放入口和 6 个分类，验证问句、空结果、快捷键、文字翻页入口、单项演示新开练习图以及原草稿修订不变。放灯可播放，放出生点只显示文字。
-- [测试程序](../../build_qa/assistant-guide-1220/gams.exe)执行 [启动自检](../../build_qa/assistant-guide-1220/smoke.log)退出码为 0。测试目录中未发现名称含 OpenGL 的文件。
+- [测试程序（已清理）](refine-1224.md#archive-assistant-guide-1220)执行 [启动自检](../../build_qa/assistant-guide-1220/smoke.log)退出码为 0。测试目录中未发现名称含 OpenGL 的文件。
 
 最终[回归结果](../../build_qa/assistant-guide-1220/final.xml)和[日志](../../build_qa/assistant-guide-1220/final.log)包含 164 项，161 项通过、0 项失败、3 项跳过。通过项包括 11 个工具的连续演示、练习图暂停与撤销、旧 OpenGL 设置下 MAP 和 F5 使用 Vulkan。未启用的三项性能测试为 CardPaintAndMemory、CoachTurnTiming 和 VulkanComparison。专项复跑未重复计数。
 

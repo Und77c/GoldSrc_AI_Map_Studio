@@ -1,10 +1,7 @@
-#include "brush_reshape.h"
-#include "brush_selection.h"
 #include "carve_merge.h"
-#include "core/map_core/brush_group.h"
 #include "core/map_core/carve_stamp.h"
 #include "core/map_core/brush_mesh.h"
-#include "ui_language.h"
+#include <optional>
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -75,7 +72,6 @@ struct Solid {
     QList<HalfSpace> planes;
     QList<QVector3D> corners;
     QVector3D low, high;
-    QUuid group;
     int index;
     bool changed{};
 };
@@ -125,8 +121,8 @@ bool containedIn(const Solid& solid, const HalfSpace& target) {
     return false;
 }
 
-std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b, bool adjacentOnly = false) {
-    if (a.group != b.group || a.planes.isEmpty() || b.planes.isEmpty())
+std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b) {
+    if (a.planes.isEmpty() || b.planes.isEmpty())
         return {};
     for (int k = 0; k < 3; ++k)
         if (a.high[k] < b.low[k] || b.high[k] < a.low[k])
@@ -144,26 +140,17 @@ std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b
         return cut;
     };
     const int cutA = findCut(a, b);
-    if (cutA == -2)
-        return {};
     const int cutB = findCut(b, a);
-    if (cutB == -2 || (cutA < 0) != (cutB < 0))
+    if (cutA < 0 || cutB < 0)
         return {};
-
-    if (adjacentOnly && cutA < 0)
+    // Carved pieces must share exactly one opposing cut plane.
+    const auto& left = a.planes[cutA];
+    const auto& right = b.planes[cutB];
+    if (right.n != Vec{-left.n[0], -left.n[1], -left.n[2]} || left.d != -right.d)
         return {};
     Solid result = a;
-    if (cutA >= 0) {
-        const auto& p = a.planes[cutA];
-        const auto& q = b.planes[cutB];
-        // At least one of these two opposite half-spaces must contain every
-        // point. Restoring that constraint places the point in its original
-        // brush. This also proves coverage for overlapping ends of a wall.
-        if (q.n != Vec{-p.n[0], -p.n[1], -p.n[2]} || p.d > -q.d || (adjacentOnly && p.d != -q.d))
-            return {};
-        result.planes.removeAt(cutA);
-        result.brush.faces.removeAt(cutA);
-    }
+    result.planes.removeAt(cutA);
+    result.brush.faces.removeAt(cutA);
     for (int j = 0; j < b.planes.size(); ++j) {
         if (j == cutB)
             continue;
@@ -172,8 +159,6 @@ std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b
             return p.n == q.n && p.d == q.d;
         });
         if (shared == result.planes.cend()) {
-            if (cutA < 0)
-                return {};
             result.planes.append(p);
             result.brush.faces.append(b.brush.faces[j]);
         } else if (!sameMapping(doc, result.brush.faces[shared - result.planes.cbegin()], b.brush.faces[j])) {
@@ -190,7 +175,7 @@ std::optional<Solid> join(const MapDocument& doc, const Solid& a, const Solid& b
     return result;
 }
 QByteArray serializeSolid(const MapDocument& doc, const Solid& s) {
-    QByteArray bytes = "{" + brushGroupComment(s.group) + '\n';
+    QByteArray bytes = "{\n";
     for (const auto& face : s.brush.faces)
         bytes += doc.view(face.span).toByteArray() + '\n';
     return bytes + '}';
@@ -408,7 +393,7 @@ bool mergeCarvedPieces(MapReplacements& changes, const QList<qsizetype>& offsets
         if (verifiedStamp(raw).isEmpty() || raw.startsWith(blockHeader) != block ||
             raw.count("//") != 1 + int(block) || raw.contains("/*"))
             return false;
-        Solid s{brush, {}, {}, {}, {}, {}, slot};
+        Solid s{brush, {}, {}, {}, {}, slot};
         QList<BrushPolygon> faces;
         if (!meshBrushPlanes(brush, faces, s.low, s.high))
             return false;
@@ -429,7 +414,7 @@ bool mergeCarvedPieces(MapReplacements& changes, const QList<qsizetype>& offsets
         for (int j = 0; j < pieces.size(); ++j) {
             if (pieces[i].index == pieces[j].index)
                 continue;
-            auto merged = join(doc, pieces[j], pieces[i], true);
+            auto merged = join(doc, pieces[j], pieces[i]);
             if (!merged)
                 continue;
             pieces[j] = std::move(*merged);
@@ -457,70 +442,4 @@ bool mergeCarvedPieces(MapReplacements& changes, const QList<qsizetype>& offsets
     return true;
 }
 
-Result<BrushKeys> BrushReshape::mergePreservingShape(MapDraft& draft, const BrushScene& scene, const BrushKeys& keys) {
-    if (keys.size() < 2)
-        return Error{"brush.shape", uiText("请多选同一实体内的固体。"), "MAP"};
-    const auto& doc = draft.document();
-    const int owner = keys.cbegin()->first;
-    const int row = draft.rowOfEntity(owner);
-    QList<Solid> selected;
-    for (const auto& b : scene.brushes) {
-        if (!keys.contains({b.entity, b.index}))
-            continue;
-        if (b.entity != owner || row < 0 || !draft.editable(owner) || b.sourceDigest != doc.sha256() ||
-            b.index < 0 || b.index >= doc.entities()[row].brushes.size())
-            return Error{"brush.shape", uiText("只能合并同一实体内的有效固体。"), "MAP"};
-        Solid s{doc.entities()[row].brushes[b.index], {}, {}, b.low, b.high, b.group, b.index};
-        for (const auto& f : s.brush.faces) {
-            auto plane = sourcePlane(f);
-            if (!plane) {
-                s.planes.clear();
-                break;
-            }
-            s.planes.append(*plane);
-        }
-        for (const auto& face : b.faces)
-            s.corners.append(face.vertices);
-        selected.append(std::move(s));
-    }
-    if (selected.size() != keys.size())
-        return Error{"brush.shape", uiText("草稿已改变，请重新选择固体。"), "MAP"};
-    std::sort(selected.begin(), selected.end(), [](const Solid& a, const Solid& b) { return a.index < b.index; });
-    MapReplacements changes;
-    QList<int> removed;
-    qsizetype previous;
-    do {
-        previous = selected.size();
-        for (int i = 0; i < selected.size(); ++i)
-            for (int j = i + 1; j < selected.size();) {
-                auto merged = join(doc, selected[i], selected[j]);
-                if (!merged) {
-                    ++j;
-                    continue;
-                }
-                const auto span = selected[j].brush.span;
-                changes.insert(span.begin, {span, {}});
-                removed.append(selected[j].index);
-                selected[i] = std::move(*merged);
-                selected.removeAt(j);
-            }
-    } while (selected.size() != previous);
-    if (changes.isEmpty())
-        return keys;
-
-    BrushKeys survivors;
-    std::sort(removed.begin(), removed.end());
-    for (const auto& s : selected) {
-        const int offset = int(std::lower_bound(removed.cbegin(), removed.cend(), s.index) - removed.cbegin());
-        survivors.insert({owner, s.index - offset});
-        if (s.changed) {
-            const auto span = s.brush.span;
-            changes.insert(span.begin, {span, serializeSolid(doc, s)});
-        }
-    }
-    auto committed = BrushSelection::commit(draft, changes, "merge_preserving_shape");
-    if (!committed)
-        return committed.error();
-    return survivors;
-}
 } // namespace gams

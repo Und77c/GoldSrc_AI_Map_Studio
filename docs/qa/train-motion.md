@@ -1,6 +1,6 @@
 # Vulkan 火车、电梯和重合纹理移动压测
 
-2026-12-20。基线为 8d95164a8c7c8f0520dab058332994400e5768eb 加工作区的已有改动，已含[上一轮 MDL 优化](mdl-motion.md)。[初始状态](../../build_qa/train-1220/initial.txt)有 77 个已修改、45 个未跟踪文件，无暂存。[差异统计](../../build_qa/train-1220/diff.txt)及[渲染源码原件](../../build_qa/train-1220/original)保留在独立 QA 目录。只构建 [x64 测试版](../../build_qa/train-1220/gams.exe)。
+2026-12-20。基线为 8d95164a8c7c8f0520dab058332994400e5768eb 加工作区的已有改动，已含[上一轮 MDL 优化](mdl-motion.md)。[初始状态](../../build_qa/train-1220/initial.txt)有 77 个已修改、45 个未跟踪文件，无暂存。[差异统计](../../build_qa/train-1220/diff.txt)及[渲染源码原件](../../build_qa/train-1220/original)保留在独立 QA 目录。只构建 [x64 测试版（已清理）](refine-1224.md#archive-train-1220)。
 
 ## 同路线实测
 

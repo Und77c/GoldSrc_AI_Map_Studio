@@ -21,6 +21,21 @@ int reserveWorldPrefix(size_t vertices, bool large, Reserve reserve) {
     }
     return -1;
 }
+// Only a large, immutable MAP world may exceed the normal resident limit.
+// Leave at least 1 GiB free after the buffer and upload copies. Unknown
+// device or host budgets never authorize an oversized reservation.
+inline constexpr size_t denseBufferLimit = 256u << 20;
+inline constexpr size_t largeWorldLimit = 640u << 20;
+// Upper bound, not an allocation. Keep the old limit for unknown budgets.
+inline qint64 colorCacheBudget(qint64 freeBytes) {
+    constexpr qint64 base = 256ll << 20;
+    if (sizeof(void*) < 8 || freeBytes <= (1ll << 30)) return base;
+    return std::clamp<qint64>((freeBytes - (1ll << 30)) / 3, base, 2ll << 30);
+}
+inline bool fitsLargeWorld(size_t bytes, qint64 freeDevice, quint64 freeHost) {
+    return bytes>denseBufferLimit && bytes<=largeWorldLimit &&
+           freeDevice>=(1ll<<30)+2*qint64(bytes) && freeHost>=(1ull<<30)+3*quint64(bytes);
+}
 // Averaging alpha across a cutout can close a hole and change depth and picking.
 // A solid swatch gains nothing from a mip chain.
 inline bool needsMipmaps(const QImage& rgba) {
@@ -54,7 +69,13 @@ class BrushBackend {
     virtual bool compactPresentation() { return false; }
     virtual bool presented() const { return false; }
     virtual bool largeHeap() const { return false; }
+    virtual hardware::Device hardwareDevice() const { return {}; }
+    virtual qint64 cacheCap() const { return 256ll<<20; }
+    virtual qint64 freeTextureHeap() const { return -1; }
     virtual bool reserveWorld(size_t) { return true; }
+    // Optional writable transfer storage until render(), the next begin(),
+    // or document discard. Only used for the first contiguous upload.
+    virtual BrushGpuVertex* mapInitialWorld(size_t) { return nullptr; }
     virtual void discardGeometry() {}
     virtual void profile(bool) {}
     virtual ViewFrameStats stats() const { return {}; }

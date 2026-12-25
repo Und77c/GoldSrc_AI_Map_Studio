@@ -230,9 +230,16 @@ TEST(ResourceBrowser, GameDirectoryChangesAllTabsWithoutReopening) {
     auto* tabs = win.findChild<QTabWidget*>("resourceTabs");
     auto* roots = win.findChild<QComboBox*>("resourceRoots");
     ASSERT_TRUE(browser && tabs && roots);
-    ASSERT_EQ(tabs->count(), 4);
+    ASSERT_EQ(tabs->count(), 7);
+    auto* indexPage = win.findChild<QWidget*>("assetManager");
+    ASSERT_TRUE(indexPage);
     auto* dialog = browser->window();
     auto check = [&](const QString& root, const QString& name) {
+        ASSERT_EQ(tabs->widget(4), indexPage);
+        EXPECT_EQ(tabs->widget(5), win.findChild<QWidget*>("projectExplorer"));
+        EXPECT_EQ(tabs->widget(6), win.findChild<QWidget*>("wadBrowser"));
+        tabs->setCurrentWidget(indexPage);
+        EXPECT_FALSE(roots->isVisible());
         ASSERT_EQ(roots->currentData().toString(), root);
         int index = 0;
         for (const auto& [type, folder] : {std::pair{"MDL","models"}, {"SPR","sprites"}, {"WAV","sound"}}) {
@@ -395,6 +402,33 @@ TEST(AssetBrowser, SpritePickerShowsActualFormatAndWarnings) {
     });
     EXPECT_TRUE(chooseVisualResource(&parent, tmp.filePath("model.spr"), "SPR (*.spr)").isEmpty());
 }
+TEST(AssetBrowser, ChangingScopeUsesTheDraftOrTheBoundProjectAndKeepsSnapshotsSeparate) {
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    Project project;
+    project.root = tmp.path();
+    project.map = tmp.filePath("project.map");
+    const auto other = tmp.filePath("other.map");
+    const QByteArray world = "{\n\"classname\" \"worldspawn\"\n}\n";
+    ASSERT_TRUE(writeFile(project.map, world));
+    ASSERT_TRUE(writeFile(other, world));
+    Window win;
+    ASSERT_TRUE(win.createProject(project));
+    auto* studio = dynamic_cast<EntityStudio*>(win.findChild<QWidget*>("mapStudio"));
+    auto* assets = dynamic_cast<AssetManager*>(win.findChild<QWidget*>("assetManager"));
+    ASSERT_TRUE(studio && assets && studio->openMap(other));
+    auto* scope = assets->findChild<QComboBox*>("assetScope");
+    ASSERT_TRUE(scope && !scope->isHidden() && scope->isEnabled());
+    EXPECT_EQ(assets->placementMap(), other);
+    scope->setCurrentIndex(1);
+    EXPECT_EQ(assets->placementMap(), project.map);
+    scope->setCurrentIndex(0);
+    EXPECT_EQ(assets->placementMap(), other);
+    assets->setContext(project, "snapshot");
+    EXPECT_TRUE(scope->isHidden());
+    EXPECT_FALSE(assets->evidence());
+}
+
 TEST(AssetBrowser, PlacesWavAndAttachesWadFromAnAddedDirectory) {
     QTemporaryDir tmp;
     ASSERT_TRUE(tmp.isValid());
@@ -416,6 +450,13 @@ TEST(AssetBrowser, PlacesWavAndAttachesWadFromAnAddedDirectory) {
     auto* action = win.findChild<QAction*>("openMapResources");
     ASSERT_TRUE(action);
     action->trigger();
+    auto* scope = assets->findChild<QComboBox*>("assetScope");
+    ASSERT_TRUE(scope && scope->isVisible() && scope->isEnabled());
+    EXPECT_EQ(scope->currentIndex(), 0);
+    scope->setCurrentIndex(1);
+    EXPECT_EQ(scope->currentIndex(), 1);
+    action->trigger();
+    EXPECT_EQ(scope->currentIndex(), 0);
     auto* table = assets->findChild<QTableView*>("assetTable");
     QTimer::singleShot(0, [&] {
         auto* dialog = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
@@ -469,7 +510,12 @@ TEST(AssetBrowser, OpenIndexedEntriesPlaceAndUndo) {
     auto* sprite = dynamic_cast<SpriteBrowser*>(win.findChild<QWidget*>("spriteBrowser"));
     auto* studio = dynamic_cast<EntityStudio*>(win.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(assets && sprite && studio);
-    win.findChild<QAction*>("open_assetManager")->trigger();
+    auto showIndex = [&] {
+        win.findChild<QAction*>("open_resourceBrowser")->trigger();
+        win.findChild<QTabWidget*>("resourceTabs")->setCurrentWidget(assets);
+        EXPECT_TRUE(assets->isVisible());
+    };
+    showIndex();
     auto* state = assets->findChild<QLabel*>("assetStatus");
     auto* table = assets->findChild<QTableView*>("assetTable");
     ASSERT_TRUE(QTest::qWaitFor([&] { return state->text().contains("处引用"); }, 10000));
@@ -498,7 +544,7 @@ TEST(AssetBrowser, OpenIndexedEntriesPlaceAndUndo) {
     open->click();
     EXPECT_TRUE(win.findChild<QWidget*>("wadBrowser")->isVisible());
     EXPECT_TRUE(win.findChild<QLabel*>("wadDetails")->text().contains("alternate.wad"));
-    win.findChild<QAction*>("open_assetManager")->trigger();
+    showIndex();
     ASSERT_TRUE(select(table, "beacon.spr"));
     open->click();
     EXPECT_TRUE(sprite->isVisible());
@@ -518,7 +564,7 @@ TEST(AssetBrowser, OpenIndexedEntriesPlaceAndUndo) {
     EXPECT_FALSE(sprite->openSprite(fixture("beacon.spr"), QString(64, '0')));
     auto baseline = MapDocument::read(fixture("beacon.map"));
     ASSERT_TRUE(baseline);
-    win.findChild<QAction*>("open_assetManager")->trigger();
+    showIndex();
     ASSERT_TRUE(select(table, "beacon.spr"));
     auto* place = assets->findChild<QPushButton*>("assetPlace");
     ASSERT_TRUE(place->isEnabled());

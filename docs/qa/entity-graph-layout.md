@@ -12,7 +12,7 @@
 
 ## 实测
 
-基于 `3c8c9b9` 及原有未提交修改，保留 AGENTS.md 和此前的关联图工作。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用项目合成房间、内存草稿、测试 FGD 和每个测试独立的配置目录。[测试版](../../build_qa/entity-graph-layout/gams.exe) SHA256 为 `31E2275586544579A6409D92C6E3B6573294820FC30A9FB6A9ABE5B3392A43BA`。
+基于 `3c8c9b9` 及原有未提交修改，保留 AGENTS.md 和此前的关联图工作。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用项目合成房间、内存草稿、测试 FGD 和每个测试独立的配置目录。[测试版（已清理）](refine-1224.md#archive-entity-graph-layout) SHA256 为 `31E2275586544579A6409D92C6E3B6573294820FC30A9FB6A9ABE5B3392A43BA`。
 
 | Qt 缩放 | 通过 | 总用时 | 证据 |
 | --- | --- | --- | --- |

@@ -1,3 +1,4 @@
+#include "apps/desktop/brush_selection.h"
 #include "apps/desktop/brush_mdl.h"
 #include "apps/desktop/editor_materials.h"
 #include "apps/desktop/map_editor.h"
@@ -665,7 +666,7 @@ TEST(BrushMdl, BothTimingsRespectContactOptionsSplitAndUpdatedWorld) {
         EXPECT_EQ(MapDocument::read(req.project.map).value().originalBytes(), marked);
         if (mode == 2) {
             // The floor has moved away since the marker was saved.
-            ASSERT_TRUE(draft.moveBrush(0, 0, {0, 0, -1}));
+            ASSERT_TRUE(BrushSelection::transform(draft, BrushScene::build(draft), {{0, 0}}, {0, 0, -1}, 0, 1, 0, false));
             req.draft = BuildMapRevision::capture(draft);
             const auto moved = build(req, mock);
             ASSERT_EQ(moved.status, "succeeded");
@@ -1049,7 +1050,7 @@ TEST(BrushMdl, DeferredSurvivesUndoSaveAndStagedBuildWithImmediateModels) {
     ASSERT_TRUE(draft.redo());
     const int marker = draft.entityIdAt(1);
     ASSERT_EQ(draft.firstValue(marker, "classname"), "gams_mdl");
-    ASSERT_TRUE(draft.moveBrush(marker, 0, {64, 0, 0}));
+    ASSERT_TRUE(BrushSelection::transform(draft, BrushScene::build(draft), {{marker, 0}}, {64, 0, 0}, 0, 1, 0, false));
     auto scene = BrushScene::build(draft);
     EXPECT_FALSE(convertBrushesToMdl(draft, scene, {{0,0}}, dir.path(), "LATE", false, grid));
     ASSERT_TRUE(convertBrushesToMdl(draft, scene, {{0,0}}, dir.path(), "early", false, grid));

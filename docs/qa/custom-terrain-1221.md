@@ -1,6 +1,6 @@
 # 自制地形识别和修改专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/custom-terrain-1221/gams.exe) · [保存选区](../../build_qa/custom-terrain-1221/verified/detect.png) · [自制山路](../../build_qa/custom-terrain-1221/verified/custom.png) · [右侧面板](../../build_qa/custom-terrain-1221/verified/quick-custom.png) · [旧河床](../../build_qa/custom-terrain-1221/verified/legacy-river.png) · [隧道](../../build_qa/custom-terrain-1221/verified/custom-tunnel.png) · [洞穴](../../build_qa/custom-terrain-1221/verified/custom-cave.png) · [两倍缩放](../../build_qa/custom-terrain-1221/verified-2x/custom.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-custom-terrain-1221) · [保存选区](../../build_qa/custom-terrain-1221/verified/detect.png) · [自制山路](../../build_qa/custom-terrain-1221/verified/custom.png) · [右侧面板](../../build_qa/custom-terrain-1221/verified/quick-custom.png) · [旧河床](../../build_qa/custom-terrain-1221/verified/legacy-river.png) · [隧道](../../build_qa/custom-terrain-1221/verified/custom-tunnel.png) · [洞穴](../../build_qa/custom-terrain-1221/verified/custom-cave.png) · [两倍缩放](../../build_qa/custom-terrain-1221/verified-2x/custom.png)
 
 ## 条件与范围
 

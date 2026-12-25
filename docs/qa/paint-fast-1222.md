@@ -1,6 +1,6 @@
 # Vulkan 线框实时纹理预览与大地图批量替换
 
-2026-12-22，基于 `3c8c9b9` 和工作区已有改动。仅构建 [Windows x64 测试版](../../build_qa/paint-fast-1222/gams.exe)。对照[上一轮相同场景](replace-pressure-1222.md)和[原始统计](../../build_qa/replace-pressure-1222/summary.txt)。
+2026-12-22，基于 `3c8c9b9` 和工作区已有改动。仅构建 [Windows x64 测试版（已清理）](refine-1224.md#archive-paint-fast-1222)。对照[上一轮相同场景](replace-pressure-1222.md)和[原始统计](../../build_qa/replace-pressure-1222/summary.txt)。
 
 ## 复现和修复
 

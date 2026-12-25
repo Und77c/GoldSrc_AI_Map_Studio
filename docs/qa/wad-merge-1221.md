@@ -4,7 +4,7 @@
 
 Windows x64，MSVC 19.44.35228，Qt 6.8.1，Ninja Release，GoogleTest 1.15.2。基线提交 `56a1d5b`，保留已有的 123 个变更文件、84 个未跟踪文件，开始时暂存区为空。[工作区状态](../../build_qa/wad-merge-1221/baseline.txt) · [差异统计](../../build_qa/wad-merge-1221/diff-start.txt)
 
-[测试版](../../build_qa/wad-merge-1221/gams.exe) 的 SHA-256 为 `937F784C21DF695F7E6678C1DB52367FC68835B2DE10E29301DF6C7F71C7CA97`。使用临时合成地图、图片及项目固定样例，最终 19/19 通过。
+[测试版（已清理）](refine-1224.md#archive-wad-merge-1221) 的 SHA-256 为 `937F784C21DF695F7E6678C1DB52367FC68835B2DE10E29301DF6C7F71C7CA97`。使用临时合成地图、图片及项目固定样例，最终 19/19 通过。
 
 - [核心 8/8](../../build_qa/wad-merge-1221/final-core.log) 覆盖目标路径已有未引用的有效 GAMS 包、普通包及损坏包、准备后被替换、已引用自定义文件名、备份命名冲突、后续编辑保护、MAP 写入校验失败时恢复原包以及自动恢复隔离。[MAP 测试](../../tests/unit/map_copy.cpp) 与 [WAD 测试](../../tests/unit/wad.cpp) 核对合并时相同数据去重、同名异图拒绝。
 - [桌面 11/11](../../build_qa/wad-merge-1221/final-ui.log) 中的 [自定义图片用例](../../tests/integration/editor_materials.cpp) 重新打开 `123.map`，添加图片后选择原路径，核对旧包逐字节备份、MAP 未改变、合并后草稿仅保留一个声明。无变化再保存不新增备份。再加一张图片和固体，选原路径被拦截，同目录另存后共用三张图片的包，新旧备份分别保留。移除图片后禁止通过原路径把移除的图片合并回来。

@@ -106,8 +106,5 @@ struct BrushScene {
     static constexpr int defaultWalkSpeed = 250;
     static constexpr int halfLifeWalkSpeed = 320;
     static constexpr int defaultAirAcceleration = 10;
-    WalkerStep advanceWalker(WalkerState& state, QVector3D& origin, QVector3D& velocity, QVector3D direction, bool jump, float dt,
-                       bool slow = false, int maxSpeed = 0, int airAcceleration = defaultAirAcceleration,
-                       bool duck = false) const;
 };
 } // namespace gams

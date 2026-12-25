@@ -1,5 +1,7 @@
 #pragma once
 #include <QMatrix4x4>
+#include <QtConcurrentMap>
+#include <QThreadPool>
 #include <algorithm>
 #include <array>
 #include <vector>
@@ -95,11 +97,19 @@ class ViewBvh {
     std::vector<Node> nodes;
     std::vector<int> leaves;
     struct Item { ViewBounds bounds; int id; };
-    int split(Item* begin, Item* end, int parent) {
-        const int index = int(nodes.size());
+    struct Part { Item* begin; Item* end; int parent, index; };
+    template<bool parallel = false>
+    int split(Item* begin, Item* end, int parent, int index=0, std::vector<Part>* jobs=nullptr) {
+        if constexpr (parallel) {
+            if (jobs && end-begin<=32768) {
+                jobs->push_back({begin,end,parent,index});
+                return index;
+            }
+        } else index = int(nodes.size());
         auto box = begin->bounds;
         for (auto it = begin+1; it < end; ++it) box.include(it->bounds);
-        nodes.push_back({box, parent});
+        if constexpr (parallel) nodes[index] = {box,parent};
+        else nodes.push_back({box,parent});
         if (end-begin == 1) {
             leaves[begin->id] = index;
             nodes[index].item = begin->id;
@@ -111,8 +121,10 @@ class ViewBvh {
             std::nth_element(begin, mid, end, [k](const Item& a, const Item& b) {
                 return a.bounds.lo[k]+a.bounds.hi[k] < b.bounds.lo[k]+b.bounds.hi[k];
             });
-            nodes[index].left = split(begin,mid,index);
-            nodes[index].right = split(mid,end,index);
+            // A subtree of n items occupies exactly 2*n-1 nodes. Independent
+            // partitions write disjoint ranges in the same preorder as split().
+            nodes[index].left = split<parallel>(begin,mid,index,index+1,jobs);
+            nodes[index].right = split<parallel>(mid,end,index,index+2*int(mid-begin),jobs);
         }
         return index;
     }
@@ -127,7 +139,7 @@ class ViewBvh {
         }
     }
   public:
-    template<class Bounds> void build(int count, Bounds bounds) {
+    template<class Bounds> void build(int count, Bounds bounds, QThreadPool* pool=nullptr) {
         nodes.clear();
         leaves.resize(count);
         if (!count) return;
@@ -135,7 +147,14 @@ class ViewBvh {
         std::vector<Item> items;
         items.reserve(count);
         for (int i=0; i<count; ++i) items.push_back({bounds(i), i});
-        split(items.data(), items.data()+count, -1);
+        if (pool && count>=65536 && pool->maxThreadCount()>1) {
+            nodes.resize(2*size_t(count)-1);
+            std::vector<Part> jobs;
+            split<true>(items.data(),items.data()+count,-1,0,&jobs);
+            QtConcurrent::blockingMap(pool,jobs,[this](const Part& part) {
+                split<true>(part.begin,part.end,part.parent,part.index);
+            });
+        } else split(items.data(), items.data()+count, -1);
     }
     void extend(int item, const ViewBounds& added) {
         auto box = nodes[leaves.at(item)].bounds;

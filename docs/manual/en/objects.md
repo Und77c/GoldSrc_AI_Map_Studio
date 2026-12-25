@@ -14,6 +14,8 @@ The middle row runs L, B, R, F with U above R and D below it. Hover over a face 
 
 In Map Properties, click **Browse skyboxes…** beside `skyname`. Search by name and check the six previews. Fix missing or unreadable files in one `gfx/env` directory and refresh the list. When all six faces are usable, click **Use skybox** and confirm Map Properties. Only the base name is stored.
 
+For a custom sky, keep six TGA files together with a common name and the suffixes rt, lf, bk, ft, up and dn. Choose the folder, select any one face, or paste its path and press Enter. Confirm Map Properties. After a successful BSP build, the editor copies the six faces into `gfx/env` under the Mod directory configured in F2. You can leave game launch off. Conflicting files are preserved.
+
 ## Choose a sound in Object Properties
 
 Open the properties of `ambient_generic`. Under **Class info**, choose **Sound Browser**. For other entities, select a field of type `sound` first. Click a WAV and press **Play**. For a loop, choose **Loop from start** and **Save looped copy…**. The new copy becomes the selection.

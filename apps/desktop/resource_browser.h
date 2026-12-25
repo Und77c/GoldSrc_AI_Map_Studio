@@ -15,6 +15,9 @@ class ResourceBrowser final : public QWidget {
     explicit ResourceBrowser(QWidget* parent);
     void setRoots(const QString& profile, const QVariantMap& resources,
                   const QStringList& projectRoots, const QStringList& installed);
+    void setPages(QWidget* index, QWidget* project, QWidget* wad);
+    void showWad();
+    void showIndex();
     bool openFile(const QString& path, const QString& type, const QString& sha);
 
   private:
@@ -24,6 +27,10 @@ class ResourceBrowser final : public QWidget {
     QString profile;
     QComboBox* roots;
     QTabWidget* tabs;
+    QWidget* indexPage{};
+    QWidget* projectPage{};
+    QWidget* wadPage{};
+    void addPages();
     ModelBrowser* models{};
     SpriteBrowser* sprites{};
     SoundBrowser* sounds{};

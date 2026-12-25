@@ -212,7 +212,7 @@ void DoorLesson::firstMapLesson(const MapDraft& draft, const DoorLessonInput& in
     if (step == FirstMapProgress::Count && firstMap.plan == FirstMapProgress::starterPlan() &&
         guidingBeginner() && uiLanguage() == "zh-CN")
         return cue(firstMap.completed(), "房间和出生点都做好了！",
-                   "按 F5 试走，看看能否站稳、走到四面墙边。按 Esc 返回。想学贴图和放灯，可从「帮助 → 新手引导」选「第一张地图」。");
+                   "按 F5 试走，看看能否站稳、走到四面墙边。按 Esc 返回。想学贴图和放灯，可从「地图助手 → 学习中心 → 新手引导」选「第一张地图」。");
     if (step == FirstMapProgress::Count && firstMap.plan)
         return cue(firstMap.completed(), uiText("任务清单已通过当前草稿检查。"),
                    uiText("仍需检查画面和实际运行效果。"));

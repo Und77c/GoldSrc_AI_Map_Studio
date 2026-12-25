@@ -1,6 +1,6 @@
 # 内置通道分段造型专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/passage-shape-1221/gams.exe) · [操作说明](../manual/objects.md#调整隧道和洞穴的形状) · [测试源码](../../tests/integration/shape_library.cpp)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-passage-shape-1221) · [操作说明](../manual/objects.md#调整隧道和洞穴的形状) · [测试源码](../../tests/integration/shape_library.cpp)
 
 | 选择对象 | 普通缩放 | 200% 缩放 |
 | --- | --- | --- |

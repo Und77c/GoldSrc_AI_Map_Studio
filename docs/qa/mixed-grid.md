@@ -32,7 +32,7 @@ cmake --build $qa --target gams_ui_tests gams -j 10
 & "$qa/gams_ui_tests.exe" "--gtest_filter=BrushSelection.*:ComponentTransform.*:EditorLayers.*:MapEditor.DraggingPointEntities*:MapEditor.PerspectiveDragsVisible*:MapEditor.SphereSegmentsAndSelection*:MapEditor.RepeatedGridClicks*:MapEditor.ShiftDragClones*:MapEditor.GroupShares*:MapEditor.StretchSnaps*:EditorLayoutTest.VulkanStartsAcross*:EditorLayoutTest.GridSizeAndDisplay*:EditorLayoutTest.OverlappingGridBrushes*:EditorLayoutTest.VulkanMultiSelection*:EditorLayoutTest.DenseGrid*:EditorLayoutTest.ZoomAtExactGrid*:EditorLayoutTest.GridCameraGuide*-BrushSelection.StressGridDragNudgeAndDuplicate" "--gtest_output=xml:$qa/regression.xml"
 ```
 
-本机保留[修复前日志](../../build_qa/mixed-grid/before.log)、[首次复测](../../build_qa/mixed-grid/after.log)、[专项结果](../../build_qa/mixed-grid/focused.xml)、[回归日志](../../build_qa/mixed-grid/regression.log)与[回归结果](../../build_qa/mixed-grid/regression.xml)。测试版见 [gams.exe](../../build_qa/mixed-grid/gams.exe)。
+本机保留[修复前日志](../../build_qa/mixed-grid/before.log)、[首次复测](../../build_qa/mixed-grid/after.log)、[专项结果](../../build_qa/mixed-grid/focused.xml)、[回归日志](../../build_qa/mixed-grid/regression.log)与[回归结果](../../build_qa/mixed-grid/regression.xml)。测试版见 [gams.exe（已清理）](refine-1224.md#archive-mixed-grid)。
 
 ## 清理与复核
 

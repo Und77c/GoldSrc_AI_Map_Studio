@@ -218,11 +218,6 @@ Result<QString> DoorConnection::apply(MapDraft& d, quint64 expectedRevision, std
     return proposed.value().name;
 }
 
-Result<bool> MapDraft::removeGraphEntity(quint64 expected, int id, bool keepBrushes,
-                                         const QList<PairEdit>& references) {
-    return removeGraphEntities(expected, {id}, keepBrushes, references);
-}
-
 PointFields pointCreationFields(const QString& type, const QString& origin) {
     PointFields fields{{"classname", type}, {"origin", origin}};
     if (type == "trigger_relay" || type == "trigger_auto")

@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QPointF>
+#include <QSet>
 #include <algorithm>
 #include <cmath>
 
@@ -15,10 +16,19 @@ struct Camera {
     QPointF pan;
     bool operator==(const Camera&) const = default;
 };
+struct Group {
+    QString name, note;
+    QList<int> ids;
+    int color{};
+    bool folded{};
+    bool operator==(const Group&) const = default;
+};
 struct Layout {
     QMap<QString, QPointF> positions;
     Camera focus, all;
     bool overview{};
+    QList<Group> groups;
+    QSet<int> locked;
     Camera& camera() { return overview ? all : focus; }
     const Camera& camera() const { return overview ? all : focus; }
     bool operator==(const Layout&) const = default;
@@ -53,13 +63,21 @@ QJsonObject encodeRows(const Preferences& prefs, RowOf rowOf) {
         if (!keep(parts.at(1).toInt()) || (parts.size() > 2 && !keep(parts.at(2).toInt()))) continue;
         positions.insert(it.key(), QJsonArray{it->x(), it->y()});
     }
+    QJsonArray groups, locked;
+    for (int id : prefs.layout.locked) if (keep(id)) locked.append(id);
+    for (const auto& group : prefs.layout.groups) {
+        QJsonArray ids;
+        for (int id : group.ids) if (keep(id)) ids.append(id);
+        if (!ids.isEmpty()) groups.append(QJsonObject{{"ids",ids},{"name",group.name},{"note",group.note},
+            {"color",group.color},{"folded",group.folded}});
+    }
     QJsonArray pins;
     for (int id : prefs.pins) if (keep(id)) pins.append(id);
     keep(prefs.focus);
     keep(prefs.mapSelection);
     auto camera = [](const Camera& c) { return QJsonArray{c.zoom, c.pan.x(), c.pan.y()}; };
     return {{"overview", prefs.layout.overview}, {"snap", prefs.snap}, {"focus", prefs.focus}, {"pins", pins},
-        {"selection", prefs.mapSelection},
+        {"selection", prefs.mapSelection}, {"groups",groups}, {"locked",locked},
         {"positions", positions}, {"rows", rows}, {"local", camera(prefs.layout.focus)}, {"all", camera(prefs.layout.all)}};
 }
 inline QByteArray encode(const Preferences& prefs, const MapDraft& draft) {
@@ -79,6 +97,26 @@ Preferences decodeRows(const QJsonObject& object, Restore restore) {
     for (const auto& pin : object.value("pins").toArray()) {
         const int id = restore(pin.toInt(-1));
         if (id >= 0) prefs.pins << id;
+    }
+    for (const auto& value : object.value("locked").toArray()) {
+        const int id = restore(value.toInt(-1));
+        if (id >= 0) prefs.layout.locked.insert(id);
+    }
+    QSet<int> assigned;
+    for (const auto& value : object.value("groups").toArray()) {
+        const auto record = value.toObject();
+        Group group;
+        group.name = record.value("name").toString().left(64);
+        group.note = record.value("note").toString().left(256);
+        group.color = std::clamp(record.value("color").toInt(),0,3);
+        group.folded = record.value("folded").toBool();
+        for (const auto& member : record.value("ids").toArray()) {
+            const int id = restore(member.toInt(-1));
+            if (id < 0 || assigned.contains(id)) continue;
+            group.ids.append(id);
+            assigned.insert(id);
+        }
+        if (!group.ids.isEmpty()) prefs.layout.groups.append(group);
     }
     auto camera = [](const QJsonArray& v) {
         if (v.size() != 3 || v.at(0).toDouble() < .0001 || v.at(0).toDouble() > 3 ||

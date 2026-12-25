@@ -1,6 +1,6 @@
 # F5 普通静态地图进入耗时 · 2026-12-21
 
-[测试版](../../build_qa/walk-fast-1221/gams.exe) · [汇总数据](../../build_qa/walk-fast-1221/summary.csv) · [专项测试](../../build_qa/walk-fast-1221/check2.log)
+[测试版（已清理）](refine-1224.md#archive-walk-fast-1221) · [汇总数据](../../build_qa/walk-fast-1221/summary.csv) · [专项测试](../../build_qa/walk-fast-1221/check2.log)
 
 ## 实测
 

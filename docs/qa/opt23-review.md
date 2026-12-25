@@ -77,4 +77,4 @@ $env:GAMS_ENDURANCE_CYCLES = "10"
 
 按[本轮生成文件清单](../../build_qa/opt23-review/rebuildable.csv)核对路径和占用状态，清理 419 个文件，包括编译对象、静态库、中间资源、构建缓存和冗余编译输出。逐项复核已移除，按文件长度合计 588497389 字节（561.23 MiB），未测磁盘分配单元变化。保留本轮日志、测量数据、测试程序和运行依赖。清理后去除开发用 Qt 路径，等待主程序完成 [启动自检](../../build_qa/opt23-review/smoke-clean.log)，退出码为 0。
 
-测试程序位于 [gams.exe](../../build_qa/opt23-review/gams.exe)，SHA-256 为 `A6F26FD93BFADF94AD20ACDD329D46C40E5FB1737EAA9E127D2DD092B0958B0B`。
+测试程序位于 [gams.exe（已清理）](refine-1224.md#archive-opt23-review)，SHA-256 为 `A6F26FD93BFADF94AD20ACDD329D46C40E5FB1737EAA9E127D2DD092B0958B0B`。

@@ -77,4 +77,4 @@ $env:QT_QPA_PLATFORM="offscreen"
 
 ## 清理与保留
 
-保留[当前测试版](../../build_qa/copy-drag/gams.exe)、运行依赖、测试源码、计时与回归日志、XML、[源文件校验值](../../build_qa/copy-drag/source.sha256)及[清理清单](../../build_qa/copy-drag/cleanup.csv)。逐项确认路径、链接、占用和长度后删除本轮合成网格副本、构建中间文件与临时缓存，按清单复核共删除 460 项、552,089,043 字节（526.51 MiB），清单无残留。源 MAP 的 SHA-256 前后一致，静态墙面缓存仍关闭。
+保留[当前测试版（已清理）](refine-1224.md#archive-copy-drag)、运行依赖、测试源码、计时与回归日志、XML、[源文件校验值](../../build_qa/copy-drag/source.sha256)及[清理清单](../../build_qa/copy-drag/cleanup.csv)。逐项确认路径、链接、占用和长度后删除本轮合成网格副本、构建中间文件与临时缓存，按清单复核共删除 460 项、552,089,043 字节（526.51 MiB），清单无残留。源 MAP 的 SHA-256 前后一致，静态墙面缓存仍关闭。

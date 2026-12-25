@@ -1,6 +1,6 @@
 # GoldSrc AI Map Studio
 
-**[Beta 25](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25)** adds an entity graph for editing connections and copying entire chains from MAP or BSP files. Preview special paste operations before applying them, reopen recent maps from the welcome screen and use your display’s refresh rate for F5 navigation.
+**[Beta 26](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.26)** lets you grab a selection with G in 3D, adjust its distance with the mouse wheel and click to place it. Undo each move separately, preview door travel and trace trigger sequences in the entity graph.
 
 [简体中文](README.md) · **English** · [Русский](README.ru.md)　|　[Wiki · User manual](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) · [Download](#download)
 
@@ -23,7 +23,7 @@ Change the language under **F2 → General → Appearance → Language**. Open t
 
 ## Download
 
-**0.1.0-beta.25** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x86.zip)
+**0.1.0-beta.26** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x64.zip) · [Windows x86 (32-bit ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x86.zip)
 
 The x64 ZIP includes SDHLT and HLTools. The x86 ZIP includes SDHLT. Extract the entire ZIP and run `gams.exe`. The [getting-started guide](https://github.com/Und77c/GoldSrc_AI_Map_Studio/wiki/User-guide) walks you through opening a map. The sample room comes with the source code.
 

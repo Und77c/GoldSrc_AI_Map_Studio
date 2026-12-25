@@ -24,10 +24,12 @@ class EntityStudio final : public QWidget {
     MapDraft* activeDraft() { return draft_ ? &*draft_ : nullptr; }
     bool takeOpeningScene(BrushScene& scene, BrushMeshCache& cache);
     void refreshDraft();
+    void refreshTranslation(const QSet<int>& points, quint64 previous);
     void refreshPointOrigin(int id);
     const EntityIndex& entityIndex() const { return index_; }
     void refreshLanguageLabels();
     void selectEntity(int id);
+    void inspectEntities(QList<int> ids);
     std::function<void()> documentChanged;
     std::function<void()> fgdChanged;
     std::function<void()> chooseMaps;
@@ -40,12 +42,10 @@ class EntityStudio final : public QWidget {
     bool importFgds(const QStringList& paths, const QStringList& compilerFgds);
     const QStringList& gameFgdPaths() const { return gameFgds_; }
     const QStringList& fgdPaths() const { return fgdPaths_; }
-    void clearFgd();
     bool reviewMapCopy(const QString& newPath = {});
     Result<std::shared_ptr<PendingMapCopy>> prepareMapCopy(const MapDraft& draft, quint64 revision,
                                                            const QString& path, MapSaveMode mode = MapSaveMode::Copy);
     void adoptSavedMap();
-    std::function<void()> copySaved;
     bool backupOnSave{};
     bool allowDiscard(QWidget* promptParent = nullptr);
     const std::optional<MapDraft>& draft() const { return draft_; }

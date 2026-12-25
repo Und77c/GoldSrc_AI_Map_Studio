@@ -1,3 +1,5 @@
+#include "apps/desktop/walk_entities.h"
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/brush_reshape.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/editor_render.h"
@@ -67,187 +69,16 @@ TEST(BrushReshape, TerrainLayerCompileCopyPreservesVolumeAndOrdinaryBrushes) {
         EXPECT_EQ(same.value().originalBytes(),untagged.originalBytes());
     }
 }
-TEST(RoadSeam, CurvedRisingRoadMeetsEveryCliffFootSectionWithOneUndo) {
-    for (int cliffShape : {0, 1, 2}) {
-        SCOPED_TRACE(cliffShape);
-        MapDraft draft(emptyWorld());
-        const int y[]{0, 16, 4, 28}, z[]{12, 20, 14, 26};
-        BrushKeys roads, cliffs;
-        for (int i = 0; i < 3; ++i) {
-            const double x = i * 64.;
-            ASSERT_TRUE(
-                draft.addBox({x, y[i] - 32., z[i] - 8.}, {x + 64., double(y[i]), double(z[i])}, "ROAD"));
-            const auto b = BrushScene::build(draft).brushes.last();
-            QList<QVector3D> endPoints;
-            for (auto p : brushCorners(b))
-                if (p.x() > x + 63.)
-                    endPoints.append(p);
-            auto ramp =
-                BrushReshape::drag(draft, b, endPoints, {0, float(y[i + 1] - y[i]), float(z[i + 1] - z[i])});
-            ASSERT_TRUE(ramp);
-            ASSERT_TRUE(ramp.value().commit(draft));
-            roads.insert({b.entity, b.index});
-        }
-        if (cliffShape == 2) {
-            const int outer[]{60, 86, 72};
-            for (int i = 0; i < 2; ++i) {
-                ASSERT_TRUE(draft.addBox({96. * i, double(outer[i]), -30}, {96. * (i + 1), outer[i] + 32., 48},
-                                         "CLIFF"));
-                const auto b = BrushScene::build(draft).brushes.last();
-                QList<QVector3D> ends;
-                for (auto p : brushCorners(b))
-                    if (p.x() > 96 * (i + 1) - 1)
-                        ends.append(p);
-                auto bent = BrushReshape::drag(draft, b, ends, {0, float(outer[i + 1] - outer[i]), 0});
-                ASSERT_TRUE(bent);
-                ASSERT_TRUE(bent.value().commit(draft));
-            }
-        } else if (cliffShape == 1) {
-            ASSERT_TRUE(draft.addPrimitive(BrushPrimitive::Cliff, {0, 60, -30}, {192, 92, 48}, 2, 5, "CLIFF",
-                                           true, false, 1., 37));
-        } else {
-            ASSERT_TRUE(draft.addBox({0, 60, -30}, {192, 92, 48}, "CLIFF"));
-        }
-        const auto before = draft.document().originalBytes();
-        const auto initial = BrushScene::build(draft);
-        for (const auto& b : initial.brushes)
-            if (b.index >= 3)
-                cliffs.insert({b.entity, b.index});
-        auto seam = BrushReshape::fitCliffToRoad(draft, initial, roads, cliffs);
-        ASSERT_TRUE(seam) << seam.error().message.toStdString();
-        ASSERT_EQ(before, draft.document().originalBytes());
-        const auto rev = draft.revision();
-        ASSERT_TRUE(seam.value().commit(draft));
-        ASSERT_EQ(draft.revision(), rev + 1);
-        EXPECT_FALSE(seam.value().commit(draft));
-        const auto result = BrushScene::build(draft);
-        ASSERT_EQ(result.omitted, 0);
-        for (int i = 0; i < 3; ++i) {
-            EXPECT_EQ(result.brushes[i].low, initial.brushes[i].low);
-            for (int j = 0; j <= 8; ++j) {
-                const float t = j / 8.f;
-                QVector3D foot((i + t) * 64, (1 - t) * y[i] + t * y[i + 1], (1 - t) * z[i] + t * z[i + 1]);
-                bool contact = false;
-                for (const auto& b : result.brushes) {
-                    if (b.index < 3)
-                        continue;
-                    bool inside = true, underside = false;
-                    for (const auto& f : b.faces) {
-                        const float distance = QVector3D::dotProduct(f.inward, foot) - f.distance;
-                        inside &= distance >= -.02f;
-                        underside |= f.inward.z() > .01f && std::abs(distance) < .02f;
-                        EXPECT_EQ(f.texture, "CLIFF");
-                    }
-                    contact |= inside && underside;
-                }
-                ASSERT_TRUE(contact) << i << " / " << j;
-            }
-        }
-        ASSERT_TRUE(draft.undo());
-        EXPECT_EQ(draft.document().originalBytes(), before);
-    }
-}
-TEST(RoadSeam, RejectsBrokenStripsAndSharedSelectionWithoutEditing) {
+TEST(VertexDock, RejectsMissingAndSharedSelectionWithoutEditing) {
     MapDraft d(emptyWorld());
     ASSERT_TRUE(d.addBox({0, -20, 0}, {48, 0, 8}, "ROAD"));
     ASSERT_TRUE(d.addBox({64, -20, 0}, {128, 0, 8}, "ROAD"));
     ASSERT_TRUE(d.addBox({0, 12, -10}, {128, 32, 48}, "ROCK"));
     const auto scene = BrushScene::build(d);
     const auto original = d.document().originalBytes();
-    EXPECT_FALSE(BrushReshape::fitCliffToRoad(d, scene, {{0, 0}, {0, 1}}, {{0, 2}}));
-    EXPECT_FALSE(BrushReshape::fitCliffToRoad(d, scene, {{0, 0}}, {{0, 0}, {0, 2}}));
+    EXPECT_FALSE(BrushReshape::dockVertexRow(d, scene, {{0, 2}}, {{0, 0}, {0, 9}}));
+    EXPECT_FALSE(BrushReshape::dockVertexRow(d, scene, {{0, 0}}, {{0, 0}, {0, 2}}));
     EXPECT_EQ(d.document().originalBytes(), original);
-}
-TEST(RoadSeam, FitsTwoExistingFreehandBendsWithDifferentTessellations) {
-    MapDraft d(emptyWorld());
-    FreehandStroke road;
-    road.points={{0,0},{80,0},{160,32},{240,24},{320,24}};
-    road.width=32;
-    road.depth=12;
-    road.pointsAreControls=true;
-    road.integerPoints=true;
-    ASSERT_TRUE(d.addFreehand(road,"ROAD"));
-    const int firstCliff=int(d.document().entities()[0].brushes.size());
-    auto cliff=road;
-    cliff.terrain=StrokeTerrain::Cliff;
-    cliff.terrainSegments=7;
-    cliff.width=44;
-    cliff.depth=86;
-    cliff.base=-27;
-    cliff.seed=37;
-    cliff.points={{0,88},{64,88},{120,104},{190,88},{264,80},{320,80}};
-    ASSERT_TRUE(d.addFreehand(cliff,"CLIFF"));
-    const auto initial=BrushScene::build(d);
-    BrushKeys roads,cliffs;
-    for (const auto& b : initial.brushes) (b.index<firstCliff ? roads : cliffs).insert({b.entity,b.index});
-    auto plan=BrushReshape::fitCliffToRoad(d,initial,roads,cliffs);
-    ASSERT_TRUE(plan) << plan.error().message.toStdString();
-    ASSERT_TRUE(plan.value().commit(d));
-    const auto joined=BrushScene::build(d);
-    ASSERT_EQ(joined.omitted,0);
-    for (float x=2.5f;x<320;x+=4) {
-        float y=-1000;
-        for (const auto& b : initial.brushes) {
-            if (b.index>=firstCliff) continue;
-            for (const auto& face : b.faces) {
-                if (face.inward.z()>-.9f) continue;
-                auto a=face.vertices.last();
-                for (auto v : face.vertices) {
-                    if ((a.x()<x)!=(v.x()<x))
-                        y=std::max(y,float(std::lerp(a.y(),v.y(),(x-a.x())/(v.x()-a.x()))));
-                    a=v;
-                }
-            }
-        }
-        ASSERT_GT(y,-1000);
-        const QVector3D contact(x,y,12);
-        bool touches=false;
-        for (const auto& b : joined.brushes) {
-            if (b.index<firstCliff) continue;
-            touches |= std::all_of(b.faces.cbegin(),b.faces.cend(),[&](const auto& f) {
-                return QVector3D::dotProduct(f.inward,contact)>=f.distance-.02f;
-            });
-        }
-        ASSERT_TRUE(touches) << x;
-    }
-}
-TEST(RoadSeam, KeepsOwnersGroupCommentsAndRoadBytesAndRejectsStalePreview) {
-    MapDraft seed(emptyWorld());
-    ASSERT_TRUE(seed.addBox({-128, -32, 0}, {128, 0, 8}, "ROAD"));
-    ASSERT_TRUE(seed.addBox({-80, 20, 40}, {80, 32, 64}, "CLIFF"));
-    const auto owner = seed.convertBrush(0, 1, "func_wall");
-    ASSERT_TRUE(owner);
-    const auto& brush = seed.document().entities().last().brushes.first();
-    const auto group = QUuid::createUuid();
-    auto block = withBrushGroup(seed.document().view(brush.span).toByteArray(), group);
-    block.insert(block.indexOf('\n') + 1, "// authored cliff\n");
-    auto raw = seed.document().originalBytes();
-    raw.replace(brush.span.begin, brush.span.end - brush.span.begin, block);
-    MapDraft d(MapDocument::parse(raw).value());
-    const BrushKeys roads{{d.entityIdAt(0), 0}}, cliffs{{d.entityIdAt(1), 0}};
-    auto plan = [&] { return BrushReshape::fitCliffToRoad(d, BrushScene::build(d), roads, cliffs); };
-    auto stale = plan();
-    ASSERT_TRUE(stale);
-    ASSERT_TRUE(d.addBox({250, 12, -16}, {270, 32, 0}, "OTHER"));
-    EXPECT_FALSE(stale.value().commit(d));
-    auto fit = plan();
-    ASSERT_TRUE(fit) << fit.error().message.toStdString();
-    auto roadBytes = [&] {
-        return d.document().view(d.document().entities().first().brushes.first().span).toByteArray();
-    };
-    const auto fixed = roadBytes();
-    const auto before = d.document().originalBytes();
-    ASSERT_TRUE(fit.value().commit(d));
-    EXPECT_EQ(roadBytes(), fixed);
-    EXPECT_TRUE(d.document().originalBytes().contains("// authored cliff"));
-    const auto result = BrushScene::build(d).brushes.last();
-    EXPECT_EQ(result.group, group);
-    EXPECT_EQ(d.firstValue(result.entity, "classname"), "func_wall");
-    EXPECT_EQ(result.low, QVector3D(-128, 0, 8));
-    EXPECT_EQ(result.high, QVector3D(128, 12, 32));
-    EXPECT_FALSE(plan());
-    ASSERT_TRUE(d.undo());
-    EXPECT_EQ(d.document().originalBytes(), before);
 }
 TEST(BrushReshape, FlattenCliffBasePreservesCrestAndNeighborAndUndoesTheWholeGroup) {
     Window w;
@@ -495,7 +326,7 @@ TEST(VertexDock, ShortTargetCutsOnlyItsOverlapAndKeepsBrushOwnershipAndTargetByt
     MapDraft draft(emptyWorld(false));
     ASSERT_TRUE(draft.addBox({-100, 8, 0}, {100, 48, 32}, "CLIFF"));
     ASSERT_TRUE(draft.addBox({-25, -32, -4}, {37, -8, 12}, "ROAD"));
-    auto owner = draft.convertBrush(0, 0, "func_wall");
+    auto owner = gams::fixtures::bindBrush(draft, 0, 0, "func_wall");
     ASSERT_TRUE(owner);
     const auto fixed = draft.document().view(draft.document().entities()[0].brushes.first().span).toByteArray();
     const auto before = draft.document().originalBytes();
@@ -1030,146 +861,6 @@ TEST(VertexDock, SolidHintF9OnTheRockAndRampComparisonMap) {
     }
 }
 
-TEST(BrushReshape, PreservingMergeRejoinsDiagonalCutWithOriginalExteriorFaceRecords) {
-    for (bool valve : {false, true}) {
-        MapDraft draft(emptyWorld(valve));
-        ASSERT_TRUE(draft.addBox({0, 0, 0}, {64, 192, 64}, "BRICK"));
-        ASSERT_TRUE(draft.paintFace(0, 0, 0, "GRID", FaceMapping{{11, -3}, {.5, 2}, 90}));
-        auto records = [&] {
-            QSet<QByteArray> faces;
-            for (const auto& face : draft.document().entities()[0].brushes[0].faces)
-                faces.insert(draft.document().view(face.span).toByteArray());
-            return faces;
-        };
-        const auto original = records();
-        auto cut = BrushReshape::cut(draft, BrushScene::build(draft).brushes.first(),
-                                     {0, 0, 0}, {64, 192, 0}, {0, 0, 64}, ClipSide::Both);
-        ASSERT_TRUE(cut);
-        ASSERT_TRUE(cut.value().commit(draft));
-        auto joined = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft), {{0, 0}, {0, 1}});
-        ASSERT_TRUE(joined);
-        ASSERT_EQ(joined.value().size(), 1);
-        EXPECT_EQ(records(), original);
-        EXPECT_EQ(BrushScene::build(draft).omitted, 0);
-    }
-}
-TEST(BrushReshape, PreservingMergeKeepsOpeningAndUnselectedBrushAndRemapsSelection) {
-    MapDraft draft(emptyWorld());
-    // Two side posts and a lintel split into three blocks, with a separate unselected detail.
-    ASSERT_TRUE(draft.addBox({0, 0, 0}, {16, 16, 64}, "WALL"));
-    ASSERT_TRUE(draft.addBox({0, 0, 64}, {16, 16, 80}, "WALL"));
-    ASSERT_TRUE(draft.addBox({16, 0, 64}, {64, 16, 80}, "WALL"));
-    ASSERT_TRUE(draft.addBox({32, 4, 8}, {36, 8, 12}, "DETAIL"));
-    ASSERT_TRUE(draft.addBox({64, 0, 64}, {80, 16, 80}, "WALL"));
-    ASSERT_TRUE(draft.addBox({64, 0, 0}, {80, 16, 64}, "WALL"));
-    const auto before = draft.document().originalBytes();
-    const auto detail = draft.document().view(draft.document().entities()[0].brushes[3].span).toByteArray();
-    const auto revision = draft.revision();
-    auto joined = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft),
-                                                      {{0, 0}, {0, 1}, {0, 2}, {0, 4}, {0, 5}});
-    ASSERT_TRUE(joined);
-    const BrushKeys expected{{0, 0}, {0, 1}, {0, 3}};
-    EXPECT_EQ(joined.value(), expected);
-    EXPECT_EQ(draft.revision(), revision + 1);
-    const auto& brushes = draft.document().entities()[0].brushes;
-    ASSERT_EQ(brushes.size(), 4);
-    EXPECT_EQ(draft.document().view(brushes[2].span).toByteArray(), detail);
-    const auto scene = BrushScene::build(draft);
-    ASSERT_EQ(scene.omitted, 0);
-    for (int x = 1; x < 80; x += 2)
-        for (int z = 1; z < 80; z += 2) {
-            int occupied = 0;
-            for (const auto& b : scene.brushes)
-                if (joined.value().contains({0, b.index}))
-                    occupied += b.low.x() < x && x < b.high.x() && b.low.z() < z && z < b.high.z();
-            ASSERT_EQ(occupied, (x < 16 || x > 64 || z > 64) ? 1 : 0);
-        }
-    const auto after = draft.document().originalBytes();
-    ASSERT_TRUE(draft.undo());
-    EXPECT_EQ(draft.document().originalBytes(), before);
-    ASSERT_TRUE(draft.redo());
-    EXPECT_EQ(draft.document().originalBytes(), after);
-}
-TEST(BrushReshape, PreservingMergeKeepsGapsPartialContactAndTextureSeams) {
-    const BrushKeys keys{{0, 0}, {0, 1}};
-    auto expectUnchanged = [&](MapDraft& draft) {
-        const auto before = draft.document().originalBytes();
-        const auto revision = draft.revision();
-        auto result = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft), keys);
-        ASSERT_TRUE(result);
-        EXPECT_EQ(result.value(), keys);
-        EXPECT_EQ(draft.document().originalBytes(), before);
-        EXPECT_EQ(draft.revision(), revision);
-    };
-    for (const auto shift : {0.000001, 16.}) {
-        MapDraft draft(emptyWorld());
-        ASSERT_TRUE(draft.addBox({16000, 0, 0}, {16032, 32, 32}, "GRID"));
-        ASSERT_TRUE(draft.addBox({16032 + shift, 0, 0}, {16064, 32, 32}, "GRID"));
-        expectUnchanged(draft);
-    }
-    for (int y : {1, 32}) {
-        MapDraft draft(emptyWorld());
-        ASSERT_TRUE(draft.addBox({0, 0, 0}, {32, 32, 32}, "GRID"));
-        ASSERT_TRUE(draft.addBox({32, double(y), 0}, {64, 64, 32}, "GRID"));
-        expectUnchanged(draft);
-    }
-    for (bool valve : {false, true}) {
-        MapDraft draft(emptyWorld(valve));
-        ASSERT_TRUE(draft.addBox({0, 0, 0}, {32, 32, 32}, "GRID"));
-        ASSERT_TRUE(draft.addBox({32, 0, 0}, {64, 32, 32}, "GRID"));
-        const auto faces = BrushScene::build(draft).brushes[1].faces;
-        const auto top = std::find_if(faces.cbegin(), faces.cend(), [](const auto& f) { return f.inward.z() < -.9f; });
-        ASSERT_NE(top, faces.cend());
-        const int slot = int(top - faces.cbegin());
-        ASSERT_TRUE(draft.paintFace(0, 1, slot, "WOOD"));
-        expectUnchanged(draft);
-        for (auto mapping : {FaceMapping{{1, 0}, {1, 1}}, FaceMapping{{0, 0}, {.5, 1}},
-                             FaceMapping{{0, 0}, {1, 1}, 90}}) {
-            ASSERT_TRUE(draft.paintFace(0, 1, slot, "GRID", mapping));
-            expectUnchanged(draft);
-        }
-    }
-}
-TEST(BrushReshape, PreservingMergeOverlappingWallsKeepTheirOuterEndsAndGroup) {
-    MapDraft draft(emptyWorld());
-    ASSERT_TRUE(draft.addBox({0, 0, 0}, {48, 32, 32}, "GRID"));
-    ASSERT_TRUE(draft.addBox({32, 0, 0}, {80, 32, 32}, "GRID"));
-    const BrushKeys keys{{0, 0}, {0, 1}};
-    const auto group = QUuid::createUuid();
-    ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), keys, group));
-    ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), {{0, 1}}, {}));
-    auto unchanged = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft), keys);
-    ASSERT_TRUE(unchanged);
-    EXPECT_EQ(unchanged.value(), keys);
-    ASSERT_TRUE(BrushSelection::setGroup(draft, BrushScene::build(draft), keys, group));
-    const auto scene = BrushScene::build(draft);
-    auto joined = BrushReshape::mergePreservingShape(draft, scene, keys);
-    ASSERT_TRUE(joined);
-    const auto result = BrushScene::build(draft);
-    ASSERT_EQ(result.brushes.size(), 1);
-    EXPECT_EQ(result.brushes[0].low, QVector3D(0, 0, 0));
-    EXPECT_EQ(result.brushes[0].high, QVector3D(80, 32, 32));
-    EXPECT_EQ(result.brushes[0].group, group);
-    EXPECT_FALSE(BrushReshape::mergePreservingShape(draft, scene, keys));
-}
-TEST(BrushReshape, PreservingMergeRevisitsPairsAfterBothRowsAreComplete) {
-    MapDraft draft(emptyWorld());
-    BrushKeys keys;
-    for (int y : {0, 32})
-        for (int x : {0, 32, 64}) {
-            keys.insert({0, int(keys.size())});
-            ASSERT_TRUE(draft.addBox({double(x), double(y), 0}, {double(x + 32), double(y + 32), 32}, "GRID"));
-        }
-    const auto revision = draft.revision();
-    auto joined = BrushReshape::mergePreservingShape(draft, BrushScene::build(draft), keys);
-    ASSERT_TRUE(joined);
-    EXPECT_EQ(joined.value().size(), 1);
-    EXPECT_EQ(draft.revision(), revision + 1);
-    const auto scene = BrushScene::build(draft);
-    ASSERT_EQ(scene.brushes.size(), 1);
-    EXPECT_EQ(scene.brushes.first().low, QVector3D(0, 0, 0));
-    EXPECT_EQ(scene.brushes.first().high, QVector3D(96, 64, 32));
-}
 TEST(BrushReshape, HollowTerrainPreservesExteriorAndLeavesSharedFacesOpen) {
     for (auto shape : {BrushPrimitive::Mountain,BrushPrimitive::Cliff})
         for (bool grid : {false,true}) {
@@ -1515,7 +1206,7 @@ TEST(BrushReshape, HollowRejectsOverflowAndKeepsBrushEntityOwnership) {
     EXPECT_FALSE(BrushReshape::hollow(d, original, 8, ShellDirection::Outward));
     EXPECT_FALSE(BrushReshape::hollow(d, original, 32));
     EXPECT_FALSE(BrushReshape::hollow(d, original, 0));
-    auto owner = d.convertBrush(0, 0, "func_wall");
+    auto owner = gams::fixtures::bindBrush(d, 0, 0, "func_wall");
     ASSERT_TRUE(owner);
     auto id = owner.value().first;
     EXPECT_FALSE(BrushReshape::hollow(d, original, 8));
@@ -1911,12 +1602,12 @@ TEST(BrushReshape, WalkFromFloorUpRampAndBackDownButStopAtWall) {
     WalkerState state;
     QVector3D velocity;
     for (int i = 0; i < 190; ++i)
-        scene.advanceWalker(state, eye, velocity, {1, 0, 0}, false, 0.01f);
+        movePlayer({scene}, state, eye, velocity, {1, 0, 0}, false, 0.01f);
     EXPECT_NEAR(eye.x(), 96 - 16 - .03125f, .001f);
     EXPECT_GT(eye.z(), 98);
     EXPECT_FALSE(scene.blocksCamera(eye));
     for (int i = 0; i < 120 && eye.x() >= -130; ++i)
-        scene.advanceWalker(state, eye, velocity, {-1, 0, 0}, false, 0.01f);
+        movePlayer({scene}, state, eye, velocity, {-1, 0, 0}, false, 0.01f);
     EXPECT_LT(eye.x(), -125);
     EXPECT_NEAR(eye.z(), 36, 0.2f);
 }
@@ -1927,7 +1618,7 @@ TEST(BrushReshape, BatchClipRemapsIndicesOwnersAndUndoWithoutTouchingOtherBrushe
         ASSERT_TRUE(d.addBox({96,-16,0},{128,16,32},"RIGHT"));
         ASSERT_TRUE(d.addBox({-128,-16,0},{-96,16,32},"UNSELECTED"));
         ASSERT_TRUE(d.addBox({-160,-16,0},{-144,16,32},"LEFT"));
-        const auto owner = d.convertBrush(0,3,"func_wall");
+        const auto owner = gams::fixtures::bindBrush(d, 0,3,"func_wall");
         ASSERT_TRUE(owner);
         const BrushKeys keys{{0,0},{0,1},owner.value()};
         const auto before = d.document().originalBytes();
@@ -2146,9 +1837,9 @@ TEST(BrushReshape, ViewBadgeEdgeHandleAndClipTwoBrushesFromTop) {
     EXPECT_TRUE(side->isVisible());
     if (!shot.isEmpty()) EXPECT_TRUE(w.grab().save(shot));
     QSettings counts(QSettings::defaultFormat(), QSettings::UserScope,"GAMS","CompilerStudio");
-    const auto clips = counts.value("editor/statistics/clip").toLongLong();
+    EXPECT_FALSE(counts.contains("editor/statistics/clip"));
     QTest::keyClick(top,Qt::Key_Return);
-    EXPECT_EQ(counts.value("editor/statistics/clip").toLongLong(), clips+1);
+    EXPECT_FALSE(counts.contains("editor/statistics/clip"));
     ASSERT_EQ(d.revision(),rev+1);
     EXPECT_EQ(d.document().entities().first().brushes.size(),3);
     const auto after = BrushScene::build(d);

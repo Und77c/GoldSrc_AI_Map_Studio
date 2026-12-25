@@ -31,7 +31,7 @@
 
 ## 复测
 
-在项目根目录运行，使用[构建脚本](../../build_qa/links-qa/build.cmd)、[测量脚本](../../build_qa/links-qa/measure.ps1)和[回归脚本](../../build_qa/links-qa/regress.ps1)。CSV 仅允许新建，复测时使用未占用的标签。保留[当前测试版](../../build_qa/links-qa/gams.exe)。
+在项目根目录运行，使用[构建脚本](../../build_qa/links-qa/build.cmd)、[测量脚本](../../build_qa/links-qa/measure.ps1)和[回归脚本](../../build_qa/links-qa/regress.ps1)。CSV 仅允许新建，复测时使用未占用的标签。保留[当前测试版（已清理）](refine-1224.md#archive-links-qa)。
 
 ```powershell
 $qa = 'build_qa/links-qa'

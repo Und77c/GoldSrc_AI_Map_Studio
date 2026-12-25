@@ -236,6 +236,7 @@ Result<BspSource> BspSource::read(const QString& path) {
         return fail(uiText("BSP 缺少世界模型或 worldspawn。"));
     BspSource source;
     source.graph = describeEntities(bsp);
+    source.lumpRows = describeLumps(bsp);
     // All lump ranges, record indices and signed surfedges were checked by inspectBsp.
     auto at = [&](int lump, qint64 offset) {
         return bytes.value().constData() + bsp.lumps[lump].offset + offset;

@@ -8,7 +8,7 @@ Windows 10 x64，Qt 6.8.1，MSVC 2022，CMake Ninja Release。使用工作区已
 
 ## 最终实测
 
-基线为 `3c8c9b9` 及已有工作区改动，保留此前的标题栏和特殊粘贴预览。C++20、GoogleTest 1.15.2、Windows 10 19045 x64。[测试版](../../build_qa/grid-degree-1223/gams.exe) 的 SHA256 为 `F9D6A5AC6C8F13F454A810FD09E85A2ACCDCDAD683013005DED044DA35404850`。
+基线为 `3c8c9b9` 及已有工作区改动，保留此前的标题栏和特殊粘贴预览。C++20、GoogleTest 1.15.2、Windows 10 19045 x64。[测试版（已清理）](refine-1224.md#archive-grid-degree-1223) 的 SHA256 为 `F9D6A5AC6C8F13F454A810FD09E85A2ACCDCDAD683013005DED044DA35404850`。
 
 | 平台与 Qt 缩放 | 结果 | 证据 |
 | --- | --- | --- |

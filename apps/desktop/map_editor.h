@@ -108,7 +108,8 @@ class MapEditor final : public QWidget {
     Result<MapDocument> visibleCompileMap() const;
     Result<QByteArray> pendingCurveBrushes() const;
     std::function<QString()> mdlProjectRoot;
-    std::function<void()> requestWads;
+    enum class WadRequest { Choose, Reload };
+    std::function<void(WadRequest)> requestWads;
     std::function<void(const QString&)> editTextureLight;
     QWidget* beginTextureLightPreview();
     void previewTextureLights(const QHash<QString, QVector3D>& emission, int bounces);
@@ -128,12 +129,11 @@ class MapEditor final : public QWidget {
     void setModelRoots(const QStringList& roots, const QStringList& installedRoots);
     void rememberPickedAsset(int entity, const QString& reference, const QString& path);
     void locateEntity(int id, bool centerViews);
+    void previewDoorMotion(int id, const struct DoorFields* fields);
     void setEntityHidden(int id, bool hidden);
     QString visibilityGroupText(int entity) const;
     bool isEntityHidden(int id) const { return hiddenEntities.contains(id); }
-    std::function<void(const QString&)> operationCompleted;
     void preview();
-    void setGpuPreviewEnabled(bool enabled);
     void setViewRenderer(ViewRenderer renderer);
     void setStaticBrushCacheEnabled(bool enabled);
     std::function<void(const QString&)> reportWalkRenderer;
@@ -165,6 +165,9 @@ class MapEditor final : public QWidget {
     EntityStudio& studio;
     const QString shapeLibraryDirectory_;
     BrushScene scene;
+    // Rendering only. A point-origin edit changes the MAP digest, not the mesh.
+    QList<SceneBrush> pointRenderBrushes;
+    std::unique_ptr<class DoorPreviews> doorPreviews;
     BrushMeshCache meshCache;
     DistanceTool* ruler{};
     struct SelectionRefresh;
@@ -176,8 +179,9 @@ class MapEditor final : public QWidget {
     QVector3D queuedNudge;
     using SelectionEdit = std::function<Result<PastedSelection>(MapDraft&, const BrushScene&, BrushScene&)>;
     enum class SelectionAction { Move, Copy, Transform };
+    enum class SelectionGesture { Command, Drag, Axis, QueuedGrab };
     void startSelectionEdit(QVector3D delta, SelectionAction action, SelectionEdit edit,
-                            const ComponentTransform* stretch = nullptr);
+                            const ComponentTransform* stretch = nullptr, SelectionGesture gesture = SelectionGesture::Command);
     template<class Edit> auto runBrushEdit(const QString& label, Edit edit) -> std::invoke_result_t<Edit, MapDraft&>;
     QElapsedTimer editNavigationClock;
     bool lastNavigationInCamera{};
@@ -259,9 +263,10 @@ class MapEditor final : public QWidget {
     void selectHit(int owner, int index, bool toggle, bool keepMembers);
     void groupSelection(bool ungroup);
     void finishSelectionEdit(const Result<bool>& result, QSet<int> points = {});
-    void transformSelection(QVector3D delta, int quarterTurns, bool dragged = false);
+    void transformSelection(QVector3D delta, int quarterTurns, SelectionGesture gesture = SelectionGesture::Command);
     QVector3D center;
     QPointer<QWidget> lastCameraView;
+    QPointer<MapViewport> grabView;
     MapViewport* trackedCamera() const;
     QComboBox *tool, *grid, *pointClass, *primitive, *brushClass;
     QuickShapePanel* quickShapes{};
@@ -285,10 +290,12 @@ class MapEditor final : public QWidget {
     struct CutSource { BrushKeys brushes; int point; };
     std::optional<CutSource> pendingCut;
     Result<PastedSelection> pasteClipboard(const BrushClipboard&, const PasteSeries&);
+    void selectPasted(const PastedSelection&);
     bool rotatePointAngles{true}, preserveMissingAngles{}, relinkClones{};
     bool viewScrollbars{}, tabletPen{}, fixedRotation{}, autoConfirmSelection{true};
     bool snapSelection{true}, escapeClears{}, arrowNudge{}, resizeAfterCreate{}, mouseNavigation{true};
     bool textureAnimation{}, powerSaving{}, nativePixels{}, supersample{}, dragSelection{true};
+    bool moveAxes{true}, scaleHandle{};
     int historyLevels{64}, maxFps{};
     int hiddenGroups{};
     struct Bounds {
@@ -489,6 +496,8 @@ class MapEditor final : public QWidget {
     int activePlaneH{0}, activePlaneV{1};
     void updateBrushActions();
     bool copySelection();
+    QPointer<QMimeData> lastSelectionWrite;
+    void publishSelection(QMimeData* mime);
     bool writeSelectionClipboard(const char* format, const QByteArray& raw);
     QAction *cutAction{}, *propertiesAction{};
     QAction* specialPasteAction{};

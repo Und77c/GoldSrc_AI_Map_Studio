@@ -1,3 +1,6 @@
+#include "tests/fixtures/brush_operations.h"
+#include <QTabBar>
+#include <QDockWidget>
 #include "apps/desktop/tutor_panel.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/map_workspace.h"
@@ -17,11 +20,11 @@ class TutorPanelTest : public ::testing::Test {
     int button{}, door{};
     void SetUp() override {
         ASSERT_TRUE(draft.addBox({0, 0, 0}, {16, 8, 64}, "DOOR"));
-        auto a = draft.convertBrush(0, 0, "func_door");
+        auto a = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
         ASSERT_TRUE(a);
         door = a.value().first;
         ASSERT_TRUE(draft.addBox({32, 0, 0}, {48, 16, 16}, "BUTTON"));
-        auto b = draft.convertBrush(0, 0, "func_button");
+        auto b = gams::fixtures::bindBrush(draft, 0, 0, "func_button");
         ASSERT_TRUE(b);
         button = b.value().first;
     }
@@ -95,6 +98,7 @@ TEST(TutorPanelChecks, AssetEvidenceDistinguishesMissingStaleHistoricalAndAbsent
     auto asset = [&]() -> TutorFinding {
         const auto report = checkTutorSelection(draft, {draft.entityIdAt(0)}, inputs);
         EXPECT_EQ(report.rows.size(), 2);
+        if (!report.rows.isEmpty()) EXPECT_EQ(report.rows.first().level, CheckLevel::Review);
         for (const auto& row : report.rows)
             if (row.key == "model") return row;
         return {};
@@ -162,10 +166,10 @@ TEST(TutorPanelChecks, EditorLocatesBothEndsWithoutWritingAndRechecksAfterUndo) 
     ASSERT_TRUE(editor && studio && studio->activeDraft());
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({0,0,0}, {16,8,64}, "DOOR"));
-    auto a = draft.convertBrush(0, 0, "func_door");
+    auto a = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
     ASSERT_TRUE(a);
     ASSERT_TRUE(draft.addBox({32,0,0}, {48,16,16}, "BUTTON"));
-    auto b = draft.convertBrush(0, 0, "func_button");
+    auto b = gams::fixtures::bindBrush(draft, 0, 0, "func_button");
     ASSERT_TRUE(b);
     const int door = a.value().first, button = b.value().first;
     DoorConnection link{button, door};
@@ -177,7 +181,7 @@ TEST(TutorPanelChecks, EditorLocatesBothEndsWithoutWritingAndRechecksAfterUndo) 
     ASSERT_TRUE(open);
     open->trigger();
     QApplication::processEvents();
-    auto* dock = window.findChild<QDockWidget*>("tutorPanel");
+    auto* dock = window.findChild<QWidget*>("tutorPanel");
     auto* rows = window.findChild<QListWidget*>("tutorResults");
     auto* detail = window.findChild<QTextBrowser*>("tutorDetail");
     auto* scan = window.findChild<QPushButton*>("tutorDoors");
@@ -216,10 +220,32 @@ TEST(TutorPanelChecks, EditorLocatesBothEndsWithoutWritingAndRechecksAfterUndo) 
     window.findChild<QPushButton*>("tutorAsk")->click();
     auto* questions = window.findChild<QDockWidget*>("assistantQuestions");
     ASSERT_TRUE(questions && questions->isVisible());
-    dock->close();
-    window.findChild<QPushButton*>("questionsCheck")->click();
+    EXPECT_FALSE(dock->isVisible());
+    EXPECT_TRUE(questions->isAncestorOf(dock));
+    window.findChild<QTabBar*>("mapSections")->setCurrentIndex(1);
+    window.findChild<QPushButton*>("mapIssues")->click();
     EXPECT_TRUE(dock->isVisible());
     EXPECT_TRUE(questions->isVisible());
+    editor->locateEntity(button, true);
+    window.findChild<QPushButton*>("tutorAsk")->click();
+    window.findChild<QTabBar*>("mapSections")->setCurrentIndex(0);
+    auto* selected = window.findChild<QPushButton*>("mapInspect");
+    ASSERT_TRUE(selected && !selected->isHidden());
+    selected->click();
+    ASSERT_TRUE(dock->isVisible());
+    EXPECT_GT(rows->count(), 0);
+    auto* details = window.findChild<QPushButton*>("tutorDetails");
+    ASSERT_TRUE(details && details->isEnabled());
+    bool opened = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        if (!dialog) return;
+        opened = dialog->findChild<QTableWidget*>("inspectorFindings") != nullptr;
+        dialog->reject();
+    });
+    details->click();
+    EXPECT_TRUE(opened);
+    EXPECT_EQ(draft.document().originalBytes(), before);
 }
 
 TEST_F(TutorPanelTest, SimilarNamesAreSuggestionsOnlyAndAmbiguityDoesNotPickAWinner) {
@@ -230,7 +256,7 @@ TEST_F(TutorPanelTest, SimilarNamesAreSuggestionsOnlyAndAmbiguityDoesNotPickAWin
     EXPECT_EQ(f.level, CheckLevel::Review);
     EXPECT_EQ(f.related, QList<int>{door});
     ASSERT_TRUE(draft.addBox({72,0,0}, {88,16,32}, "DOOR"));
-    auto another = draft.convertBrush(0, 0, "func_door");
+    auto another = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
     ASSERT_TRUE(another);
     ASSERT_TRUE(draft.apply(draft.revision(), {{PairAction::Append, another.value().first, 0, "targetname", "Gate"}}));
     auto report = checkDoorLinks(draft);
@@ -275,7 +301,7 @@ TEST(TutorPanelChecks, FloatingPanelDoesNotCrossDocuments) {
     auto* first = workspace.activeDocument();
     ASSERT_TRUE(first);
     first->findChild<QAction*>("openTutorPanel")->trigger();
-    auto* dock = first->findChild<QDockWidget*>("tutorPanel");
+    auto* dock = first->findChild<QDockWidget*>("assistantQuestions");
     ASSERT_TRUE(dock);
     dock->setFloating(true);
     QApplication::processEvents();
@@ -284,7 +310,7 @@ TEST(TutorPanelChecks, FloatingPanelDoesNotCrossDocuments) {
     ASSERT_TRUE(other);
     QApplication::processEvents();
     EXPECT_FALSE(dock->isVisible());
-    EXPECT_FALSE(workspace.activeDocument()->findChild<QDockWidget*>("tutorPanel"));
+    EXPECT_FALSE(workspace.activeDocument()->findChild<QWidget*>("tutorPanel"));
 }
 } // namespace
 } // namespace gams

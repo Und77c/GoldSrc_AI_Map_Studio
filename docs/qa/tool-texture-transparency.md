@@ -16,9 +16,9 @@
 
 [扩展回归](../../build_qa/tool-alpha/reg.log)首轮 154 项中通过 153 项，另有 1 项默认禁用，未计入。MAP、F5 和 BSP 相关测试均使用 Vulkan，显卡 NVIDIA GeForce RTX 5070。旧 OpenGL 设置未改变 MAP 和 F5 后端。
 
-失败项 `WalkEntities.F5RelayOpensBothDoorsFromButtonOrTriggerWithoutBuild` 在 [walk_entities.cpp](../../tests/integration/walk_entities.cpp) 第 3206 行等候 3.5 秒后，角色的 X 坐标仍为 −20.03125。使用上轮保留的 [旧版测试程序](../../build_qa/mixed-speed/gams_ui_tests.exe) 单独运行时[复现同一超时](../../build_qa/tool-alpha/retry-old.log)，[本轮单独重跑通过](../../build_qa/tool-alpha/retry-current.log)。记录为原版也出现过的间歇问题，未改动漫游和门逻辑。可使用 `--gtest_filter=WalkEntities.F5RelayOpensBothDoorsFromButtonOrTriggerWithoutBuild` 复查。
+失败项 `WalkEntities.F5RelayOpensBothDoorsFromButtonOrTriggerWithoutBuild` 在 [walk_entities.cpp](../../tests/integration/walk_entities.cpp) 第 3206 行等候 3.5 秒后，角色的 X 坐标仍为 −20.03125。使用上轮保留的 [旧版测试程序（已清理）](refine-1224.md#archive-mixed-speed) 单独运行时[复现同一超时](../../build_qa/tool-alpha/retry-old.log)，[本轮单独重跑通过](../../build_qa/tool-alpha/retry-current.log)。记录为原版也出现过的间歇问题，未改动漫游和门逻辑。可使用 `--gtest_filter=WalkEntities.F5RelayOpensBothDoorsFromButtonOrTriggerWithoutBuild` 复查。
 
-[构建日志](../../build_qa/tool-alpha/build.log)和[测试版](../../build_qa/tool-alpha/gams.exe)保留在本地。未测真实地图、x86、发布包或帧率。未启动游戏或 HLDS，未打包。
+[构建日志](../../build_qa/tool-alpha/build.log)和[测试版（已清理）](refine-1224.md#archive-tool-alpha)保留在本地。未测真实地图、x86、发布包或帧率。未启动游戏或 HLDS，未打包。
 
 ## 清理
 

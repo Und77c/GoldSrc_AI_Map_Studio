@@ -1,6 +1,6 @@
 # 大型 MAP 动态 SPR 与 MDL 压测
 
-2026-12-20，Windows x64，Ryzen 5 5600X、RTX 5070、32 GiB 内存。使用 [ctrl-cycle 测试版](../../build_qa/ctrl-cycle/gams_ui_tests.exe)，MSVC 2022、Qt 6.8.1、CMake Ninja Release、GoogleTest。[程序和底图摘要](../../build_qa/dynamic-1220/hashes.txt)。当前提交 `8d95164a8c7c8f0520dab058332994400e5768eb`，开工时 [77 个已修改文件、42 个未跟踪项](../../build_qa/dynamic-1220/initial.txt)，[未暂存差异统计](../../build_qa/dynamic-1220/diff.txt)，无暂存差异。本轮只做 QA。
+2026-12-20，Windows x64，Ryzen 5 5600X、RTX 5070、32 GiB 内存。使用 [ctrl-cycle 测试版（已清理）](refine-1224.md#archive-ctrl-cycle)，MSVC 2022、Qt 6.8.1、CMake Ninja Release、GoogleTest。[程序和底图摘要](../../build_qa/dynamic-1220/hashes.txt)。当前提交 `8d95164a8c7c8f0520dab058332994400e5768eb`，开工时 [77 个已修改文件、42 个未跟踪项](../../build_qa/dynamic-1220/initial.txt)，[未暂存差异统计](../../build_qa/dynamic-1220/diff.txt)，无暂存差异。本轮只做 QA。
 
 ## 实测方法
 

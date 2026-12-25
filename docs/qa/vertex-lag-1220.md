@@ -1,6 +1,6 @@
 # 大选区顶点编辑卡顿
 
-2026-12-20。基线 `56a1d5bc7aa667ddca336ad171d9879cbae60e49` 加工作区原有 42 个已改、12 个未跟踪文件，暂存区为空。[初始状态与差异统计](../../build_qa/vertex-lag-1220/baseline.txt)。仅生成 [Windows x64 测试版](../../build_qa/vertex-lag-1220/gams.exe)。
+2026-12-20。基线 `56a1d5bc7aa667ddca336ad171d9879cbae60e49` 加工作区原有 42 个已改、12 个未跟踪文件，暂存区为空。[初始状态与差异统计](../../build_qa/vertex-lag-1220/baseline.txt)。仅生成 [Windows x64 测试版（已清理）](refine-1224.md#archive-vertex-lag-1220)。
 
 ## 现象与原因
 

@@ -1,3 +1,5 @@
+#include "apps/desktop/brush_selection.h"
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/editor_layers.h"
 #include "apps/desktop/editor_paths.h"
 #include "apps/desktop/ui_language.h"
@@ -97,7 +99,7 @@ TEST(EditorLayers, MultipleMembershipsSurviveMoveRenumberSaveAndUndo) {
     next.groups = {{"一楼",true},{"机关",false}};
     next.memberships = {{{0,1},{"一楼","机关"}}, {{1,-1},{"一楼"}}};
     ASSERT_TRUE(next.save(d,d.revision(),old));
-    ASSERT_TRUE(d.moveBrush(0,1,{16,0,0}));
+    ASSERT_TRUE(BrushSelection::transform(d, BrushScene::build(d), {{0, 1}}, {16,0,0}, 0, 1, 0, false));
     ASSERT_TRUE(d.removeBrush(0,0));
     auto now = EditorLayers::read(d);
     EXPECT_TRUE(now.hidden(0,0));
@@ -340,7 +342,7 @@ TEST(EditorLayers, NumberedGroupsRecallMixedRegionsAppendAndRestoreVisibility) {
         ASSERT_TRUE(fixture.createPoint(fixture.revision(), {{"classname","light"},{"origin",QString("%1 22 48").arg(x)}}));
         ASSERT_TRUE(fixture.createPoint(fixture.revision(), {{"classname","info_target"},{"origin",QString("%1 -28 24").arg(x+24)}}));
     }
-    auto door = fixture.convertBrush(0, 3, "func_door");
+    auto door = gams::fixtures::bindBrush(fixture, 0, 3, "func_door");
     ASSERT_TRUE(door);
     ASSERT_TRUE(writeSource(file, fixture.document().originalBytes()));
     EntityStudio studio;

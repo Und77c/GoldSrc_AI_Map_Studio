@@ -1,5 +1,4 @@
 #include "core/bsp_core/bsp.h"
-#include "core/bsp_core/scene.h"
 #include "services/compiler/adapter.h"
 #include "services/qa/qa.h"
 #include "tests/fixtures/synthetic.h"
@@ -141,11 +140,9 @@ TEST(Bsp, GeometryOnlyPlaceholdersHaveNoVisibilityOrLightSamples) {
     const auto parsed = inspectBsp(b);
     ASSERT_TRUE(parsed);
     EXPECT_EQ(parsed.value().litFaces, 0);
-    auto scene = importScene(b);
-    ASSERT_TRUE(scene);
-    EXPECT_TRUE(scene.value()["atlases"].toArray().isEmpty());
-    ASSERT_EQ(scene.value()["face_styles"].toArray().size(), 1);
-    EXPECT_TRUE(scene.value()["face_styles"].toArray().first().toArray().isEmpty());
+    EXPECT_EQ(parsed.value().faceLightSamples, 0);
+    EXPECT_TRUE(parsed.value().topLightFaces.isEmpty());
+    EXPECT_TRUE(parsed.value().fullLightStyleFaces.isEmpty());
     fixture::put(b, leaf + 4, 1);
     EXPECT_FALSE(inspectBsp(b));
     fixture::put(b, leaf + 4, 0);

@@ -1,6 +1,6 @@
 # 超大选区顶点对齐移动专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/align-speed-1221/gams.exe) · [实时范围](../../build_qa/align-speed-1221/after-23.png) · [停稳后的轮廓](../../build_qa/align-speed-1221/verify-23-detail.png) · [分项统计](../../build_qa/align-speed-1221/summary.csv) · [原始日志及截图目录](../../build_qa/align-speed-1221/)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-align-speed-1221) · [实时范围](../../build_qa/align-speed-1221/after-23.png) · [停稳后的轮廓](../../build_qa/align-speed-1221/verify-23-detail.png) · [分项统计](../../build_qa/align-speed-1221/summary.csv) · [原始日志及截图目录](../../build_qa/align-speed-1221/)
 
 ## 实测结论
 

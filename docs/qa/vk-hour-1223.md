@@ -90,7 +90,7 @@ Windows 的进程私有提交量包括空闲页。为分清在用内存和可复
 
 起点为 3c8c9b9c 及当时工作区变更。Windows x64、Ryzen 5 5600X、RTX 5070、驱动 576.88、MSVC 2022、C++20、Qt 6.8.1、CMake Release、GoogleTest。使用临时设置和合成场景，4,168 个固体、70 个动画模型，窗口 1916 × 1040，F5 视口 1320 × 747，原生分辨率，关限帧、省电及鼠标视角跟随。写入旧 opengl 设置后核验实际使用 Vulkan 和 RTX 5070。切到另一个 Qt 顶层窗口，显存取 DXGI 当前进程数据。未使用真实地图或游戏，未做整套回归、打包、发布、其他驱动或整夜运行验证。
 
-[测试版](../../build_qa/vk-hour-1223/gams.exe) · [构建脚本](../../build_qa/vk-hour-1223/build.cmd) · [测试目标](../../build_qa/vk-hour-1223/soak.cmake) · [压力测试源码](../../build_qa/vk-hour-1223/soak.cpp) · [监测源码](../../build_qa/vk-hour-1223/monitor.py) · [分组检查](../../build_qa/vk-hour-1223/review.py) · [堆差值计算](../../build_qa/vk-hour-1223/residual.py)
+[测试版（已清理）](refine-1224.md#archive-vk-hour-1223) · [构建脚本](../../build_qa/vk-hour-1223/build.cmd) · [测试目标](../../build_qa/vk-hour-1223/soak.cmake) · [压力测试源码](../../build_qa/vk-hour-1223/soak.cpp) · [监测源码](../../build_qa/vk-hour-1223/monitor.py) · [分组检查](../../build_qa/vk-hour-1223/review.py) · [堆差值计算](../../build_qa/vk-hour-1223/residual.py)
 
 本轮关键命令如下。在项目根目录执行，监测脚本要求新输出目录。复测请在独立 QA 工作区使用新目录，保留现有数据。原生探针的标准输出和标准错误分别存为对应编号的 CSV、日志。
 

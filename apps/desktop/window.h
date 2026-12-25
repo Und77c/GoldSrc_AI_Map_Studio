@@ -6,7 +6,6 @@
 #include "game_fgd_profiles.h"
 #include "game_playtest.h"
 #include "services/compiler/build.h"
-#include "services/ipc/preview.h"
 #include <array>
 #include <QCheckBox>
 #include <QComboBox>
@@ -50,10 +49,8 @@ class Window final : public QMainWindow {
   public:
     explicit Window(MapWorkspace* workspace = nullptr);
     Result<bool> openProject(const QString&);
-    Result<QString> importTextureImage(const QString& path, QString name, const QString& directory);
     Result<bool> createProject(const Project&);
     void inspect(const QString&);
-    void probe();
     void compile();
     bool busy() const { return busy_; }
     QVariantMap compilerUpdateContext() const;
@@ -76,12 +73,13 @@ class Window final : public QMainWindow {
     QUuid autosavedDocument;
     QString autosavedHash, autosavedDirectory, autosavedPath;
     void configureAutosave();
-    void showEntityReport();
+    void setupEntityManager();
+    std::function<void()> refreshEntityReport;
+    void probeCompilers(Family family, ToolArchitecture arch, const QString& directory,
+                        const QMap<Stage, StageBackend>& backends, const QMap<Stage, QString>& programs);
     void showEntityGraph();
     std::shared_ptr<const GraphCopy> graphClipboard;
     bool showMapProperties(int entity, QWidget* parent = nullptr);
-    void showOperationStatistics();
-    void recordOperation(const QString& operation);
 
     void autosave();
     QStringList editorWads, paletteWads;
@@ -148,6 +146,8 @@ class Window final : public QMainWindow {
     bool locateLogLine(const QString& line, const QString& archive);
     QString logArchive, liveMapHash;
     void openBuildAssets(const QString& path);
+    void selectAssetScope(bool entireProject);
+    void showAssetIndex();
     AssetManager* assetsPanel{};
     ResourceBrowser* resourceBrowser{};
     QDialog* mcpDialog{};
@@ -163,9 +163,8 @@ class Window final : public QMainWindow {
     quint64 reportGeneration{};
     QTimer logTimer;
     QSettings settings;
-    PreviewSession preview;
-    QString previewPath;
-    QStringList previewWads;
+    QString reportBspPath;
+    QTabWidget* reportTabs{};
     Project project;
     QString historyRoot;
     QList<BuildHistoryRow> historyRows;
@@ -174,8 +173,6 @@ class Window final : public QMainWindow {
     BuildEvidence lastEditorBuild;
     void addToolWindow(QWidget* content, const QString& title);
     static void showToolWindow(QWidget* content);
-    QLineEdit previewExe;
-    QLabel previewStatus;
     EntityStudio studio;
     QTreeWidget explorer;
     QComboBox family, mode, stage, buildInput;
@@ -186,7 +183,7 @@ class Window final : public QMainWindow {
     std::array<QComboBox, 4> stageFamilies;
     std::array<QLineEdit, 4> stageDirectories;
     QLabel status, inspected, resourceSummary;
-    QPlainTextEdit toolInfo, console;
+    QPlainTextEdit console;
     QTableWidget lumps;
     QTextBrowser qa;
     QPushButton previousPage{uiText("上一页")}, nextPage{uiText("下一页")};
@@ -203,7 +200,7 @@ class Window final : public QMainWindow {
     EntityBrowser browser{this};
     QPushButton openEntities{uiText("查看 BSP 实体…")};
     QListWidget entityWarnings;
-    QPushButton run{uiText("开始编译")}, stop{uiText("取消编译")}, detect{uiText("检测编译器")}, loadBsp{uiText("打开 BSP…")},
+    QPushButton run{uiText("开始编译")}, stop{uiText("取消编译")}, loadBsp{uiText("打开 BSP…")},
         exportQa{uiText("保存检查报告…")};
     QAction* createAction{};
     QAction* openAction{};

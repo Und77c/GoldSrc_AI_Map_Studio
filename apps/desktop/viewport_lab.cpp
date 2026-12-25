@@ -1,5 +1,5 @@
 #include "viewport_lab.h"
-#include "core/bsp_core/scene.h"
+#include "core/bsp_core/bsp.h"
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCryptographicHash>
@@ -367,7 +367,7 @@ void ViewportLab::restoreCamera() {
 Result<bool> ViewportLab::loadFile(const QString& path) {
     const auto ext = QFileInfo(path).suffix().toLower();
     if (ext == "bsp") {
-        const auto bytes = readPreviewInput(path);
+        const auto bytes = readBspBytes(path);
         if (!bytes)
             return bytes.error();
         auto world = BspWorld::load(bytes.value());

@@ -21,9 +21,6 @@ class Broker final {
     QJsonObject proposal(const QString& id) const;
     // Trusted transport provenance, never exposed as a JSON tool.
     bool bindModelProvider(const QString& endpoint, const QString& model, const QString& requestHash);
-    bool bindLocalProvider(const QString& endpoint, const QString& model, const QString& requestHash) {
-        return bindModelProvider(endpoint, model, requestHash);
-    }
     // Host-only restriction: one diagnosed field, with the original rule absent after the edit.
     bool bindRepairTarget(const QString& findingId, const QString& evidenceHash);
     bool bindRepairBatch(const QJsonObject& context);

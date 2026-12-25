@@ -1,6 +1,6 @@
 # 纹理视图转动与大选区替换专项实测
 
-2026-12-22，Windows x64，Ryzen 5 5600X，RTX 5070，Qt 6.8.1，MSVC 2022，Ninja Release，GAMS_QA_TRACE。工作区基于 `3c8c9b9` 和已有改动。保留[前版](../../build_qa/gpu-paint-next-1222/gams.exe)，[本轮测试版](../../build_qa/gpu-guide-1222/gams.exe)的 SHA-256 为 `E062F3FC61E5F0B82C13EB633002CAE719A5F318EF89006AE60CEB14744D9FEC`。
+2026-12-22，Windows x64，Ryzen 5 5600X，RTX 5070，Qt 6.8.1，MSVC 2022，Ninja Release，GAMS_QA_TRACE。工作区基于 `3c8c9b9` 和已有改动。保留[前版（已清理）](refine-1224.md#archive-gpu-paint-next-1222)，[本轮测试版（已清理）](refine-1224.md#archive-gpu-guide-1222)的 SHA-256 为 `E062F3FC61E5F0B82C13EB633002CAE719A5F318EF89006AE60CEB14744D9FEC`。
 
 ## 操作与结果
 

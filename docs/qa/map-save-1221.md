@@ -4,7 +4,7 @@
 
 Windows x64，MSVC 19.44.35228，C++20，Qt 6.8.1，Ninja Release，GoogleTest 1.15.2。基线为 `56a1d5b`，保留工作区已有 123 个变更文件和 85 个未跟踪文件，暂存区为空。[起始状态](../../build_qa/map-save-1221/baseline.txt) · [起始差异](../../build_qa/map-save-1221/diff-start.txt)
 
-仅在独立 QA 工作区编译。使用临时合成数据、项目房间样例副本和 Mock 构建工具。[测试版](../../build_qa/map-save-1221/gams.exe) SHA-256 为 `010D4B0BCA991F1FE901F3E1DAA3DB7708737C17D7404D63207CC7E51997E5D8`。
+仅在独立 QA 工作区编译。使用临时合成数据、项目房间样例副本和 Mock 构建工具。[测试版（已清理）](refine-1224.md#archive-map-save-1221) SHA-256 为 `010D4B0BCA991F1FE901F3E1DAA3DB7708737C17D7404D63207CC7E51997E5D8`。
 
 ## 实测 16/16 通过
 

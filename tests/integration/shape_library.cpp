@@ -1,3 +1,4 @@
+#include "apps/desktop/walk_entities.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/shape_library_dialog.h"
 #include "core/map_core/freehand.h"
@@ -465,7 +466,7 @@ TEST(ShapeLibrary, PassageProfilesWalkAcrossEditedAndOriginalSections) {
             const float goal = sign > 0 ? 2*length-4 : 4;
             float low = 52, high = 52;
             for (int i = 0; i < 500 && (goal-pos.y())*sign > 0; ++i) {
-                scene.advanceWalker(state, pos, velocity, {0, float(sign), 0}, false, .01f);
+                movePlayer({scene}, state, pos, velocity, {0, float(sign), 0}, false, .01f);
                 low = std::min(low, pos.z());
                 high = std::max(high, pos.z());
             }
@@ -627,7 +628,7 @@ TEST(ShapeLibrary, TerrainSectionsCanWalkBothWaysThroughJoinedPassages) {
             WalkerState state;
             const float goal = direction > 0 ? 2*length-4 : 4;
             for (int i = 0; i < 400 && (goal-pos.y())*direction > 0; ++i)
-                scene.advanceWalker(state, pos, velocity, {0, direction, 0}, false, .01f);
+                movePlayer({scene}, state, pos, velocity, {0, direction, 0}, false, .01f);
             EXPECT_LE((goal-pos.y())*direction, 0) << pos.y();
             EXPECT_NEAR(pos.z(), 52, .1);
             EXPECT_FALSE(scene.blocksCamera(pos));

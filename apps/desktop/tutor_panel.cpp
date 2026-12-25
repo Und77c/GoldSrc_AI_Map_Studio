@@ -2,7 +2,6 @@
 #include "entity_studio.h"
 #include "ui_language.h"
 #include <QTextBrowser>
-#include <algorithm>
 
 namespace gams {
 namespace {
@@ -17,10 +16,9 @@ QString entityLabel(const MapDraft& draft, int id) {
 
 TutorPanel::TutorPanel(QWidget* parent, EntityStudio& source, std::function<TutorContext()> capture,
                        std::function<void(int)> navigate)
-    : QDockWidget(uiText("制图助手"), parent), studio(source), read(std::move(capture)), locate(std::move(navigate)) {
+    : QWidget(parent), studio(source), read(std::move(capture)), locate(std::move(navigate)) {
     setObjectName("tutorPanel");
-    setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
-    auto* page = new QWidget;
+    auto* page = this;
     page->setMinimumWidth(282);
     auto* layout = new QVBoxLayout(page);
     layout->setSpacing(8);
@@ -47,7 +45,7 @@ TutorPanel::TutorPanel(QWidget* parent, EntityStudio& source, std::function<Tuto
     auto* nav = row();
     action(nav, "tutorGuide", "实体百科…");
     action(nav, "tutorLesson", "互动跟练…");
-    action(nav, "tutorAsk", "地图助手…");
+    action(nav, "tutorAsk", "返回地图助手");
     context = label("tutorContext");
     auto font = context->font();
     font.setBold(true);
@@ -69,7 +67,16 @@ TutorPanel::TutorPanel(QWidget* parent, EntityStudio& source, std::function<Tuto
     description->document()->setDocumentMargin(10);
     description->setMinimumHeight(95);
     layout->addWidget(description, 5);
-    go = action(row(), "tutorLocate", "定位实体");
+    auto* actions = row();
+    go = action(actions, "tutorLocate", "定位实体");
+    inspectDetails = action(actions, "tutorDetails", "详情与修复…");
+    connect(inspectDetails, &QPushButton::clicked, this, [this] {
+        sync();
+        const auto state = read();
+        if (!inspectDetails->isEnabled() || state.draft != studio.activeDraft()) return;
+        studio.inspectEntities(selection);
+        sync();
+    });
     auto* relations = row();
     related = new QComboBox;
     related->setObjectName("tutorRelated");
@@ -89,8 +96,7 @@ TutorPanel::TutorPanel(QWidget* parent, EntityStudio& source, std::function<Tuto
         guidePair(item.entity, item.verifiedPeer());
     });
     label("tutorNotice")->setText(uiText("定位会选中并显示对象。检查不会修改草稿。"));
-    setWidget(page);
-    connect(checkSelected, &QPushButton::clicked, this, [this] { run(false); });
+    connect(checkSelected, &QPushButton::clicked, this, &TutorPanel::inspectSelection);
     connect(checkDoors, &QPushButton::clicked, this, [this] { run(true); });
     connect(results, &QListWidget::currentRowChanged, this, [this] { detail(); });
     connect(go, &QPushButton::clicked, this, [this] {
@@ -103,12 +109,12 @@ TutorPanel::TutorPanel(QWidget* parent, EntityStudio& source, std::function<Tuto
 }
 
 void TutorPanel::showEvent(QShowEvent* event) {
-    QDockWidget::showEvent(event);
+    QWidget::showEvent(event);
     sync(true);
 }
 void TutorPanel::hideEvent(QHideEvent* event) {
     reset({});
-    QDockWidget::hideEvent(event);
+    QWidget::hideEvent(event);
 }
 void TutorPanel::reset(const QString& text) {
     report = {};
@@ -131,11 +137,11 @@ void TutorPanel::sync(bool force) {
     revision = rev;
     walking = state.walking;
     language = uiLanguage();
-    setWindowTitle(uiText("制图助手"));
     const auto selected = selection.isEmpty() ? uiText("未选择") :
         selection.size() == 1 && d ? entityLabel(*d, selection.first()) : uiText("多选") + " × " + QString::number(selection.size());
     context->setText(uiText("当前选择") + "  ·  " + selected);
     checkSelected->setEnabled(d && !walking && !selection.isEmpty() && selection.size() <= 16);
+    inspectDetails->setEnabled(checkSelected->isEnabled() && d == studio.activeDraft());
     checkDoors->setEnabled(d && !walking);
     if (discard) {
         if (walking) reset(uiText("退出漫游后继续跟练。"));
@@ -155,10 +161,11 @@ void TutorPanel::run(bool allDoors) {
     const auto state = read();
     if (!state.draft || state.walking) return;
     doors = allDoors;
-    if (doors) report = checkDoorLinks(*state.draft);
-    else {
-        inspector::Inputs inputs{studio.catalog(), {}};
-        if (studio.assetEvidence) inputs.assets = studio.assetEvidence();
+    if (doors) {
+        report = checkDoorLinks(*state.draft);
+        report.sortByLevel();
+    } else {
+        const auto inputs = inspector::Inputs::capture(&studio.catalog(), studio.assetEvidence);
         report = checkTutorSelection(*state.draft, selection, inputs, state.room);
     }
     populate();
@@ -167,9 +174,6 @@ void TutorPanel::populate() {
     const auto state = read();
     if (!state.draft || state.draft->documentId() != document || state.draft->revision() != revision)
         return sync(true);
-    std::stable_sort(report.rows.begin(), report.rows.end(), [](const auto& a, const auto& b) {
-        return a.level < b.level;
-    });
     int review = 0, unknown = 0;
     {
         const QSignalBlocker block(results);

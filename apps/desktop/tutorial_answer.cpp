@@ -194,14 +194,10 @@ TutorialAnswer inspectSelection(const QuestionContext& c, const QList<int>& ids)
         a.guidance = c.walking ? uiText("退出漫游后继续跟练。") : uiText("请选择 1 至 16 个实体。");
         return a;
     }
-    inspector::Inputs inputs;
-    if (c.catalog) inputs.catalog = *c.catalog;
-    if (c.assetEvidence) inputs.assets = c.assetEvidence();
+    const auto inputs = inspector::Inputs::capture(c.catalog, c.assetEvidence);
     a.topic = TutorialAnswer::Topic::Inspection;
-    auto report = checkTutorSelection(*c.draft, ids, inputs, c.room);
+    const auto report = checkTutorSelection(*c.draft, ids, inputs, c.room);
     a.source = "Inspector · " + draftSource(*c.draft);
-    std::stable_sort(report.rows.begin(), report.rows.end(),
-                     [](const auto& x, const auto& y) { return x.level < y.level; });
     QStringList facts, advice;
     if (!report.notice.isEmpty()) facts << report.notice;
     for (const auto& item : report.rows.mid(0, 5)) {

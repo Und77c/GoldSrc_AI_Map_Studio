@@ -23,6 +23,8 @@
 #include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
+#include <QTabWidget>
+#include "wad_browser.h"
 #include <utility>
 
 namespace gams {
@@ -220,21 +222,39 @@ QWidget* EditorMaterials::createPalette(QWidget* parent, QLineEdit* active) {
     return panel;
 }
 
-std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, const QString& current,
-                                                             bool brushSelected, std::optional<int> group, bool mapActions,
-                                                             const std::function<QString(QWidget*)>& addImage) {
-    return pick(parent,current,brushSelected,group,mapActions,addImage,{});
-}
-std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, const QString& current,
-                                                             bool brushSelected, std::optional<int> group, bool mapActions,
-                                                             const std::function<QString(QWidget*)>& addImage,
-                                                             const RemoveImage& removeImage) {
+std::optional<EditorMaterials::Choice> EditorMaterials::pick(
+    QWidget* parent, const QString& current, bool brushSelected, std::optional<int> group, bool mapActions,
+    const std::function<QString(QWidget*)>& addImage, const RemoveImage& removeImage,
+    const std::function<void()>& reloadMap) {
     QDialog dialog(parent);
     dialog.setObjectName("materialPicker");
     dialog.setWindowTitle(uiText("纹理浏览器"));
     dialog.setWindowFlags(dialog.windowFlags() | Qt::WindowMaximizeButtonHint);
     dialog.resize(QSize(966, 780).boundedTo(dialog.screen()->availableGeometry().size() * .92));
-    QVBoxLayout layout(&dialog);
+    QVBoxLayout outer(&dialog);
+    outer.setContentsMargins(0, 0, 0, 0);
+    auto* gallery = new QWidget;
+    if (mapActions) {
+        auto* tabs = new QTabWidget;
+        tabs->setObjectName("textureBrowserTabs");
+        tabs->addTab(gallery, uiText("地图纹理"));
+        auto* archive = new QWidget;
+        tabs->addTab(archive, uiText("WAD 纹理"));
+        outer.addWidget(tabs);
+        connect(tabs, &QTabWidget::currentChanged, &dialog, [this, archive, reloadMap](int tab) {
+            if (tab != 1 || archive->layout()) return;
+            auto* layout = new QVBoxLayout(archive);
+            layout->setContentsMargins(0, 0, 0, 0);
+            auto* wad = new WadBrowser(archive, reloadMap);
+            wad->setObjectName("materialWadBrowser");
+            layout->addWidget(wad);
+            wad->show();
+            wad->followMaterials(*this);
+        });
+    } else {
+        outer.addWidget(gallery);
+    }
+    QVBoxLayout layout(gallery);
     layout.setContentsMargins(4, 4, 4, 4);
     layout.setSpacing(3);
     QTabBar packs;
@@ -304,6 +324,11 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
     whole->setObjectName("applyBrushMaterial");
     buttons.addButton(uiText("取消"), QDialogButtonBox::RejectRole);
     choose->setDefault(true);
+    if (auto* tabs = dialog.findChild<QTabWidget*>("textureBrowserTabs")) {
+        connect(tabs, &QTabWidget::currentChanged, choose, [choose](int tab) {
+            choose->setDefault(tab == 0);
+        });
+    }
     footer.addWidget(&buttons, 2, 2, 1, 2);
     auto* load = buttons.addButton(uiText("加载 WAD…"), QDialogButtonBox::ActionRole);
     load->setVisible(mapActions && !rowCount());
@@ -359,6 +384,13 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
         list->setCurrentIndex(next.isValid() ? next : filter->index(0, 0));
         update();
     };
+    connect(this, &QAbstractItemModel::modelReset, &events, [&] {
+        const auto selected = packs.tabToolTip(packs.currentIndex());
+        refillPacks();
+        packs.setCurrentIndex(selected.isEmpty() ? 0 : sourcePaths().indexOf(selected) + 1);
+        refilter();
+        load->setVisible(mapActions && !rowCount());
+    });
     connect(&packs, &QTabBar::currentChanged, &events, refilter);
     connect(&used, &QCheckBox::toggled, &events, refilter);
     connect(&search, &QLineEdit::textChanged, &events, refilter);
@@ -437,17 +469,14 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
             QMessageBox::warning(&dialog,uiText("移除自定义纹理"),result.error().message);
             return;
         }
-        refillPacks();
         packs.setCurrentIndex(0);
         userPreferences::store().remove("browser/materials/pickerPack");
         search.clear();
         refilter();
-        load->setVisible(mapActions && !rowCount());
     });
     connect(add,&QPushButton::clicked,&events,[&] {
         const auto name = addImage(&dialog);
         if (name.isEmpty()) return;
-        refillPacks();
         const auto src = index(find(name));
         packs.setCurrentIndex(src.data(SourceRole).toInt()+1);
         { const QSignalBlocker block(used); used.setChecked(false); }
@@ -455,7 +484,6 @@ std::optional<EditorMaterials::Choice> EditorMaterials::pick(QWidget* parent, co
         refilter();
         list->setCurrentIndex(filter->mapFromSource(src));
         list->scrollTo(list->currentIndex());
-        load->setVisible(mapActions && !rowCount());
     });
     refilter();
     const auto initial = filter->mapFromSource(index(find(current)));

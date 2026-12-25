@@ -78,7 +78,17 @@ void BspView::setPvs(bool enabled) {
 const BrushScene& BspView::visibleScene() const {
     if (!usePvs || scene.brushes.isEmpty() || scene.brushes.front().entity != 0) return scene;
     const int leaf = leafAtPoint(visibility.root,visibility.nodes.constData(),visibility.planes.constData(),camera.eye);
-    if (cachedLeaf != leaf) {
+    // The BSP world and its VIS rows are immutable for the view lifetime.
+    // Preserve implicit sharing so a return across a portal can reuse both
+    // the filtered list and the corresponding resident geometry.
+    if (cachedLeaf != leaf && previousLeaf==leaf) {
+        std::swap(previousLeaf,cachedLeaf);
+        std::swap(previousScene,filtered);
+        previousMask.swap(faceMask);
+    } else if (cachedLeaf != leaf) {
+        previousLeaf = cachedLeaf;
+        previousScene = filtered;
+        previousMask = faceMask;
         cachedLeaf = leaf;
         auto mask = visibility.world.visibility(leaf);
         const auto& faces = scene.brushes.front().faces;
@@ -89,6 +99,7 @@ const BrushScene& BspView::visibleScene() const {
         } else if (faceMask != mask.faces) {
             faceMask = std::move(mask.faces);
             filtered = scene;
+            if (faceMask.count(false)==0) return filtered;
             auto& selected = filtered.brushes.front().faces;
             selected.clear();
             selected.reserve(faceMask.count(true));
@@ -717,7 +728,8 @@ void BspView::paintEvent(QPaintEvent*) {
     auto renderCamera = camera;
     renderCamera.targetLinks = links.visible;
     profiler = ViewProfiler::on(this);
-    renderCamera.profile = profiler && profiler->active();
+    const bool traceFrame = qEnvironmentVariableIsSet("GAMS_VIEW_TRACE");
+    renderCamera.profile = traceFrame || (profiler && profiler->active());
     QElapsedTimer renderClock;
 #ifdef GAMS_QA_TRACE
     if (trace.perspective) {
@@ -745,6 +757,11 @@ void BspView::paintEvent(QPaintEvent*) {
         stats.distance = int(camera.farClip);
         stats.modelDistance = camera.modelDistance;
         stats.pvsRejected = pvsRejected();
+        if (traceFrame) {
+            setProperty("bspGeometryBytes",stats.geometryBytes);
+            setProperty("bspRenderMs",stats.renderMs);
+            setProperty("bspLargeHeap",stats.heapBudget-stats.heapUsage>=(3ll<<30));
+        }
 #ifdef GAMS_QA_TRACE
         if (trace.perspective) {
             trace.stage("overlay");

@@ -125,22 +125,20 @@ Result<PreparedToolset> installCompilerArchive(QByteArray bytes, const Release& 
                !QFileInfo::exists(QDir(b).filePath(candidates.first()));
     });
     if (directories.isEmpty()) return failure("Missing " + candidates.join(" / "));
-    QTemporaryDir scratch;
-    if (!scratch.isValid()) return failure(scratch.errorString());
     const auto found = std::find_if(directories.cbegin(), directories.cend(), [&](const QString& path) {
         return !adapter->resolveProgram(Stage::CSG, path).isEmpty();
     });
     if (found == directories.cend()) return failure("Missing compatible compiler");
     const auto directory = QFileInfo(adapter->resolveProgram(Stage::CSG, *found)).absolutePath();
-    for (int i = 0; i < stageNames.size(); ++i) {
-        const auto probe = adapter->detect(Stage(i), directory, scratch.path());
-        if (!probe) return failure(stageNames[i] + " · " + probe.error().message);
-        QString version = release.version;
-        if (version.startsWith('v', Qt::CaseInsensitive)) version.remove(0, 1);
-        const QRegularExpression exact("(?<![0-9.])" + QRegularExpression::escape(version) + "(?![0-9.])");
+    QString version = release.version;
+    if (version.startsWith('v', Qt::CaseInsensitive)) version.remove(0, 1);
+    const QRegularExpression exact("(?<![0-9.])" + QRegularExpression::escape(version) + "(?![0-9.])");
+    const auto error = probeCompilerStages(*adapter, directory, [&](Stage stage, const Result<Probe>& probe) -> std::optional<Error> {
+        if (!probe) return failure(stageNames.at(int(stage)) + " · " + probe.error().message);
         if (!exact.match(probe.value().version).hasMatch()) return failure("Version: " + probe.value().version);
-    }
-    if (adapter->isCancelled()) return failure("Cancelled");
+        return {};
+    });
+    if (error) return failure(error->message);
     return PreparedToolset{directory, staging};
 }
 

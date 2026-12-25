@@ -6,6 +6,7 @@
 #include <QHeaderView>
 #include <QMessageBox>
 #include <QScreen>
+#include <QTabWidget>
 #include <QVBoxLayout>
 
 namespace gams {
@@ -114,101 +115,61 @@ void MapEditor::showFgdAssetReport() {
     dialog.exec();
 }
 
-void Window::showEntityReport() {
-    auto* draft = studio.activeDraft();
-    if (!draft || editor->walkingPosition())
-        return;
-    const auto document = draft->documentId();
-    QDialog dialog(this);
-    dialog.setWindowTitle(uiText("实体报告"));
-    dialog.setWindowFlag(Qt::WindowMaximizeButtonHint);
-    dialog.resize(QSize(800, 540).boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
-    QVBoxLayout layout(&dialog);
-    layout.setSpacing(10);
-    QHBoxLayout heading;
-    QLabel count;
-    count.setObjectName("reportEntityCount");
-    auto titleFont = count.font();
-    titleFont.setBold(true);
-    count.setFont(titleFont);
-    heading.addWidget(&count,1);
-    QLabel breakdown;
-    breakdown.setObjectName("reportEntityTypes");
-    heading.addWidget(&breakdown);
-    layout.addLayout(&heading);
-    QHBoxLayout filters;
-    QComboBox kind;
-    kind.setObjectName("reportEntityKind");
-    kind.addItems({uiText("全部实体"), uiText("点实体"), uiText("固体实体")});
-    QComboBox classFilter;
-    classFilter.setObjectName("reportClassFilter");
-    classFilter.setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    classFilter.setMinimumContentsLength(13);
-    QLineEdit query;
-    query.setObjectName("entitySearch");
-    query.setClearButtonEnabled(true);
-    query.setPlaceholderText(uiText("搜索类名、键或值"));
-    QCheckBox hidden(uiText("包括隐藏对象"));
-    hidden.setObjectName("includeHiddenEntities");
-    hidden.setChecked(true);
-    filters.addWidget(&kind);
-    filters.addWidget(&classFilter,2);
-    filters.addWidget(&query,3);
-    filters.addWidget(&hidden);
-    layout.addLayout(&filters);
-    QHBoxLayout fields;
-    QLineEdit keyFilter, valueFilter;
-    keyFilter.setClearButtonEnabled(true);
-    valueFilter.setClearButtonEnabled(true);
-    keyFilter.setPlaceholderText(uiText("属性名"));
-    valueFilter.setPlaceholderText(uiText("属性值"));
-    QCheckBox exact(uiText("精确匹配"));
-    fields.addWidget(&keyFilter,1);
-    fields.addWidget(new QLabel("="));
-    fields.addWidget(&valueFilter,1);
-    fields.addWidget(&exact);
-    layout.addLayout(&fields);
+namespace {
+class EntityReportPage final : public QWidget {
+    EntityStudio& studio;
+    MapEditor* editor;
+    QTabWidget& pages;
+    std::function<void(int)> properties;
+    QUuid document;
+    quint64 revision{};
+    QVBoxLayout layout{this};
+    QHBoxLayout heading, filters, fields, actions;
+    QLabel count, breakdown;
+    QComboBox kind, classFilter;
+    QLineEdit query, keyFilter, valueFilter;
+    QCheckBox hidden{uiText("包括隐藏对象")}, exact{uiText("精确匹配")};
     QTableWidget table;
-    columns(table, {uiText("类"), uiText("名称"), uiText("目标"), uiText("可见性")});
-    table.setObjectName("reportEntities");
-    table.verticalHeader()->setDefaultSectionSize(qMax(25,table.fontMetrics().height()+8));
-    table.horizontalHeader()->setSectionResizeMode(3,QHeaderView::ResizeToContents);
-    table.horizontalHeader()->setMinimumSectionSize(84);
-    table.setAlternatingRowColors(true);
-    table.setShowGrid(false);
-    table.setWordWrap(false);
-    table.setEditTriggers(QAbstractItemView::NoEditTriggers);
-    layout.addWidget(&table,1);
-    QHBoxLayout actions;
-    layout.addLayout(&actions);
-    QPushButton mark(uiText("标记")), locate(uiText("转到")), props(uiText("属性…")), hide(uiText("隐藏")), reveal(uiText("取消隐藏")), erase(uiText("删除…"));
-    for (auto* button : {&mark, &locate, &props}) actions.addWidget(button);
-    actions.addStretch();
-    for (auto* button : {&hide, &reveal, &erase}) actions.addWidget(button);
-    actions.addSpacing(12);
-    QDialogButtonBox close(QDialogButtonBox::Close);
-    close.button(QDialogButtonBox::Close)->setText(uiText("关闭"));
-    actions.addWidget(&close);
-    connect(&close,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
-    auto selected = [&] {
+    QPushButton mark{uiText("标记")}, locate{uiText("转到")}, props{uiText("属性…")},
+        hide{uiText("隐藏")}, reveal{uiText("取消隐藏")}, erase{uiText("删除…")};
+    QDialogButtonBox close{QDialogButtonBox::Close};
+
+    int selected() const {
         auto* item = table.item(table.currentRow(), 0);
         return item ? item->data(Qt::UserRole).toInt() : -1;
-    };
-    std::optional<EntityIndex> cached;
-    quint64 revision{};
-    auto refresh = [&] {
-        draft = studio.activeDraft();
-        if (!draft || draft->documentId() != document) {
-            dialog.reject();
+    }
+    void buttons() {
+        auto* draft = studio.activeDraft();
+        if (!draft) return;
+        const int id = selected();
+        const bool world = id >= 0 && draft->firstValue(id, "classname") == "worldspawn";
+        for (auto* button : {&mark, &locate, &props, &hide, &reveal, &erase})
+            button->setEnabled(id >= 0);
+        hide.setEnabled(id >= 0 && !world && !editor->isEntityHidden(id));
+        reveal.setEnabled(id >= 0 && editor->isEntityHidden(id));
+        erase.setEnabled(id >= 0 && !world && draft->editable(id));
+    }
+    void showEvent(QShowEvent* event) override {
+        QWidget::showEvent(event);
+        refresh();
+    }
+
+  public:
+    void refresh() {
+        auto* draft = studio.activeDraft();
+        if (!draft) {
+            table.setRowCount(0);
+            setEnabled(false);
             return;
         }
+        setEnabled(!editor->walkingPosition());
         const int previous = selected();
         table.setRowCount(0);
-        if (!cached || revision != draft->revision()) {
+        if (document != draft->documentId() || revision != draft->revision()) {
+            document = draft->documentId();
             revision = draft->revision();
-            cached.emplace(*draft,studio.catalog());
             QStringList classes;
-            for (const auto& entry : cached->entities)
+            for (const auto& entry : studio.entityIndex().entities)
                 if (!entry.classname.isEmpty()) classes << entry.classname;
             classes.removeDuplicates();
             classes.sort(Qt::CaseInsensitive);
@@ -219,7 +180,7 @@ void Window::showEntityReport() {
             for (const auto& name : classes) classFilter.addItem(name,name);
             classFilter.setCurrentIndex(qMax(0,classFilter.findData(previousClass)));
         }
-        const auto& index = *cached;
+        const auto& index = studio.entityIndex();
         const auto classname = classFilter.currentData().toString();
         int points = 0, solids = 0;
         int next = 0;
@@ -268,92 +229,135 @@ void Window::showEntityReport() {
                 next = pos;
         }
         count.setText(uiText("显示 %1 / 共 %2 个实体").arg(table.rowCount()).arg(index.entities.size()));
-        dialog.setWindowTitle(uiText("实体报告") + "  (" + QString::number(table.rowCount()) + ")");
         breakdown.setText(uiText("点实体 %1　固体实体 %2　其他 %3").arg(points).arg(solids)
                           .arg(table.rowCount()-points-solids));
         if (table.rowCount())
             table.selectRow(next);
-    };
-    auto buttons = [&] {
-        const int id = selected();
-        const bool world = id >= 0 && draft->firstValue(id, "classname") == "worldspawn";
-        for (auto* button : {&mark, &locate, &props, &hide, &reveal, &erase})
-            button->setEnabled(id >= 0);
-        hide.setEnabled(id >= 0 && !world && !editor->isEntityHidden(id));
-        reveal.setEnabled(id >= 0 && editor->isEntityHidden(id));
-        erase.setEnabled(id >= 0 && !world && draft->editable(id));
-    };
-    connect(&table, &QTableWidget::itemSelectionChanged, &dialog, buttons);
-    for (auto* button : {&mark, &locate})
-        connect(button, &QPushButton::clicked, &dialog, [&, button] {
-            editor->locateEntity(selected(), button == &locate);
-            dialog.accept();
+        buttons();
+    }
+    EntityReportPage(EntityStudio& source, MapEditor* map, QTabWidget& manager, std::function<void(int)> edit)
+        : studio(source), editor(map), pages(manager), properties(std::move(edit)) {
+        layout.setSpacing(10);
+        count.setObjectName("reportEntityCount");
+        auto titleFont = count.font();
+        titleFont.setBold(true);
+        count.setFont(titleFont);
+        heading.addWidget(&count,1);
+        breakdown.setObjectName("reportEntityTypes");
+        heading.addWidget(&breakdown);
+        layout.addLayout(&heading);
+        kind.setObjectName("reportEntityKind");
+        kind.addItems({uiText("全部实体"), uiText("点实体"), uiText("固体实体")});
+        classFilter.setObjectName("reportClassFilter");
+        classFilter.setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        classFilter.setMinimumContentsLength(13);
+        query.setObjectName("entitySearch");
+        query.setClearButtonEnabled(true);
+        query.setPlaceholderText(uiText("搜索类名、键或值"));
+        hidden.setObjectName("includeHiddenEntities");
+        hidden.setChecked(true);
+        filters.addWidget(&kind);
+        filters.addWidget(&classFilter,2);
+        filters.addWidget(&query,3);
+        filters.addWidget(&hidden);
+        layout.addLayout(&filters);
+        keyFilter.setClearButtonEnabled(true);
+        valueFilter.setClearButtonEnabled(true);
+        keyFilter.setPlaceholderText(uiText("属性名"));
+        valueFilter.setPlaceholderText(uiText("属性值"));
+        fields.addWidget(&keyFilter,1);
+        fields.addWidget(new QLabel("="));
+        fields.addWidget(&valueFilter,1);
+        fields.addWidget(&exact);
+        layout.addLayout(&fields);
+        columns(table, {uiText("类"), uiText("名称"), uiText("目标"), uiText("可见性")});
+        table.setObjectName("reportEntities");
+        table.verticalHeader()->setDefaultSectionSize(qMax(25,table.fontMetrics().height()+8));
+        table.horizontalHeader()->setSectionResizeMode(3,QHeaderView::ResizeToContents);
+        table.horizontalHeader()->setMinimumSectionSize(84);
+        table.setAlternatingRowColors(true);
+        table.setShowGrid(false);
+        table.setWordWrap(false);
+        table.setEditTriggers(QAbstractItemView::NoEditTriggers);
+        layout.addWidget(&table,1);
+        layout.addLayout(&actions);
+        auto* editFields = new QPushButton(uiText("批量编辑"));
+        editFields->setObjectName("editEntityFields");
+        actions.addWidget(editFields);
+        connect(editFields, &QPushButton::clicked, this, [this] {
+            const int id = selected();
+            pages.setCurrentIndex(1);
+            if (id >= 0) studio.selectEntity(id);
         });
-    connect(&props, &QPushButton::clicked, &dialog, [&] {
-        showMapProperties(selected());
-        refresh();
-    });
-    connect(&table, &QTableWidget::cellDoubleClicked, &dialog, [&] { props.click(); });
-    for (auto* button : {&hide, &reveal})
-        connect(button, &QPushButton::clicked, &dialog, [&, button] {
-            editor->setEntityHidden(selected(), button == &hide);
+        for (auto* button : {&mark, &locate, &props}) actions.addWidget(button);
+        actions.addStretch();
+        for (auto* button : {&hide, &reveal, &erase}) actions.addWidget(button);
+        actions.addSpacing(12);
+        close.button(QDialogButtonBox::Close)->setText(uiText("关闭"));
+        actions.addWidget(&close);
+        connect(&close,&QDialogButtonBox::rejected,this,[this] { window()->close(); });
+        connect(&table, &QTableWidget::itemSelectionChanged, this, &EntityReportPage::buttons);
+        for (auto* button : {&mark, &locate})
+            connect(button, &QPushButton::clicked, this, [this, button] {
+                editor->locateEntity(selected(), button == &locate);
+                window()->close();
+            });
+        connect(&props, &QPushButton::clicked, this, [this] {
+            properties(selected());
             refresh();
         });
-    connect(&erase, &QPushButton::clicked, &dialog, [&] {
-        const int id = selected();
-        if (QMessageBox::question(&dialog, uiText("删除实体"), uiText("从草稿中删除所选实体？可撤销。")) != QMessageBox::Yes)
-            return;
-        if (!studio.activeDraft() || studio.activeDraft()->documentId() != document) {
-            dialog.reject();
-            return;
-        }
-        auto result = draft->removeEntity(id);
-        if (!result) {
-            QMessageBox::warning(&dialog, uiText("删除实体"), result.error().message);
-            return;
-        }
-        studio.refreshDraft();
-        refresh();
-    });
-    connect(&kind, &QComboBox::currentIndexChanged, &dialog, refresh);
-    connect(&classFilter, &QComboBox::currentIndexChanged, &dialog, refresh);
-    for (auto* field : {&query, &keyFilter, &valueFilter})
-        connect(field, &QLineEdit::textChanged, &dialog, refresh);
-    connect(&exact, &QCheckBox::toggled, &dialog, refresh);
-    connect(&hidden, &QCheckBox::toggled, &dialog, refresh);
-    userPreferences::remember(kind, "editor/report/entityKind");
-    userPreferences::remember(hidden, "editor/report/includeHidden");
-    userPreferences::remember(exact, "editor/report/exact");
-    refresh();
-    buttons();
-    dialog.exec();
-}
-void Window::recordOperation(const QString& operation) {
-    const auto key = "editor/statistics/" + operation;
-    settings.setValue(key, settings.value(key).toLongLong() + 1);
-}
-void Window::showOperationStatistics() {
-    QDialog dialog(this);
-    dialog.setWindowTitle(uiText("操作统计"));
-    QVBoxLayout layout(&dialog);
-    layout.addWidget(new QLabel(uiText("本机累计成功完成的操作次数")));
-    QTableWidget table;
-    columns(table, {uiText("操作"), uiText("次数")});
-    table.setEditTriggers(QAbstractItemView::NoEditTriggers);
-    const QList<QPair<QString, QString>> operations{
-        {"solid", uiText("创建固体")}, {"solidEntity", uiText("创建固体实体")}, {"point", uiText("创建点实体")},
-        {"merge", uiText("合并固体")}, {"carve", uiText("雕刻固体")},
-        {"hollow", uiText("挖空固体")}, {"clip", uiText("固体剪切")},
-        {"path", uiText("创建路径")},  {"decal", uiText("放置贴花")},           {"export", uiText("导出 MAP 副本")}};
-    for (const auto& [key, label] : operations) {
-        const int row = table.rowCount();
-        table.insertRow(row);
-        table.setItem(row, 0, new QTableWidgetItem(label));
-        table.setItem(row, 1, new QTableWidgetItem(settings.value("editor/statistics/" + key, "0").toString()));
+        connect(&table, &QTableWidget::cellDoubleClicked, this, [this] { props.click(); });
+        for (auto* button : {&hide, &reveal})
+            connect(button, &QPushButton::clicked, this, [this, button] {
+                editor->setEntityHidden(selected(), button == &hide);
+                refresh();
+            });
+        connect(&erase, &QPushButton::clicked, this, [this] {
+            const int id = selected();
+            const auto original = document;
+            const auto before = revision;
+            if (QMessageBox::question(this, uiText("删除实体"), uiText("从草稿中删除所选实体？可撤销。")) != QMessageBox::Yes)
+                return;
+            if (!studio.activeDraft() || studio.activeDraft()->documentId() != original || studio.activeDraft()->revision() != before) {
+                refresh();
+                return;
+            }
+            auto result = studio.activeDraft()->removeEntity(id);
+            if (!result) {
+                QMessageBox::warning(this, uiText("删除实体"), result.error().message);
+                return;
+            }
+            studio.refreshDraft();
+            refresh();
+        });
+        connect(&kind, &QComboBox::currentIndexChanged, this, &EntityReportPage::refresh);
+        connect(&classFilter, &QComboBox::currentIndexChanged, this, &EntityReportPage::refresh);
+        for (auto* field : {&query, &keyFilter, &valueFilter})
+            connect(field, &QLineEdit::textChanged, this, &EntityReportPage::refresh);
+        connect(&exact, &QCheckBox::toggled, this, &EntityReportPage::refresh);
+        connect(&hidden, &QCheckBox::toggled, this, &EntityReportPage::refresh);
+        userPreferences::remember(kind, "editor/report/entityKind");
+        userPreferences::remember(hidden, "editor/report/includeHidden");
+        userPreferences::remember(exact, "editor/report/exact");
     }
-    layout.addWidget(&table);
-    closeButton(layout, dialog);
-    dialog.resize(QSize(390, 380).boundedTo(screen()->availableGeometry().size() - QSize(24, 64)));
-    dialog.exec();
+};
+} // namespace
+
+void Window::setupEntityManager() {
+    auto* pages = new QTabWidget;
+    pages->setObjectName("entityManager");
+    auto* report = new EntityReportPage(studio, editor, *pages, [this, pages](int id) {
+        showMapProperties(id, pages);
+    });
+    pages->addTab(report, uiText("实体报告"));
+    // Keep the tab alive when the Window-owned studio is destroyed. Removing the
+    // current tab during teardown would show the report against a dying draft.
+    auto* batch = new QWidget;
+    auto* batchLayout = new QVBoxLayout(batch);
+    batchLayout->setContentsMargins(0, 0, 0, 0);
+    batchLayout->addWidget(&studio);
+    pages->addTab(batch, uiText("批量编辑"));
+    addToolWindow(pages, uiText("实体管理"));
+    refreshEntityReport = [report] { if (report->isVisible()) report->refresh(); };
 }
 } // namespace gams

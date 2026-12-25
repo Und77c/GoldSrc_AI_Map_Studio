@@ -1,4 +1,4 @@
-# BSP Core 与 P3.1 场景导入
+# BSP Core 与地图浏览
 
 `inspectBsp` 在查询叶区或投影纹理前，拒绝零法线、非有限平面参数和非有限纹理轴或偏移。世界模型的可见叶区数必须排除保留的 0 号叶区。错误位置指向 `Planes[i]`、`Texinfo[i]` 或 `Models[0]`。
 
@@ -8,21 +8,9 @@
 
 检查器按 BSP 面号遍历有向边，覆盖世界模型、子模型，以及没有光照采样的面。构成面的扇形三角形全部面积为零，或顶点偏离该面引用的平面时，报告为该面列一条 `bsp.face_geometry` 警告，显示纹理名和命中原因。最大偏离距离按垂距 `|n·p − d| / |n|` 计算。判定允许 BSP 单精度坐标和平面系数的舍入误差。纹理槽缺失时显示「未知」。[三面合成 BSP](../../tests/fixtures/face_geometry.h)
 
-BSP 检查和预览输入保留 256 MiB 上限。读取器按打开时的文件大小申请缓冲，在返回前检查实际字节数和最终文件大小。预览依赖的 WAD 共用这一读取路径。
+检查和浏览共用 `readBspBytes`，单个 BSP 上限为 256 MiB。读取器核对实际读取的字节数和最终文件大小。`inspectBsp` 校验 v30 数据块、树、记录引用和光照范围。只做 CSG 和 BSP 时，允许空 Visibility 和 Lighting 的零值占位，仍拒绝越界偏移。
 
-VHLT 只运行 CSG、BSP 时会留下空的 Visibility、Lighting 数据块。检查器可读取这种中间 BSP 的零值占位记录，场景导入显示无烘焙光照的面。非零越界偏移仍由引用和采样范围检查报告。相关回归在 `tests/unit/p15.cpp`。
-
-P3.2 对实体增加 instance_origin 与 static_wall。前者保留该实体实例的原点，后者标记有效、无旋转的静态 func_wall。碰撞层按实例处理平移，共用内联模型的两个墙实体各自保留位置。触发器、动态 brush 和无效原点不进入静态碰撞列表。
-
-inspectBsp 负责 BSP v30 目录、记录大小、引用、实体、纹理、Lighting 范围与有向树检查。importScene 接收同一份不可变字节和显式 WAD 路径，再从已经检查的 lump 视图解码。Godot 的输入格式只包含派生面、纹理、光照页、碰撞树、模型、实体和源指纹。
-
-- 每个纹理槽保持原始 miptex 编号。内嵌 mip 优先，外部纹理按显式 WAD3 的顺序匹配同名目录项，并校验各级尺寸、偏移及 256 色调色板。
-- 使用带符号的 Surfedge 找边起点，按面平面和 side 确定各扇形三角形的朝向。零面积三角形计数后跳过。每个模型使用自己的 firstface/numfaces。
-- 纹理 UV 来自原始坐标投影。光照格使用 16 u 网格、像素中心偏移，以及所有激活 style 的 RGB 跨度。CPU 只把 style 0 装入 512×512 图集。
-- 平面和有向树独立于视觉网格。导出根节点、子节点、叶内容、模型边界、原点与平移，供查看器按指定模型和高度解释真实 BSP 数据。
-- 单文件读取上限 256 MiB，场景包上限 128 MiB。导入器对角点、纹理像素、图集页和树记录另设上限。超出限制返回诊断。
-
-[单元测试](../../tests/unit/preview.cpp) · [非对称合成夹具](../../tests/fixtures/preview.h)
+编辑器直接读取 BSP。外部贴图按 WAD 列表顺序查找，内嵌贴图优先。相关验证见[读取边界](../../tests/unit/bsp_input.cpp)、[空数据块](../../tests/unit/p15.cpp)和[贴图优先级](../../tests/integration/bsp_transfer.cpp)。
 
 `BspWorld::loadVisibility` 校验 BSP v30 并读取世界模型的节点、叶区、PVS 和面区间。调用 `leafAt` 用世界坐标找叶区，`visibility` 解码该叶的 VIS 行并按世界模型的面号去重。PVS 位 0 对应世界叶区 1。返回值保留缺失或损坏数据的原因。构建历史只读取统计所需的数据，视口通过同一类的 `load` 另外取得面多边形。[合成对照测试](../../tests/integration/history_visibility.cpp)
 

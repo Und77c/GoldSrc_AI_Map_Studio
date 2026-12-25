@@ -8,6 +8,7 @@
 #include <QScopeGuard>
 #include <QThread>
 #include <QThreadPool>
+#include <QElapsedTimer>
 #include <algorithm>
 #if defined(__SSE2__) || defined(_M_X64)
 #include <emmintrin.h>
@@ -167,6 +168,9 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
     // Without a light or an emissive texture, none of the geometry can
     // cast a shadow. Avoid copying the entire world into each F5 session.
     const bool needOccluders = !sources.isEmpty() || !emission.isEmpty();
+    // An unlit F5 session never requests surface samples or static shadow
+    // candidates. Its collision world has already been prepared separately.
+    if (!needOccluders && mode==Shadows::Software && !liveEmission && !bounceMaterials) return;
     int lastEntity = -1;
     bool castsShadow = false;
     for (const auto& b : scene.brushes) {
@@ -222,6 +226,21 @@ WalkLighting::WalkLighting(const MapDraft& d, const BrushScene& scene, const QSt
     const bool softwareShadows = !hardware && mode != Shadows::DirectLight &&
                                  mode != Shadows::HardwareOnly && !sources.isEmpty();
     if (!occluders.isEmpty() && (!panels.isEmpty() || (softwareShadows && occluders.size() > 6))) {
+        // Only the private occluder copy uses this flag. The slab test must
+        // use exactly the same planes as the general convex intersection.
+        if (mode==Shadows::Software && sources.size()>128) {
+            for (auto& b : occluders) {
+                if (!b.axisAlignedBox) continue;
+                unsigned planes=0;
+                for (const auto& f : std::as_const(b.faces)) for (int k=0;k<3;++k) {
+                    QVector3D axis;
+                    axis[k]=1;
+                    if (f.inward==axis && f.distance==b.low[k]) planes|=1u<<k;
+                    if (f.inward==-axis && f.distance==-b.high[k]) planes|=8u<<k;
+                }
+                b.axisAlignedBox=b.faces.size()==6 && planes==63;
+            }
+        }
         occluderOrder.resize(occluders.size());
         std::iota(occluderOrder.begin(), occluderOrder.end(), 0);
         indexOccluders(0, int(occluders.size()));
@@ -342,7 +361,7 @@ int WalkLighting::indexOccluders(int begin, int end) {
         }
     const int index = int(bounds.size());
     bounds.append(node);
-    if (end - begin > 6) {
+    if (end - begin > (shadowMode==Shadows::Software && sources.size()>128 ? 3 : 6)) {
         // Median splits can put room-spanning walls in both child bounds.
         // Estimate ray work by surface area times brush count on each side.
         struct Bin {
@@ -461,11 +480,40 @@ const BrushSurface* WalkLighting::firstHit(QVector3D from, QVector3D dir, float 
     const BrushSurface* hit = nullptr;
     int hitIndex = -1;
     const auto segmentEnd = from + dir * limit;
+#if defined(_M_X64)
+    const bool slabs=blocker && !hitDistance && !bounds.isEmpty() &&
+        shadowMode==Shadows::Software && sources.size()>128 &&
+        std::abs(dir.x())>=1.e-6f && std::abs(dir.y())>=1.e-6f && std::abs(dir.z())>=1.e-6f;
+#endif
     auto visitBrush = [&](int index) {
         const auto& b = occluders[index];
         const auto end = blocker ? segmentEnd : from + dir * limit;
         for (int i = 0; i < 3; ++i)
             if (std::max(from[i], end[i]) < b.low[i] || std::min(from[i], end[i]) > b.high[i]) return;
+#if defined(_M_X64)
+        // Local shadow queries only need a blocker. Do not substitute an
+        // arbitrary face for a nearest-hit query (sunlight, SKY, bounces).
+        if (slabs && b.axisAlignedBox) {
+            const auto start=_mm_set_ps(0,from.z(),from.y(),from.x());
+            const auto speed=_mm_set_ps(1,dir.z(),dir.y(),dir.x());
+            const auto a=_mm_div_ps(_mm_sub_ps(_mm_set_ps(0,b.low.z(),b.low.y(),b.low.x()),start),speed);
+            const auto z=_mm_div_ps(_mm_sub_ps(_mm_set_ps(limit,b.high.z(),b.high.y(),b.high.x()),start),speed);
+            const auto nearT=_mm_min_ps(a,z);
+            auto farT=_mm_max_ps(a,z);
+            // A ray starting strictly inside has no entry face.
+            if ((_mm_movemask_ps(_mm_cmpge_ps(nearT,_mm_setzero_ps()))&7)==0) return;
+            const auto lo=_mm_max_ps(nearT,_mm_movehl_ps(nearT,nearT));
+            farT=_mm_min_ps(farT,_mm_movehl_ps(farT,farT));
+            const float begin=_mm_cvtss_f32(_mm_max_ss(lo,_mm_shuffle_ps(lo,lo,1)));
+            const float endT=_mm_cvtss_f32(_mm_min_ss(farT,_mm_shuffle_ps(farT,farT,1)));
+            if (begin<endT) {
+                hit=&b.faces.constFirst();
+                hitIndex=index;
+                limit=begin;
+            }
+            return;
+        }
+#endif
         // A coincident SKY and wall must resolve in document order, even after partitioning.
         float enter = 0, leave = index < hitIndex ? std::nextafter(limit, std::numeric_limits<float>::infinity()) : limit;
         const BrushSurface* entry = nullptr;
@@ -618,6 +666,57 @@ const BrushSurface* WalkLighting::firstHit(QVector3D from, QVector3D dir, float 
 }
 static constexpr float minLightWeight = .0001f;
 static constexpr float attenuationScale = 128.f * 128.f;
+#if defined(_M_X64)
+// Four independent texels. Match Qt 6 / MSVC's scaled 3-component hypot
+// (including its order of operations), then use the same normalization,
+// falloff and threshold as contribution(). Never reorder lights on a texel.
+struct PointTexels {
+    __m128 x,y,z;
+    explicit PointTexels(const QVector3D* p)
+        : x(_mm_setr_ps(p[0].x(),p[1].x(),p[2].x(),p[3].x())),
+          y(_mm_setr_ps(p[0].y(),p[1].y(),p[2].y(),p[3].y())),
+          z(_mm_setr_ps(p[0].z(),p[1].z(),p[2].z(),p[3].z())) {}
+
+    struct Result {
+        alignas(16) float weight[4],dx[4],dy[4],dz[4],distance[4];
+    };
+    template<bool shadows>
+    int evaluate(QVector3D light,QVector3D normal,Result& out) const {
+        const auto one=_mm_set1_ps(1.f);
+        const auto abs=[](__m128 v) { return _mm_andnot_ps(_mm_set1_ps(-0.f),v); };
+        const auto sq=[](__m128 v) { return _mm_mul_ps(v,v); };
+        const auto a=_mm_sub_ps(_mm_set1_ps(light.x()),x);
+        const auto b=_mm_sub_ps(_mm_set1_ps(light.y()),y);
+        const auto c=_mm_sub_ps(_mm_set1_ps(light.z()),z);
+        const auto xy=_mm_max_ps(abs(a),abs(b));
+        const auto scale=_mm_max_ps(xy,abs(c));
+        const auto divisor=_mm_or_ps(scale,_mm_and_ps(_mm_cmpeq_ps(scale,_mm_setzero_ps()),one));
+        const auto p=_mm_div_ps(_mm_min_ps(abs(a),abs(b)),divisor);
+        const auto q=_mm_div_ps(_mm_min_ps(xy,abs(c)),divisor);
+        const auto length=_mm_mul_ps(scale,_mm_sqrt_ps(_mm_add_ps(_mm_add_ps(one,sq(p)),sq(q))));
+        const auto epsilon=_mm_set1_ps(1.e-5f);
+        const auto zero=_mm_cmple_ps(length,epsilon);
+        const auto unit=_mm_or_ps(zero,_mm_cmple_ps(abs(_mm_sub_ps(length,one)),epsilon));
+        const auto d=_mm_or_ps(_mm_and_ps(unit,one),_mm_andnot_ps(unit,length));
+        const auto u=_mm_div_ps(a,d), v=_mm_div_ps(b,d), w=_mm_div_ps(c,d);
+        const auto cosine=_mm_add_ps(_mm_add_ps(_mm_mul_ps(u,_mm_set1_ps(normal.x())),
+                                                _mm_mul_ps(v,_mm_set1_ps(normal.y()))),
+                                     _mm_mul_ps(w,_mm_set1_ps(normal.z())));
+        const auto r2=_mm_add_ps(_mm_add_ps(sq(a),sq(b)),sq(c));
+        const auto gain=_mm_mul_ps(cosine,_mm_div_ps(one,_mm_add_ps(one,_mm_div_ps(r2,_mm_set1_ps(attenuationScale)))));
+        const auto mask=_mm_movemask_ps(_mm_andnot_ps(zero,_mm_cmpge_ps(gain,_mm_set1_ps(minLightWeight))));
+        if (!mask) return 0;
+        _mm_store_ps(out.weight,gain);
+        if constexpr (shadows) {
+            _mm_store_ps(out.dx,u);
+            _mm_store_ps(out.dy,v);
+            _mm_store_ps(out.dz,w);
+            _mm_store_ps(out.distance,_mm_sqrt_ps(r2));
+        }
+        return mask;
+    }
+};
+#endif
 QVector3D WalkLighting::contribution(const Source& s, QVector3D p, QVector3D normal, ShadowRay& shadow) const {
     if (s.rgb.isNull())
         return {};
@@ -698,37 +797,77 @@ void WalkLighting::setPreviewBudget(qsizetype brushes, bool large) {
     if (cache.maxCost()!=mib*1024*1024) cache.setMaxCost(mib*1024*1024);
 }
 
-bool WalkLighting::bakePreview(const BrushScene& scene, WalkLightmap& atlas, std::vector<AtlasTile>& tiles) {
+bool WalkLighting::bakePreview(const BrushScene& scene, WalkLightmap& atlas, std::vector<AtlasTile>& tiles, qsizetype maxTexels) {
+    if (baking && baking->revision==revision() && baking->brushes.isSharedWith(scene.brushes) &&
+        baking->next==baking->tiles.size() && !baking->tiles.empty() && baking->atlas.colors.size()<=maxTexels) {
+        atlas=baking->atlas;
+        tiles=baking->tiles;
+        // Retain at most 4M samples per preview for a mode switch.
+        if (atlas.colors.size()>4*1024*1024) baking.reset();
+        return true;
+    }
+    baking.reset();
+    return fillPreview(scene,atlas,tiles,maxTexels,nullptr);
+}
+
+bool WalkLighting::advancePreview(const BrushScene& scene, qsizetype maxTexels) {
+    if (hardwareFailed() || !hasSurfaceLighting() || maxTexels<=0) return false;
+    if (!baking || baking->revision!=revision() || !baking->brushes.isSharedWith(scene.brushes)) {
+        baking=std::make_unique<PreviewBake>();
+        baking->brushes=scene.brushes;
+        baking->revision=revision();
+    }
+    auto& job=*baking;
+    if (!fillPreview(scene,job.atlas,job.tiles,maxTexels,&job)) {
+        baking.reset();
+        return false;
+    }
+    return job.next<job.tiles.size();
+}
+
+bool WalkLighting::fillPreview(const BrushScene& scene, WalkLightmap& atlas, std::vector<AtlasTile>& tiles,
+                               qsizetype maxTexels, PreviewBake* job) {
+    QElapsedTimer elapsed;
+    if (job) elapsed.start();
     // Plan in source order before issuing any shadow queries. Keep the
     // original sample spacing and RGBA32F filtering, also for sloped walls.
     constexpr int width = 2048, maxHeight = 4096;
-    int x=0, y=0, row=0;
-    tiles.clear();
     auto axisOf = [](const BrushSurface& face) {
         int axis=0;
         for (int j=1;j<3;++j)
             if (std::abs(face.inward[j])>std::abs(face.inward[axis])) axis=j;
         return axis;
     };
-    for (const auto& brush : scene.brushes) {
-        for (const auto& face : brush.faces) {
-            if (face.vertices.size()<3) continue;
-            const bool sky=face.texture.compare("SKY",Qt::CaseInsensitive)==0;
-            const auto m=sky ? WalkLightmap{0,0,0,0,1,1,{}} : lightmapLayout(face,axisOf(face));
-            if (x+m.width>width) { x=0; y+=row; row=0; }
-            if (y+m.height>maxHeight) return false;
-            tiles.push_back({m.u0,m.v0,m.us,m.vs,x,y});
-            x+=m.width;
-            row=std::max(row,m.height);
+    if (!job || tiles.empty()) {
+        int x=0, y=0, row=0;
+        tiles.clear();
+        for (const auto& brush : scene.brushes) {
+            for (const auto& face : brush.faces) {
+                if (face.vertices.size()<3) continue;
+                const bool sky=face.texture.compare("SKY",Qt::CaseInsensitive)==0;
+                const auto m=sky ? WalkLightmap{0,0,0,0,1,1,{}} : lightmapLayout(face,axisOf(face));
+                if (x+m.width>width) { x=0; y+=row; row=0; }
+                if (y+m.height>maxHeight) return false;
+                tiles.push_back({m.u0,m.v0,m.us,m.vs,x,y});
+                x+=m.width;
+                row=std::max(row,m.height);
+            }
         }
+        if (tiles.empty()) return false;
+        // All tiles are placed. Reject before allocating pixels or tracing any rays.
+        if (qsizetype(width)*(y+row)>maxTexels) {
+            tiles.clear();
+            return false;
+        }
+        atlas.width=width;
+        atlas.height=y+row;
+        // The upload includes padding after the last tile in each row.
+        // Initialize it as well so no stale heap contents reach the GPU.
+        atlas.colors.fill(QVector3D{},width*atlas.height);
     }
-    if (tiles.empty()) return false;
-    atlas.width=width;
-    atlas.height=y+row;
-    atlas.colors.resizeForOverwrite(width*atlas.height);
     std::vector<SurfaceRequest> requests;
     requests.reserve(4096);
-    size_t next=0;
+    size_t next=job ? job->next : 0;
     auto flush = [&] {
         if (requests.empty()) return true;
         // The finished atlas is itself the cache. Skip hundreds of thousands
@@ -751,18 +890,39 @@ bool WalkLighting::bakePreview(const BrushScene& scene, WalkLightmap& atlas, std
         requests.clear();
         return true;
     };
-    for (const auto& brush : scene.brushes) {
-        int index=0;
-        for (const auto& face : brush.faces) {
-            if (face.vertices.size()>=3) {
-                const bool sky=tiles[next+requests.size()].us==0;
-                requests.push_back({sky ? nullptr : &brush,index,axisOf(face),{}});
-                if (requests.size()==4096 && !flush()) return false;
+    // Pause only after collecting all outstanding queries. Keep a face
+    // indivisible and cap batches by approximate sample/light pairs.
+    const auto limit=hardware ? 420000u : 10000000u;
+    size_t work=0;
+    for (auto i=job ? job->brush : 0; i<scene.brushes.size(); ++i) {
+        const auto& brush=scene.brushes[i];
+        for (int index=job && i==job->brush ? job->face : 0; index<brush.faces.size(); ++index) {
+            const auto& face=brush.faces[index];
+            if (face.vertices.size()<3) continue;
+            const bool sky=tiles[next+requests.size()].us==0;
+            const int axis=axisOf(face);
+            requests.push_back({sky ? nullptr : &brush,index,axis,{}});
+            if (job && !sky) {
+                const auto m=lightmapLayout(face,axis);
+                work+=size_t(m.width)*m.height*sources.size();
             }
-            ++index;
+            if (requests.size()<4096 && work<limit) continue;
+            if (!flush()) return false;
+            work=0;
+            if (job && elapsed.nsecsElapsed()>=3000000) {
+                job->brush=i;
+                job->face=index+1;
+                job->next=next;
+                return true;
+            }
         }
     }
-    return flush();
+    if (!flush()) return false;
+    if (job) {
+        job->next=next;
+        job->brush=scene.brushes.size();
+    }
+    return true;
 }
 
 // Extend a fixed set of paths one segment per bounce. Each hit samples the emitters
@@ -1141,30 +1301,22 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
         batch.clear();
         targets.clear();
     };
-    // One Vulkan submission at a time. While it runs, only prepare CPU data
-    // for the next batch. Drain in source order before publishing any tile.
-    std::optional<QFuture<bool>> query;
+    // Submit the next independent slot before consuming the previous one.
+    // No worker may retain references into these temporary CPU vectors.
     std::vector<ShadowRay> activeRays;
     std::vector<Sample> activeSamples;
-    const auto wait = qScopeGuard([&] { if (query) query->waitForFinished(); });
     auto trace = [&](bool last) {
-        if (query) {
-            if (!query->result()) hardware.reset();
-            query.reset();
-            accumulate(activeRays,activeSamples,bool(hardware));
-        }
+        if (!rays.empty() && hardware && !hardware->enqueue(rays)) hardware.reset();
+        auto finish = [&](auto& batch, auto& targets) {
+            if (hardware && !hardware->collect(batch)) hardware.reset();
+            accumulate(batch,targets,bool(hardware));
+        };
+        if (!activeRays.empty()) finish(activeRays,activeSamples);
         if (rays.empty()) return;
         if (!last && hardware) {
             rays.swap(activeRays);
             samples.swap(activeSamples);
-            static QThreadPool pool;
-            query = QtConcurrent::run(&pool,[device=hardware.get(),&activeRays] {
-                return device->trace(activeRays);
-            });
-        } else {
-            if (hardware && !hardware->trace(rays)) hardware.reset();
-            accumulate(rays,samples,bool(hardware));
-        }
+        } else finish(rays,samples);
     };
     struct Hit { int channel, pixel; QVector3D gain; };
     struct RayBatch {
@@ -1191,28 +1343,57 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
     };
     // These indices (plus one, zero means unknown) refer only to immutable
     // geometry within this call. No light contribution or hit is shared.
-    std::array<std::array<std::atomic<int>,8>,128> hints{};
+    using Blockers = std::array<std::atomic<int>,8>;
+    std::array<Blockers,128> localHints{};
     const bool walkShadows = !staticEntities.isEmpty() && !bounds.isEmpty() &&
-                             !sources.isEmpty() && size_t(sources.size())<=hints.size();
+                             !sources.isEmpty() && sources.size()<=2048;
+    // Keep small walks allocation-free. Bound scratch space for dense walks
+    // and keep each source's octants independent across worker threads.
+    const auto count = walkShadows ? size_t(sources.size()) : 0;
+    std::vector<Blockers> denseHints(count>localHints.size() ? count : 0);
+    auto* hints = denseHints.empty() ? localHints.data() : denseHints.data();
     constexpr int splitThreshold = 192;
     size_t splitPixels = 0;
+    // The round-off guard depends only on the source. A preview can
+    // evaluate the same lamp against thousands of independent face tiles.
+    std::vector<float> guards;
+    if ((shadowMode==Shadows::DirectLight && requests.size()>=64) || (!retain && hardware)) {
+        guards.reserve(sources.size());
+        for (const auto& source : std::as_const(sources))
+            guards.push_back(1.e-5f*source.origin.length());
+    }
     auto illuminate = [&](Work& work) {
         auto& item = *work.tile;
         const auto& positions = std::as_const(item.positions);
+#if defined(_M_X64)
+        // Keep one-off requests and non-point sources on the scalar path.
+        std::vector<PointTexels> blocks;
+        const bool walkPoints=walkShadows && shadowMode==Shadows::Software && sources.size()>128;
+        if ((walkPoints || (!retain && (shadowMode==Shadows::DirectLight ||
+                            (hardware && shadowMode==Shadows::HardwareOnly)))) &&
+            work.lights.size()>=32 && work.lights.size()==size_t(sources.size()) &&
+            !work.batch && !item.unobstructed && panels.isEmpty()) {
+            blocks.reserve(positions.size()/4);
+            for (qsizetype i=0;i+4<=positions.size();i+=4)
+                blocks.emplace_back(positions.constData()+i);
+        }
+#endif
         for (const auto& source : work.lights) {
             int blocker = -1;
             const bool sunlight = source.kind == Kind::Sun;
             // All samples are on the same side of this light. Bound the
             // actual sample positions, leaving borderline cases to contribution.
             if (!sunlight) {
-                const float height = item.maxPlane + 1.e-5f*source.origin.length() -
-                                     dot(source.origin,item.tile->normal);
+                const float guard = guards.empty() ? 1.e-5f*source.origin.length()
+                                                   : guards[&source-sources.constData()];
+                const float height = item.maxPlane + guard - dot(source.origin,item.tile->normal);
                 if (height < 0) continue;
                 // The cosine is at most height / distance. Even the closest
                 // point in the sample box must reach contribution's cutoff.
                 // Leave 1% slack for rounding. For panels both cosines are
                 // bounded by one, but the area factor can be greater than one.
-                if ((walkShadows || shadowMode != Shadows::Software) && (source.kind == Kind::Panel || positions.size() >= 12)) {
+                if ((walkShadows || shadowMode != Shadows::Software) && (shadowMode==Shadows::DirectLight ||
+                    source.kind == Kind::Panel || positions.size() >= 12)) {
                     const auto delta = source.origin-item.center;
                     float squared = 0;
                     for (int k=0; k<3; ++k) {
@@ -1224,6 +1405,66 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
                         if (source.area < cutoff*(squared+64.f)) continue;
                     } else if (height < cutoff*std::sqrt(squared)) continue;
                 }
+            }
+            qsizetype firstPixel=0;
+#if defined(_M_X64)
+            if (!walkPoints && !blocks.empty() && source.kind==Kind::Point && !source.channel) {
+                if (source.rgb.isNull()) continue;
+                const auto normal=-item.tile->normal;
+                QVector3D* colors=nullptr;
+                auto evaluate=[&]<bool shadows>() {
+                    for (const auto& block : blocks) {
+                        PointTexels::Result result;
+                        auto mask=block.evaluate<shadows>(source.origin,normal,result);
+                        for (;mask;mask&=mask-1) {
+                            const int lane=std::countr_zero(unsigned(mask));
+                            const int pixel=int(firstPixel)+lane;
+                            const auto gain=source.rgb*result.weight[lane];
+                            if (gain.isNull()) continue;
+                            if constexpr (shadows) {
+                                rays.push_back({positions[pixel],result.distance[lane],
+                                                {result.dx[lane],result.dy[lane],result.dz[lane]}});
+                                samples.push_back({int(&item-pending.data()),pixel,gain,0,false});
+                                if (rays.size()==VulkanShadows::batchCapacity) trace(false);
+                            } else {
+                                if (!colors) {
+                                    if (item.tile->layers.isEmpty()) item.tile->layers.append({0,item.tile->map.colors});
+                                    colors=item.tile->layers[0].samples.data();
+                                }
+                                colors[pixel]+=gain;
+                            }
+                        }
+                        firstPixel+=4;
+                    }
+                };
+                if (hardware) evaluate.template operator()<true>();
+                else if (shadowMode==Shadows::DirectLight) evaluate.template operator()<false>();
+                if (firstPixel==positions.size()) continue;
+            }
+#endif
+            // A steady point light with no shadow query needs neither ray
+            // storage nor per-sample channel lookup. Preserve the scalar
+            // normalization, cutoff and accumulation order of contribution().
+            if (shadowMode==Shadows::DirectLight && source.kind==Kind::Point && !source.channel &&
+                work.lights.size()==size_t(sources.size()) && !work.batch && !hardware) {
+                if (source.rgb.isNull()) continue;
+                const auto normal = -item.tile->normal;
+                QVector3D* samples = nullptr;
+                for (qsizetype pixel=firstPixel;pixel<positions.size();++pixel) {
+                    const auto delta = source.origin-positions[pixel];
+                    float weight = dot(normal,delta.normalized());
+                    if (weight<=0) continue;
+                    weight *= 1.f/(1.f+delta.lengthSquared()/attenuationScale);
+                    if (weight<minLightWeight) continue;
+                    const auto gain = source.rgb*weight;
+                    if (gain.isNull()) continue;
+                    if (!samples) {
+                        if (item.tile->layers.isEmpty()) item.tile->layers.append({0,item.tile->map.colors});
+                        samples = item.tile->layers[0].samples.data();
+                    }
+                    samples[pixel] += gain;
+                }
+                continue;
             }
             std::atomic<int>* hint = nullptr;
             if (walkShadows && !sunlight && positions.size()>=12) {
@@ -1237,8 +1478,40 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
             std::array<int,maxTileSide> columns;
             const int width = item.tile->map.width;
             if (hint) std::fill_n(columns.data(),width,-1);
-            int column = 0;
-            for (qsizetype pixel = 0; pixel < positions.size(); ++pixel) {
+#if defined(_M_X64)
+            if (walkPoints && !blocks.empty() && source.kind==Kind::Point && !source.channel) {
+                if (source.rgb.isNull()) continue;
+                bool covered=false;
+                for (const auto& block : blocks) {
+                    PointTexels::Result result;
+                    auto mask=block.evaluate<true>(source.origin,-item.tile->normal,result);
+                    for (;mask;mask&=mask-1) {
+                        const int lane=std::countr_zero(unsigned(mask));
+                        const auto pixel=firstPixel+lane;
+                        const int x=int(pixel%width);
+                        const auto gain=source.rgb*result.weight[lane];
+                        if (gain.isNull()) continue;
+                        const ShadowRay ray{positions[pixel],result.distance[lane],
+                                            {result.dx[lane],result.dy[lane],result.dz[lane]}};
+                        if (visibleInSoftware(ray,false,blocker,hint ? columns[x] : -1))
+                            item.add(0,pixel,gain);
+                        else if (hint) {
+                            columns[x]=blocker;
+                            if (!pixel && blocker>=0 && blocksTile(occluders.at(blocker),item.center,item.half,source.origin)) {
+                                hint->store(blocker+1,std::memory_order_relaxed);
+                                covered=true;
+                                break;
+                            }
+                        }
+                    }
+                    if (covered) break;
+                    firstPixel+=4;
+                }
+                if (covered || firstPixel==positions.size()) continue;
+            }
+#endif
+            int column = int(firstPixel%width);
+            for (qsizetype pixel = firstPixel; pixel < positions.size(); ++pixel) {
                 if (column==width) column = 0;
                 const int x = column++;
                 ShadowRay ray;
@@ -1334,6 +1607,10 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
             const auto capacity = std::min(VulkanShadows::batchCapacity, pendingPixels*lights.size());
             samples.reserve(capacity);
             rays.reserve(capacity);
+            if (pendingPixels*lights.size()>capacity) {
+                activeSamples.reserve(capacity);
+                activeRays.reserve(capacity);
+            }
         }
         // Split large faces by light so a single newly visible wall can use
         // several cores. Bound temporary hit lists and preserve addition order.
@@ -1372,8 +1649,53 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
                 illuminate(work);
             }
         } else if (parallel) {
+            // With many lights a single floor can dominate a whole frame.
+            // Divide its samples, keeping every pixel's source order and
+            // sample intensities intact. Do not generate a hit list per ray.
+            struct Patch {
+                PendingTile part;
+                PendingTile* owner;
+                int x,y;
+            };
+            const bool splitSteady = walkShadows && shadowMode==Shadows::Software &&
+                lights.size()>128 && splitPixels &&
+                std::none_of(lights.begin(),lights.end(),[](const Source& light) {return light.channel!=0;});
+            std::vector<Patch> patches;
             std::vector<Work> jobs;
             for (auto& tile : pending) {
+                if (splitSteady &&
+                    tile.positions.size()>=splitThreshold && tile.tile->layers.size()<=1) {
+                    const auto& m=tile.tile->map;
+                    constexpr int side=6;
+                    for (int y=0;y<m.height;y+=side) for (int x=0;x<m.width;x+=side) {
+                        auto& patch=patches.emplace_back();
+                        patch.owner=&tile;
+                        patch.x=x;
+                        patch.y=y;
+                        auto& part=patch.part;
+                        part.request=tile.request;
+                        part.maxPlane=tile.maxPlane;
+                        part.tile=std::make_unique<Surface>();
+                        part.tile->normal=tile.tile->normal;
+                        auto& small=part.tile->map;
+                        small.width=std::min(side,m.width-x);
+                        small.height=std::min(side,m.height-y);
+                        auto lo=tile.positions.at(y*m.width+x), hi=lo;
+                        for (int v=0;v<small.height;++v) for (int u=0;u<small.width;++u) {
+                            const int index=(y+v)*m.width+x+u;
+                            const auto point=tile.positions.at(index);
+                            part.positions.append(point);
+                            small.colors.append(m.colors.at(index));
+                            for (int k=0;k<3;++k) {
+                                lo[k]=std::min(lo[k],point[k]);
+                                hi[k]=std::max(hi[k],point[k]);
+                            }
+                        }
+                        part.center=(lo+hi)*.5f;
+                        part.half=(hi-lo)*.5f;
+                    }
+                    continue;
+                }
                 const auto stride = !directBatch && lights.size() <= 128 &&
                                     (!walkShadows || tile.positions.size()>=splitThreshold)
                     ? std::max<size_t>(1, 1024 / tile.positions.size()) : lights.size();
@@ -1382,6 +1704,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
             }
             // An occluded tile can finish almost immediately. Let idle
             // workers pick up the remaining jobs, then reduce in light order.
+            for (auto& patch : patches) jobs.push_back({&patch.part,lights,{}});
             if (walkShadows && jobs.size()>=32) {
                 std::array<int,12> lanes{};
                 std::atomic<size_t> next{};
@@ -1395,6 +1718,17 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
             } else QtConcurrent::blockingMap(&pool, jobs, illuminate);
             for (const auto& job : jobs)
                 for (const auto& hit : job.hits) job.tile->add(hit.channel, hit.pixel, hit.gain);
+            for (const auto& patch : patches) {
+                auto& owner=*patch.owner;
+                const auto& small=patch.part.tile->map;
+                const int width=owner.tile->map.width;
+                if (patch.part.tile->layers.isEmpty()) continue;
+                if (owner.tile->layers.isEmpty()) owner.tile->layers.append({0,owner.tile->map.colors});
+                const auto& patchColors=patch.part.tile->layers.constFirst().samples;
+                auto* dst=owner.tile->layers[0].samples.data();
+                for (int v=0;v<small.height;++v)
+                    std::copy_n(patchColors.constData()+v*small.width,small.width,dst+(patch.y+v)*width+patch.x);
+            }
         } else {
             for (auto& item : pending) {
                 Work work{&item, lights, {}};

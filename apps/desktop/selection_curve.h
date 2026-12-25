@@ -20,7 +20,6 @@ struct StrokeSectorMaterials {
 Result<QByteArray> curveSector(const SceneBrush&, const MapDocument&, const MapBrush&, const QList<QVector3D>& vertices,
                                QVector3D sourceCenter, QVector3D sectionCenter, float cosine, float sine,
                                StrokeSectorMaterials* strokeMaterials = nullptr);
-Result<MapDocument> appendCurveBrushes(const MapDocument&, const QByteArray& brushes);
 
 struct StrokeExtension {
     QByteArray bytes;

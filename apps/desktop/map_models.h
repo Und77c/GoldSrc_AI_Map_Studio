@@ -47,6 +47,7 @@ struct MapModel {
     };
     const GridMesh& gridMesh() const;
   private:
+    friend class MapModels;
     mutable std::optional<GridMesh> gridPose;
 };
 struct MapSprite {
@@ -85,7 +86,6 @@ class MapModels {
         const auto it = markers.constFind(id);
         return it==markers.cend() ? nullptr : &it.value();
     }
-    QVector3D rotationXYZ(const MapDraft& draft, int entity) const;
     QMap<QPair<int, QString>, QString> pickedFiles;
     bool animatedSprites{};
     void preloadFgdAssets(const QStringList& fgdFiles);
@@ -96,6 +96,8 @@ class MapModels {
                     const FieldLookup& field);
     ModelLoadReport loadReport(const EditorCamera* camera = nullptr, QSize viewport = {}) const;
     const MapModel* get(int id) const { return instances.get(id); }
+    std::unique_ptr<MapModels> copyForMovement() const;
+    void placeModel(int id, QVector3D position);
     const MapSprite* sprite(int id) const { return sprites.get(id); }
     int spriteTimelines() const { return timelines; }
     qsizetype spriteCount() const { return sprites.items.size(); }
@@ -109,9 +111,12 @@ class MapModels {
         QList<T> items;
         QList<int> ids;
         QHash<int,int> sparse;
+        int indexOf(int id) const {
+            return id>=0 && id<ids.size() ? ids[id] : sparse.value(id,-1);
+        }
         const T* get(int id) const {
             if (items.isEmpty()) return nullptr;
-            const int index = id>=0 && id<ids.size() ? ids[id] : sparse.value(id,-1);
+            const int index = indexOf(id);
             return index<0 ? nullptr : &items[index];
         }
         T& append(int id, qsizetype count) {

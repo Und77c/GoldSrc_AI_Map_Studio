@@ -212,6 +212,14 @@ AssetManager::AssetManager(QWidget* parent) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     auto* bar = new QHBoxLayout;
     layout->addLayout(bar);
+    scope = new QComboBox;
+    scope->setObjectName("assetScope");
+    scope->addItems({uiText("当前地图"), uiText("整个工程")});
+    scope->hide();
+    bar->addWidget(scope);
+    connect(scope, &QComboBox::currentIndexChanged, this, [this](int index) {
+        if (switchScope) switchScope(index == 1);
+    });
     auto* folder = new QPushButton(uiText("浏览文件夹…"));
     auto* roots = new QPushButton(uiText("资源搜索目录…"));
     roots->setObjectName("editAssetRoots");
@@ -426,7 +434,15 @@ void AssetManager::applyFilter() {
 QStringList AssetManager::configuredRoots(const Project& p) {
     return QSettings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS","CompilerStudio").value(rootsKey(p),p.assetRoots).toStringList();
 }
+void AssetManager::setLiveContext(Project p, bool entireProject, bool canSwitch) {
+    setContext(std::move(p));
+    const QSignalBlocker blocker(scope);
+    scope->setCurrentIndex(entireProject ? 1 : 0);
+    scope->setEnabled(canSwitch);
+    scope->show();
+}
 void AssetManager::setContext(Project p, QString id, QHash<QString, QString> fingerprints, QString archive) {
+    scope->hide(); // Folder, BSP and build snapshots have a fixed source.
     archivePath = std::move(archive);
     ++generation;
     dirty = true;

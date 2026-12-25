@@ -1,6 +1,6 @@
 # 弯曲河床五点控制专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/river-points-1221/gams.exe) · [S 形河床](../../build_qa/river-points-1221/final/s-river.png) · [右侧面板](../../build_qa/river-points-1221/final/quick-river.png) · [两倍缩放](../../build_qa/river-points-1221/highdpi/s-river.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-river-points-1221) · [S 形河床](../../build_qa/river-points-1221/final/s-river.png) · [右侧面板](../../build_qa/river-points-1221/final/quick-river.png) · [两倍缩放](../../build_qa/river-points-1221/highdpi/s-river.png)
 
 ## 测试条件
 

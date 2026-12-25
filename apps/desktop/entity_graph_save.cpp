@@ -60,6 +60,8 @@ void applyKitLayout(QSettings& settings, const MapDraft& draft, const QByteArray
     auto prefs = graph_layout::decode(settings.value(key).toByteArray(),draft);
     // Keep the destination's camera, unrelated pins and manual positions.
     prefs.layout.positions.insert(incoming.layout.positions);
+    prefs.layout.groups += incoming.layout.groups;
+    prefs.layout.locked.unite(incoming.layout.locked);
     prefs.pins = incoming.pins + prefs.pins;
     prefs.focus = incoming.focus;
     settings.setValue(key,graph_layout::encode(prefs,draft));

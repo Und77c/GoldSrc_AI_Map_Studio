@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "entity_studio.h"
+#include "sky_browser.h"
 #include "qa_trace.h"
 #include "backup_retention.h"
 #include "game_fgd_profiles.h"
@@ -57,7 +58,7 @@ EntityStudio::EntityStudio(QWidget* parent) : QWidget(parent) {
     creationTools->addStretch();
     connect(pointPlan, &QPushButton::clicked, this, [this] {
         if (!draft_) {message_.setText(uiText("请先打开 MAP，再准备点实体组合。"));return;}
-        PointPlanDialog dialog(*draft_, this, {fgd_, assetEvidence ? assetEvidence() : std::optional<assets::Index>{}});
+        PointPlanDialog dialog(*draft_, this, inspector::Inputs::capture(&fgd_, assetEvidence));
         if (dialog.exec() == QDialog::Accepted) {
             index_ = EntityIndex(*draft_, fgd_);
             QList<int> rows;
@@ -78,43 +79,9 @@ EntityStudio::EntityStudio(QWidget* parent) : QWidget(parent) {
             message_.setText(uiText("请先打开 MAP 并选中要检查的实体。"));
             return;
         }
-        const auto keep = selected();
         QList<int> ids;
-        for (int row : keep) ids.append(draft_->entityIdAt(row));
-        const auto version = draft_->revision();
-        const auto documentId = draft_->documentId();
-        const inspector::Inputs inputs{fgd_, assetEvidence ? assetEvidence() : std::optional<assets::Index>{}};
-        auto evidence = inspector::inspect(*draft_, ids, inputs);
-        if (!evidence) { feedback(evidence.error()); return; }
-        InspectorDialog dialog(evidence.value(), this, [&](InspectorDialog& inspectorDialog) {
-            if (!draft_ || draft_->documentId() != documentId || draft_->revision() != version) {
-                message_.setText(uiText("草稿已有改动，请重新打开检查窗口。"));
-                inspectorDialog.reject();
-                return;
-            }
-            ExplanationDialog explanation(*draft_, ids, &inspectorDialog, inputs);
-            if (explanation.exec() == QDialog::Accepted) {
-                inspectorDialog.repairApplied = explanation.repairApplied;
-                inspectorDialog.setProperty("repairRecord", explanation.property("repairRecord"));
-                inspectorDialog.selectedEntity = explanation.selectedEntity;
-                inspectorDialog.selectedPair = explanation.selectedPair;
-                inspectorDialog.accept();
-            }
-        });
-        if (dialog.exec() == QDialog::Accepted && draft_ && draft_->documentId() == documentId) {
-            if (dialog.repairApplied) {
-                repairHistory_.append(dialog.property("repairRecord").toJsonObject());
-                index_ = EntityIndex(*draft_, fgd_);
-                rebuild(keep);
-                message_.setText(uiText("已将确认的修复应用到草稿，可撤销。重新打开检查窗口可查看当前版本。"));
-                return;
-            }
-            if (draft_->revision() != version) return;
-            const int entity = draft_->rowOfEntity(dialog.selectedEntity);
-            if (entity >= 0)
-                for (int row = 0; row < draft_->document().entities()[entity].pairs.size(); ++row)
-                    if (draft_->pairId(dialog.selectedEntity, row) == dialog.selectedPair) { navigate({entity, row}); break; }
-        }
+        for (int row : selected()) ids.append(draft_->entityIdAt(row));
+        inspectEntities(ids);
     });
     auto* records = new QPushButton(uiText("修复记录…"));
     records->setObjectName("mapRepairHistory");
@@ -364,6 +331,19 @@ void EntityStudio::refreshDraft() {
     index_ = EntityIndex(*draft_, fgd_);
     rebuild(selected());
 }
+void EntityStudio::refreshTranslation(const QSet<int>& points, quint64 previous) {
+    // Brush spans and existing point origins changed in place. The tree
+    // and link row numbers survive, unless the FGD treats origin as a link.
+    if (!draft_ || previous!=shownRevision_ || draft_->revision()<=previous || draft_->revisionReason()!="move_selection")
+        return refreshDraft();
+    for (int id : points) {
+        if (draft_->rowOfEntity(id)<0 ||
+            EntityIndex::role("origin",draft_->firstValue(id,"origin"),
+                              fgd_.field(draft_->firstValue(id,"classname"),"origin"))!=EntityIndex::None)
+            return refreshDraft();
+    }
+    publishDraft();
+}
 void EntityStudio::refreshPointOrigin(int id) {
     // The tree and its search filters depend on class, target name, kind
     // and identity. A coordinate-only move cannot change any of them.
@@ -413,6 +393,44 @@ Result<std::shared_ptr<PendingMapCopy>> EntityStudio::prepareMapCopy(const MapDr
     }
 }
 
+void EntityStudio::inspectEntities(QList<int> ids) {
+    if (!draft_ || ids.isEmpty()) return;
+    const auto keep = selected();
+    const auto version = draft_->revision();
+    const auto documentId = draft_->documentId();
+    const auto inputs = inspector::Inputs::capture(&fgd_, assetEvidence);
+    auto evidence = inspector::inspect(*draft_, ids, inputs);
+    if (!evidence) { feedback(evidence.error()); return; }
+    InspectorDialog dialog(evidence.value(), this, [&](InspectorDialog& inspectorDialog) {
+        if (!draft_ || draft_->documentId() != documentId || draft_->revision() != version) {
+            message_.setText(uiText("草稿已有改动，请重新打开检查窗口。"));
+            inspectorDialog.reject();
+            return;
+        }
+        ExplanationDialog explanation(*draft_, ids, evidence.value(), &inspectorDialog, inputs);
+        if (explanation.exec() == QDialog::Accepted) {
+            inspectorDialog.repairApplied = explanation.repairApplied;
+            inspectorDialog.setProperty("repairRecord", explanation.property("repairRecord"));
+            inspectorDialog.selectedEntity = explanation.selectedEntity;
+            inspectorDialog.selectedPair = explanation.selectedPair;
+            inspectorDialog.accept();
+        }
+    });
+    if (dialog.exec() == QDialog::Accepted && draft_ && draft_->documentId() == documentId) {
+        if (dialog.repairApplied) {
+            repairHistory_.append(dialog.property("repairRecord").toJsonObject());
+            index_ = EntityIndex(*draft_, fgd_);
+            rebuild(keep);
+            message_.setText(uiText("已将确认的修复应用到草稿，可撤销。重新打开检查窗口可查看当前版本。"));
+            return;
+        }
+        if (draft_->revision() != version) return;
+        const int entity = draft_->rowOfEntity(dialog.selectedEntity);
+        if (entity >= 0)
+            for (int row = 0; row < draft_->document().entities()[entity].pairs.size(); ++row)
+                if (draft_->pairId(dialog.selectedEntity, row) == dialog.selectedPair) { navigate({entity, row}); break; }
+    }
+}
 bool EntityStudio::reviewMapCopy(const QString& newPath) {
     if (!draft_)
         return false;
@@ -436,8 +454,8 @@ bool EntityStudio::reviewMapCopy(const QString& newPath) {
         feedback(saved.error());
         return false;
     }
+    inheritSkyDirectory(draft_->document(), path_, draft_->lastCopy());
     refreshDraft();
-    if (copySaved) copySaved();
     const auto& backup = staged.value()->wadBackup();
     message_.setText(backup.isEmpty() ? uiText("已保存 r%1 · %2").arg(draft_->savedRevision()).arg(draft_->lastCopy())
                                       : uiText("已合并纹理，原包备份在 %1").arg(backup));
@@ -492,9 +510,6 @@ bool EntityStudio::importFgds(const QStringList& paths, const QStringList& compi
         index_ = EntityIndex(*draft_, fgd_);
     rebuild(selected());
     return true;
-}
-void EntityStudio::clearFgd() {
-    importFgds({});
 }
 QList<int> EntityStudio::selected() const {
     QList<int> ids;

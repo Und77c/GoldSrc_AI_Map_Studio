@@ -66,7 +66,7 @@ Qt offscreen 的单步移动中位数为 341.43 → 256.39 毫秒，没有 Vulka
 
 ## 回归和交付
 
-[Windows 88 项通过](../../build_qa/mdl-drag/regression.xml)，含旧 OpenGL 设置仍走 Vulkan、模型离原点选取、四视图、拖动点实体、网格缩放与混合选择。[隔离剪贴板 3 项通过](../../build_qa/mdl-drag/clip.xml)。未运行完整测试套件。以下两条回归在独立进程中执行，除平台与压测副本路径外不设置上述计时变量。运行后保留[本机测试版](../../build_qa/mdl-drag/gams.exe)。
+[Windows 88 项通过](../../build_qa/mdl-drag/regression.xml)，含旧 OpenGL 设置仍走 Vulkan、模型离原点选取、四视图、拖动点实体、网格缩放与混合选择。[隔离剪贴板 3 项通过](../../build_qa/mdl-drag/clip.xml)。未运行完整测试套件。以下两条回归在独立进程中执行，除平台与压测副本路径外不设置上述计时变量。运行后保留[本机测试版（已清理）](refine-1224.md#archive-mdl-drag)。
 
 ```powershell
 $env:QT_QPA_PLATFORM="windows"

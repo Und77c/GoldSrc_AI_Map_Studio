@@ -38,11 +38,11 @@ For mountains, cliffs or rocks, choose a shape in the block tool and drag its bo
 
 ## Select tools and inputs
 
-Open **Compiler Settings → Update bundled compilers…** or **Help → Check for Updates**. Choose SDHLT or HLTools (x64 only). If the download stalls, choose **Download manually on GitHub**. Keep the window open and save the indicated ZIP to Downloads, or choose **Select downloaded ZIP…** for another location. GAMS checks the size, SHA-256, version and all four stages before switching the bundled default. A fallback version is labelled when GitHub cannot confirm the latest release.
+Open **Compiler Settings → Update compilers online…** or **Help → Check for Updates**. Choose SDHLT or HLTools (x64 only). If the download stalls, choose **Download manually on GitHub**. Keep the window open and save the indicated ZIP to Downloads, or choose **Select downloaded ZIP…** for another location. GAMS checks the size, SHA-256, version and all four stages before switching the bundled default. A fallback version is labelled when GitHub cannot confirm the latest release.
 
 Custom paths stay in place. Choose **Install and use** in the Help update window to switch the current profile. Changing families resets individual stage overrides. You can turn off subsequent automatic updates in the same window.
 
-To switch to a compiler version already extracted on your computer, open **Compiler Settings → Update Compilers…**. Choose the family and the folder containing the executables, then click **Detect Compilers**. Review the version and path for each stage, click **Use this toolset**, then **Apply** or **OK** in Settings. This switches all four stages in the current game profile, including any with individually configured programs.
+To switch to a compiler version already extracted on your computer, open **Compiler Settings → Select local compilers…**. Choose the family and the folder containing the executables, then click **Detect Compilers**. Review the version and path for each stage, click **Use this toolset**, then **Apply** or **OK** in Settings. This switches all four stages in the current game profile, including any with individually configured programs.
 
 On the map page press F2 → Game Configuration → Compilers, or open Compiler Settings in F9. In advanced toolchain settings, choose the main family and its program directory.
 
@@ -54,17 +54,17 @@ On the map page press F2 → Game Configuration → Compilers, or open Compiler 
 | One hltools program for all stages | HLTools (unified CLI) |
 | Four gams_mock programs | Synthetic test compiler |
 
-Each of CSG, BSP, VIS and RAD can use its own toolset. Fill in a stage executable to override its family directory. Save, then go to Tools → Compiler Detection and run detection to check paths, versions and supported arguments.
+Each of CSG, BSP, VIS and RAD can use its own toolset. Fill in a stage executable to override its family directory. Run detection in Compiler Settings before saving to check paths, versions and supported arguments.
 
-F9 compiles the current draft including in-memory changes. Enable the visible-objects option for local checks and clear it for the whole map. In Tools → Build and Inspection → Build Workbench, choose a disk MAP, the current draft or the selected history snapshot. The snapshot archives the MAP, WADs and optional RAD input. Set QA or release output, thread count and timeout per stage. Zero threads uses the compiler default.
+F9 compiles the current draft including in-memory changes. Expert mode also lets you set the output type, thread count and timeout per stage. Enable the visible-objects option for local checks and clear it for the whole map. In Tools → Build and Inspection → Build History → Build input, choose a disk MAP, the current draft or the selected history snapshot. The snapshot archives the MAP, WADs and optional RAD input. Set QA or release output, thread count and timeout per stage. Zero threads uses the compiler default.
 
 ## Normal mode and partial builds
 
-To repeat an old build, select one entry in Build History and choose Rerun as Recorded. This restores settings and reads archived inputs. Packaging uses the archived sounds, models, sprites, separate model textures and numbered animation groups. The new entry links back to its original. To apply historical settings to today's map, restore the complete build settings and use F9 or the workbench to select the input.
+To repeat an old build, select one entry in Build History and choose Rerun as Recorded. This restores settings and reads archived inputs. Packaging uses the archived sounds, models, sprites, separate model textures and numbered animation groups. The new entry links back to its original. To apply historical settings to today's map, restore the complete build settings and use F9 or Build History → Build input to select the input.
 
 For a fresh build, set CSG and BSP to Normal. Structure Only skips VIS and LIGHT. Quick Check uses Fast VIS and Normal LIGHT. Standard Build uses Normal for both. Choose Start Build to run the stages. Shift+F9 saves the options separately.
 
-To relight a map, skip CSG, BSP and VIS in F9 and enable LIGHT, or choose standalone RAD in the workbench. Select an earlier successful build directory from the same project containing a BSP and `manifest.json`. A CSG+BSP build is sufficient. If VIS ran, existing visibility is retained. GAMS checks inputs, earlier tools, arguments and outputs, then writes the relit map in a new directory. After moving walls or changing WADs, start again with CSG and BSP.
+To relight a map, skip CSG, BSP and VIS in F9 and enable LIGHT, or choose standalone RAD in Build History → Build input. Select an earlier successful build directory from the same project containing a BSP and `manifest.json`. A CSG+BSP build is sufficient. If VIS ran, existing visibility is retained. GAMS checks inputs, earlier tools, arguments and outputs, then writes the relit map in a new directory. After moving walls or changing WADs, start again with CSG and BSP.
 
 For a point-entity property change, choose Update Entities Only for CSG, skip BSP and select a previous BSP build. The tool must support `-onlyents`. World geometry, brush entities, WADs and RAD must match the previous build.
 
@@ -146,7 +146,7 @@ In Tools → Build and Inspection → Build History, Ctrl-click two builds. Choo
 
 ## Leaves with the most candidate world faces
 
-Open a BSP in **BSP Inspector** or finish a BSP build, then open **QA Report**. The top 10 leaves are ranked by distinct world faces referenced by their potentially visible set (PVS). Ties use ascending leaf number. Missing or incomplete VIS data makes the ranking unavailable. PVS counts ignore camera direction. Measure actual frame rate separately.
+In **QA Report**, open a BSP or review the result of a completed build. The top 10 leaves are ranked by distinct world faces referenced by their potentially visible set (PVS). Ties use ascending leaf number. Missing or incomplete VIS data makes the ranking unavailable. PVS counts ignore camera direction. Measure actual frame rate separately.
 
 ## Spawn points and face geometry
 

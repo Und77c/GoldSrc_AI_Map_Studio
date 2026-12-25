@@ -1,6 +1,6 @@
 # F5 移动、碰撞和帧率专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/walk-pm-1221/gams.exe) · [程序与参考数据摘要](../../build_qa/walk-pm-1221/hashes.txt) · [原始记录](../../build_qa/walk-pm-1221/)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-walk-pm-1221) · [程序与参考数据摘要](../../build_qa/walk-pm-1221/hashes.txt) · [原始记录](../../build_qa/walk-pm-1221/)
 
 基于 [56a1d5b 与已有工作区](../../build_qa/walk-pm-1221/baseline.txt)。保留原有 76 项未暂存修改及 52 项未跟踪文件，暂存区为空。Windows x64、MSVC 2022、Qt 6 Widgets、Release、NVIDIA GeForce RTX 5070、Vulkan。只测合成场景和仓库现有参考轨迹。
 

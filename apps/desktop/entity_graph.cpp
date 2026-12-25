@@ -4,6 +4,12 @@
 #include "bsp_view.h"
 #include "entity_browser.h"
 #include "entity_graph_create.h"
+#include "entity_graph_panel.h"
+#include <QElapsedTimer>
+#include <QFormLayout>
+#include <QListWidget>
+#include <QTabWidget>
+#include <QSlider>
 #include "entity_graph_copy.h"
 #include "entity_graph_layout.h"
 #include "entity_graph_save.h"
@@ -57,6 +63,7 @@ struct Entity {
     QList<Link> outgoing;
     int module{};
     bool bsp{};
+    int missing{};
     QString title() const {
         const auto text = names.isEmpty() ? type : names.join(" | ");
         return bsp ? bspDisplayField(text) : text;
@@ -173,6 +180,8 @@ struct Graph {
         for (auto it = senders.cbegin(); it != senders.cend(); ++it) {
             const auto targets = owners.value(it.key());
             const auto eligible = [&](int row) { return entities.at(row).type.compare("worldspawn",Qt::CaseInsensitive)!=0; };
+            if (targets.isEmpty() && (!external || !external->contains(it.key())))
+                for (const auto& edge : it.value()) ++entities[edge.row].missing;
             if (!std::any_of(targets.cbegin(),targets.cend(),eligible) ||
                 !std::any_of(it->cbegin(),it->cend(),[&](const Link& link) { return eligible(link.row); })) continue;
             for (int row : targets) if (eligible(row)) linked[row] = true;
@@ -545,7 +554,35 @@ class SelectionBox final : public QWidget {
     }
 };
 
+class GraphMap final : public QLabel {
+  public:
+    using QLabel::QLabel;
+    std::function<void(QPoint)> jump;
+    void mousePressEvent(QMouseEvent* event) override {
+        auto action = jump;
+        if (action && event->button() == Qt::LeftButton) action(event->pos());
+    }
+};
+
 class Board final : public QWidget {
+    static QAction* addSaveAction(QMenu& menu, bool enabled) {
+        auto* save = menu.addAction(uiText("保存到实体仓库…") + "\tCtrl+Shift+S");
+        save->setObjectName("graphSaveKitAction");
+        save->setEnabled(enabled);
+        return save;
+    }
+    QAction* addCopyAction(QMenu& menu, bool enabled) const {
+        auto* copy = menu.addAction((graph.readOnly ? uiText("复制实体到 MAP") : uiText("复制实体")) + "\tCtrl+C");
+        if (!graph.readOnly) copy->setObjectName("graphCopy");
+        copy->setEnabled(enabled);
+        return copy;
+    }
+    QAction* addPasteAction(QMenu& menu) const {
+        auto* paste = menu.addAction(uiText("粘贴实体") + "…\tCtrl+V");
+        paste->setObjectName("graphPaste");
+        paste->setEnabled(hasCopy);
+        return paste;
+    }
     static constexpr int capacity = 5;
     struct Side {
         std::array<Card*, capacity> cards{};
@@ -559,6 +596,26 @@ class Board final : public QWidget {
     QList<int> pinnedIds;
     QSet<int> markedIds;
     Trace trace;
+    graph_tools::Route route;
+    int pulseRow{-1};
+    PairId pulsePair{};
+    double progress{};
+    bool navigator{}, wireLabels{true};
+    GraphMap mini{this};
+    QHash<int,int> folded; // row to representative row
+    QList<QRect> groupBoxes;
+    static QColor groupColor(int index) {
+        static const QColor colors[]{"#499fcb","#36b89b","#a187ea","#df984c"};
+        return colors[std::clamp(index,0,3)];
+    }
+    Relation displayRole(int row) const {
+        if (row >= 0 && row == pulseRow) return Relation::Current;
+        if (view.overview && !route.rows.isEmpty()) {
+            if (!route.rows.contains(row)) return Relation::Dim;
+            return row == current ? Relation::Current : Relation::Indirect;
+        }
+        return trace.at(row);
+    }
     bool simplify{true};
     bool linkedOnly{true};
     bool included(int row) const { return !linkedOnly || graph.linked.at(row); }
@@ -738,7 +795,7 @@ class Board final : public QWidget {
         for (auto* card : cards) {
             const bool selected = card->row >= 0 && card->row < graph.entities.size() &&
                                   markedIds.contains(graph.entities.at(card->row).id);
-            auto role = trace.at(card->row);
+            auto role = displayRole(card->row);
             if (!view.overview && trace.active() && card != center && card->row==current)
                 role = Relation::Both;
             if (card->marked == selected && card->relation == role) continue;
@@ -807,7 +864,17 @@ class Board final : public QWidget {
         update();
         selectionHint();
     }
+    static bool isCopyShortcut(const QKeyEvent& event) {
+        return event.modifiers() == Qt::ControlModifier &&
+               (event.key() == Qt::Key_C || event.key() == Qt::Key_V || event.key() == Qt::Key_D);
+    }
     bool event(QEvent* event) override {
+        // While the dialog gains focus, Qt can still match viewport actions
+        // before the board or its cards receive the key press.
+        if (event->type() == QEvent::ShortcutOverride && isCopyShortcut(*static_cast<QKeyEvent*>(event))) {
+            event->accept();
+            return true;
+        }
         if (event->type()==QEvent::ToolTip && graph.external && view.overview && view.all.zoom < .25) {
             auto* help = static_cast<QHelpEvent*>(event);
             for (int row=0; row<overviewRects.size(); ++row) {
@@ -824,7 +891,7 @@ class Board final : public QWidget {
     }
     void mousePressEvent(QMouseEvent* event) override {
         if (selection) return;
-        if (panEvent(event)) return;
+        if (panEvent(event) || foldedAt(event->pos()) >= 0) return;
         if (view.overview && view.all.zoom < .25 && event->button() == Qt::LeftButton) {
             for (int row = 0; row < overviewRects.size(); ++row)
                 if (overviewRects[row].contains(event->pos())) {
@@ -870,8 +937,7 @@ class Board final : public QWidget {
             update();
             return;
         }
-        if (event->modifiers() == Qt::ControlModifier &&
-            (event->key() == Qt::Key_C || event->key() == Qt::Key_V || event->key() == Qt::Key_D)) {
+        if (isCopyShortcut(*event)) {
             event->accept();
             if (graph.readOnly && event->key() != Qt::Key_C) return;
             if (event->isAutoRepeat() || dragging) return;
@@ -898,7 +964,7 @@ class Board final : public QWidget {
                 return;
             }
         }
-        if (hasFocus() && (!view.overview || included(current))) eraseEntities({graph.entities.at(current).id});
+        if (hasFocus() && (!view.overview || (included(current) && !folded.contains(current)))) eraseEntities({graph.entities.at(current).id});
     }
 
     // The first release of a double click must not replace the card under the pointer.
@@ -986,9 +1052,8 @@ class Board final : public QWidget {
             const auto* context = static_cast<QContextMenuEvent*>(event);
             QMenu menu(card);
             if (graph.readOnly) {
-                auto* copy = menu.addAction(uiText("复制实体到 MAP") + "\tCtrl+C");
-                auto* save = menu.addAction(uiText("保存到实体仓库…") + "\tCtrl+Shift+S");
-                save->setObjectName("graphSaveKitAction");
+                auto* copy = addCopyAction(menu, true);
+                auto* save = addSaveAction(menu, true);
                 auto* locate = menu.addAction(uiText("在地图中定位"));
                 const int row = card->row;
                 const int id = graph.entities.at(row).id;
@@ -1003,18 +1068,12 @@ class Board final : public QWidget {
             auto* locate = menu.addAction(graph.external ? uiText("在 3D 预览中定位") : uiText("在地图中定位"));
             const auto& node = graph.entities.at(card->row);
             const bool allowed = node.type.compare("worldspawn", Qt::CaseInsensitive) != 0;
-            auto* copy = menu.addAction(uiText("复制实体") + "\tCtrl+C");
+            auto* copy = addCopyAction(menu, allowed);
             auto* duplicate = menu.addAction(uiText("创建副本") + "\tCtrl+D");
-            auto* paste = menu.addAction(uiText("粘贴实体") + "…\tCtrl+V");
-            auto* save = menu.addAction(uiText("保存到实体仓库…") + "\tCtrl+Shift+S");
-            save->setObjectName("graphSaveKitAction");
-            save->setEnabled(allowed);
-            copy->setObjectName("graphCopy");
+            auto* paste = addPasteAction(menu);
+            auto* save = addSaveAction(menu, allowed);
             duplicate->setObjectName("graphDuplicate");
-            paste->setObjectName("graphPaste");
-            copy->setEnabled(allowed);
             duplicate->setEnabled(allowed);
-            paste->setEnabled(hasCopy);
             auto* remove = pinnedIds.contains(node.id) ? menu.addAction(uiText("从画布移除")) : nullptr;
             menu.addSeparator();
             const auto ids = markedIds.contains(node.id) ? markedIds : QSet<int>{node.id};
@@ -1236,6 +1295,89 @@ class Board final : public QWidget {
         for (int i=0; i<isolated.size(); ++i)
             automatic[isolated.at(i)] = QPointF((i%columns)*360., (heightInRows+i/columns)*stride);
     }
+    void arrangeGroups() {
+        folded.clear();
+        groupBoxes.clear();
+        for (const auto& group : view.groups) {
+            QRect box;
+            int representative = -1;
+            for (int id : group.ids) {
+                int row = graph.rowOf(id);
+                if (row < 0 || !included(row)) continue;
+                if (representative < 0) representative = row;
+                if (group.folded) {
+                    folded.insert(row,representative);
+                    if (row == representative) box = overviewRects.at(row);
+                    overviewRects[row] = {};
+                } else box |= overviewRects.at(row);
+            }
+            groupBoxes.append(box);
+        }
+    }
+    QRect portBox(int row) const {
+        if (!folded.contains(row)) return overviewRects.at(row);
+        return cardRect(allCenter(folded.value(row)),overviewWidth);
+    }
+    void drawGroups(QPainter& p) const {
+        for (int i = 0; i < groupBoxes.size(); ++i) {
+            const auto& group = view.groups.at(i);
+            auto box = groupBoxes.at(i);
+            if (box.isEmpty()) continue;
+            const auto color = groupColor(group.color);
+            if (!group.folded) box.adjust(-8,-24,8,7);
+            p.setPen(QPen(color,1.5));
+            auto fill = color;
+            fill.setAlpha(group.folded ? 215 : 24);
+            p.setBrush(fill);
+            p.drawRoundedRect(box,7,7);
+            const auto text = (group.folded ? QStringLiteral("▶  ") : QString()) +
+                group.name + "  ·  " + QString::number(group.ids.size()) + "    " + group.note;
+            p.setPen(group.folded ? QColor("#101b28") : color.lighter(135));
+            p.drawText(box.adjusted(7,2,-5,-2),group.folded ? Qt::AlignCenter : Qt::AlignTop,
+                       fontMetrics().elidedText(text,Qt::ElideRight,std::max(0,box.width()-12)));
+        }
+    }
+    int foldedAt(QPoint point) const {
+        if (view.overview)
+            for (int i=0; i<groupBoxes.size(); ++i)
+                if (view.groups.at(i).folded && groupBoxes.at(i).contains(point)) return i;
+        return -1;
+    }
+    void drawNavigator() {
+        mini.setVisible(navigator && view.overview);
+        if (mini.isHidden()) return;
+        mini.setGeometry(width()-192,height()-128,180,116);
+        mini.raise();
+        QPixmap pixmap(mini.size());
+        pixmap.fill(QColor("#142538"));
+        QPainter p(&pixmap);
+        QRect area = rect().adjusted(0,46,0,0);
+        for (const auto& box : overviewRects) area |= box;
+        for (const auto& box : groupBoxes) area |= box;
+        const auto scale = std::min(168./area.width(),104./area.height());
+        const auto offset = QPointF(mini.rect().center()) - QPointF(area.center())*scale;
+        mini.jump = [this,scale,offset](QPoint point) {
+            if (interacting()) return;
+            fitOnResize = false;
+            view.all.pan += anchor() - (point-offset)/scale;
+            arrange();
+        };
+        auto convert = [&](QRect box) {
+            return QRectF(offset + QPointF(box.topLeft())*scale,
+                          QSizeF(std::max(2.,box.width()*scale),std::max(2.,box.height()*scale)));
+        };
+        for (int r=0; r<overviewRects.size(); ++r)
+            if (!overviewRects.at(r).isEmpty()) p.fillRect(convert(overviewRects.at(r)), r==current ? mint : blue);
+        for (int i=0; i<groupBoxes.size(); ++i)
+            if (!groupBoxes.at(i).isEmpty() && view.groups.at(i).folded)
+                p.fillRect(convert(groupBoxes.at(i)),groupColor(view.groups.at(i).color));
+        p.setPen(QPen(Qt::white,1));
+        p.drawRect(convert(rect().adjusted(0,46,0,0)));
+        p.setPen(QColor("#637e99"));
+        p.drawRect(mini.rect().adjusted(0,0,-1,-1));
+        p.end();
+        mini.setPixmap(pixmap);
+    }
     void arrangeOverview() {
         if (automatic.size() != graph.entities.size()) buildOverview();
         for (auto* side : {&left, &right, &shelf}) {
@@ -1248,6 +1390,7 @@ class Board final : public QWidget {
         overviewRects.resize(automatic.size());
         for (int row = 0; row < automatic.size(); ++row)
             overviewRects[row] = included(row) ? cardRect(allCenter(row), overviewWidth) : QRect{};
+        arrangeGroups();
         // Reuse widgets as they leave the viewport. At very small scales draw
         // an overview with the painter instead of creating thousands of widgets.
         for (auto it = visibleRows.begin(); it != visibleRows.end();) {
@@ -1279,9 +1422,13 @@ class Board final : public QWidget {
             const auto& node = graph.entities.at(row);
             const auto color = row == current ? mint : graph.external ? moduleColors[node.module] :
                                node.outgoing.isEmpty() ? blue : gold;
-            if (card->row != row || card->accent != color || card->isHidden())
-                card->describe(row, node.title(), node.names.isEmpty() ? uiText("（未命名）") : node.type,
-                               "#" + QString::number(node.id) + (node.origin.isEmpty() ? QString() : "   (" + node.origin + ")"), color);
+            const auto accent = node.missing ? red : color;
+            if (card->row != row || card->accent != accent || card->isHidden()) {
+                auto field = "#" + QString::number(node.id);
+                if (node.missing) field += "   ! " + uiText("缺失目标") + " × " + QString::number(node.missing);
+                else if (!node.origin.isEmpty()) field += "   (" + node.origin + ")";
+                card->describe(row, node.title(), node.names.isEmpty() ? uiText("（未命名）") : node.type,field,accent);
+            }
             placeCard(card, allKey(row), automatic.at(row), overviewWidth);
             card->show();
         }
@@ -1293,9 +1440,11 @@ class Board final : public QWidget {
         if (viewUpdated) viewUpdated();
         if (view.overview) {
             arrangeOverview();
+            drawNavigator();
             update();
             return;
         }
+        mini.hide();
         for (auto* card : std::as_const(visibleRows)) {
             card->hide();
             spareCards << card;
@@ -1337,9 +1486,32 @@ class Board final : public QWidget {
             const double gap = (cardHeight()*.5+10)*zoom;
             const auto base = forward ? b : a;
             const bool above = base.y()-gap >= 48 && (base.y()<(forward ? a : b).y() || base.y()+gap >= height()-2);
-            const double lane = base.y() + (above ? -gap : gap);
+            double lane = base.y() + (above ? -gap : gap);
             const double exitX = std::max(a.x(),std::min(a.x()+30*zoom,width()-3.));
             const double entryX = std::min(b.x(),std::max(b.x()-24*zoom,3.));
+            // Prefer a free horizontal lane for long links. Keep identical
+            // geometry for painting and picking, and bound work on dense maps.
+            if (overviewRects.size() <= 512 && zoom >= .25) {
+                const double laneLeft = std::min(exitX,entryX), laneRight = std::max(exitX,entryX);
+                auto cost = [&](double y) {
+                    int score = y < 47 || y > height()-2 ? 2 : 0;
+                    for (const auto& box : overviewRects) {
+                        if (box.isEmpty() || box.right() < laneLeft || box.left() > laneRight) continue;
+                        if (y >= box.top()-3 && y <= box.bottom()+3) score += 4;
+                        for (const auto& stem : {QPointF(exitX,a.y()),QPointF(entryX,b.y())})
+                            if (stem.x() >= box.left() && stem.x() <= box.right() &&
+                                box.top() < std::max(y,stem.y()) && box.bottom() > std::min(y,stem.y())) ++score;
+                    }
+                    return score;
+                };
+                int best = cost(lane);
+                for (int i = 1; best && i <= 7; i+=2)
+                    for (int sign : {-1,1}) {
+                        const auto candidate = base.y()+sign*gap*i;
+                        const int score = cost(candidate);
+                        if (score < best) { lane = candidate; best = score; }
+                    }
+            }
             path.lineTo(exitX,a.y());
             path.lineTo(exitX,lane);
             path.lineTo(entryX,lane);
@@ -1366,14 +1538,17 @@ class Board final : public QWidget {
         const auto clip = QRectF(rect()).adjusted(-200,-200,200,200);
         auto line = [&](QPointF a, QPointF b, const Link* link, int from, int to) {
             if (!included(from) || !included(to)) return;
-            const auto role = trace.wire(from,to);
+            if (folded.contains(from) && folded.value(from) == folded.value(to,-1)) return;
+            if (!route.rows.isEmpty() && !route.accepts(from,to)) return;
+            const auto role = !route.rows.isEmpty() ? Relation::Indirect :
+                              link && pulsePair && pulsePair==link->pair ? Relation::Output : trace.wire(from,to);
             if (simplify && (role==Relation::Dim ||
                 (role==Relation::None && graph.dense && from!=current && to!=current))) return;
             if (!clip.intersects(QRectF(a,b).normalized().adjusted(-1,-1,1,1))) return;
             visit(pathBetween(a,b,true), link, role);
         };
         auto port = [&](int row, bool output) {
-            const auto& box = overviewRects.at(row);
+            const auto box = portBox(row);
             return QPointF(output ? box.right() : box.left()-7*view.all.zoom, box.center().y());
         };
         for (auto it = graph.senders.cbegin(); it != graph.senders.cend(); ++it) {
@@ -1384,10 +1559,23 @@ class Board final : public QWidget {
                 const auto hub = (port(it->first().row,true) + port(targets.first(),false)) * .5;
                 // Each half represents the entire opposite bank. Highlight only
                 // branches that participate in an actual link with the current row.
-                const int receiver = targets.contains(current) ? current : targets.first();
+                int receiver = targets.contains(current) ? current : targets.first();
                 const auto& edges = it.value();
                 const bool sends = std::any_of(edges.cbegin(),edges.cend(),[&](const Link& edge) { return edge.row==current; });
-                const int sender = sends ? current : edges.first().row;
+                int sender = sends ? current : edges.first().row;
+                if (!route.rows.isEmpty()) {
+                    // The default representatives may be outside a directed trace.
+                    auto target = std::find_if(targets.cbegin(),targets.cend(),[&](int r) {
+                        return route.rows.contains(r) && (route.previous.isEmpty() || route.previous.value(r,-1)>=0);
+                    });
+                    if (target == targets.cend()) continue;
+                    receiver = *target;
+                    auto source = std::find_if(edges.cbegin(),edges.cend(),[&](const Link& e) {
+                        return route.accepts(e.row,receiver);
+                    });
+                    if (source == edges.cend()) continue;
+                    sender = source->row;
+                }
                 for (const auto& edge : it.value()) line(port(edge.row,true), hub, &edge, edge.row, receiver);
                 for (int target : targets) line(hub, port(target,false), nullptr, sender, target);
             } else {
@@ -1396,21 +1584,28 @@ class Board final : public QWidget {
             }
         }
     }
-    const Link* atWire(QPoint point) const {
+    const Link* atWire(QPoint point, QList<Link>* choices = nullptr) const {
         // Curves converge at the ports. Never act on an arbitrary first match.
         const Link* hit = nullptr;
+        QSet<PairId> seen;
+        auto collect = [&](const Link* link) {
+            if (choices && !seen.contains(link->pair)) {
+                choices->append(*link);
+                seen.insert(link->pair);
+            }
+            hit = link;
+        };
         QPainterPathStroker stroke;
         stroke.setWidth(12);
         if (view.overview) {
             if (view.all.zoom < .25 || point.y() < 46) return nullptr;
-            bool ambiguous = false;
+
             overviewWires([&](const QPainterPath& path, const Link* link, Relation) {
-                if (!link || ambiguous || !path.controlPointRect().adjusted(-6,-6,6,6).contains(point) ||
+                if (!link || !path.controlPointRect().adjusted(-6,-6,6,6).contains(point) ||
                     !stroke.createStroke(path).contains(point)) return;
-                if (hit && hit->pair != link->pair) ambiguous = true;
-                hit = link;
+                collect(link);
             });
-            return ambiguous ? nullptr : hit;
+            return hit;
         }
         for (const auto* side : {&left, &right})
             for (int i = 0; i < side->visible; ++i) {
@@ -1418,37 +1613,54 @@ class Board final : public QWidget {
                 const auto path = cable(card, side == &left);
                 if (!path.controlPointRect().adjusted(-6, -6, 6, 6).contains(point) ||
                     !stroke.createStroke(path).contains(point)) continue;
-                if (hit && hit->pair != card->link.pair) return nullptr;
-                hit = &card->link;
+                collect(&card->link);
             }
         return hit;
     }
+    std::optional<Link> chooseWire(QPoint point, bool& found) {
+        QList<Link> options;
+        atWire(point,&options);
+        found = !options.isEmpty();
+        if (!found) return {};
+        singleClick.stop();
+        if (options.size() == 1) return options.first();
+        QMenu menu(this);
+        menu.setObjectName("graphWireChoice");
+        menu.addSection(uiText("请选择连线"));
+        for (int i = 0; i < options.size(); ++i) {
+            const auto& edge = options.at(i);
+            const auto& sender = graph.entities.at(edge.row);
+            auto text = QString("#%1  ·  %2 → %3  ·  %4  [%5]").arg(sender.id)
+                .arg(edge.key,edge.name,graph_tools::wireText(sender,edge)).arg(edge.fieldRow+1);
+            menu.addAction(text.replace('&',"&&"))->setData(i);
+        }
+        if (auto* action = menu.exec(mapToGlobal(point))) return options.at(action->data().toInt());
+        return {};
+    }
     void mouseDoubleClickEvent(QMouseEvent* event) override {
         if (graph.readOnly) return;
+        const int group = foldedAt(event->pos());
+        if (group >= 0) return toggleGroup(group);
         if (graph.external && view.overview && view.all.zoom < .25 && event->button()==Qt::LeftButton) {
             for (int row=0; row<overviewRects.size(); ++row)
                 if (overviewRects.at(row).contains(event->pos())) return edit(row);
         }
+        bool found{};
         if (event->button() == Qt::LeftButton)
-            if (const auto* link = atWire(event->pos())) {
-                singleClick.stop();
-                changeWire(*link, false);
-            }
+            if (auto link = chooseWire(event->pos(),found)) changeWire(*link,false);
     }
     void contextMenuEvent(QContextMenuEvent* event) override {
-        if (selection || graph.readOnly) return;
-        const auto* link = atWire(event->pos());
+        if (selection || graph.readOnly || foldedAt(event->pos()) >= 0) return;
+        bool found{};
+        const auto link = chooseWire(event->pos(),found);
+        if (found && !link) return;
         singleClick.stop();
         QMenu menu(this);
         if (!link) {
             if (event->pos().y() <= 45 || childAt(event->pos())) return;
             auto* create = menu.addAction(uiText("创建实体…"));
-            auto* paste = menu.addAction(uiText("粘贴实体") + "…\tCtrl+V");
-            auto* save = menu.addAction(uiText("保存到实体仓库…") + "\tCtrl+Shift+S");
-            save->setObjectName("graphSaveKitAction");
-            save->setEnabled(!markedIds.isEmpty());
-            paste->setObjectName("graphPaste");
-            paste->setEnabled(hasCopy);
+            auto* paste = addPasteAction(menu);
+            auto* save = addSaveAction(menu, !markedIds.isEmpty());
             auto* choice = menu.exec(event->globalPos());
             if (choice == create) createEntity(-1);
             else if (choice == paste) pasteEntities();
@@ -1511,13 +1723,13 @@ class Board final : public QWidget {
             if (!rect().intersects(box)) continue;
             const auto& node = graph.entities.at(row);
             const bool marked = markedIds.contains(node.id);
-            const auto role = trace.at(row);
+            const auto role = displayRole(row);
             const bool dim = role==Relation::Dim && !marked;
-            if (!graph.external && !trace.active()) {
+            if (!graph.external && !trace.active() && route.rows.isEmpty() && pulseRow<0) {
                 p.fillRect(box,marked ? mint : row==current ? blue : QColor("#365978"));
                 continue;
             }
-            const auto color = trace.active() ? relationColor(role) : moduleColors[node.module];
+            const auto color = role != Relation::None ? relationColor(role) : moduleColors[node.module];
             p.fillRect(box,dim ? QColor("#22384c") : marked ? mint : trace.active() || row==current ? color : color.darker(300));
             if (!dim) p.fillRect(box.left(),box.top(),std::min(3,box.width()),box.height(),marked ? Qt::white : color);
             if (box.height() < 10) continue;
@@ -1546,6 +1758,8 @@ class Board final : public QWidget {
             if (!overviewCount()) {
                 p.drawText(0,0,width(),45,Qt::AlignCenter,title);
                 p.drawText(rect(),Qt::AlignCenter,uiText("没有相互连接的实体。取消勾选「仅看关联」可查看全部。"));
+            } else if (!route.rows.isEmpty()) {
+                p.drawText(0,0,width(),45,Qt::AlignCenter,uiText("已高亮 %1 个实体").arg(route.rows.size()));
             } else if (trace.active()) {
                 const Relation roles[]{Relation::Current,Relation::Input,Relation::Output,Relation::Both,Relation::Indirect};
                 const int columns = trace.chain ? 5 : 4;
@@ -1562,6 +1776,10 @@ class Board final : public QWidget {
             else p.drawText(0,0,width(),45,Qt::AlignCenter,title);
             p.save();
             p.setClipRect(rect().adjusted(0,46,0,0));
+            drawGroups(p);
+            struct Caption { QPainterPath path; QColor color; QString text; int copies{1}; };
+            QList<Caption> captions;
+            QList<QPointF> particles;
             auto drawWire = [&](const QPainterPath& path, const Link* edge, Relation role) {
                 const bool hot = edge && hoveredPair && edge->pair == hoveredPair;
                 const auto tone = relationColor(role);
@@ -1569,12 +1787,30 @@ class Board final : public QWidget {
                                    edge && edge->row == current ? gold : blue;
                 const double weight = tone.isValid() ? std::clamp(view.all.zoom*3.,1.7,4.) :
                                                        std::clamp(view.all.zoom*1.8,.5,2.5);
-                p.setPen(QPen(color,hot ? 4.5 : weight));
+                QPen pen(color,hot ? 4.5 : weight);
+                if (edge && edge->master) pen.setStyle(Qt::DashLine);
+                if (edge && graph_tools::kills(*edge)) {
+                    pen.setStyle(Qt::DashDotLine);
+                    pen.setColor(QColor("#f28b92"));
+                }
+                p.setPen(pen);
                 p.setBrush(Qt::NoBrush);
                 p.drawPath(path);
+                if (edge && pulsePair && edge->pair == pulsePair)
+                    particles.append(path.pointAtPercent(progress));
+                if (edge && wireLabels && view.all.zoom >= .65 &&
+                    (hot || role==Relation::Input || role==Relation::Output || role==Relation::Both ||
+                     (!graph.dense && role==Relation::None))) {
+                    const auto text = graph_tools::wireText(graph.entities.at(edge->row),*edge);
+                    auto it = std::find_if(captions.begin(),captions.end(),
+                        [&](const auto& caption){ return caption.path == path; });
+                    if (it != captions.end()) {
+                        if (++it->copies == 2) it->text += " / " + text;
+                    } else if (captions.size()<80) captions.append({path,pen.color(),text});
+                }
                 if (view.all.zoom >= .25) {
                     const auto tip = path.currentPosition() + QPointF(7,0)*view.all.zoom;
-                    p.setBrush(color);
+                    p.setBrush(pen.color());
                     p.setPen(Qt::NoPen);
                     p.drawPolygon(QPolygonF{tip, tip-QPointF(10,5)*view.all.zoom, tip-QPointF(10,-5)*view.all.zoom});
                 }
@@ -1588,6 +1824,32 @@ class Board final : public QWidget {
                 else drawWire(path,edge,role);
             });
             for (const auto& stroke : std::as_const(direct)) drawWire(stroke.path,stroke.edge,stroke.role);
+            // Paint captions last so another connection cannot cross the text.
+            QList<QRect> placed;
+            auto small = font();
+            small.setPixelSize(12);
+            p.setFont(small);
+            const auto metrics = p.fontMetrics();
+            for (const auto& caption : std::as_const(captions)) {
+                const auto text = caption.copies>2 ? QString::number(caption.copies) + " ×" :
+                    metrics.elidedText(caption.text,Qt::ElideRight,78);
+                QRect label(0,0,metrics.horizontalAdvance(text)+8,metrics.height()+3);
+                for (double t : {.5,.4,.6}) {
+                    label.moveCenter(caption.path.pointAtPercent(t).toPoint());
+                    auto touches = [&](const QRect& box){ return label.intersects(box); };
+                    if (!rect().contains(label) || std::any_of(placed.cbegin(),placed.cend(),touches) ||
+                        std::any_of(overviewRects.cbegin(),overviewRects.cend(),touches)) continue;
+                    placed.append(label);
+                    p.setPen(caption.color);
+                    p.setBrush(QColor("#122333"));
+                    p.drawRoundedRect(label,4,4);
+                    p.drawText(label,Qt::AlignCenter,text);
+                    break;
+                }
+            }
+            p.setBrush(mint);
+            p.setPen(Qt::NoPen);
+            for (const auto& point : std::as_const(particles)) p.drawEllipse(point,5.,5.);
             if (view.all.zoom < .25) drawMiniatures(p);
             p.restore();
         } else drawFocus(p);
@@ -1645,6 +1907,71 @@ class Board final : public QWidget {
     std::function<void()> viewUpdated;
     const Layout& layoutState() const { return view; }
     bool interacting() const { return pressed || dragging || panning || selection.has_value(); }
+    void showMap(bool enabled) { navigator = enabled; arrange(); }
+    void showLabels(bool enabled) { wireLabels = enabled; update(); }
+    void setRoute(graph_tools::Route next) {
+        route = std::move(next);
+        highlight();
+        update();
+    }
+    void animate(int row, PairId pair, double phase) {
+        const bool changed = pulseRow != row;
+        pulseRow = row;
+        pulsePair = pair;
+        progress = phase;
+        if (changed) highlight();
+        update();
+    }
+    std::function<void()> groupsChanged;
+    void changeGroups(Layout old) {
+        if (old == view) return;
+        markedIds.clear();
+        layoutChanged(old);
+        arrange();
+        groupsChanged();
+    }
+    void toggleGroup(int index) {
+        if (index < 0 || index >= view.groups.size()) return;
+        const auto old = view;
+        view.groups[index].folded = !view.groups.at(index).folded;
+        changeGroups(old);
+    }
+    void removeGroup(int index) {
+        if (index < 0 || index >= view.groups.size()) return;
+        const auto old = view;
+        view.groups.removeAt(index);
+        changeGroups(old);
+    }
+    void saveGroup(int index, graph_layout::Group item) {
+        auto old = view;
+        if (index >= 0 && index < view.groups.size()) {
+            item.ids = view.groups.at(index).ids;
+            item.folded = view.groups.at(index).folded;
+            view.groups[index] = item;
+        } else {
+            const auto selected = copyIds();
+            for (auto& group : view.groups)
+                group.ids.removeIf([&](int id){ return selected.contains(id); });
+            view.groups.removeIf([](const auto& group){ return group.ids.isEmpty(); });
+            item.ids = selected.values();
+            std::sort(item.ids.begin(),item.ids.end());
+            view.groups.append(item);
+        }
+        changeGroups(old);
+    }
+    void lockSelection(bool enabled) {
+        auto old = view;
+        for (int id : copyIds()) {
+            const int row = graph.rowOf(id);
+            if (row < 0 || !included(row)) continue;
+            if (enabled) {
+                view.positions[allKey(row)] = allCenter(row);
+                view.locked.insert(id);
+            } else view.locked.remove(id);
+        }
+        if (old != view) layoutChanged(old);
+        status(uiText("锁定位置") + " · " + QString::number(view.locked.size()));
+    }
     void setSnap(bool enabled) { snap = enabled; }
     bool filtering() const { return view.overview && linkedOnly; }
     void filterOverview(bool enabled) {
@@ -1705,6 +2032,7 @@ class Board final : public QWidget {
         fitOnResize = false;
         view = previous;
         arrange();
+        if (groupsChanged) groupsChanged();
     }
     void fit() {
         singleClick.stop();
@@ -1714,8 +2042,10 @@ class Board final : public QWidget {
         };
         if (view.overview) {
             if (automatic.size() != graph.entities.size()) buildOverview();
+            overviewRects.resize(automatic.size());
+            arrangeGroups();
             for (int i = 0; i < automatic.size(); ++i)
-                if (included(i)) include(allCenter(i), overviewWidth);
+                if (included(i) && (!folded.contains(i) || folded.value(i)==i)) include(allCenter(i), overviewWidth);
         } else {
             for (const auto* card : cards)
                 if (!card->isHidden()) include(card->logicalCenter, width()*27/100);
@@ -1742,6 +2072,7 @@ class Board final : public QWidget {
     void autoArrange() {
         const auto old = view;
         view.positions.removeIf([&](QMap<QString,QPointF>::iterator it) {
+            if (view.overview && view.locked.contains(it.key().section('/',1,1).toInt())) return false;
             return it.key().startsWith("a/") == view.overview;
         });
         view.camera() = {};
@@ -1762,7 +2093,13 @@ class Board final : public QWidget {
     }
     void revealCurrent() {
         if (!view.overview || current < 0 || current >= automatic.size() || !included(current)) return;
-        if (view.all.zoom < .25 || !rect().contains(overviewRects[current])) {
+        if (folded.contains(current)) {
+            for (auto& group : view.groups)
+                if (group.ids.contains(graph.entities.at(current).id)) group.folded = false;
+            arrange();
+            if (groupsChanged) groupsChanged();
+        }
+        if (view.all.zoom < .25 || !rect().adjusted(0,46,0,0).contains(overviewRects[current])) {
             fitOnResize = false;
             view.all = {1., -allCenter(current)};
             arrange();
@@ -1806,6 +2143,8 @@ class Board final : public QWidget {
     }
     Board(const Graph& data, int availableHeight) : graph(data), center(new Card(this)) {
         setObjectName("graphBoard");
+        mini.setObjectName("graphMiniMap");
+        mini.hide();
         setFocusPolicy(Qt::StrongFocus);
         setMouseTracking(true);
         cards << center;
@@ -2016,6 +2355,12 @@ int GraphSession::exec() {
     viewTools.addWidget(&linked);
     viewTools.addWidget(&simplify);
     viewTools.addWidget(&chain);
+    QPushButton inspectButton(uiText("检查与模拟"));
+    inspectButton.setObjectName("graphInspect");
+    inspectButton.setCheckable(true);
+    inspectButton.setAutoDefault(false);
+    inspectButton.setToolTip(uiText("检查全图、模拟触发、追踪路径和整理分组"));
+    viewTools.addWidget(&inspectButton);
     viewTools.addStretch();
     viewTools.addWidget(&hint, 10);
     viewTools.addStretch();
@@ -2057,7 +2402,11 @@ int GraphSession::exec() {
     QObject::connect(&arrangeCards, &QPushButton::clicked, &board, &Board::autoArrange);
     QObject::connect(&smaller, &QPushButton::clicked, &board, [&] { board.zoom(1/1.15); });
     QObject::connect(&larger, &QPushButton::clicked, &board, [&] { board.zoom(1.15); });
-    layout.addWidget(&board, 1);
+    QHBoxLayout workspace;
+    graph_tools::Panel<Graph,Board> panel(graph,board);
+    workspace.addWidget(&board,1);
+    workspace.addWidget(&panel);
+    layout.addLayout(&workspace,1);
     QHBoxLayout footer;
     const auto instructions = uiText("从金点拖到蓝点连接，拖到空白处创建并连接。双击改属性或延迟，右键连线可断开。")
                             + "\n" + uiText("Ctrl+单击多选，Ctrl+C 复制，Ctrl+V 粘贴，Ctrl+D 创建副本。");
@@ -2170,6 +2519,7 @@ int GraphSession::exec() {
         matches.setCurrentIndex(filtered.indexOf(row));
         back.setEnabled(!visited.isEmpty());
         board.showRow(row, keepPage);
+        panel.showRow(row);
         if (kit) kit->highlight(graph.entities.at(row).id);
     };
     QObject::connect(&linked,&QCheckBox::toggled,&board,[&](bool enabled) {
@@ -2177,7 +2527,19 @@ int GraphSession::exec() {
         show(current);
         board.fit();
     });
+    QObject::connect(&inspectButton,&QPushButton::toggled,&board,[&](bool open) {
+        if (open && !board.layoutState().overview) {
+            if (!graph.linked.at(current)) linked.setChecked(false);
+            board.toggleOverview();
+            show(current);
+        }
+        hint.setVisible(!open);
+        panel.toggle(open);
+        layout.activate();
+        if (open) board.fit();
+    });
     QObject::connect(&all,&QPushButton::clicked,&board,[&] {
+        inspectButton.setChecked(false);
         board.toggleOverview();
         show(current);
     });
@@ -2216,6 +2578,8 @@ int GraphSession::exec() {
         redoEdit.setEnabled(!redoLog.isEmpty() && (redoLog.last().layout || (active && active->canRedo())));
     };
     auto record = [&](Command command) {
+        panel.record((command.layout ? uiText("调整布局") : uiText("实体修改")) +
+                     "  ·  #" + QString::number(graph.entities.at(current).id));
         undoLog.append(std::move(command));
         if (undoLog.size() > 256) undoLog.removeFirst();
         redoLog.clear();
@@ -2249,6 +2613,7 @@ int GraphSession::exec() {
             current = added.value(0, -1);
         }
         const auto previousCount = graph.linkedCount;
+        panel.invalidate();
         graph = std::move(next);
         if (current < 0)
             current = visited.isEmpty() ? graph.initial(selected()) : visited.takeLast();
@@ -2402,6 +2767,7 @@ int GraphSession::exec() {
             to.append(Command{board.layoutState(), entry.focus});
             const auto row = graph.rowOf(entry.focus);
             if (row >= 0 && row != current) show(row);
+            panel.record(forward ? uiText("重做布局") : uiText("撤销布局"));
             board.restoreLayout(*entry.layout);
             show(current,true);
             updateHistory();
@@ -2409,6 +2775,7 @@ int GraphSession::exec() {
             return;
         }
         if (!(forward ? active->redo() : active->undo())) return;
+        panel.record(forward ? uiText("重做") : uiText("撤销"));
         to.append(from.takeLast());
         notifyChange();
         refresh();
@@ -2513,6 +2880,8 @@ int GraphSession::exec() {
             const auto& next = *kit->draft;
             source = next.documentId();
             version = next.revision();
+            panel.invalidate();
+            panel.clearHistory();
             graph = Graph(next, catalog, &kit->external);
             const auto prefs = kitGraphLayout(kit->metadata, graph.kitIds());
             board.resetKit(prefs);

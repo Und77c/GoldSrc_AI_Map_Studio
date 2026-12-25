@@ -70,6 +70,7 @@ Result<HistoricalBuild> readHistoricalBuild(const QJsonObject& m) {
         if (req.smallBrushVolume < 0) return incomplete;
     }
     req.packageForPlaytest = options["package_for_playtest"].toBool();
+    req.packageCustomSky = options["package_custom_sky"].toBool();
     if (options.contains("map2curve")) {
         const auto curve = options["map2curve"].toObject();
         if (curve.contains("turn_right") && !curve["turn_right"].isBool()) return incomplete;

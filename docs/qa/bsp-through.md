@@ -18,7 +18,7 @@
 
 ## 专项实测
 
-基于工作区提交 `3c8c9b9` 和既有修改。Windows x64、MSVC 2022、C++20、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。仅用合成 BSP、固定测试样例和隔离设置。[测试版](../../build_qa/bsp-through/gams.exe) SHA256 为 `0C398252AF1B04CF1B8BE0082E711D1A4D17F514A895FAEB554A2B20245AE638`。
+基于工作区提交 `3c8c9b9` 和既有修改。Windows x64、MSVC 2022、C++20、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。仅用合成 BSP、固定测试样例和隔离设置。[测试版（已清理）](refine-1224.md#archive-bsp-through) SHA256 为 `0C398252AF1B04CF1B8BE0082E711D1A4D17F514A895FAEB554A2B20245AE638`。
 
 | 最终条件 | 结果 | 记录 |
 | --- | --- | --- |

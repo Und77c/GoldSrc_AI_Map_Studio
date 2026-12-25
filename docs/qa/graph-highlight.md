@@ -56,7 +56,7 @@ foreach ($scale in '1','1.5') {
 }
 ```
 
-本机保留[配置记录](../../build_qa/graph-highlight/config.log)、[专项构建](../../build_qa/graph-highlight/verify.log)、[样例修正后构建](../../build_qa/graph-highlight/rebuild.log)和[测试版](../../build_qa/graph-highlight/gams.exe)。测试版 SHA-256 为 `1FFF1A333C72D14469AAD3E60A34AF8702920363D76542B358034A84F8E3F1EE`。
+本机保留[配置记录](../../build_qa/graph-highlight/config.log)、[专项构建](../../build_qa/graph-highlight/verify.log)、[样例修正后构建](../../build_qa/graph-highlight/rebuild.log)和[测试版（已清理）](refine-1224.md#archive-graph-highlight)。测试版 SHA-256 为 `1FFF1A333C72D14469AAD3E60A34AF8702920363D76542B358034A84F8E3F1EE`。
 
 ## 限制与未验证项
 

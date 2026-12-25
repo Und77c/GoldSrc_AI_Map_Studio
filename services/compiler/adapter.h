@@ -2,6 +2,7 @@
 #include "core/project/result.h"
 #include "services/qa/qa.h"
 #include <QStringList>
+#include <QMap>
 #include <atomic>
 #include <functional>
 #include <memory>
@@ -57,7 +58,6 @@ struct CompilerAdapter {
                          const QString& explicitProgram = {});
     Result<bool> verifyInvocation(Stage stage, const Command& command, const QString& work);
     Result<QString> getVersion(Stage stage, const QString& help) const;
-    QStringList getCapabilities(const Probe& verified) const { return verified.flags; }
     Result<bool> validateConfiguration(const Probe& probe, const Options& options, bool rad) const;
     Result<Command> buildCommand(const Probe& probe, const Options& options, bool rad,
                                  const QStringList& extraArguments = {}) const;
@@ -99,4 +99,24 @@ struct MockAdapter final : CompilerAdapter {
     QStringList candidates(Stage stage) const override;
 };
 std::shared_ptr<CompilerAdapter> adapterFor(Family family);
+struct StageBackend { Family family; QString directory; };
+// Borrows the main adapter and owns any per-stage replacement.
+class StageTool {
+    std::shared_ptr<CompilerAdapter> custom;
+    Stage stage;
+    QString program;
+  public:
+    StageTool(CompilerAdapter& main, Stage stage, const QString& directory,
+              const QMap<Stage, StageBackend>& overrides, const QMap<Stage, QString>& programs);
+    CompilerAdapter& backend;
+    QString directory;
+    QString resolve() const { return backend.resolveProgram(stage, directory, program); }
+    Result<Probe> detect(const QString& work) const { return backend.detect(stage, directory, work, program); }
+};
+// The settings page collects every result. Installation may stop at the first
+// invalid program or version by returning an error from the visitor.
+using StageCheck = std::function<std::optional<Error>(Stage, const Result<Probe>&)>;
+std::optional<Error> probeCompilerStages(CompilerAdapter& main, const QString& directory, const StageCheck& check,
+                                        const QMap<Stage, StageBackend>& overrides = {},
+                                        const QMap<Stage, QString>& programs = {});
 } // namespace gams

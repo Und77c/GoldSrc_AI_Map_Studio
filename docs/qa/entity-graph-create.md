@@ -14,7 +14,7 @@
 
 ## 实测
 
-以 `3c8c9b9` 和现有未提交修改为基础，保留原有 [浏览](entity-graph.md)、[属性](entity-graph-edit.md)和[拖线](entity-graph-wire.md)功能。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用合成房间、内存草稿和测试 FGD。[测试版](../../build_qa/entity-graph-create/gams.exe) SHA256 为 `E4D9C752A87252562F55DDDFE249E50BD0EF58D2581A7F6AC25BA1BED8E92077`。
+以 `3c8c9b9` 和现有未提交修改为基础，保留原有 [浏览](entity-graph.md)、[属性](entity-graph-edit.md)和[拖线](entity-graph-wire.md)功能。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用合成房间、内存草稿和测试 FGD。[测试版（已清理）](refine-1224.md#archive-entity-graph-create) SHA256 为 `E4D9C752A87252562F55DDDFE249E50BD0EF58D2581A7F6AC25BA1BED8E92077`。
 
 | Qt 缩放 | 通过 | 总用时 | 记录 |
 | --- | --- | --- | --- |

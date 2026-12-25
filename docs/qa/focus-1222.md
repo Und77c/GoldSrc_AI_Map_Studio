@@ -1,6 +1,6 @@
 # 2026-12-22 大地图线框、单选、顶点和光照预览
 
-[测试程序](../../build_qa/focus-1222/gams.exe) · [新日志目录](../../build_qa/focus-1222/qa-traces) · [实测汇总](../../build_qa/focus-1222/results.txt) · [复算脚本](../../build_qa/focus-1222/analyze.py)
+[测试程序（已清理）](refine-1224.md#archive-focus-1222) · [新日志目录](../../build_qa/focus-1222/qa-traces) · [实测汇总](../../build_qa/focus-1222/results.txt) · [复算脚本](../../build_qa/focus-1222/analyze.py)
 
 ## 复测顺序
 

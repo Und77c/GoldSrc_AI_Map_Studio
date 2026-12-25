@@ -4,7 +4,7 @@
 
 ## 方法
 
-- 起点为 `8d95164a8c7c8f0520dab058332994400e5768eb` 和原工作区，[开工状态](../../build_qa/ctrl-cycle/baseline.log)有 77 个已修改文件、41 个未跟踪项，无暂存。[相关差异](../../build_qa/ctrl-cycle/baseline.diff)保留在测试目录。Windows x64、MSVC 2022、Qt 6.8.1、C++20、Ninja Release，RTX 5070，核对实际 Vulkan 渲染器。[本轮测试版](../../build_qa/ctrl-cycle/gams.exe)未打包或发布。
+- 起点为 `8d95164a8c7c8f0520dab058332994400e5768eb` 和原工作区，[开工状态](../../build_qa/ctrl-cycle/baseline.log)有 77 个已修改文件、41 个未跟踪项，无暂存。[相关差异](../../build_qa/ctrl-cycle/baseline.diff)保留在测试目录。Windows x64、MSVC 2022、Qt 6.8.1、C++20、Ninja Release，RTX 5070，核对实际 Vulkan 渲染器。[本轮测试版（已清理）](refine-1224.md#archive-ctrl-cycle)未打包或发布。
 - 在 `MapViewport::pickPerspective` 完成普通遮挡和点实体判断后，`cycleCoincident` 只比较当前射线候选。固体包围盒、面数及整套边界平面须一致，平面比较复用共面裁剪规则。纹理和归属实体可以不同。跳过隐藏辅助固体、隐藏面和完全透明的实体。启用组合时同组只计一次。仅有一个候选时沿用 Ctrl 加减选。
 - 以当前选区中已选层为起点，按文档顺序切到下一层，末尾回到第一层。若框选了多个重合层，以其中最后一层为起点，合并为一个当前层。保留其他对象的选择。「当前选择」显示序号和纹理。无需缓存上一次点击或计时。
 - 只在临时目录中打开 `F:/Download/arte_drift/src/arte_drift.map` 的副本，4363 个固体。相机从 (-2312,-2272,2240) 沿视线反向退 5200 单位，朝向 (74°,−27°)，水平视野 90°。地图副本视口 660×372，正面 (396,218)、侧面 (316,201)、顶板 (354,153)。[MAP 和原录屏摘要](../../build_qa/ctrl-cycle/source.sha256)。未修改真实地图、运行游戏或编译 BSP。

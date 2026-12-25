@@ -38,13 +38,12 @@ class EditorMaterials final : public QAbstractListModel {
     QStringList unavailableUsedTextures() const;
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex&, int role) const override;
-    std::optional<Choice> pick(QWidget* parent, const QString& current, bool brushSelected, std::optional<int> group = {},
-                               bool mapActions = false, const std::function<QString(QWidget*)>& addImage = {});
     using RemoveImage = std::function<Result<bool>(const QString& path, const QString& name)>;
-    std::optional<Choice> pick(QWidget* parent, const QString& current, bool brushSelected, std::optional<int> group,
-                               bool mapActions, const std::function<QString(QWidget*)>& addImage,
-                               const RemoveImage& removeImage);
+    std::optional<Choice> pick(QWidget* parent, const QString& current, bool brushSelected, std::optional<int> group = {},
+                               bool mapActions = false, const std::function<QString(QWidget*)>& addImage = {},
+                               const RemoveImage& removeImage = {}, const std::function<void()>& reloadMap = {});
     QStringList sourcePaths() const;
+    Result<wad::Archive> sourceArchive(int index, qint64 budget) const;
     QPixmap galleryImage(int row, QSize target, int frame = 0) const;
     void prefetchGallery(const QList<int>& requestedRows);
     bool prefetchPending() const { return prefetching; }

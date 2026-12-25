@@ -63,8 +63,8 @@ QString resourceFile(const QString& root, const QString& name) {
     return file.absoluteFilePath();
 }
 
-Result<QStringList> resolveSky(const QString& name, const QStringList& roots) {
-    const auto result = inspectSky(name, roots);
+Result<QStringList> resolveSky(const QString& name, const QStringList& roots, const QString& faceDirectory) {
+    const auto result = inspectSky(name, roots, false, faceDirectory);
     if (!result) return result.error();
     const auto& box = result.value();
     if (!box.missing.isEmpty())
@@ -468,16 +468,20 @@ struct Builder {
     }
 };
 } // namespace
-QStringList skyNames(const QStringList& roots) {
+QString skyNameFromFile(const QString& fileName) {
     static const QRegularExpression file(R"(^([a-zA-Z0-9_-]{1,64})(rt|lf|bk|ft|up|dn)\.tga\z)",
                                          QRegularExpression::CaseInsensitiveOption);
+    return file.match(fileName).captured(1);
+}
+
+QStringList skyNames(const QStringList& roots, const QString& faceDirectory) {
     QSet<QString> seen;
     QStringList names;
-    for (const auto& root : roots) {
+    for (const auto& root : faceDirectory.isEmpty() ? roots : QStringList{faceDirectory}) {
         if (root.isEmpty()) continue;
-        const QDir directory(QDir(root).filePath("gfx/env"));
+        const QDir directory(faceDirectory.isEmpty() ? QDir(root).filePath("gfx/env") : root);
         for (const auto& entry : directory.entryList({"*.tga"}, QDir::Files, QDir::NoSort)) {
-            const auto name = file.match(entry).captured(1);
+            const auto name = skyNameFromFile(entry);
             if (name.isEmpty() || seen.contains(name.toLower())) continue;
             seen.insert(name.toLower());
             names << name;
@@ -487,21 +491,22 @@ QStringList skyNames(const QStringList& roots) {
     return names;
 }
 
-Result<SkyBox> inspectSky(const QString& name, const QStringList& roots, bool preview) {
+Result<SkyPaths> locateSky(const QString& name, const QStringList& roots, const QString& faceDirectory) {
     static const QRegularExpression valid(R"(^[a-zA-Z0-9_-]{1,64}\z)");
     if (!valid.match(name).hasMatch()) return Error{"asset.path", "无效的天空名称：" + name, "worldspawn.skyname"};
     QStringList faces;
     for (const auto suffix : skySides)
         faces << "gfx/env/" + name + suffix + ".tga";
-    SkyBox box;
+    SkyPaths box;
     box.missing = faces;
     box.paths.resize(faces.size());
     // Follow search priority. Only use a partial set for diagnostics, never mix roots.
-    for (const auto& root : roots) {
+    // An explicitly picked folder is authoritative, including when a face disappears.
+    for (const auto& root : faceDirectory.isEmpty() ? roots : QStringList{faceDirectory}) {
         if (root.isEmpty()) continue;
         QStringList paths, absent;
         for (const auto& face : faces) {
-            paths << resourceFile(root, face);
+            paths << resourceFile(root, faceDirectory.isEmpty() ? face : QFileInfo(face).fileName());
             if (paths.last().isEmpty()) absent << face;
         }
         if (absent.size() < box.missing.size()) {
@@ -510,6 +515,15 @@ Result<SkyBox> inspectSky(const QString& name, const QStringList& roots, bool pr
             if (absent.isEmpty()) break;
         }
     }
+    return box;
+}
+
+Result<SkyBox> inspectSky(const QString& name, const QStringList& roots, bool preview, const QString& faceDirectory) {
+    const auto located = locateSky(name, roots, faceDirectory);
+    if (!located) return located.error();
+    SkyBox box;
+    box.paths = located.value().paths;
+    box.missing = located.value().missing;
     if (!preview && !box.missing.isEmpty()) return box;
     for (int i = 0; i < box.paths.size(); ++i) {
         if (box.paths[i].isEmpty()) continue;
@@ -543,21 +557,27 @@ Result<bool> validatePlacement(const QString& path, QStringList* companions) {
     }
     return true;
 }
-Result<QStringList> mapSkyFiles(const MapDocument& map, const QStringList& roots) {
+QString mapSkyName(const MapDocument& map) {
     for (const auto& entity : map.entities()) {
-        QByteArrayView classname, sky;
-        for (const auto& pair : entity.pairs) {
-            if (map.view(pair.key) == "classname") classname = map.view(pair.value);
-            else if (map.view(pair.key) == "skyname") sky = map.view(pair.value);
-        }
-        if (classname == "worldspawn" && !sky.isEmpty()) return resolveSky(QString::fromLatin1(sky), roots);
+        // Match MapDraft::firstValue even when the first field is empty.
+        const auto first = [&](QByteArrayView key) -> QByteArrayView {
+            for (const auto& pair : entity.pairs)
+                if (map.view(pair.key) == key) return map.view(pair.value);
+            return {};
+        };
+        if (first("classname") == "worldspawn") return QString::fromLatin1(first("skyname"));
     }
-    return QStringList{};
+    return {};
+}
+Result<QStringList> mapSkyFiles(const MapDocument& map, const QStringList& roots, const QString& faceDirectory) {
+    const auto name = mapSkyName(map);
+    if (name.isEmpty()) return QStringList{};
+    return resolveSky(name, roots, faceDirectory);
 }
 
 QList<Error> checkEntityResources(const MapDocument& map, const QStringList& roots, const FgdCatalog& fgd,
                                   QList<PackageResource>* package, const QStringList& priorReferences,
-                                  const QString& pendingModelDirectory) {
+                                  const QString& pendingModelDirectory, const QString& skyDirectory) {
     QList<Error> errors;
     QSet<QString> checked;
     QHash<QString, QString> selected;
@@ -576,7 +596,7 @@ QList<Error> checkEntityResources(const MapDocument& map, const QStringList& roo
         selected.insert(id, path);
         package->append({path, gamePath, hash.value()});
     };
-    const auto sky = mapSkyFiles(map, roots);
+    const auto sky = mapSkyFiles(map, roots, skyDirectory);
     if (!sky) errors.append(sky.error());
     else if (package)
         for (const auto& face : sky.value())

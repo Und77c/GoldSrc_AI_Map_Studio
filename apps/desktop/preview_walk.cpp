@@ -58,12 +58,6 @@ Trace sweepBrush(const SceneBrush& brush, QVector3D a, QVector3D b, QVector3D si
     return {inside ? 0.f : safe, normal, inside};
 }
 
-struct CollisionWorld {
-    const BrushScene& scene;
-    std::span<const ViewBounds> blocks;
-    int stride;
-};
-
 Trace sweepBox(const CollisionWorld& world, QVector3D a, QVector3D b, QVector3D size) {
     Trace best;
     const QVector3D low = QVector3D(std::min(a.x(), b.x()), std::min(a.y(), b.y()), std::min(a.z(), b.z())) - size;
@@ -222,6 +216,18 @@ void stance(const CollisionWorld& scene, WalkerState& s, QVector3D& origin, bool
 }
 } // namespace
 
+bool WalkEntities::blocksSpawn(QVector3D origin) const {
+    return sweep({solids,collisionBlocks,blockSize},origin,origin,{}).solid;
+}
+float WalkEntities::initialFallLimit(float originZ) const {
+    float lowest = originZ;
+    if (!collisionBlocks.empty()) {
+        for (const auto& block : collisionBlocks) lowest = std::min(lowest,block.lo.z());
+    } else {
+        for (const auto& solid : solids.brushes) lowest = std::min(lowest,solid.low.z());
+    }
+    return lowest-4096;
+}
 bool SceneBrush::overlapsWalker(QVector3D origin, WalkerHull hull) const {
     return sweepBrush(*this, origin, origin, hull.extents()).solid;
 }
@@ -242,9 +248,11 @@ void checkVelocity(QVector3D& velocity) {
     }
 }
 
+} // namespace
+
 WalkerStep movePlayer(const CollisionWorld& world, WalkerState& s, QVector3D& origin, QVector3D& velocity,
     QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck,
-    QVector3D push = {}, float gravityScale = 1) {
+    QVector3D push, float gravityScale) {
     dt = std::clamp(dt, 0.f, .05f);
     WalkerStep step;
     const bool halfLife = s.game == WalkGame::HalfLife;
@@ -320,13 +328,6 @@ WalkerStep movePlayer(const CollisionWorld& world, WalkerState& s, QVector3D& or
     if (s.grounded) step.groundContact = moved.landing.value_or(origin.toPointF());
     return step;
 }
-} // namespace
-
-WalkerStep BrushScene::advanceWalker(WalkerState& s, QVector3D& origin, QVector3D& velocity,
-    QVector3D direction, bool jump, float dt, bool slow, int maxSpeed, int airAcceleration, bool duck) const {
-    return movePlayer({*this,{},0},s,origin,velocity,direction,jump,dt,slow,maxSpeed,airAcceleration,duck);
-}
-
 namespace {
 // PM_CheckWaterJump uses the player's facing, not the strafe direction.
 // Probe the lip and the opening with points, then check that the actual

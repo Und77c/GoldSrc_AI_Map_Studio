@@ -27,6 +27,7 @@
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QSettings>
 #include <QSpinBox>
 #include <QTest>
 #include <QTextBrowser>
@@ -55,7 +56,7 @@ TEST(BeginnerGuide, CompactChatKeepsActionsAndPreviewsAllToolsWithoutEditing) {
     ASSERT_TRUE(panel);
     auto* header = panel->findChild<QPushButton*>("questionOptions");
     auto* drawer = panel->findChild<QWidget*>("questionOptionsPanel");
-    auto* guide = panel->findChild<QPushButton*>("questionBeginner");
+    auto* guide = panel->findChild<QPushButton*>("mapBeginner");
     auto* page = panel->findChild<QTextBrowser*>("questionHistory");
     auto* input = panel->findChild<QLineEdit*>("questionInput");
     auto* skip = panel->findChild<QPushButton*>("beginnerSkip");
@@ -73,7 +74,7 @@ TEST(BeginnerGuide, CompactChatKeepsActionsAndPreviewsAllToolsWithoutEditing) {
     EXPECT_FALSE(input->isVisible());
     static_cast<AssistantQuestions*>(panel)->setApiState(AssistantQuestions::ApiState::Enabled);
     panel->findChild<QTabBar*>("assistantTabs")->setCurrentIndex(1);
-    const QStringList basic{"askQuestion", "questionBeginner", "questionOptions"};
+    const QStringList basic{"askQuestion", "questionOptions"};
     EXPECT_EQ(visibleButtons(), basic);
     ASSERT_TRUE(input->isVisible());
     const auto capture = [&](const QString& name) {
@@ -140,6 +141,9 @@ TEST(BeginnerGuide, CompactChatKeepsActionsAndPreviewsAllToolsWithoutEditing) {
     EXPECT_TRUE(page->toPlainText().contains("放置出生点或灯"));
     EXPECT_EQ(mode->currentIndex(), initial);
     EXPECT_EQ(draft->revision(), revision);
+    panel->findChild<QTabBar*>("assistantTabs")->setCurrentIndex(0);
+    panel->findChild<QTabBar*>("mapSections")->setCurrentIndex(2);
+    ASSERT_TRUE(guide->isVisible());
     guide->click();
     EXPECT_TRUE(skip->isVisible());
     skip->click();
@@ -702,6 +706,7 @@ TEST(BeginnerGuide, PracticeMarkersStayInTheirDocumentAndCloseWithTheAssistant) 
     ASSERT_TRUE(change);
     static_cast<EntityStudio*>(w->findChild<QWidget*>("mapStudio"))->refreshDraft();
     EXPECT_FALSE(resume->text().contains("继续"));
+    EXPECT_FALSE(resume->isVisible());
     EXPECT_FALSE(top->findChild<QWidget*>("practiceMark"));
 }
 
@@ -1065,8 +1070,8 @@ TEST(BeginnerGuide, LiveDemoElevenToolsUsesRealResultsAndKeepsPracticeSeparate) 
     ASSERT_EQ(progress->maximum(), 11);
     EXPECT_FALSE(w->findChild<QProgressBar*>("toolsCompleted"));
     const auto directory = qEnvironmentVariable("GAMS_BEGINNER_QA");
-    int operations = 0;
-    editor->operationCompleted = [&](const QString&) { ++operations; };
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.beginGroup("editor/statistics");
     for (int step = 1; step <= 11; ++step) {
         const auto before = d->revision();
         for (int tick = 0; tick < 175 && progress->value() < step && !title->text().contains("停止"); ++tick) {
@@ -1084,7 +1089,7 @@ TEST(BeginnerGuide, LiveDemoElevenToolsUsesRealResultsAndKeepsPracticeSeparate) 
             EXPECT_TRUE(painted);
         }
     }
-    EXPECT_EQ(operations, 0);
+    EXPECT_TRUE(prefs.allKeys().isEmpty());
     EXPECT_TRUE(title->text().contains("演示完成"));
     EXPECT_FALSE(hint->text().contains("独立完成"));
     QStringList types;

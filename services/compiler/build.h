@@ -6,7 +6,6 @@
 #include <QJsonArray>
 #include <QSet>
 namespace gams {
-struct StageBackend { Family family; QString directory; };
 struct StageFileCopy {
     QString source, destination;
     bool enabled = true;
@@ -53,11 +52,15 @@ struct BuildRequest {
     double smallBrushVolume = defaultSmallBrushVolume;
     // Only disk builds from the workbench resolve missing WADs from the current profile.
     std::optional<QStringList> diskWadCandidates;
+    // Local choices for this MAP only. Resolve against the actual frozen worldspawn.
+    QMap<QString, QString> skyDirectories;
+    bool packageCustomSky = false; // Replay package creation without reusing a local directory.
 };
 struct BuildResult {
     QString directory, status;
     Report report;
     QJsonObject packageFiles;
+    QString customSky;
 };
 bool validStageOutputPath(const QString& path);
 using LogSink = std::function<void(const QString&)>;

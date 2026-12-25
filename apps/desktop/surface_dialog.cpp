@@ -967,76 +967,11 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
         auto* live = editor.studio.activeDraft();
         if (!live || live->documentId() != document || live->revision() != revision)
             return uiText("草稿已改变，请重新选择纹理。");
-        QList<SurfaceEdit> edits;
-        QList<FaceKey> matches;
-        BrushKeys objects;
-        QStringList textures, sources;
-        const auto& entities = live->document().entities();
-        const bool substitute = op.match == TextureMatch::Substitute;
-        const bool validTarget = !substitute && validBrushTexture(op.to);
-        const bool namesOnly = !op.markOnly && !substitute && op.scaleFactor==1. && pending.empty();
-        const bool collectObjects = op.markOnly || !editor.hiddenBrushIdentity.isEmpty();
-        if (namesOnly) edits.reserve(keys.size());
-        QByteArrayView lastToken;
-        QString decoded;
-        bool lastMatch = false;
-        const auto matchesName = [&](const QString& value) {
-            return op.match==TextureMatch::Exact ? !value.compare(op.from,Qt::CaseInsensitive)
-                                                  : value.contains(op.from,Qt::CaseInsensitive);
-        };
-        for (int row = 0; row < entities.size(); ++row) {
-            const int owner = live->entityIdAt(row);
-            const auto& brushes = entities[row].brushes;
-            for (int b = 0; b < brushes.size(); ++b) {
-                const QPair<int,int> brush{owner, b};
-                if ((op.selectedOnly && !selected.contains(brush)) || (!op.includeHidden && !visible.contains(brush)))
-                    continue;
-                bool matchedBrush = false;
-                for (int f = 0; f < brushes[b].faces.size(); ++f) {
-                    const FaceKey key{owner, b, f};
-                    const auto& face = brushes[b].faces[f];
-                    const auto staged = pending.find(key);
-                    if (staged==pending.end()) {
-                        const auto token = live->document().view(face.texture);
-                        if (token!=lastToken) {
-                            lastToken = token;
-                            decoded = live->display(face.texture);
-                            lastMatch = matchesName(decoded);
-                        }
-                    }
-                    const auto& current = staged==pending.end() ? decoded : staged->second.texture;
-                    const bool match = staged==pending.end() ? lastMatch : matchesName(current);
-                    if (!match) continue;
-                    if (collectObjects && !matchedBrush) objects.insert(brush);
-                    matchedBrush = true;
-                    if (namesOnly && validTarget) {
-                        if (current!=op.to) edits.emplaceBack(key,op.to,std::nullopt);
-                        continue;
-                    }
-                    if (op.markOnly) {
-                        matches.append(key);
-                        continue;
-                    }
-                    QString result = op.to;
-                    if (substitute) {
-                        result = current;
-                        result.replace(op.from, op.to, Qt::CaseInsensitive);
-                    }
-                    if (substitute ? !validBrushTexture(result) : !validTarget)
-                        return uiText("无效的替换结果：%1（纹理名限 1–15 个有效字符）").arg(result);
-                    if (result == current && op.scaleFactor == 1.) continue;
-                    // Keep the visible mapping of each matching face, including its outstanding preview.
-                    SurfaceEdit edit = staged == pending.end() ? SurfaceEdit{key, result, {}} : staged->second.edit();
-                    edit.texture = result;
-                    if (op.scaleFactor != 1.) {
-                        if (!edit.mapping) edit.mapping = FaceMapping{face.shift, face.scale, face.rotation};
-                        for (auto& scale : edit.mapping->scale) scale *= op.scaleFactor;
-                    }
-                    edits.append(std::move(edit));
-                    if (textures.isEmpty() || (substitute && !textures.contains(result))) textures.append(result);
-                }
-            }
-        }
+        const auto plan = planTextureReplacement(*live, op, selected, visible, pending,
+                                                 !editor.hiddenBrushIdentity.isEmpty(), keys.size());
+        if (!plan) return plan.error().message;
+        const auto& [edits, matches, objects, textures, namesOnly] = plan.value();
+        QStringList sources;
         if (op.markOnly) {
             if (matches.isEmpty()) return uiText("没有匹配的面。");
             editor.textureFaces = matches;
@@ -1048,7 +983,6 @@ void SurfacePanel::replaceTextures(QString from, const QString& to) {
             return {};
         }
         if (edits.isEmpty()) return uiText("没有需要替换的面。");
-        if (namesOnly) textures.append(op.to);
         for (const auto& texture : textures) {
             const auto path = materials->sourcePath(texture);
             if (!path.isEmpty() && !sources.contains(path)) sources.append(path);

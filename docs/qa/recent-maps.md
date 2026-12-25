@@ -8,7 +8,7 @@
 
 ## 实测
 
-沿用 `3c8c9b9` 工作区和已有改动。Windows x64、MSVC 2022 19.44、C++20、Qt 6.8.1 Widgets、CMake Ninja Release、GoogleTest 1.15.2。使用隔离的 INI 设置、合成路径、临时副本及仓库的房间 MAP、BSP 和 JMF 测试样例。[测试版 gams.exe](../../build_qa/recent-maps/gams.exe) 的 SHA256 为 `4FFD177AEBD13F8FBA932C738A218B7EFE9C84E2922B5AA01EB0842F1CFA93B7`。
+沿用 `3c8c9b9` 工作区和已有改动。Windows x64、MSVC 2022 19.44、C++20、Qt 6.8.1 Widgets、CMake Ninja Release、GoogleTest 1.15.2。使用隔离的 INI 设置、合成路径、临时副本及仓库的房间 MAP、BSP 和 JMF 测试样例。[测试版 gams.exe（已清理）](refine-1224.md#archive-recent-maps) 的 SHA256 为 `4FFD177AEBD13F8FBA932C738A218B7EFE9C84E2922B5AA01EB0842F1CFA93B7`。
 
 - 初测 15 项通过，8.257 秒。见[日志](../../build_qa/recent-maps/initial/tests.log)和 [XML](../../build_qa/recent-maps/initial/tests.xml)。随后补充对单条及空记录从磁盘重读的断言。
 - 最终 100% 缩放下 15 项通过，8.165 秒。见[日志](../../build_qa/recent-maps/final100/tests.log)和 [XML](../../build_qa/recent-maps/final100/tests.xml)。

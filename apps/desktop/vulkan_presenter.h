@@ -38,6 +38,7 @@ class VulkanPresenter final : public QObject {
     std::unique_ptr<QRhiShaderResourceBindings> bindings;
     std::unique_ptr<QRhiGraphicsPipeline> pipeline;
     QImage guides;
+    qint64 uploadedGuideKey{};
     std::unique_ptr<QRhiTexture> ink;
     bool failed{};
 
@@ -93,6 +94,7 @@ class VulkanPresenter final : public QObject {
             pipeline.reset();
             bindings.reset();
             ink.reset();
+            uploadedGuideKey = 0;
             if (hasGuides()) {
                 ink.reset(rhi->newTexture(QRhiTexture::RGBA8,guides.size()));
                 if (!createViewResource(ink.get(),"guides")) return false;
@@ -129,7 +131,6 @@ class VulkanPresenter final : public QObject {
         failed = false;
     }
     bool hasGuides() const { return !guides.isNull(); }
-    qsizetype guideBytes() const { return guides.sizeInBytes(); }
     void configure(QWindow* parent, const QRect& rect, const QRegion& clip, const QImage& overlay) {
         if (parentWindow != parent) reset();
         guides = overlay;
@@ -159,21 +160,25 @@ class VulkanPresenter final : public QObject {
                              const QShader& vertex, const QShader& fragment) {
         if (!available() || !vertex.isValid() || !fragment.isValid())
             return nullptr;
+        auto status = QRhi::FrameOpError;
         if (prepare(rhi, instance, color, sampler, vertex, fragment)) {
-            auto status = rhi->beginFrame(chain.get());
-            if (status == QRhi::FrameOpSwapChainOutOfDate && resizeChain())
+            status = rhi->beginFrame(chain.get());
+            if (status == QRhi::FrameOpSwapChainOutOfDate && resizeChain() &&
+                chain->currentPixelSize()==color->pixelSize())
                 status = rhi->beginFrame(chain.get());
             if (status == QRhi::FrameOpSuccess) return chain->currentFrameCommandBuffer();
         }
         hide();
         releaseChain();
-        failed = true;
+        failed = status!=QRhi::FrameOpSwapChainOutOfDate;
         return nullptr;
     }
-    void composite(QRhi* rhi, QRhiCommandBuffer* cb) {
+    qsizetype composite(QRhi* rhi, QRhiCommandBuffer* cb) {
         const auto size = chain->currentPixelSize();
         QRhiResourceUpdateBatch* upload = nullptr;
-        if (ink) {
+        // QImage detaches on write. Reuse only a successfully submitted
+        // image on this very texture, never a previous swapchain's upload.
+        if (ink && uploadedGuideKey!=guides.cacheKey()) {
             upload = rhi->nextResourceUpdateBatch();
             upload->uploadTexture(ink.get(),guides);
         }
@@ -183,12 +188,41 @@ class VulkanPresenter final : public QObject {
         cb->setShaderResources(bindings.get());
         cb->draw(3);
         cb->endPass();
+        return upload ? guides.sizeInBytes() : 0;
     }
-    bool submit(QRhi* rhi) {
-        if (rhi->endFrame(chain.get()) == QRhi::FrameOpSuccess) return true;
-        hide();
-        releaseChain();
-        return false;
+    QRhi::FrameOpResult endFrame(QRhi* rhi) {
+        auto status = rhi->endFrame(chain.get());
+        uploadedGuideKey = status==QRhi::FrameOpSuccess && ink ? guides.cacheKey() : 0;
+#ifdef GAMS_VULKAN_FAULT_TESTS
+        // Submit real GPU work, then emulate an outdated surface at present time.
+        const int failures = parentWindow ? parentWindow->property("qaOutdatedFrames").toInt() : 0;
+        if (status==QRhi::FrameOpSuccess && failures>0) {
+            parentWindow->setProperty("qaOutdatedFrames",failures-1);
+            status = QRhi::FrameOpSwapChainOutOfDate;
+        }
+#endif
+        return status;
+    }
+    QRhi::FrameOpResult submit(QRhi* rhi) {
+        auto status = endFrame(rhi);
+        if (status == QRhi::FrameOpSwapChainOutOfDate) {
+            // The scene was submitted. Only replay the composite, and only
+            // once. A new surface size must wait for a matching scene frame.
+            const auto pixels = chain->currentPixelSize();
+            if (!pixels.isEmpty() && chain->surfacePixelSize()==pixels && resizeChain() &&
+                chain->currentPixelSize()==pixels) {
+                status = rhi->beginFrame(chain.get());
+                if (status==QRhi::FrameOpSuccess) {
+                    composite(rhi,chain->currentFrameCommandBuffer());
+                    status = endFrame(rhi);
+                }
+            }
+        }
+        if (status!=QRhi::FrameOpSuccess) {
+            hide();
+            releaseChain();
+        }
+        return status;
     }
 };
 } // namespace gams

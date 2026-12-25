@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/door_lesson.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
@@ -29,7 +30,7 @@ class DoorGuidance : public ::testing::Test {
         ASSERT_TRUE(buttons && doors && task && plan && progress);
         for (int* id : {&source, &destination, &other}) {
             ASSERT_TRUE(draft.addBox({0,0,0}, {16,16,32}, "GRID"));
-            auto converted = draft.convertBrush(0, 0, id == &source ? "func_button" : "func_door");
+            auto converted = gams::fixtures::bindBrush(draft, 0, 0, id == &source ? "func_button" : "func_door");
             ASSERT_TRUE(converted);
             *id = converted.value().first;
         }
@@ -184,10 +185,10 @@ TEST(DoorGuidanceFlow, InspectorAndChatRequireExplicitChoiceForSimilarName) {
     ASSERT_TRUE(studio && studio->activeDraft());
     auto& draft = *studio->activeDraft();
     ASSERT_TRUE(draft.addBox({0,0,0}, {32,16,64}, "DOOR"));
-    auto a = draft.convertBrush(0, 0, "func_door");
+    auto a = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
     ASSERT_TRUE(a);
     ASSERT_TRUE(draft.addBox({64,0,0}, {80,16,16}, "SWITCH"));
-    auto b = draft.convertBrush(0, 0, "func_button");
+    auto b = gams::fixtures::bindBrush(draft, 0, 0, "func_button");
     ASSERT_TRUE(b);
     const int door = a.value().first, button = b.value().first;
     ASSERT_TRUE(draft.apply(draft.revision(), {{PairAction::Append, button, 0, "target", "Gate"},

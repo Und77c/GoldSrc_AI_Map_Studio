@@ -10,7 +10,7 @@
 
 ## 实测
 
-基于 3c8c9b9 的现有工作区保留已有修改及未跟踪文件。Windows x64、MSVC 2022 19.44、Qt 6.8.1 Widgets、C++20、Ninja Release、GoogleTest 1.15.2。独立测试进程使用临时设置，数据来自固定房间样例、配套 grid.wad、临时副本和合成工程。测试版 [gams.exe](../../build_qa/map-launch/gams.exe) 的 SHA256 为 `64F54198B861BBE44CB7BB02D099325450C6FFFC2C0DA214A343E83DD9CE15DB`。
+基于 3c8c9b9 的现有工作区保留已有修改及未跟踪文件。Windows x64、MSVC 2022 19.44、Qt 6.8.1 Widgets、C++20、Ninja Release、GoogleTest 1.15.2。独立测试进程使用临时设置，数据来自固定房间样例、配套 grid.wad、临时副本和合成工程。测试版 [gams.exe（已清理）](refine-1224.md#archive-map-launch) 的 SHA256 为 `64F54198B861BBE44CB7BB02D099325450C6FFFC2C0DA214A343E83DD9CE15DB`。
 
 - 100% 缩放下 13 项通过，用时 9.148 秒。见[日志](../../build_qa/map-launch/final100/tests.log)和 [XML](../../build_qa/map-launch/final100/tests.xml)。
 - 150% 缩放下相同 13 项通过，用时 9.579 秒。见[日志](../../build_qa/map-launch/final150/tests.log)、[XML](../../build_qa/map-launch/final150/tests.xml)、[欢迎页](../../build_qa/map-launch/final150/welcome.png)、[同名标签](../../build_qa/map-launch/final150/map-tabs.png)和[窗口错开](../../build_qa/map-launch/final150/two-map-windows.png)。再[单独复测两项](../../build_qa/map-launch/recheck150/tests.log)均通过。

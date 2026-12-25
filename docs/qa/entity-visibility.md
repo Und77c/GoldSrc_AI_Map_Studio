@@ -32,7 +32,7 @@
 - 关联图覆盖从世界实体进入、搜索、同名多接收方、空图、框选、隐藏项快捷键、聚焦分页、手动位置恢复及仓库删除确认。报告覆盖类名、属性、隐藏条件和草稿编辑。视口覆盖近远与墙体、FGD 颜色继承和非法颜色、非居中边界、Vulkan 像素与拾取、真实用途 SPR 的动画和遮挡、BSP 资源及标签、素材清单。
 - 单独运行两项旧渲染器设置检查，2 项通过，4.661 秒。[日志](../../build_qa/entity-visibility/renderer/tests.log)和 [XML](../../build_qa/entity-visibility/renderer/tests.xml) 记录 MAP、F5 继续用 Vulkan。BSP 通过原生 Vulkan 帧检查。测试版根目录未发现 OpenGL 模块。
 - 英、俄、日、韩 JSON 各核对 8 个新键，均唯一、非空，编号占位符一致。Qt 部署提示缺少 .deps/translations/catalogs.json，程序自有翻译来自内嵌 JSON。未逐语言检查布局。
-- [测试版](../../build_qa/entity-visibility/gams.exe) SHA256 为 `8AA9B70962D001B90FFCB9EBCC5BC0B195E02911387DFEDCED241473A997D2EB`。
+- [测试版（已清理）](refine-1224.md#archive-entity-visibility) SHA256 为 `8AA9B70962D001B90FFCB9EBCC5BC0B195E02911387DFEDCED241473A997D2EB`。
 
 ### 过程记录
 

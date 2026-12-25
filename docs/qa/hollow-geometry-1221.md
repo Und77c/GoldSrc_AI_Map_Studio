@@ -1,6 +1,6 @@
 # 空心房间的墙体检查 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/hollow-geometry-1221/gams.exe) · [山体通过](../../build_qa/hollow-geometry-1221/dialog.png) · [重复面被拦截](../../build_qa/hollow-geometry-1221/invalid.png) · [空间不足](../../build_qa/hollow-geometry-1221/fit.png) · [整体选中](../../build_qa/hollow-geometry-1221/after.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-hollow-geometry-1221) · [山体通过](../../build_qa/hollow-geometry-1221/dialog.png) · [重复面被拦截](../../build_qa/hollow-geometry-1221/invalid.png) · [空间不足](../../build_qa/hollow-geometry-1221/fit.png) · [整体选中](../../build_qa/hollow-geometry-1221/after.png)
 
 ## 结论与实测
 

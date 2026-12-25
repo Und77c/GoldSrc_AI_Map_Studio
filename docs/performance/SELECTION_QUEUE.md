@@ -33,7 +33,7 @@
 - 100,000 个合成方块分别测试[重新框选](../../build_qa/drag-queue/grid-retarget.log)、[越界后保留有效操作](../../build_qa/drag-queue/grid-invalid.log)、[校验中撤销](../../build_qa/drag-queue/grid-inflight.log)和[持续按住鼠标](../../build_qa/drag-queue/grid-hold.log)，均通过。
 - 连续拖动适用于场景完整、无隐藏、无图层成员和区域限制的纯世界大图，选中至少 128 个固体。局部选区提交期间固定成员。未实测真实地图、混合实体连续编辑、长期内存占用、x86、BSP 浏览或发布包。未运行游戏和 HLDS，未打包。
 
-[测试程序](../../build_qa/drag-queue/gams.exe)及[构建日志](../../build_qa/drag-queue/verified-build.log)保存在本机，Git 忽略该目录。
+[测试程序（已清理）](../qa/refine-1224.md#archive-drag-queue)及[构建日志](../../build_qa/drag-queue/verified-build.log)保存在本机，Git 忽略该目录。
 
 ## 清理
 

@@ -1,10 +1,12 @@
 #pragma once
 #include "brush_scene.h"
+#include "hardware_profile.h"
 #include "view_renderer.h"
 #include <QImage>
 #include <QRegion>
 #include <memory>
 #include <span>
+#include <stop_token>
 #include <vector>
 
 class QWindow;
@@ -79,11 +81,13 @@ class WalkGpu {
     std::shared_ptr<VulkanRayDevice> rayDevice();
     bool begin(QSize size, float focalRatio, bool filter, bool masked, int gridStep = 0, bool uvGrid = false);
     enum class BrushPass { Stream, Upload, Reuse, StreamSelection };
+    qsizetype previewTexelBudget(const BrushScene&, bool deferredSky, bool tools) const;
     BrushPass prepareLitBrushes(const BrushScene&, const EditorCamera&, const QHash<QString,QImage>&,
                                 RenderStyle);
     BrushPass prepareStaticBrushes(const BrushScene&, const EditorCamera&, const QHash<QString, QImage>&,
                                    RenderStyle, int hiddenGroups, int selectedBspEntity = -1,
                                    bool denseSelection = false);
+    bool packLargeOpaqueWorld(std::stop_token stop);
     bool prepareLiveTerrain(const BrushScene&, const EditorCamera&, const QHash<QString,QImage>&);
     bool submitTerrain(qsizetype index, const SceneBrush&, QVector3D eye);
     void wireBrush(const SceneBrush&, int hiddenGroups);
@@ -92,6 +96,8 @@ class WalkGpu {
     void wireSprite(QRectF bounds, float z, bool selected);
     void stationaryHighlight(const BrushKeys& selection, int entity, int brush);
     qsizetype staticBufferBytes() const;
+    struct StreamGroup { QVector3D low, high; qsizetype end; };
+    std::span<const StreamGroup> streamGroups(const BrushScene& scene);
     std::span<const SceneBrush> changedWorldBrushes() const;
     const QList<qsizetype>& compositedBrushes() const;
     struct ToolFace { QVector3D inward, center; float distance; int index; };
@@ -142,9 +148,13 @@ class WalkGpu {
     QList<float>& overlayDepth();
     BrushTextureStats textureStats() const;
     qsizetype lastReadbackBytes() const;
+    hardware::Device hardwareDevice() const;
     QString device() const;
     ViewFrameStats stats() const;
     void profile(bool enabled, bool largeCache);
+    // Opt in for one interactive frame. Finish pending materials on a repaint.
+    void limitModelUploads(qsizetype bytes);
+    bool modelUploadsPending() const;
 
   private:
     struct State;

@@ -105,7 +105,9 @@ class BspView final : public QWidget {
     BspViewVisibility visibility;
     bool usePvs{};
     ViewProfiler* profiler{};
-    mutable int cachedLeaf{-2};
+    mutable int cachedLeaf{-2}, previousLeaf{-2};
+    mutable BrushScene previousScene;
+    mutable QBitArray previousMask;
     mutable BrushScene filtered;
     mutable QBitArray faceMask;
     const BrushScene& visibleScene() const;

@@ -7,7 +7,7 @@ X、Y、Z 的偏移和旋转均保留一位小数，副本数量沿用整数。�
 - Windows 原生控件上，鼠标点上箭头，X 从 [16.0](../../build_qa/paste-step-1223/windows-1/preview.png) 变成 [17.0](../../build_qa/paste-step-1223/windows-1/preview.png.up.png)，再点下箭头回到 16.0。核对两张截图中副本间距和输入值的变化。Y 从 −4.6 加到 −3.6 并可减回原值。旧旋转值 10.4° 加载正确，Esc 不改写设置。检查 Vulkan 直接呈现状态、预览轮廓和取消后的清除。
 - 在隔离剪贴板中将网格分别设为 16 和 64。三个轴的偏移框均把 16.24 取为 16.2，方向键上调至 17.2，下调回 16.2。确认后再次打开仍为 [22.5°](../../build_qa/paste-step-1223/offscreen-1.5/preview.png)，验证越界后重试、粘贴与撤销。
 - Windows 在 100% 和 150% 缩放下各通过 1 项，分别用时 [1.503 秒](../../build_qa/paste-step-1223/windows-1/tests.log) 和 [1.575 秒](../../build_qa/paste-step-1223/windows-1.5/tests.log)。离屏模式各通过 3 项，分别用时 [0.380 秒](../../build_qa/paste-step-1223/offscreen-1/tests.log) 和 [0.398 秒](../../build_qa/paste-step-1223/offscreen-1.5/tests.log)。离屏平台不支持 Vulkan，仅据 Windows 原生用例验证 Vulkan。
-- [测试版 gams.exe](../../build_qa/paste-step-1223/gams.exe) 的 SHA256 为 `F2D3ED09DF1E116D44FE83BE46EA231554FF1A0098E2B895D35A7747A79782BC`。
+- [测试版 gams.exe（已清理）](refine-1224.md#archive-paste-step-1223) 的 SHA256 为 `F2D3ED09DF1E116D44FE83BE46EA231554FF1A0098E2B895D35A7747A79782BC`。
 
 ## 复现
 

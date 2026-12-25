@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "hardware_profile.h"
 #include "release_updates.h"
 #ifdef GAMS_GEMINI_ASSISTANT
 #include "gemini_settings.h"
@@ -29,7 +30,6 @@
 #include <QStyleHints>
 #include <QStyleOptionButton>
 #include <QToolButton>
-#include <QTemporaryDir>
 #include <QWidgetAction>
 #include <QtConcurrentRun>
 
@@ -260,25 +260,25 @@ struct CompilerSelection {
 };
 
 Result<QStringList> probeUpdateDirectory(const std::shared_ptr<CompilerAdapter>& adapter, const QString& path) {
-    QTemporaryDir work;
-    if (!work.isValid()) return Error{"compiler.probe", work.errorString(), path};
     QStringList lines;
-    for (int i = 0; i < stageNames.size(); ++i) {
-        const auto probe = adapter->detect(Stage(i), path, work.path());
+    const auto error = probeCompilerStages(*adapter, path, [&](Stage stage, const Result<Probe>& probe) -> std::optional<Error> {
+        const auto& name = stageNames.at(int(stage));
         if (!probe) {
-            auto error = probe.error();
-            error.message = stageNames[i] + " · " + error.message;
-            return error;
+            auto failure = probe.error();
+            failure.message = name + " · " + failure.message;
+            return failure;
         }
-        lines << stageNames[i] + " · " + probe.value().version + "\n" + probe.value().program;
-    }
+        lines << name + " · " + probe.value().version + "\n" + probe.value().program;
+        return {};
+    });
+    if (error) return *error;
     return lines;
 }
 
 std::optional<CompilerSelection> selectCompilerUpdate(QWidget* parent, const QComboBox& currentFamily,
                                                                const QString& currentDirectory, int currentArchitecture) {
     QDialog dialog(parent);
-    dialog.setWindowTitle(uiText("更新编译器…"));
+    dialog.setWindowTitle(uiText("选择本地编译器…"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* selection = new QGroupBox(uiText("主工具组"));
     auto* fields = new QVBoxLayout(selection);
@@ -592,7 +592,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     edits.toggle(opts, uiText("三维相机移动后，将二维视图对准相机"), "editor/grid/followCamera");
     edits.toggle(opts, uiText("对对象使用可见组颜色"), "editor/grid/groupColors");
     check(opts, uiText("克隆拖动时保留可见组"));
-    edits.toggle(opts, uiText("方向键也可移动点实体和顶点"), "editor/grid/nudge");
+    edits.toggle(opts, uiText("方向键也可移动顶点"), "editor/grid/nudge");
     edits.toggle(opts, uiText("在 2D 创建后重新调整对象"), "editor/grid/resizeAfterCreate");
     edits.toggle(opts, uiText("在 2D 视图中自动确认选择"), "editor/grid/autoConfirm", true);
     edits.toggle(opts, uiText("仅选中中心点在框内的对象"), "editor/grid/marqueeCenterOnly");
@@ -668,6 +668,8 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             keyBoxes[i]->setKeys(WalkControls::defaults[i]);
     });
     auto* perf = group(three, uiText("性能表现"), 5);
+    edits.toggle(perf, uiText("选中时显示三轴移动手柄"), "editor/render/moveAxes", true);
+    edits.toggle(perf, uiText("选中模型或精灵时显示缩放手柄"), "editor/render/scaleHandle", false);
     auto* farField = edits.range(perf, uiText("剪裁距离（0 为无限）"), "editor/render/farClip", 0, 0, 50000);
     auto* options = row(perf);
     auto* distances = new QComboBox;
@@ -740,6 +742,38 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     connect(farField,&QSpinBox::valueChanged,preset,[preset]{ preset->setCurrentIndex(4); });
     connect(preset,&QComboBox::activated,&dialog,applyPerformance);
     connect(resetPerformance,&QPushButton::clicked,&dialog,[applyPerformance]{ applyPerformance(2); });
+#if defined(Q_OS_WIN) && !defined(GAMS_VIEWPORT_LAB)
+    auto* assess=new QPushButton(uiText("检测硬件并推荐设置"));
+    assess->setObjectName("assessHardware");
+    assess->setAutoDefault(false);
+    perf->addWidget(assess);
+    const int first=settings.value("editor/render/initialRecommendation",-1).toInt();
+    if (first>=hardware::Performance && first<=hardware::Quality) {
+        auto* hint=new QLabel(uiText("首次评估建议「%1」，初始采用「%2」。")
+            .arg(preset->itemText(first),preset->itemText(std::min(first,int(hardware::Balanced)))));
+        hint->setWordWrap(true);
+        perf->addWidget(hint);
+    }
+    connect(assess,&QPushButton::clicked,&dialog,[&dialog,applyPerformance,preset] {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const auto result=hardware::measure(dialog.screen());
+        QApplication::restoreOverrideCursor();
+        if (!result.valid()) {
+            QMessageBox::information(&dialog,uiText("硬件评估"),hardware::summary(result));
+            return;
+        }
+        const auto level=hardware::recommend(result);
+        QString text=hardware::summary(result)+"\n\n"+uiText("推荐使用「%1」。").arg(preset->itemText(level));
+        if (level==hardware::Quality) text+="\n"+uiText("高画质将开启 2×2 超采样，大地图可能变慢。");
+        if (level==hardware::Performance) text+="\n"+uiText("性能模式将剪裁距离设为 8192。");
+        text+="\n"+uiText("这是离屏小场景测试，耗时包含回读。应用后请在设置中确认保存。");
+        QMessageBox box(QMessageBox::Information,uiText("硬件评估"),text,
+                        QMessageBox::Apply|QMessageBox::Cancel,&dialog);
+        box.setObjectName("hardwareRecommendation");
+        box.setDefaultButton(QMessageBox::Cancel);
+        if (box.exec()==QMessageBox::Apply) applyPerformance(level);
+    });
+#endif
     auto* fps = row(perf);
     auto* limit = edits.toggle(fps, uiText("限制帧率"), "editor/render/limitFps");
     limit->setMinimumWidth(194);
@@ -937,7 +971,6 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     for (auto* field : directoriesByKey)
         connect(field, &QLineEdit::editingFinished, &dialog, showModelDirectories);
     showModelDirectories();
-    auto* previewProgram = pathField(directories, uiText("Godot 预览程序"), previewExe.text(), false);
     directories->addStretch();
     auto* texturePage = tab(*sections, uiText("纹理"));
     auto* gameTextures = new GameTextures;
@@ -998,14 +1031,14 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     connect(mainFamily, &QComboBox::currentIndexChanged, &dialog, showCompanions);
     connect(architecture, &QComboBox::currentIndexChanged, &dialog, showCompanions);
     showCompanions();
-    auto* online = new QPushButton(uiText("更新内置编译器…"));
+    auto* online = new QPushButton(uiText("在线更新编译器…"));
     online->setObjectName("updateBundledCompilers");
     mainTools->addWidget(online);
     connect(online, &QPushButton::clicked, &dialog, [&] {
         showCompilerUpdates(&dialog);
         showCompanions();
     });
-    auto* update = new QPushButton(uiText("更新编译器…"));
+    auto* update = new QPushButton(uiText("选择本地编译器…"));
     update->setObjectName("updateCompiler");
     mainTools->addWidget(update);
     auto* advanced = new QPushButton(uiText("高级工具组设置…"));
@@ -1047,6 +1080,51 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             if (!choice->currentIndex()) program->clear();
         });
     }
+    auto* detect = new QPushButton(uiText("检测编译器"));
+    detect->setObjectName("probeConfiguredCompilers");
+    compiler->addWidget(detect, 0, Qt::AlignLeft);
+    auto* results = new QPlainTextEdit;
+    results->setReadOnly(true);
+    results->setObjectName("configurationProbeResults");
+    results->setAccessibleName(uiText("检测结果"));
+    results->setMinimumHeight(110);
+    results->setMaximumHeight(175);
+    results->setPlainText(uiText("尚未检测，请点击「检测编译器」。"));
+    detect->setEnabled(!busy_);
+    const auto invalidateProbe = [results] {
+        results->setPlainText(uiText("编译程序已更改，请重新检测。"));
+    };
+    for (auto* choice : {mainFamily, architecture})
+        connect(choice, &QComboBox::currentIndexChanged, results, invalidateProbe);
+    connect(mainDir, &QLineEdit::textChanged, results, invalidateProbe);
+    for (auto* choice : familyFields)
+        connect(choice, &QComboBox::currentIndexChanged, results, invalidateProbe);
+    for (auto* field : directoryFields)
+        connect(field, &QLineEdit::textChanged, results, invalidateProbe);
+    for (auto* field : programFields)
+        connect(field, &QLineEdit::textChanged, results, invalidateProbe);
+    compiler->addWidget(results);
+    connect(detect, &QPushButton::clicked, &dialog, [&] {
+        if (busy_) return;
+        QMap<Stage, StageBackend> backends;
+        QMap<Stage, QString> programs;
+        for (int i = 0; i < stageNames.size(); ++i) {
+            const int index = familyFields[i]->currentIndex();
+            if (index > 0) backends.insert(Stage(i), {Family(index - 1), directoryFields[i]->text().trimmed()});
+            const auto path = programFields.value(stageNames[i])->text().trimmed();
+            if (!path.isEmpty()) programs.insert(Stage(i), path);
+        }
+        detect->setEnabled(false);
+        results->setPlainText(uiText("正在检测编译器…"));
+        const auto revision = results->document()->revision();
+        connect(&watcher, &QFutureWatcherBase::finished, results, [this, results, revision] {
+            if (results->document()->revision() == revision)
+                results->setPlainText(watcher.result().details);
+        }, Qt::SingleShotConnection);
+        probeCompilers(Family(mainFamily->currentIndex()), ToolArchitecture(architecture->currentData().toInt()),
+                       mainDir->text().trimmed(), backends, programs);
+    });
+    connect(&watcher, &QFutureWatcherBase::finished, detect, [detect] { detect->setEnabled(true); });
     connect(useBundledCompiler, &QPushButton::clicked, &dialog, [=] {
         mainDir->clear();
         for (int i = 0; i < stageNames.size(); ++i)
@@ -1074,7 +1152,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     };
     auto profileValues = [&] {
         QVariantMap values{{"fgds", fgdList()}, {"resources", resourceValues()},
-            {"point", point->currentText()}, {"solid", brush->currentText()}, {"preview", previewProgram->text()},
+            {"point", point->currentText()}, {"solid", brush->currentText()},
             {"enabled", active->isChecked()}, {"family", mainFamily->currentData()}, {"tools", mainDir->text()},
             {"programs", programValues()}, {"architecture", architecture->currentData()}};
         for (int i = 0; i < stageNames.size(); ++i) {
@@ -1105,7 +1183,6 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             point->addItem(savedPoint);
         point->setCurrentText(savedPoint);
         brush->setCurrentText(saved.value("solid").toString());
-        previewProgram->setText(saved.value("preview").toString());
         active->setChecked(saved.value("enabled", true).toBool());
         auto restoreStageFamily = [&](QComboBox* choice, const QString& field) {
             auto key = saved.value(field).toString();
@@ -1257,8 +1334,6 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         settings.setValue("editor/game/profiles", profilesByName);
         settings.setValue("editor/game/twhlProfilesAdded", true);
         const auto programs = programValues();
-        if (programs != settings.value("editor/compiler/programs").toMap())
-            toolInfo.setPlainText(uiText("编译程序已更改，请重新检测。"));
         const bool gameChanged = activeGameProfile(settings) != currentProfile;
         settings.setValue("editor/game/profile", currentProfile);
         settings.setValue("editor/game/enabled", active->isChecked());
@@ -1302,10 +1377,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         }
         configureAutosave();
         editor->restoreConfiguration(settings);
-        previewExe.setText(previewProgram->text());
         family.setCurrentIndex(mainFamily->currentIndex());
-        if (settings.value("editor/compiler/architecture").toInt() != architecture->currentData().toInt())
-            toolInfo.setPlainText(uiText("编译程序已更改，请重新检测。"));
         settings.setValue("editor/compiler/architecture", architecture->currentData());
         settings.setValue("family", family.currentIndex());
         toolDir.setText(mainDir->text());

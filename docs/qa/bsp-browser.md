@@ -8,7 +8,7 @@
 
 ## 实测
 
-沿用 `3c8c9b9` 的已有工作区，保留原有改动。Windows x64、MSVC 2022 19.44、C++20、Qt 6.8.1 Widgets、CMake Ninja Release、GoogleTest 1.15.2。使用临时设置、合成实体和 BSP、仓库固定房间样例及测试 WAD。测试版 [gams.exe](../../build_qa/bsp-browser/gams.exe) 的 SHA256 为 `85B045F724DEDA533CE1679F17485D09C20014A0FC035B631ED52F43D3D6CDC6`。
+沿用 `3c8c9b9` 的已有工作区，保留原有改动。Windows x64、MSVC 2022 19.44、C++20、Qt 6.8.1 Widgets、CMake Ninja Release、GoogleTest 1.15.2。使用临时设置、合成实体和 BSP、仓库固定房间样例及测试 WAD。测试版 [gams.exe（已清理）](refine-1224.md#archive-bsp-browser) 的 SHA256 为 `85B045F724DEDA533CE1679F17485D09C20014A0FC035B631ED52F43D3D6CDC6`。
 
 - [首轮](../../build_qa/bsp-browser/initial/tests.log) 9 项通过、1 项未通过。名称距离框移入菜单后，原测试仍要求关闭菜单时可见。改为先展开菜单，再保留可见性、距离更新和持久化检查。截图发现亮色地图影响面板对比度，补绘深色底板。[复测](../../build_qa/bsp-browser/review/tests.log) 10 项通过。随后调整距离框高度和未勾选框的显示，并补充引用跳转及清除筛选断言。
 - 100% 缩放，原生窗口 10 项全部通过，用时 8.488 秒。见[日志](../../build_qa/bsp-browser/final100/tests.log)及 [XML](../../build_qa/bsp-browser/final100/tests.xml)。

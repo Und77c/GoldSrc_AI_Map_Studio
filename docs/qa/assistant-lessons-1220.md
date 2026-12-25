@@ -21,7 +21,7 @@
 - [修正后](../../build_qa/assistant-lessons-1220/verified.log)三项通过。高度不在室内时先提示「全图」，由用户点按。新测试使用编辑器控件画方块、掏空、放出生点，未换墙面贴图、未编译，进度达到 2/2。撤销后回到 1/2，本步详解选中出生点。完整课继续检查贴图、放灯、属性和编译设置入口。
 - 新建三种练习图，检查原图修订不变。门课使用 door-walk.map。选中、连接、试门是三页讲解，不替代原有四项检查。实际门的运动要由用户在 F5 里观察。
 - 截图包括[新手引导](../../build_qa/assistant-lessons-1220/welcome.png)、[两步入门](../../build_qa/assistant-lessons-1220/lesson-0.png)、[墙面贴图](../../build_qa/assistant-lessons-1220/lesson-1.png)、[试门](../../build_qa/assistant-lessons-1220/lesson-2.png)及[完整课的出生点提示](../../build_qa/assistant-lessons-1220/spawn.png)。
-- [测试版](../../build_qa/assistant-lessons-1220/gams.exe)的[启动自检](../../build_qa/assistant-lessons-1220/smoke.log)退出码为 0。
+- [测试版（已清理）](refine-1224.md#archive-assistant-lessons-1220)的[启动自检](../../build_qa/assistant-lessons-1220/smoke.log)退出码为 0。
 
 [完整回归](../../build_qa/assistant-lessons-1220/lessons.xml)和[逐项日志](../../build_qa/assistant-lessons-1220/lessons.log)共 198 项，195 项通过、0 项失败、3 项跳过。通过的检查包含三个案例入口、短课完成和撤销、六步课到编译设置、11 个工具连续演示、门课连接、旧 OpenGL 设置下 MAP 和 F5 使用 Vulkan。三个未启用的性能项目为 CardPaintAndMemory、CoachTurnTiming、VulkanComparison。
 

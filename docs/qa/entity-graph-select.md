@@ -10,7 +10,7 @@
 
 ## 实测
 
-基于 `3c8c9b9` 和已有未提交改动，保留用户文件及先前的关联图功能。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。仅用合成房间、内存草稿及测试 FGD。[测试版](../../build_qa/entity-graph-select/gams.exe) SHA256 为 `66ADC08C772169C9CCBE22DDDA23E9FEB53B60923BAA5AD8C1F9865191B8F299`。
+基于 `3c8c9b9` 和已有未提交改动，保留用户文件及先前的关联图功能。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。仅用合成房间、内存草稿及测试 FGD。[测试版（已清理）](refine-1224.md#archive-entity-graph-select) SHA256 为 `66ADC08C772169C9CCBE22DDDA23E9FEB53B60923BAA5AD8C1F9865191B8F299`。
 
 | Qt 缩放 | 通过 | 用时 | 证据 |
 | --- | --- | --- | --- |

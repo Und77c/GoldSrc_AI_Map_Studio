@@ -133,6 +133,7 @@ TEST(LocalizedLayout, DesktopDialogsAndToolPages) {
         window.resize(1240, 800);
         window.show();
         ASSERT_TRUE(window.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/project.gams")));
+        EXPECT_FALSE(window.findChild<QAction*>("operationStatistics"));
         checkPage(window, code + "-editor");
         auto* tool = window.findChild<QComboBox*>("editorTool");
         ASSERT_TRUE(tool);
@@ -142,17 +143,26 @@ TEST(LocalizedLayout, DesktopDialogsAndToolPages) {
         }
         tool->setCurrentIndex(0);
         const auto dialogs = window.findChildren<QDialog*>(Qt::FindDirectChildrenOnly);
-        EXPECT_GE(dialogs.size(), 12);
+        EXPECT_GE(dialogs.size(), 5);
         int n = 0;
         bool checkedResources = false;
         for (auto* dialog : dialogs) {
             dialog->show();
+            if (auto* inputs = dialog->findChild<QPushButton*>("toggleBuildInputs"))
+                inputs->setChecked(true);
             checkTabs(*dialog, code + "-tool" + QString::number(++n));
-            // Model, sprite, sound and sky previews now share one dialog. Count the
-            // pages visited by checkTabs in place of their single container.
+            // Count the individual pages visited in each combined dialog.
+            if (auto* tabs = dialog->findChild<QTabWidget*>("entityManager")) {
+                ASSERT_EQ(tabs->count(), 2);
+                n += tabs->count() - 1;
+            }
+            if (auto* tabs = dialog->findChild<QTabWidget*>("reportTabs")) {
+                ASSERT_EQ(tabs->count(), 3);
+                n += tabs->count() - 1;
+            }
             if (auto* tabs = dialog->findChild<QTabWidget*>("resourceTabs")) {
                 ASSERT_TRUE(tabs->isVisible());
-                ASSERT_EQ(tabs->count(), 4);
+                ASSERT_EQ(tabs->count(), 7);
                 n += tabs->count() - 1;
                 checkedResources = true;
             }
@@ -180,8 +190,8 @@ TEST(LocalizedLayout, DesktopDialogsAndToolPages) {
                 }
         }
         for (auto* id :
-             {"dockTextureLight", "openShapeLibrary", "configureStudio", "compileEditorDraft", "entityReport",
-              "mapProperties", "checkPlayerClearance", "operationStatistics", "goToBrush",
+             {"dockTextureLight", "openShapeLibrary", "configureStudio", "compileEditorDraft", "configureCompiler",
+              "mapProperties", "checkPlayerClearance", "goToBrush",
               "chooseEditorMaterial", "modelLoadReport", "barCordonEdit"}) {
             auto* action = window.findChild<QAction*>(id);
             auto* button = window.findChild<QPushButton*>(id);

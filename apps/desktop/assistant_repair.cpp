@@ -137,9 +137,7 @@ QString verifyItem(const QuestionContext& state, const FixHint& hint, bool* pass
         return evidence + verdict(triggerAutoDelay(value).has_value());
     if (hint.kind == FixHint::Count) return evidence + verdict(value.toInt() > 0);
     if (hint.kind == FixHint::Field) {
-        inspector::Inputs inputs;
-        if (state.catalog) inputs.catalog = *state.catalog;
-        if (state.assetEvidence) inputs.assets = state.assetEvidence();
+        const auto inputs = inspector::Inputs::capture(state.catalog, state.assetEvidence);
         const auto result = checkTutorSelection(draft, {hint.entity}, inputs, state.room);
         if (!result.inspected) return {};
         for (const auto& item : result.rows)

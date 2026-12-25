@@ -1,6 +1,6 @@
 # 顶点对齐移动 · 直接点击确认 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/align-click-1221/gams.exe) · [逐次测量](../../build_qa/align-click-1221/comparison.csv) · [输入和绘制](../../build_qa/align-click-1221/summary.csv) · [原始证据目录](../../build_qa/align-click-1221/)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-align-click-1221) · [逐次测量](../../build_qa/align-click-1221/comparison.csv) · [输入和绘制](../../build_qa/align-click-1221/summary.csv) · [原始证据目录](../../build_qa/align-click-1221/)
 
 ## 实测结论
 

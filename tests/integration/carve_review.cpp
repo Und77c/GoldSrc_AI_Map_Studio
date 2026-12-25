@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/assistant_questions.h"
 #include "apps/desktop/carve_review.h"
 #include "apps/desktop/map_editor.h"
@@ -62,7 +63,7 @@ class CarveReviewTest : public ::testing::Test {
 TEST_F(CarveReviewTest, CarvedEntitySlabAtVolumeLimitIsLocatedPreviewedCancelledAndUndone) {
     ASSERT_TRUE(draft->addBox({.0625,-24,-1},{33,24,129},"CUT"));
     ASSERT_TRUE(draft->addBox({0,-.5,0},{32,.5,128},"WALL"));
-    const auto wall=draft->convertBrush(0,1,"func_wall");
+    const auto wall=gams::fixtures::bindBrush(*draft, 0,1,"func_wall");
     ASSERT_TRUE(wall);
     const auto original=draft->document().originalBytes();
     ASSERT_NO_FATAL_FAILURE(carve());
@@ -184,7 +185,7 @@ TEST_F(CarveReviewTest, MultipleRepairsPreserveRemainingTargetsAndSeparateUndoSt
 
 TEST_F(CarveReviewTest, ObliqueCutOnEntityMovesOnlyNewPlaneAndUndoes) {
     ASSERT_TRUE(draft->addBox({0,-16,0},{64,16,64},"WALL"));
-    const auto owner = draft->convertBrush(0,0,"func_wall");
+    const auto owner = gams::fixtures::bindBrush(*draft, 0,0,"func_wall");
     ASSERT_TRUE(owner);
     ASSERT_TRUE(draft->addPrimitive(BrushPrimitive::Wedge,{-63.875,-24,-64},{128.125,24,128},2,8,"CUT",false));
     ASSERT_NO_FATAL_FAILURE(carve());

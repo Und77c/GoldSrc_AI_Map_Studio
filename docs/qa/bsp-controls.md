@@ -14,7 +14,7 @@
 
 ## 实测
 
-基线为 `3c8c9b9` 和原工作区改动。Windows x64、MSVC 2022、C++20、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用合成 BSP、临时实体仓库及隔离设置。[测试版](../../build_qa/bsp-controls/gams.exe) SHA256 为 `C320114D68220CAE77EA70EA50BF97422D05F541B9AFD4C0F7852244EBCF272A`。
+基线为 `3c8c9b9` 和原工作区改动。Windows x64、MSVC 2022、C++20、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用合成 BSP、临时实体仓库及隔离设置。[测试版（已清理）](refine-1224.md#archive-bsp-controls) SHA256 为 `C320114D68220CAE77EA70EA50BF97422D05F541B9AFD4C0F7852244EBCF272A`。
 
 [配置](../../build_qa/bsp-controls/config.log)、[构建](../../build_qa/bsp-controls/build.log)、[增量构建](../../build_qa/bsp-controls/integrate.log)后，[原生窗口](../../build_qa/bsp-controls/review/tests.log) 12 项与[隔离剪贴板](../../build_qa/bsp-controls/copy1/tests.log) 5 项通过。更新手册资源后[最终构建](../../build_qa/bsp-controls/final.log)的结果如下。
 

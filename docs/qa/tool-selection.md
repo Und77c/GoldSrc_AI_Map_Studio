@@ -48,6 +48,6 @@ $env:PATH = "$PWD/.deps/bin;$env:PATH"
 
 [首次回归](../../build_qa/tool-select/regression.log) 225/226。WalkEntities.F5OpensWithEOrTouchAndWalksThroughWithoutBuild 在 3500 ms 等待内没有通过门，X 为 -20.03125。[单项复测](../../build_qa/tool-select/door.log)和[同版本整组复测](../../build_qa/tool-select/recheck.log)均通过，后者 226/226。未修改 F5 开门逻辑，间歇超时的原因未确认。专项与回归有交集，回归默认跳过禁用项。
 
-覆盖旧 OpenGL 设置下 MAP 和 F5 仍用 Vulkan、BSP 浏览和点选、半透明标记、遮罩孔、角点与 UV 箭头、遮挡、逆序选面、纹理面板、框选全部面后应用及撤销。保留[测试版](../../build_qa/tool-select/gams.exe)、测试程序、运行依赖及测量记录。
+覆盖旧 OpenGL 设置下 MAP 和 F5 仍用 Vulkan、BSP 浏览和点选、半透明标记、遮罩孔、角点与 UV 箭头、遮挡、逆序选面、纹理面板、框选全部面后应用及撤销。保留[测试版（已清理）](refine-1224.md#archive-tool-select)、测试程序、运行依赖及测量记录。
 
 按[清单](../../build_qa/tool-select/cleanup.csv)逐个核验并删除 461 个本轮编译中间文件和缓存。已确认删除的文件长度合计 529,031,110 字节（504.52 MiB）。测试版目录未发现 OpenGL 模块。清理后不添加开发环境 PATH，重新运行[六项专项测试](../../build_qa/tool-select/clean.log)，全部通过。

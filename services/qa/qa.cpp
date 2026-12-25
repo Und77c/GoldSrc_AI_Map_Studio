@@ -216,6 +216,17 @@ Finding missingPlayerSpawn() {
     return {"map.player_spawn", "WARNING", "未找到常见的玩家出生点，玩家可能无法进入地图。",
             "Entities", "请按游戏模式检查出生点；使用自定义出生机制的模组可忽略此警告。"};
 }
+QJsonArray describeLumps(const Bsp& b) {
+    QJsonArray lumps;
+    for (int i = 0; i < 15; ++i) {
+        const auto& l = b.lumps[i];
+        QJsonObject row{{"name", lumpNames[i]}, {"offset", l.offset}, {"bytes", l.length}};
+        if (i != 0 && i != 2 && i != 4 && i != 8)
+            row["records"] = l.count;
+        lumps.append(row);
+    }
+    return lumps;
+}
 Report evaluate(const Result<Bsp>& result) {
     Report r;
     if (!result) {
@@ -254,7 +265,7 @@ Report evaluate(const Result<Bsp>& result) {
     if (!b.tJunctionSearchComplete)
         r.items.append({"bsp.t_junction_limit", "INFO", "T 形接缝检查达到上限，仅列出已确认的候选接点。",
                         "Models[0]", "可用较小的测试副本单独检查剩余区域。"});
-    QJsonArray lumps, textures, topFaces, fullStyles;
+    QJsonArray textures, topFaces, fullStyles;
     for (const auto& face : b.fullLightStyleFaces) {
         QJsonArray styles;
         for (const auto id : face.styles) styles.append(int(id));
@@ -265,12 +276,9 @@ Report evaluate(const Result<Bsp>& result) {
         topFaces.append(QJsonObject{{"face_index", face.faceIndex},
                                     {"texture", face.texture.isEmpty() ? QJsonValue::Null : QJsonValue(face.texture)},
                                     {"rgb_samples", face.rgbSamples}});
+    const auto lumps = describeLumps(b);
     for (int i = 0; i < 15; ++i) {
         const auto& l = b.lumps[i];
-        QJsonObject row{{"name", lumpNames[i]}, {"offset", l.offset}, {"bytes", l.length}};
-        if (i != 0 && i != 2 && i != 4 && i != 8)
-            row["records"] = l.count;
-        lumps.append(row);
         if (!l.length) {
             const bool optional = i == 4 || i == 8 || i == 9;
             r.items.append({"bsp.empty", optional ? "INFO" : "WARNING", "Empty lump", lumpNames[i],

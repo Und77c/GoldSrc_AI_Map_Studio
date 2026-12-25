@@ -459,6 +459,16 @@ TEST(MapDocument, ClippingGrowsBeyondSmallPolygonStorage) {
     EXPECT_EQ(high,QVector3D(64,64,16));
 }
 
+TEST(MapDocument, EmptyBrushAppendPreservesBytesAndValidatesOwner) {
+    const auto doc = MapDocument::parse("{\r\n\"classname\" \"worldspawn\"\r\n}\r\n");
+    ASSERT_TRUE(doc);
+    auto same = appendMapBrushes(doc.value(), 0, {});
+    ASSERT_TRUE(same);
+    EXPECT_EQ(same.value().originalBytes(), doc.value().originalBytes());
+    EXPECT_EQ(same.value().sha256(), doc.value().sha256());
+    EXPECT_FALSE(appendMapBrushes(doc.value(), 1, {}));
+}
+
 TEST(MapDocument, LargeBrushFacesHaveBoundedHeadroomOnReadAndAppend) {
     const QByteArray face = "( 0 0 0 ) ( 1 0 0 ) ( 0 1 0 ) GRID 0 0 0 1 1\n";
     const QByteArray box = "{\n" + face.repeated(6) + "}\n";

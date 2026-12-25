@@ -1,11 +1,16 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/brush_clipboard.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
 #include <QClipboard>
+#include <QDialogButtonBox>
 #include <QMenu>
 #include <QMimeData>
+#include <QPushButton>
+#include <QSpinBox>
 #include <QTest>
+#include <QTimer>
 #include <gtest/gtest.h>
 
 namespace gams {
@@ -190,6 +195,220 @@ TEST(BrushClipboard, MixedGroupsAndOwnersSurviveCutAndTwoIndependentPastes) {
     ASSERT_TRUE(portable.value().paste(classic, {0, -64, 0}));
     EXPECT_EQ(classic.document().entities()[0].brushes[0].faces[0].projection, MapProjection::Classic);
     EXPECT_EQ(classic.document().entities().size(), 3);
+}
+class MarqueeActions : public testing::Test {
+  protected:
+    Window w;
+    MapEditor* editor = static_cast<MapEditor*>(w.centralWidget());
+    EntityStudio* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    MapDraft& draft = *studio->activeDraft();
+    QWidget* top = editor->findChild<QWidget*>("topView");
+    float scale{};
+    QByteArray original;
+    QPoint pos(int x, int y) const {
+        return {qRound(top->width()*.5 + x*scale), qRound(top->height()*.5 - y*scale)};
+    }
+    void select(int brushes, bool deferredCut = false, bool all = false) {
+        w.resize(1320,860);
+        w.show();
+        QApplication::processEvents();
+        if (brushes > 0) ASSERT_TRUE(draft.addBox({-32,-16,0},{16,16,32},"GRID"));
+        if (brushes == 2) {
+            ASSERT_TRUE(draft.addBox({40,-16,0},{56,16,32},"GRID"));
+            ASSERT_TRUE(gams::fixtures::bindBrush(draft, 0,1,"func_wall"));
+        } else if (brushes > 2) {
+            const auto& doc = draft.document();
+            const auto box = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+            ASSERT_TRUE(draft.appendGeneratedBrushes(draft.documentId(),draft.revision(),0,
+                                                      (box+'\n').repeated(brushes-1),brushes-1));
+        }
+        for (const QString origin : {"-24 8 16.125","24 -8 24","96 0 0","-96 0 0"})
+            ASSERT_TRUE(draft.createPoint(draft.revision(), {{"classname","info_target"},{"origin",origin}}));
+        original = draft.document().originalBytes();
+        studio->refreshDraft();
+        QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"GAMS","marquee-actions");
+        prefs.setValue("editor/grid/autoConfirm",true);
+        prefs.setValue("editor/grid/size","8");
+        prefs.setValue("editor/clipboard/restoreCut",deferredCut);
+        editor->restoreConfiguration(prefs);
+        editor->frame();
+        scale = std::clamp(.82f * std::min(top->width()/256.f,top->height()/128.f),.01f,2.f);
+        const int halfWidth = all ? 112 : 80;
+        QTest::mousePress(top,Qt::LeftButton,{},pos(-halfWidth,48));
+        QTest::mouseRelease(top,Qt::LeftButton,{},pos(halfWidth,-48));
+        ASSERT_EQ(editor->selectedBrushes().size(),brushes);
+    }
+    void checkDelete() {
+        const auto revision = draft.revision();
+        QTest::keyClick(top,Qt::Key_Delete);
+        ASSERT_EQ(draft.revision(),revision+1);
+        ASSERT_EQ(draft.document().entities().size(),3);
+        EXPECT_TRUE(draft.document().entities().first().brushes.isEmpty());
+        EXPECT_EQ(draft.firstValue(draft.entityIdAt(1),"origin"),"96 0 0");
+        EXPECT_EQ(draft.firstValue(draft.entityIdAt(2),"origin"),"-96 0 0");
+        QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+        EXPECT_EQ(draft.document().originalBytes(),original);
+    }
+    void checkPaste(int brushes, bool cut = false) {
+        const auto revision = draft.revision();
+        ASSERT_TRUE(w.findChild<QAction*>("copyBrush")->isEnabled());
+        QTest::keyClick(top,cut ? Qt::Key_X : Qt::Key_C,Qt::ControlModifier);
+        QTest::keyClick(top,Qt::Key_V,Qt::ControlModifier);
+        ASSERT_EQ(draft.revision(),revision);
+        QTest::mouseClick(top,Qt::LeftButton,{},pos(0,48));
+        ASSERT_EQ(draft.revision(),revision+1);
+        const auto scene = BrushScene::build(draft);
+        EXPECT_EQ(scene.brushes.size(),cut ? brushes : 2*brushes);
+        ASSERT_EQ(scene.points.size(),cut ? 4 : 6);
+        const float dx = brushes ? 4.f : 0.f;
+        EXPECT_EQ(scene.points[scene.points.size()-2].position,QVector3D(-24+dx,56,16.125f));
+        EXPECT_EQ(scene.points.last().position,QVector3D(24+dx,40,24));
+        if (brushes) EXPECT_EQ(scene.brushes.last().low,QVector3D(-32+dx,32,0));
+        if (!cut) {
+            QTest::keyClick(top,Qt::Key_Delete);
+            EXPECT_EQ(BrushScene::build(draft).points.size(),4);
+            EXPECT_EQ(BrushScene::build(draft).brushes.size(),brushes);
+            QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+        }
+        QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+        EXPECT_EQ(draft.document().originalBytes(),original);
+    }
+    void shiftCopy(int brushes, QPoint start) {
+        const auto destination = start + pos(0,48) - pos(0,0);
+        QTest::mousePress(top,Qt::LeftButton,Qt::ShiftModifier,start);
+        QTest::mouseMove(top,destination);
+        EXPECT_EQ(draft.document().originalBytes(),original);
+        QTest::mouseRelease(top,Qt::LeftButton,Qt::ShiftModifier,destination);
+        const auto scene = BrushScene::build(draft);
+        EXPECT_EQ(scene.brushes.size(),brushes*2);
+        ASSERT_EQ(scene.points.size(),6);
+        EXPECT_EQ(scene.points[4].position,QVector3D(-24,56,16.125f));
+        EXPECT_EQ(scene.points[5].position,QVector3D(24,40,24));
+        QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+        EXPECT_EQ(draft.document().originalBytes(),original);
+    }
+};
+TEST_F(MarqueeActions, DeleteMixed) { select(2); checkDelete(); }
+TEST_F(MarqueeActions, DeleteEverythingKeepsWorld) {
+    select(2,false,true);
+    QTest::keyClick(top,Qt::Key_Delete);
+    ASSERT_EQ(draft.document().entities().size(),1);
+    EXPECT_EQ(draft.firstValue(0,"classname"),"worldspawn");
+    EXPECT_TRUE(draft.document().entities().first().brushes.isEmpty());
+    QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+TEST_F(MarqueeActions, DeletePointsOnly) { select(0); checkDelete(); }
+TEST_F(MarqueeActions, CopyOneBrushAndPoints) { select(1); checkPaste(1); }
+TEST_F(MarqueeActions, ImmediatePasteAfterCopyWithNoPriorMapFormats) {
+    auto* mime = new QMimeData;
+    mime->setData("application/x-gams-test-unrelated", "fixture");
+    QApplication::clipboard()->setMimeData(mime);
+    select(1);
+    auto* paste = w.findChild<QAction*>("pasteBrush");
+    auto* special = w.findChild<QAction*>("specialPaste");
+    ASSERT_TRUE(paste && special);
+    ASSERT_FALSE(paste->isEnabled());
+    ASSERT_FALSE(special->isEnabled());
+    const auto revision = draft.revision();
+    QTest::keyClick(top,Qt::Key_C,Qt::ControlModifier);
+    const auto* stored = QApplication::clipboard()->mimeData();
+    ASSERT_TRUE(stored && stored->hasFormat("application/x-gams-brush-selection"));
+    EXPECT_TRUE(paste->isEnabled());
+    EXPECT_TRUE(special->isEnabled());
+    QTest::keyClick(top,Qt::Key_V,Qt::ControlModifier);
+    QTest::mouseClick(top,Qt::LeftButton,{},pos(0,48));
+    ASSERT_EQ(draft.revision(),revision+1);
+    QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+TEST_F(MarqueeActions, CopyPointsOnly) { select(0); checkPaste(0); }
+TEST_F(MarqueeActions, ClipboardNotificationsKeepOwnCutButCancelReplacedPaste) {
+    select(1,true);
+    const auto revision = draft.revision();
+    auto* clipboard = QApplication::clipboard();
+    QTest::keyClick(top,Qt::Key_X,Qt::ControlModifier);
+    QApplication::processEvents();
+    QTest::keyClick(top,Qt::Key_V,Qt::ControlModifier);
+    QApplication::processEvents();
+    QTest::mouseClick(top,Qt::LeftButton,{},pos(0,48));
+    ASSERT_EQ(draft.revision(),revision+1);
+    EXPECT_EQ(editor->brushScene().points.size(),4);
+    EXPECT_EQ(editor->brushScene().brushes.size(),1);
+    QTest::keyClick(top,Qt::Key_Z,Qt::ControlModifier);
+    ASSERT_EQ(draft.document().originalBytes(),original);
+    QTest::keyClick(top,Qt::Key_V,Qt::ControlModifier);
+    clipboard->setText("unrelated clipboard content");
+    QApplication::processEvents();
+    QTest::mouseClick(top,Qt::LeftButton,{},pos(0,48));
+    EXPECT_EQ(draft.document().originalBytes(),original);
+}
+TEST_F(MarqueeActions, DeferredCutMixed) { select(1,true); checkPaste(1,true); }
+TEST_F(MarqueeActions, ShiftDragFromBrush) { select(1); shiftCopy(1,pos(0,16)); }
+TEST_F(MarqueeActions, ShiftDragFromPoint) { select(1); shiftCopy(1,pos(24,-8)); }
+TEST_F(MarqueeActions, ShiftDragPointsOnly) { select(0); shiftCopy(0,pos(-24,8)); }
+TEST_F(MarqueeActions, SpecialPasteTwoCopies) {
+    select(2);
+    QTest::keyClick(top,Qt::Key_C,Qt::ControlModifier);
+    QTimer::singleShot(0,&w,[] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        auto* copies = dialog->findChild<QSpinBox*>("pasteCopies");
+        auto* buttons = dialog->findChild<QDialogButtonBox*>();
+        if (!copies || !buttons) { dialog->reject(); FAIL(); }
+        copies->setValue(2);
+        buttons->button(QDialogButtonBox::Ok)->click();
+        if (dialog->isVisible()) dialog->reject();
+    });
+    w.findChild<QAction*>("specialPaste")->trigger();
+    ASSERT_EQ(editor->brushScene().brushes.size(),6);
+    ASSERT_EQ(editor->brushScene().points.size(),8);
+    editor->erase();
+    EXPECT_EQ(editor->brushScene().brushes.size(),2);
+    EXPECT_EQ(editor->brushScene().points.size(),4);
+}
+TEST_F(MarqueeActions, LargeWorldAndPoints) {
+    select(2048);
+    QTest::keyClick(top,Qt::Key_C,Qt::ControlModifier);
+    const auto* mime = QApplication::clipboard()->mimeData();
+    ASSERT_TRUE(mime);
+    const auto clip = BrushClipboard::readSelection(mime->data("application/x-gams-brush-selection"));
+    ASSERT_TRUE(clip);
+    EXPECT_EQ(clip.value().previewPoints().size(),2);
+    EXPECT_EQ(clip.value().previewKeys().size(),2048);
+    QTest::keyClick(top,Qt::Key_D,Qt::ControlModifier);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !editor->hasPendingEdit(); },10000));
+    ASSERT_EQ(editor->brushScene().brushes.size(),4096);
+    ASSERT_EQ(editor->brushScene().points.size(),6);
+    QTest::keyClick(top,Qt::Key_Delete);
+    EXPECT_EQ(editor->brushScene().brushes.size(),2048);
+    EXPECT_EQ(editor->brushScene().points.size(),4);
+}
+TEST(BrushClipboard, InvalidPointRejectsWholeRegion) {
+    MapDraft draft(MapDocument::parse(emptyWorld() +
+        "{\"classname\" \"info_target\" \"origin\" \"1 2 3\"}").value());
+    ASSERT_TRUE(draft.addBox({0,0,0},{32,32,32},"GRID"));
+    const auto original = draft.document().originalBytes();
+    const auto revision = draft.revision();
+    for (int invalid : {0,99}) {
+        const BrushKeys members{{0,0},{1,-1},{invalid,-1}};
+        EXPECT_FALSE(BrushClipboard::capture(draft,members));
+        EXPECT_FALSE(BrushSelection::erase(draft,BrushScene::build(draft),members));
+        EXPECT_EQ(draft.document().originalBytes(),original);
+        EXPECT_EQ(draft.revision(),revision);
+    }
+    EXPECT_FALSE(BrushClipboard::readSelection(emptyWorld() + "{\"classname\" \"light\"}"));
+}
+TEST_F(MarqueeActions, DuplicateMixed) {
+    select(2);
+    QTest::keyClick(top,Qt::Key_D,Qt::ControlModifier);
+    const auto scene = BrushScene::build(draft);
+    ASSERT_EQ(scene.brushes.size(),4);
+    ASSERT_EQ(scene.points.size(),6);
+    EXPECT_EQ(scene.points.last().position,QVector3D(32,-8,24));
+    QTest::keyClick(top,Qt::Key_Delete);
+    EXPECT_EQ(BrushScene::build(draft).points.size(),4);
+    EXPECT_EQ(BrushScene::build(draft).brushes.size(),2);
 }
 TEST(BrushClipboard, MenuAndShortcutsPasteCancelCutDeleteUndoWholeGroup) {
     if (QGuiApplication::platformName() != "offscreen")

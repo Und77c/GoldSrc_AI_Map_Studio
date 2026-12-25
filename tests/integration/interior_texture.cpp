@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/assistant_questions.h"
 #include "core/map_core/brush_mesh.h"
 #include <QTabBar>
@@ -406,7 +407,7 @@ TEST_F(InteriorSelection, SwitchingSelectionInvalidatesAndProtectionExcludesTool
 TEST_F(InteriorSelection, SeparateEntitiesDoNotHideEachOther) {
     ASSERT_TRUE(d.addBox({-64,-32,0},{0,32,64},"WALL"));
     ASSERT_TRUE(d.addBox({0,-32,0},{64,32,64},"WALL"));
-    ASSERT_TRUE(d.convertBrush(0,1,"func_wall"));
+    ASSERT_TRUE(gams::fixtures::bindBrush(d, 0,1,"func_wall"));
     groupAndClick();
     chat->ask("把内部纹理替换成 NULL");
     EXPECT_FALSE(apply->isEnabled());

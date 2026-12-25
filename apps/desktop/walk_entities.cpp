@@ -1,5 +1,6 @@
 #include "ui_language.h"
 #include "walk_entities.h"
+#include "door_motion.h"
 #include "editor_render.h"
 #include "core/map_core/entity_link.h"
 #include <QQuaternion>
@@ -21,8 +22,8 @@ std::optional<bool> triggerState(const MapDraft& d, int id) {
     if (state=="0") return false;
     return {};
 }
-QVector3D slideDirection(const MapDraft& d, int id, QVector3D size) {
-    const auto angles = d.firstValue(id, "angles").simplified().split(' ');
+QVector3D slideDirection(const QString& triple, const QString& single, QVector3D size) {
+    const auto angles = triple.simplified().split(' ');
     if (angles.size() == 3) {
         const float yawDegrees = number(angles[1], 0);
         const float pitch = qDegreesToRadians(number(angles[0], 0));
@@ -31,10 +32,13 @@ QVector3D slideDirection(const MapDraft& d, int id, QVector3D size) {
         const float yaw = qDegreesToRadians(yawDegrees);
         return {std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), -std::sin(pitch)};
     }
-    const auto angle = number(d.firstValue(id, "angle"), size.x() >= size.y() ? 0 : 90);
+    const auto angle = number(single, size.x() >= size.y() ? 0 : 90);
     if (angle == -1 || angle == -2)
         return {0, 0, angle == -1 ? 1.f : -1.f};
     return {std::cos(qDegreesToRadians(angle)), std::sin(qDegreesToRadians(angle)), 0};
+}
+QVector3D slideDirection(const MapDraft& d, int id, QVector3D size) {
+    return slideDirection(d.firstValue(id,"angles"),d.firstValue(id,"angle"),size);
 }
 float dot(QVector3D a, QVector3D b) { return QVector3D::dotProduct(a, b); }
 
@@ -166,12 +170,11 @@ bool arcHitsWalker(const SceneBrush& base, QVector3D hinge, QVector3D axis, floa
 }
 // Sharing the editor list also signals that F5 has no tool faces to hide.
 // Check every face, including mixed walls whose display group is ordinary.
-bool plainWorld(const MapDraft& d, const QList<SceneBrush>& brushes) {
+bool plainGeometry(const QList<SceneBrush>& brushes) {
     if (brushes.isEmpty()) return false;
     const int owner = brushes.constFirst().entity;
     // BrushScene normally stores brush entities after the world.
-    if (brushes.constLast().entity!=owner || d.rowOfEntity(owner)<0 ||
-        d.firstValue(owner,"classname").toLower()!="worldspawn") return false;
+    if (brushes.constLast().entity!=owner) return false;
     QStringView last;
     for (const auto& brush : brushes) {
         if (brush.entity!=owner || brush.faces.isEmpty() || (brush.displayGroups & walkHiddenGroups)) return false;
@@ -183,7 +186,74 @@ bool plainWorld(const MapDraft& d, const QList<SceneBrush>& brushes) {
     }
     return true;
 }
+void buildBlocks(const QList<SceneBrush>& brushes, int width, std::vector<ViewBounds>& blocks) {
+    blocks.reserve((brushes.size()+width-1)/width);
+    for (qsizetype i=0; i<brushes.size(); ++i) {
+        const auto& b = brushes.at(i);
+        if (i%width==0) blocks.push_back({b.low,b.high});
+        else blocks.back().include({b.low,b.high});
+    }
+}
 } // namespace
+
+bool isDoorOrigin(const SceneBrush& b) {
+    return std::all_of(b.faces.cbegin(), b.faces.cend(), [](const auto& face) {
+        return face.texture.compare("ORIGIN", Qt::CaseInsensitive) == 0;
+    });
+}
+
+DoorMotion doorMotion(const MapDraft& d, int id, bool rotating, int flags, QVector3D low, QVector3D high,
+                      std::optional<QVector3D> originBrush) {
+    DoorFields fields;
+    fields.flags = flags;
+    if (rotating) {
+        fields.distance = d.firstValue(id,"distance");
+        if (!originBrush) fields.origin = d.firstValue(id,"origin");
+    } else {
+        fields.angles = d.firstValue(id,"angles");
+        fields.angle = d.firstValue(id,"angle");
+        fields.lip = d.firstValue(id,"lip");
+    }
+    return doorMotion(fields,rotating,low,high,originBrush);
+}
+
+DoorMotion doorMotion(const DoorFields& fields, bool rotating, QVector3D low, QVector3D high,
+                      std::optional<QVector3D> originBrush) {
+    DoorMotion door;
+    const int flags = fields.flags;
+    const auto size = high - low;
+    if (rotating) {
+        door.hinge = originBrush ? originBrush : mapOrigin(fields.origin);
+        if (!door.hinge)
+            door.hinge = (low + high) * 0.5f;
+        const int axis = door.axis = flags & 64 ? 0 : flags & 128 ? 1 : 2;
+        door.twoWay = axis == 2 && !(flags & 16); // Vertical hinge without the One-way flag.
+        const float angle = number(fields.distance, 90);
+        door.direction[axis] = angle < 0 ? -1.f : 1.f;
+        if (flags & 2)
+            door.direction = -door.direction;
+        door.travel = std::abs(angle);
+    } else {
+        door.direction = slideDirection(fields.angles, fields.angle, size);
+        // A cardinal slide must stay parallel to a walker touching the panel.
+        // Trig roundoff at 90 degrees otherwise sweeps the panel into the walker.
+        for (int axis = 0; axis < 3; ++axis)
+            if (std::abs(door.direction[axis]) < std::numeric_limits<float>::epsilon())
+                door.direction[axis] = 0;
+        const auto n = door.direction;
+        door.travel = std::max(0.f, dot({std::abs(n.x()), std::abs(n.y()), std::abs(n.z())}, size) -
+                                        number(fields.lip, 0));
+    }
+    return door;
+}
+
+bool WalkEntities::WorldCache::prepare(const QList<SceneBrush>& source) {
+    *this = {};
+    if (source.size()<128 || !plainGeometry(source)) return false;
+    brushes = source;
+    buildBlocks(brushes,blockSize,blocks);
+    return true;
+}
 
 WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QString& radPath, WalkGame game,
                            WorldCache* cache)
@@ -204,10 +274,11 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
     });
     QHash<int, QList<SceneBrush>> owners;
     if (cache) cache->invalidateIfChanged(editor);
-    const bool reuse = cache && !cache->brushes.isEmpty() &&
-        d.rowOfEntity(cache->brushes.constFirst().entity)>=0 &&
-        d.firstValue(cache->brushes.constFirst().entity,"classname").toLower()=="worldspawn";
-    const bool plain = reuse || plainWorld(d,editor.brushes);
+    const bool worldOwner = !editor.brushes.isEmpty() &&
+        d.rowOfEntity(editor.brushes.constFirst().entity)>=0 &&
+        d.firstValue(editor.brushes.constFirst().entity,"classname").toLower()=="worldspawn";
+    const bool reuse = worldOwner && cache && !cache->brushes.isEmpty();
+    const bool plain = reuse || (worldOwner && plainGeometry(editor.brushes));
     if (plain) {
         solids.brushes = editor.brushes;
     } else {
@@ -270,9 +341,7 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
         std::optional<QVector3D> originBrush;
         if (rotating) {
             brushes.removeIf([&](const SceneBrush& b) {
-                const bool origin = std::all_of(b.faces.cbegin(), b.faces.cend(), [](const auto& face) {
-                    return face.texture.compare("ORIGIN", Qt::CaseInsensitive) == 0;
-                });
+                const bool origin = isDoorOrigin(b);
                 if (origin && !originBrush)
                     originBrush = (b.low + b.high) * 0.5f;
                 return origin;
@@ -403,35 +472,19 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
                 high[k] = std::max(high[k], brushes[i].high[k]);
             }
         }
-        const auto size = high - low;
+        const auto motion = doorMotion(d,id,rotating,flags,low,high,originBrush);
+        door.hinge = motion.hinge;
+        door.direction = motion.direction;
+        door.travel = motion.travel;
+        door.twoWay = motion.twoWay;
         if (rotating) {
-            door.hinge = originBrush ? originBrush : mapOrigin(d.firstValue(id, "origin"));
-            if (!door.hinge)
-                door.hinge = (low + high) * 0.5f;
-            const int axis = flags & 64 ? 0 : flags & 128 ? 1 : 2;
-            door.twoWay = axis == 2 && !(flags & 16); // Vertical hinge without the One-way flag.
-            const float angle = number(d.firstValue(id, "distance"), 90);
-            door.direction[axis] = angle < 0 ? -1.f : 1.f;
-            if (flags & 2)
-                door.direction = -door.direction;
-            door.travel = std::abs(angle);
             for (const auto& panel : brushes)
                 for (const auto& face : panel.faces)
                     for (const auto& vertex : face.vertices) {
                         auto radial = vertex - *door.hinge;
-                        radial[axis] = 0;
+                        radial[motion.axis] = 0;
                         door.radius = std::max(door.radius, radial.length());
                     }
-        } else {
-            door.direction = slideDirection(d, id, size);
-            // A cardinal slide must stay parallel to a walker touching the panel.
-            // Trig roundoff at 90 degrees otherwise sweeps the panel into the walker.
-            for (int axis = 0; axis < 3; ++axis)
-                if (std::abs(door.direction[axis]) < std::numeric_limits<float>::epsilon())
-                    door.direction[axis] = 0;
-            const auto n = door.direction;
-            door.travel = std::max(0.f, dot({std::abs(n.x()), std::abs(n.y()), std::abs(n.z())}, size) -
-                                            number(d.firstValue(id, "lip"), 0));
         }
         door.speed = number(d.firstValue(id, "speed"), 100);
         if (door.speed <= 0)
@@ -473,12 +526,7 @@ WalkEntities::WalkEntities(const MapDraft& d, const BrushScene& editor, const QS
     if (reuse) {
         collisionBlocks = cache->blocks;
     } else if (rest.size() >= 128) {
-        collisionBlocks.reserve((rest.size()+blockSize-1)/blockSize);
-        for (qsizetype i=0; i<rest.size(); ++i) {
-            const auto& b = rest.at(i);
-            if (i%blockSize==0) collisionBlocks.push_back({b.low,b.high});
-            else collisionBlocks.back().include({b.low,b.high});
-        }
+        buildBlocks(rest,blockSize,collisionBlocks);
         if (cache && plain && rest.isSharedWith(editor.brushes)) {
             cache->brushes = editor.brushes;
             cache->blocks = collisionBlocks;

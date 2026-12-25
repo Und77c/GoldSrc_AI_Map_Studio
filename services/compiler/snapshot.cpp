@@ -144,9 +144,10 @@ QStringList knownSeedReferences(const BuildSnapshot& snapshot, const SeedResourc
 }
 Result<bool> captureResources(BuildSnapshot& snapshot, const QDir& staging, const MapDocument& map,
                               const QStringList& roots, const FgdCatalog& fgd, QList<Error>& problems,
-                              const QStringList& priorReferences, const QString& pendingModelDirectory) {
+                              const QStringList& priorReferences, const QString& pendingModelDirectory,
+                              const QString& skyDirectory = {}) {
     QList<assets::PackageResource> selected;
-    problems = assets::checkEntityResources(map, roots, fgd, &selected, priorReferences, pendingModelDirectory);
+    problems = assets::checkEntityResources(map, roots, fgd, &selected, priorReferences, pendingModelDirectory, skyDirectory);
     // A failed preflight still retains the MAP, WAD and RAD for inspection.
     if (!problems.isEmpty()) return true;
     snapshot.resources.emplace();
@@ -301,7 +302,8 @@ Result<CapturedInputs> freezeInputs(const Project& p, const std::optional<BuildM
                                    const QDir& workspace, const FgdCatalog& fgd, QList<Error>& problems,
                                    const QString& hullFile, const SeedResourceReferences* seedInputs,
                                    const QString& pendingModelDirectory, const QString& compilerWad,
-                                   const std::optional<QStringList>& diskWadCandidates) {
+                                   const std::optional<QStringList>& diskWadCandidates,
+                                   const QMap<QString, QString>& skyDirectories) {
     QTemporaryDir temp(workspace.filePath(".capture-XXXXXX"));
     if (!temp.isValid())
         return error("Cannot create private snapshot directory", workspace.path());
@@ -396,7 +398,8 @@ Result<CapturedInputs> freezeInputs(const Project& p, const std::optional<BuildM
             return error("Input changed during capture", e["source"].toString());
     }
     auto captured = captureResources(snapshot, staging, map.value(), resourceRoots(p, snapshot), fgd, problems,
-                                     knownSeedReferences(snapshot, seedInputs), pendingModelDirectory);
+                                     knownSeedReferences(snapshot, seedInputs), pendingModelDirectory,
+                                     skyDirectories.value(assets::mapSkyName(map.value()).toLower()));
     if (!captured) return captured.error();
     snapshot.id = snapshotId(snapshot);
     return publishSnapshot(snapshot, map.value(), temp, workspace);

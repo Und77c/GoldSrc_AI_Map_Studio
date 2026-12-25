@@ -1,6 +1,6 @@
 # 对象库局部起伏专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/terrain-local-1221/gams.exe) · [普通缩放截图](../../build_qa/terrain-local-1221/verified.png) · [200% 截图](../../build_qa/terrain-local-1221/highdpi.png) · [操作说明](../manual/objects.md#只让路面的一部分起伏)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-terrain-local-1221) · [普通缩放截图](../../build_qa/terrain-local-1221/verified.png) · [200% 截图](../../build_qa/terrain-local-1221/highdpi.png) · [操作说明](../manual/objects.md#只让路面的一部分起伏)
 
 ## 条件和依据
 

@@ -1,6 +1,6 @@
 # 模组专属实体百科回归
 
-2026-12-19，Windows x64、MSVC 2022、Qt 6 Widgets、Ninja、Release、GoogleTest。起点为 `8d95164`，工作区原有混合框选、二维边界、[上一轮实体百科](entity-guide-goldsrc.md)及对应的测试、文档和资源，均保留。开始时没有已暂存差异。仅在新目录 `build_qa/guide-mods` 构建[测试版](../../build_qa/guide-mods/gams.exe)。
+2026-12-19，Windows x64、MSVC 2022、Qt 6 Widgets、Ninja、Release、GoogleTest。起点为 `8d95164`，工作区原有混合框选、二维边界、[上一轮实体百科](entity-guide-goldsrc.md)及对应的测试、文档和资源，均保留。开始时没有已暂存差异。仅在新目录 `build_qa/guide-mods` 构建[测试版（已清理）](refine-1224.md#archive-guide-mods)。
 
 ## 实测覆盖范围
 

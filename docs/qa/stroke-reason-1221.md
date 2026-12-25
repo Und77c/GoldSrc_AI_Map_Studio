@@ -1,6 +1,6 @@
 # 沿笔画续建失败提示 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/stroke-reason-1221/gams.exe) · [顶视图截图](../../build_qa/stroke-reason-1221/stroke-direction.png) · [构建和测试记录](../../build_qa/stroke-reason-1221/)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-stroke-reason-1221) · [顶视图截图](../../build_qa/stroke-reason-1221/stroke-direction.png) · [构建和测试记录](../../build_qa/stroke-reason-1221/)
 
 ## 实测
 

@@ -35,13 +35,13 @@
 
 ## 测试条件与复现
 
-2026-12-20。基线是 8d95164a8c7c8f0520dab058332994400e5768eb 加本轮开始时的工作区改动。[初始状态](../../build_qa/motion4-1220/initial.txt)包含 78 个修改和 47 个未跟踪文件，没有暂存。保留[差异统计](../../build_qa/motion4-1220/diff.txt)、[修改前源码](../../build_qa/motion4-1220/original)和[原程序哈希](../../build_qa/motion4-1220/baseHash.txt)。本轮用[上次测试程序](../../build_qa/motion3-1220/gams_ui_tests.exe)重新测量基线。按[场景清单](../../build_qa/motion4-1220/scene.csv)核对新生成的 83 个文件，与[上轮](motion-indexed.md)一致。
+2026-12-20。基线是 8d95164a8c7c8f0520dab058332994400e5768eb 加本轮开始时的工作区改动。[初始状态](../../build_qa/motion4-1220/initial.txt)包含 78 个修改和 47 个未跟踪文件，没有暂存。保留[差异统计](../../build_qa/motion4-1220/diff.txt)、[修改前源码](../../build_qa/motion4-1220/original)和[原程序哈希](../../build_qa/motion4-1220/baseHash.txt)。本轮用[上次测试程序（已清理）](refine-1224.md#archive-motion3-1220)重新测量基线。按[场景清单](../../build_qa/motion4-1220/scene.csv)核对新生成的 83 个文件，与[上轮](motion-indexed.md)一致。
 
 Windows x64，Ryzen 5 5600X，RTX 5070，Vulkan 1920 × 1080，MSVC 2022、Qt 6.8.1、CMake Ninja Release。原综合图有 38,818 个固体，多车图有 38,968 个。后者含 16 列三节火车、16 部电梯、16 对重合闪烁板、16 块动画箭头牌和动态水池。模型不限视距，地图视距 32,768，保留过滤、工具透明、大缓存、纹理批处理、动态模型和精灵，关闭整图静态缓存。
 
 每次独立进程预热后走 180 步。t 为步号乘 2°，眼位 (−16 + 40 sin t, 32 sin 2t, 64 + 8 sin t)，偏航 12 sin t 度，俯仰 4 sin 2t 度。模拟时间每步推进 1/30 秒。两版各跑两次，第二次反向排列测试顺序，镜头路线不变。每帧计时含动态更新、绘制和同步回读 8,294,400 字节，排除保存截图和摘要计算。平均 FPS 用 360 除以累计秒数，P95 取第 342 个升序样本，超过 1/60 秒即算慢帧。未测真实地图、游戏、显示器输出、首帧和长期稳定性。
 
-[构建脚本](../../build_qa/motion4-1220/build.cmd)使用独立 build_qa 目录。保留[首次构建](../../build_qa/motion4-1220/build.log)、[依赖重编清单](../../build_qa/motion4-1220/rebuilt.txt)、[渲染器构建](../../build_qa/motion4-1220/rendererBuild.log)、[最终测试构建](../../build_qa/motion4-1220/finalbuild.log)。Qt 部署工具提示缺少 .deps/translations/catalogs.json，未验证 Qt 自带翻译。只构建测试版，未打包。保留[测试版主程序](../../build_qa/motion4-1220/gams.exe)。
+[构建脚本](../../build_qa/motion4-1220/build.cmd)使用独立 build_qa 目录。保留[首次构建](../../build_qa/motion4-1220/build.log)、[依赖重编清单](../../build_qa/motion4-1220/rebuilt.txt)、[渲染器构建](../../build_qa/motion4-1220/rendererBuild.log)、[最终测试构建](../../build_qa/motion4-1220/finalbuild.log)。Qt 部署工具提示缺少 .deps/translations/catalogs.json，未验证 Qt 自带翻译。只构建测试版，未打包。保留[测试版主程序（已清理）](refine-1224.md#archive-motion4-1220)。
 
 [运行脚本](../../build_qa/motion4-1220/bench.py)和[计时核对](../../build_qa/motion4-1220/compare.py)记录了原始命令与断言。以下从项目根目录在新路径复测。复测旧版时改用上轮测试程序和另一个新输出目录。
 

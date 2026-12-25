@@ -147,14 +147,24 @@ QImage EditorMaterials::originalImage(const QString& name) const {
     const int row = find(name);
     return row < 0 ? QImage{} : image(row, 0, true);
 }
+Result<wad::Archive> EditorMaterials::sourceArchive(int index, qint64 budget) const {
+    if (index < 0 || index >= sources.size())
+        return Error{"wad.source", uiText("尚未载入 WAD 纹理包"), {}};
+    const auto& source = sources.at(index);
+    if (source.bytes <= budget)
+        if (const auto* cached = archives.object(index)) return *cached;
+    auto archive = wad::Archive::open(source.path, budget);
+    if (!archive) return archive.error();
+    if (archive.value().sha256() != source.digest)
+        return Error{"wad.changed", uiText("WAD 文件已改动，请刷新资源索引。"), source.path};
+    return archive;
+}
 QImage EditorMaterials::image(int row, int mip, bool original) const {
     const auto& m = rows[row];
-    const auto& s = sources[m.source];
     auto* archive = archives.object(m.source);
     if (!archive) {
-        auto a = wad::Archive::open(s.path);
-        if (!a || a.value().sha256() != s.digest)
-            return {};
+        auto a = sourceArchive(m.source, wad::maxBytes);
+        if (!a) return {};
         archive = new wad::Archive(a.value());
         if (!archives.insert(m.source, archive, archiveCost(*archive)))
             return {};

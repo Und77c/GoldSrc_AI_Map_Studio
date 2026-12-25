@@ -58,7 +58,7 @@ $env:GAMS_ENDURANCE_CYCLES = '1'
 
 ## 回归检查
 
-[161 项相关 GoogleTest](../../build_qa/motion3-1220/regression.xml)全部通过，包含旧版 OpenGL 配置下仍使用 Vulkan、线框切换、F5、模型、精灵、重合面、纹理选择和点选。原有四项禁用，未跑全套。独立的 8,192 MDL 与 32,768 SPR 动画场景分别运行 384 帧。[基线](../../build_qa/motion3-1220/oldEndurance.log)与[新版](../../build_qa/motion3-1220/regression.log)的 12 张画面摘要和 32 次点选结果一致。点选中位数从 2.35 到 2.38 ms，P95 从 2.78 到 2.94 ms，样本有限，未观察到点选提速。见[核对日志](../../build_qa/motion3-1220/verify.log)。[额外 192 帧逐帧对照](../../build_qa/motion3-1220/exact.log)与关闭合批的 Vulkan 路径像素一致。保留[测试版](../../build_qa/motion3-1220/gams.exe)和测试依赖。
+[161 项相关 GoogleTest](../../build_qa/motion3-1220/regression.xml)全部通过，包含旧版 OpenGL 配置下仍使用 Vulkan、线框切换、F5、模型、精灵、重合面、纹理选择和点选。原有四项禁用，未跑全套。独立的 8,192 MDL 与 32,768 SPR 动画场景分别运行 384 帧。[基线](../../build_qa/motion3-1220/oldEndurance.log)与[新版](../../build_qa/motion3-1220/regression.log)的 12 张画面摘要和 32 次点选结果一致。点选中位数从 2.35 到 2.38 ms，P95 从 2.78 到 2.94 ms，样本有限，未观察到点选提速。见[核对日志](../../build_qa/motion3-1220/verify.log)。[额外 192 帧逐帧对照](../../build_qa/motion3-1220/exact.log)与关闭合批的 Vulkan 路径像素一致。保留[测试版（已清理）](refine-1224.md#archive-motion3-1220)和测试依赖。
 
 ## 清理核验
 

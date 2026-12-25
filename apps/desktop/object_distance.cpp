@@ -234,14 +234,6 @@ QString number(double value) {
 }
 } // namespace
 
-std::optional<ObjectDistance> measureObjects(const BrushScene& scene, DistanceKey a, DistanceKey b,
-                                             const DistanceBoxes& boxes) {
-    const auto first = lookup(scene, a, boxes), second = lookup(scene, b, boxes);
-    if (!first || !second || a == b)
-        return {};
-    return distanceBetween(*first, *second);
-}
-
 DistanceTool::DistanceTool(QWidget* parent) : QAction(uiText("测量距离"), parent), readout(new QLabel(parent)) {
     setObjectName("measureDistance");
     setCheckable(true);

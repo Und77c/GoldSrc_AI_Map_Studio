@@ -6,6 +6,7 @@
 #include "entity_library.h"
 #include "map_editor.h"
 #include "door_lesson.h"
+#include "door_motion.h"
 #include "resource_file_dialog.h"
 #include "sky_browser.h"
 #include "sound_browser.h"
@@ -18,6 +19,7 @@
 #include <QHeaderView>
 #include <QGridLayout>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -28,6 +30,7 @@
 #include <QSlider>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
+#include <QTimer>
 #include <QToolButton>
 #include <QtMath>
 #include <cmath>
@@ -331,6 +334,13 @@ class PropertyChoice final : public QComboBox {
 class PropertyDisplay final : public QStyledItemDelegate {
   public:
     PropertyDisplay(const FgdCatalog& schema, const QComboBox& classes) : schema(schema), classes(classes) {}
+    std::function<void(QLineEdit*, const QModelIndex&)> watchValue;
+    QWidget* createEditor(QWidget* parent, const QStyleOptionViewItem& option, const QModelIndex& index) const override {
+        auto* widget = QStyledItemDelegate::createEditor(parent, option, index);
+        if (watchValue && index.column() == 1)
+            if (auto* input = qobject_cast<QLineEdit*>(widget)) watchValue(input, index);
+        return widget;
+    }
     bool smart{true};
     void initStyleOption(QStyleOptionViewItem* option, const QModelIndex& index) const override {
         QStyledItemDelegate::initStyleOption(option, index);
@@ -654,11 +664,16 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         table.setCurrentCell(target.row(), 1);
     };
     auto isSky = [&](const QString& key) { return world && key.compare("skyname", Qt::CaseInsensitive) == 0; };
+    SkyChoice pickedSky;
+    const auto skyFolders = world && editor ? skyDirectories(draft->sourcePath()) : QMap<QString, QString>{};
     auto pickSky = [&](const QPersistentModelIndex& target) {
         const auto roots = resourceRoots(true);
-        const auto name = chooseSkyBox(&dialog, roots, table.item(target.row(), 1)->text());
-        if (name.isEmpty() || !target.isValid()) return;
-        table.item(target.row(), 1)->setText(name);
+        const auto name = table.item(target.row(), 1)->text();
+        const auto folder = name == pickedSky.name ? pickedSky.directory : skyFolders.value(name.toLower());
+        const auto choice = chooseSkyBox(&dialog, roots, {name, folder});
+        if (choice.name.isEmpty() || !target.isValid()) return;
+        pickedSky = choice;
+        table.item(target.row(), 1)->setText(choice.name);
         table.setCurrentCell(target.row(), 1);
         message.clear();
     };
@@ -744,7 +759,9 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         const auto* value = table.item(row, 1);
         const auto* field = key && smart.isChecked() ? catalog.field(classes.currentText(), key->text()) : nullptr;
         if (!value || !field || field->type != "choices" || !(value->flags() & Qt::ItemIsEditable)) {
-            if (table.cellWidget(row, 1)) table.removeCellWidget(row, 1);
+            // During commit cellWidget can be the delegate's live line edit.
+            // Let the view close it or the next cell cannot enter edit mode.
+            if (qobject_cast<QComboBox*>(table.cellWidget(row, 1))) table.removeCellWidget(row, 1);
             return;
         }
         const QPersistentModelIndex target(table.model()->index(row, 1));
@@ -1135,7 +1152,10 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         }
         if (editor && !pickedPath.isEmpty() && current->firstValue(id, "model") == pickedReference)
             editor->rememberPickedAsset(id, pickedReference, pickedPath);
-        if (applied && studio) studio->refreshDraft();
+        const bool skyPicked = editor && !pickedSky.name.isEmpty() &&
+            current->firstValue(id, "skyname").compare(pickedSky.name, Qt::CaseInsensitive) == 0;
+        if (skyPicked) rememberSkyDirectory(current->sourcePath(), pickedSky);
+        if ((applied || skyPicked) && studio) studio->refreshDraft();
         if (editor && !world)
             editor->setEntityHidden(id, !visible.isChecked());
         dialog.accept();
@@ -1146,8 +1166,72 @@ bool PropertyForm::exec(int id, QWidget* parent) {
     const QSize preferred(560, 390 + fieldSource->fontMetrics().height() + fields.spacing()
                                   + extraRows * table.verticalHeader()->defaultSectionSize());
     dialog.resize(preferred.boundedTo(dialog.screen()->availableGeometry().size() - QSize(24, 64)));
+    // The delegate owns uncommitted text. Keep it out of the table so Esc still
+    // cancels one cell and the dialog remains a single undoable edit.
+    const bool previewDoor = editor && (classname.compare("func_door", Qt::CaseInsensitive) == 0 ||
+                                      classname.compare("func_door_rotating", Qt::CaseInsensitive) == 0);
+    QTimer previewTimer;
+    QPointer<QLineEdit> input;
+    QPersistentModelIndex editing;
+    if (previewDoor) {
+        previewTimer.setSingleShot(true);
+        auto schedule = [&previewTimer] {
+            if (!previewTimer.isActive()) previewTimer.start(16);
+        };
+        labels.watchValue = [&, schedule](QLineEdit* line, const QModelIndex& index) {
+            input = line;
+            editing = index;
+            QObject::connect(line, &QLineEdit::textEdited, bindings.get(), schedule);
+        };
+        QObject::connect(&labels, &QAbstractItemDelegate::closeEditor, bindings.get(), [&, schedule](QWidget* widget) {
+            if (widget == input) {
+                input.clear();
+                schedule();
+            }
+        });
+        QObject::connect(&table, &QTableWidget::itemChanged, bindings.get(), schedule);
+        QObject::connect(table.model(), &QAbstractItemModel::rowsRemoved, bindings.get(), schedule);
+        QObject::connect(&classes, &QComboBox::currentTextChanged, bindings.get(), schedule);
+        QObject::connect(&previewTimer, &QTimer::timeout, bindings.get(), [&] {
+            const auto* current = activeDraft();
+            if (!current || current->documentId() != document || current->revision() != revision ||
+                classes.currentText().compare(classname, Qt::CaseInsensitive) != 0) {
+                editor->previewDoorMotion(id, nullptr);
+                return;
+            }
+            bool complete = true;
+            auto field = [&](const QString& key, int components = 1) -> QString {
+                const int row = rowFor(key);
+                if (row < 0) return {};
+                const bool typing = input && editing.isValid() && editing.row() == row;
+                const auto value = typing ? input->text() : table.item(row, 1)->text();
+                if (typing) {
+                    // Keep the last valid position through a lone minus or a partial vector.
+                    const auto parts = value.simplified().split(' ');
+                    if (parts.size() != components) complete = false;
+                    for (const auto& part : parts) {
+                        bool ok;
+                        const float number = part.toFloat(&ok);
+                        if (!ok || !std::isfinite(number)) complete = false;
+                    }
+                }
+                const auto implicit = table.item(row, 0)->data(implicitDefaultRole);
+                return implicit.isValid() && implicit.toString() == value ? QString{} : value;
+            };
+            DoorFields fields;
+            fields.angles = field("angles", 3);
+            fields.angle = field("angle");
+            fields.lip = field("lip");
+            fields.distance = field("distance");
+            fields.origin = field("origin", 3);
+            fields.flags = field("spawnflags").toInt();
+            if (complete) editor->previewDoorMotion(id, &fields);
+        });
+    }
     dialog.exec();
+    previewTimer.stop();
     bindings.reset();
+    if (previewDoor) editor->previewDoorMotion(id, nullptr);
     if (assistant && !fixTip.isHidden()) assistant->sync();
     return applied;
 }

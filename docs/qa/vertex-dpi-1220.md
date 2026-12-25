@@ -1,6 +1,6 @@
 # 高 DPI 顶点编辑与重叠点显示
 
-2026-12-20。基线为 `56a1d5bc7aa667ddca336ad171d9879cbae60e49` 和[本轮开始时的工作区](../../build_qa/vertex-dpi-1220/baseline.txt)，含上一轮顶点优化。47 个已修改、14 个未跟踪文件，暂存区为空。保留 [Windows x64 测试版](../../build_qa/vertex-dpi-1220/gams.exe)。
+2026-12-20。基线为 `56a1d5bc7aa667ddca336ad171d9879cbae60e49` 和[本轮开始时的工作区](../../build_qa/vertex-dpi-1220/baseline.txt)，含上一轮顶点优化。47 个已修改、14 个未跟踪文件，暂存区为空。保留 [Windows x64 测试版（已清理）](refine-1224.md#archive-vertex-dpi-1220)。
 
 ## 复现与修改
 

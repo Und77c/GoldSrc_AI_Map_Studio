@@ -45,7 +45,7 @@
 
 [试跑](../../build_qa/vertex-stress-1220/check-1-8-2D.log)发现全图缩小时多个选中点的深色边框互相覆盖，鼠标所在像素可能为 #332e26。正式单点测试仍要求中心为红色，多点允许中心为边框，但周围横纵各 3 个逻辑像素内必须能找到选中红色。200% 的 [2D 全图](../../build_qa/vertex-stress-1220/stress-2-67-2D.log)两轮均检出 7 个红色像素，[3D 全图](../../build_qa/vertex-stress-1220/stress-2-67-3D.log)两轮均为 0。除表中全图情况外，200% 的 3D 在 [2,048](../../build_qa/vertex-stress-1220/stress-2-16-3D.log) 和 [8,192](../../build_qa/vertex-stress-1220/stress-2-32-3D.log) 个顶点时也各失败两轮。这个问题只针对采样落点附近的可见性，不能据此认定全屏无红点。失败检查已保留。
 
-200% 下另跑[五项顶点对照](../../build_qa/vertex-stress-1220/controls.log)，包括普通重叠选择、缩放、3D 拖动、提交和撤销，均通过。[测试版](../../build_qa/vertex-stress-1220/gams.exe)启动自检通过，目录未发现 OpenGL 模块。未验证真实地图、其他 GPU、自由手势或所有观察角度。MAP 编辑视图不使用编译后 BSP 的 PVS，本轮没有游戏内掉帧视点。
+200% 下另跑[五项顶点对照](../../build_qa/vertex-stress-1220/controls.log)，包括普通重叠选择、缩放、3D 拖动、提交和撤销，均通过。[测试版（已清理）](refine-1224.md#archive-vertex-stress-1220)启动自检通过，目录未发现 OpenGL 模块。未验证真实地图、其他 GPU、自由手势或所有观察角度。MAP 编辑视图不使用编译后 BSP 的 PVS，本轮没有游戏内掉帧视点。
 
 ## 复现
 

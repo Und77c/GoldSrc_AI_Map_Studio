@@ -2,7 +2,7 @@
 
 ## 实测
 
-在提交 `3c8c9b9` 加已有工作区改动上验证。Windows 10 Pro 19045 x64、系统深色、Qt 6.8.1 Widgets、MSVC 2022 19.44、C++20、Ninja Release、GoogleTest 1.15.2。使用隔离设置、合成空白草稿、临时副本与仓库固定样例。测试窗口与主程序共用 MapWorkspace。保留[测试版](../../build_qa/titlebar-theme-1223/gams.exe)，SHA256 为 `AB501D8977C5087D0C91AEB15D32CD7ACAED4BAB4C3830CA06409CF3F7457369`。
+在提交 `3c8c9b9` 加已有工作区改动上验证。Windows 10 Pro 19045 x64、系统深色、Qt 6.8.1 Widgets、MSVC 2022 19.44、C++20、Ninja Release、GoogleTest 1.15.2。使用隔离设置、合成空白草稿、临时副本与仓库固定样例。测试窗口与主程序共用 MapWorkspace。保留[测试版（已清理）](refine-1224.md#archive-titlebar-theme-1223)，SHA256 为 `AB501D8977C5087D0C91AEB15D32CD7ACAED4BAB4C3830CA06409CF3F7457369`。
 
 - [修复前日志](../../build_qa/titlebar-theme-1223/before/tests.log)和[欢迎页](../../build_qa/titlebar-theme-1223/before/welcome.png)显示深色菜单上方仍是白色。欢迎页也没有读取已保存的浅色设置。
 - [仅设置原生颜色](../../build_qa/titlebar-theme-1223/dwm/tests.log)后，欢迎页变黑，但切回浅色仍是[黑色标题栏](../../build_qa/titlebar-theme-1223/dwm/light.png)。[刷新非客户区](../../build_qa/titlebar-theme-1223/refresh/tests.log)后通过。将刷新缩减为只重绘当前激活状态时，[最大化窗口切换主题](../../build_qa/titlebar-theme-1223/maximized/tests.log)仍残留旧颜色。因此保留两次非客户区绘制，不移动键盘焦点。

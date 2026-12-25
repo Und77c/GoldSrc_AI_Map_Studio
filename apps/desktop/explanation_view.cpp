@@ -11,9 +11,9 @@
 #include <QVBoxLayout>
 
 namespace gams {
-ExplanationDialog::ExplanationDialog(MapDraft& draft, const QList<int>& selection, QWidget* parent,
-                                     inspector::Inputs inputs)
-    : QDialog(parent), broker_(draft, selection, 120000, inputs) {
+ExplanationDialog::ExplanationDialog(MapDraft& draft, const QList<int>& selection, const inspector::Evidence& report,
+                                     QWidget* parent, inspector::Inputs inputs)
+    : QDialog(parent) {
     setObjectName("explanationDialog");
     setWindowTitle(uiText("诊断解释 · 只读排查建议"));
     resize(1000, 800);
@@ -26,12 +26,7 @@ ExplanationDialog::ExplanationDialog(MapDraft& draft, const QList<int>& selectio
         layout->addWidget(label);
         return label;
     };
-    auto evidence = broker_.sharedEvidence();
-    if (evidence.isEmpty()) {
-        const auto localEvidence = inspector::inspect(draft, selection, inputs);
-        if (localEvidence)
-            evidence = localEvidence.value().json();
-    }
+    const auto evidence = report.json();
     const auto guidance = ai::ruleGuidance(evidence);
     note(uiText("本地规则说明 · 草稿 r%1 · 资源索引：%2\n这些说明不修改地图或构建结论。选中问题查看解释，Ctrl "
                  "可多选。")
@@ -63,11 +58,8 @@ ExplanationDialog::ExplanationDialog(MapDraft& draft, const QList<int>& selectio
     guide->setObjectName("explainGuide");
     guide->setReadOnly(true);
     layout->addWidget(guide, 1);
-    auto* status =
-        note(broker_.valid() ? (guidance.isEmpty() ? uiText("选区没有本地诊断。这不代表已经验证玩法或所有资源。")
-                                                   : uiText("双击问题可定位字段。"))
-                             : broker_.problem(),
-             "explainStatus");
+    auto* status = note(guidance.isEmpty() ? uiText("选区没有本地诊断。这不代表已经验证玩法或所有资源。")
+                                           : uiText("双击问题可定位字段。"), "explainStatus");
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     auto* locate = buttons->addButton(uiText("定位当前字段"), QDialogButtonBox::ActionRole);
     locate->setObjectName("explainLocate");
@@ -104,10 +96,13 @@ ExplanationDialog::ExplanationDialog(MapDraft& draft, const QList<int>& selectio
     };
     connect(findings, &QTableWidget::itemSelectionChanged, this, details);
     connect(findings, &QTableWidget::currentCellChanged, this, details);
-    auto navigate = [=, &draft, this] {
-        if (draft.documentId().toString(QUuid::WithoutBraces) != evidence.value("documentId").toString() ||
-            QString::number(draft.revision()) != evidence.value("revision").toString() ||
-            draft.document().sha256() != evidence.value("inputHash").toString()) {
+    const auto current = [&draft, evidence] {
+        return draft.documentId().toString(QUuid::WithoutBraces) == evidence.value("documentId").toString() &&
+               QString::number(draft.revision()) == evidence.value("revision").toString() &&
+               draft.document().sha256() == evidence.value("inputHash").toString();
+    };
+    auto navigate = [=, this] {
+        if (!current()) {
             status->setText(uiText("草稿已经变化。这是旧快照的说明，请重新检查后再定位。"));
             return;
         }
@@ -123,9 +118,7 @@ ExplanationDialog::ExplanationDialog(MapDraft& draft, const QList<int>& selectio
     connect(repair, &QPushButton::clicked, this, [=, &draft, this] {
         if (findings->currentRow() < 0)
             return;
-        if (draft.documentId().toString(QUuid::WithoutBraces) != evidence.value("documentId").toString() ||
-            QString::number(draft.revision()) != evidence.value("revision").toString() ||
-            draft.document().sha256() != evidence.value("inputHash").toString()) {
+        if (!current()) {
             status->setText(uiText("草稿已经变化，请重新检查后准备修复。"));
             return;
         }
@@ -142,9 +135,7 @@ ExplanationDialog::ExplanationDialog(MapDraft& draft, const QList<int>& selectio
         const auto targets = ids();
         if (targets.size() < 2 || targets.size() > 16)
             return;
-        if (draft.documentId().toString(QUuid::WithoutBraces) != evidence.value("documentId").toString() ||
-            QString::number(draft.revision()) != evidence.value("revision").toString() ||
-            draft.document().sha256() != evidence.value("inputHash").toString()) {
+        if (!current()) {
             status->setText(uiText("草稿已经变化，请重新检查后准备批量修复。"));
             return;
         }
@@ -156,14 +147,8 @@ ExplanationDialog::ExplanationDialog(MapDraft& draft, const QList<int>& selectio
         }
     });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
-    connect(this, &QDialog::finished, this, [this] {
-        broker_.revoke();
-    });
     if (!guidance.isEmpty())
         findings->setCurrentCell(0, 0);
     details();
-}
-ExplanationDialog::~ExplanationDialog() {
-    broker_.revoke();
 }
 } // namespace gams

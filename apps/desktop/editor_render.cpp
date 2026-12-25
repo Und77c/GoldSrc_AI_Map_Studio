@@ -769,6 +769,30 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                         !camera.surfacePreview && selectionDelta.isNull() && lens > 0;
     const auto sampleRay = narrow ? f + r*((.5f-centerX)/lens) + up*((centerY-.5f)/lens) : QVector3D{};
     const auto sampleEnd = camera.farClip > 0 ? camera.farClip : std::numeric_limits<float>::max();
+    std::vector<quint8> missedMarkers;
+    if (samplePoint && narrow && style!=RenderStyle::Wireframe) {
+        // The one-pixel ID image is already clear. When no marker can
+        // cover this pixel there is no reason to rasterize its occluders.
+        // Keep animated geometry, sprites and directional arrows exact.
+        const auto possible = [&](const ScenePoint& point) {
+            if ((!point.forward.isNull() && point.isTeleportDestination()) ||
+                (camera.models && (camera.models->sprite(point.entity) || camera.models->get(point.entity))))
+                return true;
+            const auto* box = camera.models ? camera.models->marker(point.entity) : nullptr;
+            const auto center = point.position + (box ? box->center : QVector3D{});
+            const auto half = box ? box->half : QVector3D(pointCubeHalfSize,pointCubeHalfSize,pointCubeHalfSize);
+            return ViewBounds{center-half,center+half}.ray(camera.eye,sampleRay,std::numeric_limits<float>::max());
+        };
+        const auto first=std::find_if(scene.points.cbegin(),scene.points.cend(),possible);
+        if (first==scene.points.cend()) return image;
+        // A hit on one lamp must not cause every other marker to be drawn.
+        // Preserve the document order of all potential hits and leave model
+        // and sprite tests independent of this marker-only rejection mask.
+        missedMarkers.resize(scene.points.size());
+        std::fill_n(missedMarkers.begin(),first-scene.points.cbegin(),quint8(1));
+        for (auto it=first+1;it!=scene.points.cend();++it)
+            missedMarkers[it-scene.points.cbegin()]=!possible(*it);
+    }
     ModelPickRay modelRay(camera.eye,sampleRay,camera.modelSeconds);
     // Allow a pixel around the viewport for wireframe strokes.
     const float horizontal = (viewport.width() * .5f + 1) / lens;
@@ -992,11 +1016,15 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         }
         if (highlightSelection && !selectedFaces) gpu->stationaryHighlight(selection,entity,brush);
     }
-    const bool liveTerrain = vulkan && pass==WalkGpu::BrushPass::Stream && style==RenderStyle::Textured &&
+    const bool streamWorld = vulkan && pass==WalkGpu::BrushPass::Stream && style==RenderStyle::Textured &&
         camera.largeCache && camera.batchTextures && scene.brushes.size()>=1024 &&
         !camera.lighting && !camera.dynamicSky && !camera.gridStep && !camera.uvGrid && !hiddenGroups &&
         !camera.surfacePreview && !camera.previewBrush && !selectedFaces && selectionDelta.isNull() &&
-        selection.isEmpty() && brush<0 &&
+        selection.isEmpty() && brush<0;
+    const auto groups = streamWorld && camera.animationFrame<0 && camera.cacheStaticBrushes &&
+        camera.spatialCulling && scene.brushes.size()>=32768 && !gpu->bspMarkers() && !hit && !samplePoint
+        ? gpu->streamGroups(scene) : std::span<const WalkGpu::StreamGroup>{};
+    const bool liveTerrain = streamWorld && groups.empty() &&
         (camera.animationFrame>=0 || std::any_of(scene.brushes.cbegin(),scene.brushes.cend(),
                                                  [](const auto& b){return b.entity!=0;})) &&
         gpu->prepareLiveTerrain(scene,camera,textures);
@@ -2124,7 +2152,12 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     // brush on the render thread in its original position among opaque faces.
     auto streamSelection = [&] {
         const auto n = scene.brushes.size();
-        if (!vulkan || pass!=WalkGpu::BrushPass::Stream || selection.size()<2048 || n<2048 ||
+        // During live translation the full visible scene is streamed even
+        // for a small selection. Split the scan by scene size in that case.
+        const bool liveSelection = !camera.cacheStaticBrushes && selection.size()>=2 && n>=4096;
+        const bool upload = worldSpace && rangeSelection && n>=4096 && !densePaint;
+        if (!vulkan || (!upload && (pass!=WalkGpu::BrushPass::Stream || (!liveSelection && selection.size()<2048))) ||
+            n<2048 ||
             gpuWire || camera.lighting || camera.surfacePreview || selectedFaces || camera.previewBrush ||
             !selectionDelta.isNull() || QThread::idealThreadCount()<4 ||
             (style!=RenderStyle::Textured && style!=RenderStyle::Shaded && style!=RenderStyle::Flat))
@@ -2145,7 +2178,8 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                 for (auto i=first+count*lane/maxScanBands; i<end; ++i) {
                     const auto& solid = scene.brushes[i];
                     const auto faces = q.faces.size(), vertices = q.vertices.size();
-                    bool replay = opacity(solid)!=255 || vertices>=65536;
+                    bool replay = opacity(solid)!=255 || vertices>=65536 ||
+                                  (upload && camera.entityOpacity && solid.hasAnimatedOpacity());
                     if (!replay) processBrush(q,solid,255,-1,nullptr,&replay);
                     if (replay) {
                         // A tool face may follow ordinary faces of this solid.
@@ -2163,7 +2197,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                         const auto& face = q.faces[next++];
                         gpu->faceSpan(std::span(q.vertices).subspan(face.first,face.count),face.key,
                                       face.texture,face.color,face.shade,nullptr,
-                                      face.selected ? SelectionTint::Object : SelectionTint::None,face.sky);
+                                      !upload && face.selected ? SelectionTint::Object : SelectionTint::None,face.sky);
                     }
                 };
                 for (auto [offset,index] : lane.gaps) {
@@ -2276,6 +2310,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             else markSubmitted(point);
         };
         for (const auto& point : scene.points) {
+            if (!missedMarkers.empty() && missedMarkers[&point-scene.points.constData()]) continue;
             if (!rejected.empty() && rejected[&point-scene.points.constData()]) continue;
             if (!parallelLayers && onGpu(point)) continue;
             const int alpha = opacity(point);
@@ -2362,6 +2397,9 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     std::optional<QaSpan> collect;
     if (gpu && QaPaint::current) collect.emplace(&QaPaint::geometryMs,"brush_geometry");
 #endif
+    const bool denseMap = worldSpace && vulkan && camera.largeCache && camera.cacheDenseWorld &&
+        !gpu->bspMarkers() && !selectedFaces && !camera.surfacePreview && !hit && !samplePoint &&
+        brush < 0 && selection.isEmpty() && (style==RenderStyle::Textured || style==RenderStyle::Shaded);
     if (pass == WalkGpu::BrushPass::Reuse) {
         if (const auto changed = gpu->changedWorldBrushes(); !changed.empty()) {
             worldSpace = true;
@@ -2369,7 +2407,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             worldSpace = false;
         }
         for (auto i : gpu->compositedBrushes()) submitBrush(scene.brushes[i]);
-    } else if (worldSpace && (residentLighting || ((densePaint || (rangeSelection && !selectedFaces && selection.size()>=2048)) && !gpuWire && !camera.lighting &&
+    } else if (worldSpace && (residentLighting || ((denseMap || densePaint || (rangeSelection && !selectedFaces && selection.size()>=2048)) && !gpuWire && !camera.lighting &&
                (style==RenderStyle::Shaded || style==RenderStyle::Textured ||
                 style==RenderStyle::Flat || smoothing || grid) &&
                !hiddenGroups && (densePaint || !camera.dynamicSky) &&
@@ -2385,7 +2423,9 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         const bool useTexture = residentLighting || style==RenderStyle::Textured || style==RenderStyle::Shaded;
         const auto& uploadWorld = densePaint ? std::as_const(paintWorld) : scene;
         const auto& uploadTextures = densePaint ? std::as_const(paintTextures) : textures;
-        for (const auto& solid : uploadWorld.brushes) {
+        const bool packed = denseMap && !densePaint && gpu->packLargeOpaqueWorld(stop);
+        if (stop.stop_requested()) return {};
+        if (!packed) for (const auto& solid : uploadWorld.brushes) {
             if (stop.stop_requested()) return {};
             const auto base = style==RenderStyle::Flat
                 ? QColor::fromHsv(int((201u+43u*solid.entity+137u*solid.index)%360u),177,215).rgb()
@@ -2417,11 +2457,21 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                               color,light,nullptr,SelectionTint::None,sky);
             }
         }
-        if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE")) qInfo("selection opaque upload");
+        if (qEnvironmentVariableIsSet("GAMS_LOAD_TRACE")) qInfo("static opaque upload");
     } else if (narrow && pickIndex && pickIndex->canSample(scene.brushes)) {
         std::vector<int> candidates;
         pickIndex->query(camera.eye,sampleRay,sampleEnd,candidates);
         for (int i : candidates) submitBrush(scene.brushes.at(i));
+    } else if (!groups.empty()) {
+        qsizetype first = 0;
+        for (const auto& group : groups) {
+            if (stop.stop_requested()) return {};
+            const auto center = (group.low+group.high)*.5f-camera.eye;
+            const auto half = (group.high-group.low)*.5f+QVector3D(.25f,.25f,.25f);
+            if (!outsideView(center,half))
+                for (auto i=first;i<group.end;++i) submitBrush(scene.brushes.at(i));
+            first = group.end;
+        }
     } else if (!parallelWalk() && !streamSelection()) {
         for (const auto& solid : scene.brushes) {
             if (stop.stop_requested()) return {};

@@ -2,7 +2,7 @@
 
 ## 范围
 
-在原有工作区 56a1d5b 上保留既有改动，使用独立 [测试版](../../build_qa/map-wad-1221/gams.exe)。Windows x64，MSVC 19.44.35228，Qt 6.8.1，CMake Ninja Release，GoogleTest 1.15.2。仅使用项目测试样例和临时合成数据。日志中的 TMP 和 TEMP 在本轮构建目录内。
+在原有工作区 56a1d5b 上保留既有改动，使用独立 [测试版（已清理）](refine-1224.md#archive-map-wad-1221)。Windows x64，MSVC 19.44.35228，Qt 6.8.1，CMake Ninja Release，GoogleTest 1.15.2。仅使用项目测试样例和临时合成数据。日志中的 TMP 和 TEMP 在本轮构建目录内。
 
 ## 实测
 

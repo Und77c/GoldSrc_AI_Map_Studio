@@ -34,7 +34,7 @@ cmake --build $b -j 6 --target gams gams_ui_tests
 
 [配置](../../build_qa/bsp-kit/config.log)后，在构建期间更改了 BSP 窗口的构造参数，导致[首次链接](../../build_qa/bsp-kit/build.log)失败。一次[增量构建](../../build_qa/bsp-kit/integrate.log)混用了不同时间编译的窗口定义。[首轮原生测试](../../build_qa/bsp-kit/initial/tests.log)出现访问异常并中止，[隔离剪贴板测试](../../build_qa/bsp-kit/copy1/tests.log)也出现异常。依据编译包含记录，按最终头文件重新编译涉及该窗口的全部 56 个编译单元，见[重编记录](../../build_qa/bsp-kit/aligned.log)。
 
-重编后[原生窗口](../../build_qa/bsp-kit/review/tests.log) 12 项和[隔离剪贴板](../../build_qa/bsp-kit/copy2/tests.log) 5 项全部通过。补充卡片右键保存成功、剪贴板内容不变的断言并更新各语言手册后[最终构建](../../build_qa/bsp-kit/verified.log)。[测试版](../../build_qa/bsp-kit/gams.exe) SHA256 为 `1B1F3AD068D2E461F516B4AEEF91226BC928250A33147839D246917569B12A12`。
+重编后[原生窗口](../../build_qa/bsp-kit/review/tests.log) 12 项和[隔离剪贴板](../../build_qa/bsp-kit/copy2/tests.log) 5 项全部通过。补充卡片右键保存成功、剪贴板内容不变的断言并更新各语言手册后[最终构建](../../build_qa/bsp-kit/verified.log)。[测试版（已清理）](refine-1224.md#archive-bsp-kit) SHA256 为 `1B1F3AD068D2E461F516B4AEEF91226BC928250A33147839D246917569B12A12`。
 
 ## 最终实测
 

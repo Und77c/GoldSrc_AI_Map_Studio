@@ -54,12 +54,22 @@ class ShadowScene final : public VulkanShadows {
     const vr::Device& device;
     vr::CommandPool pool{nullptr};
     Acceleration bottom, top;
-    Buffer queryBuffer;
     vr::DescriptorSetLayout setLayout{nullptr};
     vr::PipelineLayout layout{nullptr};
     vr::Pipeline pipeline{nullptr};
     vr::DescriptorPool descriptorPool{nullptr};
-    vr::DescriptorSet descriptors{nullptr};
+    struct Slot {
+        Buffer storage;
+        void* mapped{};
+        vr::DescriptorSet descriptors{nullptr};
+        vr::CommandBuffer command{nullptr};
+        vr::Fence done{nullptr};
+        uint32_t recorded{};
+        bool pending{};
+        ~Slot() { if (mapped) storage.memory.unmapMemory(); }
+    };
+    std::array<Slot,2> slots_;
+    size_t head{}, pending{};
     std::vector<bool> skyTriangles;
 
     Buffer allocate(vk::DeviceSize size, vk::BufferUsageFlags usage, vk::MemoryPropertyFlags flags,
@@ -104,8 +114,10 @@ class ShadowScene final : public VulkanShadows {
         cmd.end();
         vk::SubmitInfo info;
         info.setCommandBuffers(*cmd);
-        runtime->queue.submit(info);
-        runtime->queue.waitIdle();
+        auto done = device.createFence({});
+        runtime->queue.submit(info,*done);
+        if (device.waitForFences(*done,true,UINT64_MAX)!=vk::Result::eSuccess)
+            throw std::runtime_error("Acceleration structure build incomplete");
     }
     Acceleration build(vk::AccelerationStructureTypeKHR type, const vk::AccelerationStructureGeometryKHR& geometry,
                        uint32_t count) {
@@ -139,8 +151,12 @@ class ShadowScene final : public VulkanShadows {
     explicit ShadowScene(std::shared_ptr<VulkanRayDevice> source)
         : runtime(std::move(source)), device(runtime->device) {}
     bool initialize(const QList<SceneBrush>& brushes) {
-        pool = device.createCommandPool({vk::CommandPoolCreateFlagBits::eTransient, runtime->family});
+        pool = device.createCommandPool({vk::CommandPoolCreateFlagBits::eResetCommandBuffer, runtime->family});
         std::vector<QVector3D> vertices;
+        size_t trianglesHint = 0;
+        for (const auto& brush : brushes) trianglesHint += brush.faces.size()*2;
+        vertices.reserve(trianglesHint*3);
+        skyTriangles.reserve(trianglesHint);
         for (const auto& brush : brushes)
             for (const auto& face : brush.faces)
                 for (qsizetype i = 2; i < face.vertices.size(); ++i) {
@@ -164,9 +180,6 @@ class ShadowScene final : public VulkanShadows {
         geometry.setGeometryType(vk::GeometryTypeKHR::eInstances);
         geometry.geometry.instances = vk::AccelerationStructureGeometryInstancesDataKHR(false, address(instances));
         top = build(vk::AccelerationStructureTypeKHR::eTopLevel, geometry, 1);
-        // Unlike the geometry uploads this buffer is also read by the CPU after every dispatch.
-        queryBuffer = allocate(batchCapacity * sizeof(ShadowRay), Usage::eStorageBuffer,
-                               Memory::eHostVisible | Memory::eHostCoherent, Memory::eHostCached);
 
         const auto stage = vk::ShaderStageFlagBits::eCompute;
         const std::array bindings{vk::DescriptorSetLayoutBinding(0, vk::DescriptorType::eAccelerationStructureKHR, 1, stage),
@@ -180,43 +193,88 @@ class ShadowScene final : public VulkanShadows {
         if (bytes.isEmpty() || bytes.size() % 4) return false;
         auto module = device.createShaderModule({{}, size_t(bytes.size()), reinterpret_cast<const uint32_t*>(bytes.constData())});
         pipeline = device.createComputePipeline(nullptr, {{}, {{}, stage, *module, "main"}, *layout});
-        const std::array sizes{vk::DescriptorPoolSize(bindings[0].descriptorType, 1),
-                               vk::DescriptorPoolSize(bindings[1].descriptorType, 1)};
-        descriptorPool = device.createDescriptorPool({vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, 1, sizes});
-        descriptors = std::move(device.allocateDescriptorSets({*descriptorPool, *setLayout}).front());
-        vk::WriteDescriptorSetAccelerationStructureKHR sceneBinding(*top.structure);
-        vk::DescriptorBufferInfo data(*queryBuffer.buffer, 0, VK_WHOLE_SIZE);
-        std::array writes{vk::WriteDescriptorSet(*descriptors, 0, 0, 1, bindings[0].descriptorType),
-                          vk::WriteDescriptorSet(*descriptors, 1, 0, 1, bindings[1].descriptorType, nullptr, &data)};
-        writes[0].pNext = &sceneBinding;
-        device.updateDescriptorSets(writes, {});
+        const auto count = uint32_t(slots_.size());
+        const std::array sizes{vk::DescriptorPoolSize(bindings[0].descriptorType, count),
+                               vk::DescriptorPoolSize(bindings[1].descriptorType, count)};
+        descriptorPool = device.createDescriptorPool({vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, count, sizes});
+        for (auto& slot : slots_) {
+            constexpr auto capacity = batchCapacity * sizeof(ShadowRay);
+            slot.storage = allocate(capacity, Usage::eStorageBuffer,
+                                    Memory::eHostVisible | Memory::eHostCoherent, Memory::eHostCached);
+            slot.mapped = slot.storage.memory.mapMemory(0,capacity);
+            slot.command = std::move(device.allocateCommandBuffers({*pool, vk::CommandBufferLevel::ePrimary, 1}).front());
+            slot.done = device.createFence({});
+            slot.descriptors = std::move(device.allocateDescriptorSets({*descriptorPool, *setLayout}).front());
+            vk::WriteDescriptorSetAccelerationStructureKHR sceneBinding(*top.structure);
+            vk::DescriptorBufferInfo data(*slot.storage.buffer, 0, VK_WHOLE_SIZE);
+            std::array writes{vk::WriteDescriptorSet(*slot.descriptors, 0, 0, 1, bindings[0].descriptorType),
+                              vk::WriteDescriptorSet(*slot.descriptors, 1, 0, 1, bindings[1].descriptorType, nullptr, &data)};
+            writes[0].pNext = &sceneBinding;
+            device.updateDescriptorSets(writes, {});
+        }
         return true;
     }
     bool sky(int triangle) const override {
         return triangle >= 0 && size_t(triangle) < skyTriangles.size() && skyTriangles[triangle];
     }
-    bool trace(std::span<ShadowRay> rays) override {
-        if (rays.empty()) return true;
-        if (rays.size() > batchCapacity) return false;
+    ~ShadowScene() override {
+        for (auto& slot : slots_) {
+            if (!slot.pending) continue;
+            try { (void)device.waitForFences(*slot.done,true,UINT64_MAX); }
+            catch (const std::exception& e) { qWarning() << "Vulkan shadow teardown:" << e.what(); }
+        }
+    }
+    bool enqueue(std::span<const ShadowRay> rays) override {
+        if (rays.empty() || rays.size()>batchCapacity || pending==slots_.size()) return false;
+        auto& slot = slots_[(head+pending)%slots_.size()];
         try {
             const auto count = uint32_t(rays.size());
-            std::memcpy(queryBuffer.memory.mapMemory(0, rays.size_bytes()), rays.data(), rays.size_bytes());
-            queryBuffer.memory.unmapMemory();
-            submit([&](const auto& cmd) {
+            std::memcpy(slot.mapped,rays.data(),rays.size_bytes());
+            auto& cmd = slot.command;
+            // Full batches reuse the same executable commands. The coherent
+            // storage is rewritten only after the slot's fence is signaled.
+            if (count!=slot.recorded) {
+                slot.recorded = 0;
+                cmd.reset();
+                cmd.begin({});
                 cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
-                cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *layout, 0, *descriptors, {});
-                cmd.template pushConstants<uint32_t>(*layout, vk::ShaderStageFlagBits::eCompute, 0, count);
+                cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *layout, 0, *slot.descriptors, {});
+                cmd.pushConstants<uint32_t>(*layout, vk::ShaderStageFlagBits::eCompute, 0, count);
                 cmd.dispatch((count + 63) / 64, 1, 1);
                 const vk::MemoryBarrier read(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eHostRead);
                 cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, read, {}, {});
-            });
-            std::memcpy(rays.data(), queryBuffer.memory.mapMemory(0, rays.size_bytes()), rays.size_bytes());
-            queryBuffer.memory.unmapMemory();
+                cmd.end();
+                slot.recorded = count;
+            }
+            vk::SubmitInfo info;
+            info.setCommandBuffers(*cmd);
+            device.resetFences(*slot.done);
+            runtime->queue.submit(info,*slot.done);
+            slot.pending = true;
+            ++pending;
             return true;
         } catch (const std::exception& e) {
-            qWarning() << "Vulkan shadow queries:" << e.what();
+            qWarning() << "Vulkan shadow submit:" << e.what();
             return false;
         }
+    }
+    bool collect(std::span<ShadowRay> rays) override {
+        auto& slot = slots_[head];
+        if (!pending || rays.size()!=slot.recorded) return false;
+        try {
+            if (device.waitForFences(*slot.done,true,UINT64_MAX)!=vk::Result::eSuccess) return false;
+            std::memcpy(rays.data(),slot.mapped,rays.size_bytes());
+            slot.pending = false;
+            head = (head+1)%slots_.size();
+            --pending;
+            return true;
+        } catch (const std::exception& e) {
+            qWarning() << "Vulkan shadow readback:" << e.what();
+            return false;
+        }
+    }
+    bool trace(std::span<ShadowRay> rays) override {
+        return rays.empty() || (!pending && enqueue(rays) && collect(rays));
     }
 };
 }

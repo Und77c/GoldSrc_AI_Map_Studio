@@ -1,6 +1,6 @@
 # Vulkan 大选区遮罩驻留和纹理替换专项
 
-2026-12-22，基于 `3c8c9b9` 与当前工作区已有修改。仅生成 [Windows x64 测试版](../../build_qa/paint-gpu-1222/gams.exe)，没有改动正式程序或发布包。对照[上一版报告](paint-fast-1222.md)和[上一版汇总](../../build_qa/paint-fast-1222/summary.txt)。
+2026-12-22，基于 `3c8c9b9` 与当前工作区已有修改。仅生成 [Windows x64 测试版（已清理）](refine-1224.md#archive-paint-gpu-1222)，没有改动正式程序或发布包。对照[上一版报告](paint-fast-1222.md)和[上一版汇总](../../build_qa/paint-fast-1222/summary.txt)。
 
 ## 视口和显卡传输
 

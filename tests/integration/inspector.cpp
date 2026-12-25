@@ -70,7 +70,8 @@ TEST(InspectorDesktop, AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
     ASSERT_TRUE(studio && assets);
     ASSERT_TRUE(studio->openMap(root + "beacon.map"));
     const auto sourceHash = hashFile(root + "beacon.map").value();
-    window.findChild<QAction*>("open_assetManager")->trigger();
+    window.findChild<QAction*>("open_resourceBrowser")->trigger();
+    window.findChild<QTabWidget*>("resourceTabs")->setCurrentWidget(assets);
     ASSERT_TRUE(QTest::qWaitFor([&] { return assets->evidence().has_value(); }, 10000));
     ASSERT_TRUE(studio->assetEvidence);
     auto snapshot = studio->assetEvidence();
@@ -79,7 +80,8 @@ TEST(InspectorDesktop, AssetManagerSnapshotFollowsDraftRefreshAndProjectIdentity
     ASSERT_TRUE(evidence);
     EXPECT_EQ(evidence.value().resources[0].toObject().value("status"), "Resolved");
     EXPECT_EQ(evidence.value().resources[1].toObject().value("status"), "Missing");
-    window.findChild<QAction*>("open_mapStudio")->trigger();
+    window.findChild<QAction*>("open_entityManager")->trigger();
+    window.findChild<QTabWidget*>("entityManager")->setCurrentIndex(1);
     auto* tree = studio->findChild<QTreeWidget*>("mapEntityTree");
     ASSERT_TRUE(tree);
     tree->clearSelection();

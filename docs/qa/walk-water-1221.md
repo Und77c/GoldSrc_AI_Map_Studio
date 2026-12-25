@@ -2,7 +2,7 @@
 
 ## 体验路线
 
-用本轮 [Windows x64 测试版](../../build_qa/walk-water-1221/gams.exe) 打开[泳池工程](../../tests/fixtures/room/walk-water.gams)。固定的[合成 MAP](../../tests/fixtures/room/walk-water.map) 和[泳池 WAD](../../tests/fixtures/wad/pool.wad) 仅用于预览测试。
+用本轮 [Windows x64 测试版（已清理）](refine-1224.md#archive-walk-water-1221) 打开[泳池工程](../../tests/fixtures/room/walk-water.gams)。固定的[合成 MAP](../../tests/fixtures/room/walk-water.map) 和[泳池 WAD](../../tests/fixtures/wad/pool.wad) 仅用于预览测试。
 
 1. F5 自动传送到水里。按 Ctrl 潜至[池底](../../build_qa/walk-water-1221/finalroute/dive.png)，伤害区会扣血。
 2. 按住 W 和空格游上对岸，经过治疗区，停在[关闭的栅门](../../build_qa/walk-water-1221/finalroute/bank.png)前。

@@ -57,4 +57,4 @@ $env:PATH = "$PWD/.deps/bin;$env:PATH"
 
 ## 清理
 
-保留[测试版](../../build_qa/solid-overlap/gams.exe)、测试程序和依赖、样图、WAD、日志与测量结果。按[文件清单](../../build_qa/solid-overlap/cleanup.csv)核对实际路径及大小后移除 460 个编译中间文件和缓存，文件长度合计 539,854,175 字节（514.85 MiB）。清理后使用 QA 目录自带运行依赖[复核三项通过](../../build_qa/solid-overlap/clean.xml)。
+保留[测试版（已清理）](refine-1224.md#archive-solid-overlap)、测试程序和依赖、样图、WAD、日志与测量结果。按[文件清单](../../build_qa/solid-overlap/cleanup.csv)核对实际路径及大小后移除 460 个编译中间文件和缓存，文件长度合计 539,854,175 字节（514.85 MiB）。清理后使用 QA 目录自带运行依赖[复核三项通过](../../build_qa/solid-overlap/clean.xml)。

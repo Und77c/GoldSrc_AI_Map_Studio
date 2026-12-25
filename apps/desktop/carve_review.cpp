@@ -56,7 +56,7 @@ QString CarveMetrics::warning() const {
 }
 
 CarveReview::CarveReview(MapEditor& e) : QObject(&e), editor(e) {
-    panel = new QFrame(e.questions->widget());
+    panel = new QFrame(e.questions->mainPage());
     panel->setObjectName("carveReviewPanel");
     auto* layout = new QVBoxLayout(panel);
     layout->setContentsMargins(6,4,6,4);
@@ -90,7 +90,7 @@ CarveReview::CarveReview(MapEditor& e) : QObject(&e), editor(e) {
             editor.updateViews();
         }
     });
-    static_cast<QVBoxLayout*>(e.questions->widget()->layout())->insertWidget(0,panel);
+    static_cast<QVBoxLayout*>(e.questions->mainPage()->layout())->insertWidget(0,panel);
     reset();
 }
 

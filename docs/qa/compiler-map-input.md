@@ -28,7 +28,7 @@
 
 [初次回归日志](../../build_qa/compile-map/regression.log)与桌面构建并行。141 项通过，5 项跳过，2 项失败。分块测试第二轮写入同名文件时失败，尚未进入该轮哈希比较。改用每个长度各自的文件并输出写入错误。另一个失败发生在资源打包测试中，模拟 CSG 退出码为 -1073741757。未确定当时的具体原因。桌面构建完成后，这两项[连续重跑 5 轮](../../build_qa/compile-map/repeat.log)均通过。
 
-[配置日志](../../build_qa/compile-map/config.log) · [桌面构建](../../build_qa/compile-map/desktop-build.log) · [最终构建](../../build_qa/compile-map/final-build.log) · [本地测试版](../../build_qa/compile-map/gams.exe)
+[配置日志](../../build_qa/compile-map/config.log) · [桌面构建](../../build_qa/compile-map/desktop-build.log) · [最终构建](../../build_qa/compile-map/final-build.log) · [本地测试版（已清理）](refine-1224.md#archive-compile-map)
 
 最终[编译服务、MAP 和相关回归](../../build_qa/compile-map/verified.xml)通过 143 项，[桌面、历史重编和 MDL](../../build_qa/compile-map/ui.xml)通过 33 项，共 176 项通过、0 项失败。另有 5 项因未指定本地 SDHLT、VHLT 或所需压力图而跳过，涉及固体上限、灯光样式、纹理续编及混用工具。重复核验和单独运行的计时项不另计入通过数。
 

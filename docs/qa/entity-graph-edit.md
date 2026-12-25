@@ -6,7 +6,7 @@
 
 ## 实测
 
-基于 `3ba57c9` 和上轮未提交的关联图，保留已有 AGENTS.md 修改和[上轮记录](entity-graph.md)。使用 Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2，仅测试固定合成房间和临时实体、FGD。[测试版](../../build_qa/entity-graph-edit/gams.exe) SHA256 为 `D15588E8852173456C55FD5333B7AE370FEB3A484215FE142ABB5A6BD2A3950D`。
+基于 `3ba57c9` 和上轮未提交的关联图，保留已有 AGENTS.md 修改和[上轮记录](entity-graph.md)。使用 Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2，仅测试固定合成房间和临时实体、FGD。[测试版（已清理）](refine-1224.md#archive-entity-graph-edit) SHA256 为 `D15588E8852173456C55FD5333B7AE370FEB3A484215FE142ABB5A6BD2A3950D`。
 
 | Qt 缩放 | 结果 | 测试耗时 | 证据 |
 | --- | --- | --- | --- |

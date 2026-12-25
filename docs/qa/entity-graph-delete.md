@@ -18,7 +18,7 @@
 
 ## 实测
 
-基于 `3c8c9b9` 和现有未提交改动，保留原有 AGENTS.md、关联图和历史验证文件。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用合成房间、测试 FGD 及内存草稿。[测试版](../../build_qa/entity-graph-delete/gams.exe) SHA256 为 `B3D4FE6FE6D7509F066EB44EE6AD39066BC1869C05732F200DBF0CD700447003`。
+基于 `3c8c9b9` 和现有未提交改动，保留原有 AGENTS.md、关联图和历史验证文件。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用合成房间、测试 FGD 及内存草稿。[测试版（已清理）](refine-1224.md#archive-entity-graph-delete) SHA256 为 `B3D4FE6FE6D7509F066EB44EE6AD39066BC1869C05732F200DBF0CD700447003`。
 
 | Qt 缩放 | 通过 | 总用时 | 证据 |
 | --- | --- | --- | --- |

@@ -2,7 +2,7 @@
 
 ## 试走方法
 
-用[测试程序](../../build_qa/walk-ladder-1221/gams.exe)打开[梯子与机关工程](../../tests/fixtures/room/walk-ladder.gams)。保留[合成地图](../../tests/fixtures/room/walk-ladder.map)、[网格纹理](../../tests/fixtures/room/grid.wad)与[面板和墙面纹理](../../tests/fixtures/wad/workshop.wad)的相对路径。
+用[测试程序（已清理）](refine-1224.md#archive-walk-ladder-1221)打开[梯子与机关工程](../../tests/fixtures/room/walk-ladder.gams)。保留[合成地图](../../tests/fixtures/room/walk-ladder.map)、[网格纹理](../../tests/fixtures/room/grid.wad)与[面板和墙面纹理](../../tests/fixtures/wad/workshop.wad)的相对路径。
 
 1. 按 F5，先不按方向键。出生点位于可穿行的购买区，推动区将玩家送进传送区，落地后面向[梯子](../../build_qa/walk-ladder-1221/route/ladder.png)。
 2. 面朝梯子按住 W 爬到平台，走到[铁栅门和右侧控制台](../../build_qa/walk-ladder-1221/route/button.png)前。爬到一半可松开停住，按 S 下爬，按空格跳离。

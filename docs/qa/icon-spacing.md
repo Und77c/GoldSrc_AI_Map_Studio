@@ -27,7 +27,7 @@
 ```
 
 - 加入超出容量时的选择优先级后，[构建](../../build_qa/icon-spacing/focus.log) 和 [47 项测试](../../build_qa/icon-spacing/focus-test.log) 通过。80 个同位置实体放在 240 × 160 视口内，未选择时中心命中 1，在其他视图选中编号 80 的情形下中心命中 80。此处通过向绘制和点选传入选中编号来模拟选择。
-- 改为红白高亮外圈后，[最终构建](../../build_qa/icon-spacing/finalbuild.log) 成功。[最终测试](../../build_qa/icon-spacing/final.log) 共 5 组 47 项，全部通过，无跳过，耗时 21.069 秒。实测使用 Vulkan，旧版 OpenGL 设置不改变渲染器，目录内未发现 OpenGL 模块。保留 [x64 测试版](../../build_qa/icon-spacing/gams.exe)。
+- 改为红白高亮外圈后，[最终构建](../../build_qa/icon-spacing/finalbuild.log) 成功。[最终测试](../../build_qa/icon-spacing/final.log) 共 5 组 47 项，全部通过，无跳过，耗时 21.069 秒。实测使用 Vulkan，旧版 OpenGL 设置不改变渲染器，目录内未发现 OpenGL 模块。保留 [x64 测试版（已清理）](refine-1224.md#archive-icon-spacing)。
 - [图例](../../build_qa/icon-spacing/gallery.png) 和 [选中效果](../../build_qa/icon-spacing/selected.png) 来自 Vulkan 实际绘制。远处图标宽度至少 25 个有效像素。选中前后中心 17 × 17 区域不变。转换到第 0.3 秒时，单独的 SPR 画面改变，重叠区的图标不跳动。[同位置连线](../../build_qa/icon-spacing/stack-link.png) 指向右侧的 SPR，[视口截图](../../build_qa/icon-spacing/cameraView.png) 显示来线和去线。
 - 2,048 个合成实体的批量与逐个绘制画面一致，重复绘制没有新增纹理上传。拥挤时只在两圈范围内安排图标，空间不足时省略部分标记，保留当前选中项。此项没有断言 2,048 个图标能同时显示。
 - 覆盖 MAP 图标开关、目标连线、二维名称缩放、传送标记、遮挡、点选、F5 和 BSP 的相关用例。未运行全量测试。已有变量遮蔽和有符号比较编译警告仍在。

@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QMap>
 #include <optional>
 
 namespace gams {
@@ -44,7 +45,8 @@ Result<CapturedInputs> freezeInputs(const Project&, const std::optional<BuildMap
                                    const QDir& workspace, const FgdCatalog& fgd, QList<Error>& problems,
                                    const QString& hullFile = {}, const SeedResourceReferences* seedInputs = nullptr,
                                    const QString& pendingModelDirectory = {}, const QString& compilerWad = {},
-                                   const std::optional<QStringList>& diskWadCandidates = {});
+                                   const std::optional<QStringList>& diskWadCandidates = {},
+                                   const QMap<QString, QString>& skyDirectories = {});
 Result<BuildSnapshot> verifySnapshot(const QDir& workspace, const QString& expectedId,
                                      QByteArray* verifiedMapPreview = nullptr);
 Result<CapturedInputs> reuseSnapshot(const Project&, const QString& previousBuild, const QDir& workspace,

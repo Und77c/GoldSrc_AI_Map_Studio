@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/qa_trace.h"
 #include "apps/desktop/vertex_lookup.h"
@@ -1170,7 +1171,7 @@ TEST(BrushSelection, SharedPivotAcrossOwnersPreservesTextureAndCommitsOnlyOnce) 
         MapDraft d(MapDocument::parse(raw).value());
         ASSERT_TRUE(d.addBox({-48, -16, 0}, {-16, 16, 16}, "A"));
         ASSERT_TRUE(d.addBox({32, 8, 16}, {80, 32, 64}, "B"));
-        auto owner = d.convertBrush(0, 1, "func_wall");
+        auto owner = gams::fixtures::bindBrush(d, 0, 1, "func_wall");
         ASSERT_TRUE(owner);
         const BrushKeys both{{0, 0}, owner.value()};
         auto group = QUuid::createUuid();
@@ -1226,7 +1227,7 @@ TEST(BrushSelection, AlignsNineAnchorsWithGroupsAsRigidObjects) {
     ASSERT_TRUE(d.addBox({-10, -8, 1}, {0, 2, 10}, "B"));
     ASSERT_TRUE(d.addBox({23, 42, 61}, {64, 80, 100}, "C"));
     ASSERT_TRUE(d.addBox({130, 130, 130}, {150, 150, 150}, "UNSELECTED"));
-    auto owner = d.convertBrush(0, 1, "func_wall");
+    auto owner = gams::fixtures::bindBrush(d, 0, 1, "func_wall");
     ASSERT_TRUE(owner);
     const BrushKeys group{{0, 0}, owner.value()};
     const auto tag = QUuid::createUuid();
@@ -1286,7 +1287,7 @@ TEST(BrushSelection, MirrorsWedgeAndEntityAtCommonCenterWithTextureLockAndSingle
         ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Wedge, {-40, -23, -16}, {-8, -7, 0}, 2, 4, "SLOPE"));
         ASSERT_TRUE(d.addBox({5, 10, 17}, {31, 38, 51}, "TRIM"));
         ASSERT_TRUE(d.addBox({150, 60, 10}, {170, 80, 30}, "UNSELECTED"));
-        auto owner = d.convertBrush(0, 1, "func_wall");
+        auto owner = gams::fixtures::bindBrush(d, 0, 1, "func_wall");
         ASSERT_TRUE(owner);
         const BrushKeys keys{{0, 0}, owner.value()};
         const auto tag = QUuid::createUuid();
@@ -1345,7 +1346,7 @@ TEST(ComponentTransform, GroupUsesCommonCenterForSignedScaleEulerRotationAndOffs
         ASSERT_TRUE(d.addPrimitive(BrushPrimitive::Wedge, {-45, -16, 0}, {-13, 8, 28}, 2, 4, "RAMP"));
         ASSERT_TRUE(d.addBox({15, -8, 6}, {55, 32, 44}, "WALL"));
         ASSERT_TRUE(d.addBox({100, 100, 100}, {132, 132, 132}, "UNSELECTED"));
-        auto owner = d.convertBrush(0, 1, "func_wall");
+        auto owner = gams::fixtures::bindBrush(d, 0, 1, "func_wall");
         ASSERT_TRUE(owner);
         BrushKeys selected{{0, 0}, owner.value()};
         auto tag = QUuid::createUuid();
@@ -1548,6 +1549,280 @@ TEST(ComponentTransform, ContextMenuAndCtrlMEditGroupAsOneUndoStep) {
     editor->undo(false);
     EXPECT_EQ(d.document().originalBytes(), before);
 }
+TEST(BrushSelection, ArrowsMoveClickedPointWithoutVertexOption) {
+    Window w;
+    w.resize(1320,860);
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","info_player_start"},{"origin","-13 5 17.125000"}}));
+    studio->refreshDraft();
+    QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"GAMS","point-arrow-keys");
+    prefs.setValue("editor/grid/nudge",false);
+    prefs.setValue("editor/grid/size","16");
+    editor->restoreConfiguration(prefs);
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    ASSERT_TRUE(top);
+    QTest::mouseClick(top,Qt::LeftButton,{},top->rect().center());
+    ASSERT_EQ(editor->selectedEntity(),1);
+    ASSERT_EQ(w.focusWidget(),top);
+    const auto before = d.document().originalBytes();
+    const auto rev = d.revision();
+    QTest::keyClick(w.focusWidget(),Qt::Key_Right);
+    ASSERT_EQ(d.revision(),rev+1);
+    EXPECT_EQ(d.firstValue(1,"origin"),"0 5 17.125000");
+    EXPECT_EQ(editor->selectedEntity(),1);
+    EXPECT_EQ(editor->brushScene().points.first().position,QVector3D(0,5,17.125));
+    ASSERT_EQ(w.focusWidget(),top);
+    QTest::keyClick(w.focusWidget(),Qt::Key_Down);
+    EXPECT_EQ(d.firstValue(1,"origin"),"0 0 17.125000");
+    auto* front = editor->findChild<QWidget*>("frontView");
+    auto* side = editor->findChild<QWidget*>("sideView");
+    ASSERT_TRUE(front && side);
+    front->setFocus();
+    QTest::keyClick(w.focusWidget(),Qt::Key_Up);
+    EXPECT_EQ(d.firstValue(1,"origin"),"0 0 32");
+    side->setFocus();
+    QTest::keyClick(w.focusWidget(),Qt::Key_Left);
+    EXPECT_EQ(d.firstValue(1,"origin"),"0 -16 32");
+    for (int i=0;i<4;++i) editor->undo(false);
+    EXPECT_EQ(d.document().originalBytes(),before);
+}
+
+TEST(BrushSelection, ArrowsMovePointGroupAndMixedSelectionTogether) {
+    Window w;
+    w.resize(1320,860);
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& d = *studio->activeDraft();
+    ASSERT_TRUE(d.addBox({-24,-16,0},{24,16,32},"GRID"));
+    ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","light"},{"origin","-61 0 16"}}));
+    ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","info_target"},{"origin","61 0 16"}}));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    ASSERT_TRUE(top);
+    editor->findChild<QComboBox*>("editorGrid")->setCurrentText("16");
+    const auto scale = std::clamp(.82f*std::min(top->width()/256.f,top->height()/128.f),.01f,2.f);
+    auto at = [&](int x) { return QPoint(qRound(top->width()*.5 + x*scale),qRound(top->height()*.5)); };
+    for (bool mixed : {false,true}) {
+        SCOPED_TRACE(mixed);
+        QTest::mouseClick(top,Qt::LeftButton,{},at(-61));
+        ASSERT_EQ(editor->selectedEntity(),1);
+        QTest::mouseClick(top,Qt::LeftButton,Qt::ControlModifier,at(61));
+        if (mixed) QTest::mouseClick(top,Qt::LeftButton,Qt::ControlModifier,at(0));
+        ASSERT_EQ(editor->selectedBrushes().size(),mixed ? 1 : 0);
+        const auto before = d.document().originalBytes();
+        const auto rev = d.revision();
+        ASSERT_EQ(w.focusWidget(),top);
+        QTest::keyClick(w.focusWidget(),Qt::Key_Right);
+        ASSERT_EQ(d.revision(),rev+1);
+        EXPECT_EQ(d.firstValue(1,"origin"),"-58 0 16");
+        EXPECT_EQ(d.firstValue(2,"origin"),"64 0 16");
+        EXPECT_EQ(editor->brushScene().brushes.first().high.x(),mixed ? 27 : 24);
+        QTest::keyClick(w.focusWidget(),Qt::Key_Right);
+        EXPECT_EQ(d.firstValue(1,"origin"),"-42 0 16");
+        EXPECT_EQ(d.firstValue(2,"origin"),"80 0 16");
+        EXPECT_EQ(editor->brushScene().brushes.first().high.x(),mixed ? 43 : 24);
+        editor->undo(false);
+        editor->undo(false);
+        EXPECT_EQ(d.document().originalBytes(),before);
+    }
+}
+
+TEST(BrushSelection, ArrowsSnapCompoundDoorToNextLineInEach2DPlane) {
+    const QByteArray world = "{\n\"classname\" \"worldspawn\"\n}\n";
+    MapDraft seed(MapDocument::parse(world).value());
+    ASSERT_TRUE(seed.addBox({-1480,495,544},{-1464,527,552},"DOOR"));
+    ASSERT_TRUE(seed.addBox({-1464,495,544},{-1448,527,552},"DOOR"));
+    auto door = seed.document().originalBytes();
+    door.replace("\"worldspawn\"","\"func_door\"\n\"targetname\" \"panel\"");
+    const auto bytes = world+door;
+    QTemporaryDir temp;
+    QFile file(temp.filePath("arrows.map"));
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly));
+    ASSERT_EQ(file.write(bytes),bytes.size());
+    file.close();
+    Window window;
+    window.resize(1440,900);
+    window.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    ASSERT_TRUE(editor && studio && studio->openMap(file.fileName()));
+    auto& draft = *studio->activeDraft();
+    auto* grid = editor->findChild<QComboBox*>("editorGrid");
+    ASSERT_TRUE(grid);
+    editor->frame();
+    const auto screenshot = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    auto select = [&] { editor->locateEntity(1,true); };
+    auto check = [&](QVector3D low) {
+        const auto& brushes = editor->brushScene().brushes;
+        ASSERT_EQ(brushes.size(),2);
+        EXPECT_EQ(brushes.at(0).low,low);
+        EXPECT_EQ(brushes.at(1).low,low+QVector3D(16,0,0));
+        EXPECT_EQ(brushes.at(1).high,low+QVector3D(32,32,8));
+        EXPECT_EQ(editor->selectedBrushes().size(),2);
+        EXPECT_EQ(draft.firstValue(1,"targetname"),"panel");
+    };
+    const QVector3D initial(-1480,495,544);
+    auto* top = editor->findChild<QWidget*>("topView");
+    ASSERT_TRUE(top);
+    grid->setCurrentText("16");
+    QTest::mouseClick(top,Qt::LeftButton,{},top->rect().center());
+    ASSERT_EQ(window.focusWidget(),top);
+    ASSERT_FALSE(editor->selectedBrushes().isEmpty());
+    const auto clicked = editor->selectedBrushes();
+    QTest::keyClick(window.focusWidget(),Qt::Key_Up);
+    for (auto key : clicked) {
+        ASSERT_EQ(key.first,1);
+        EXPECT_EQ(editor->brushScene().brushes.at(key.second).high.y(),528);
+    }
+    editor->undo(false);
+    ASSERT_EQ(draft.document().originalBytes(),bytes);
+    select();
+    top->setFocus();
+    check(initial);
+    const auto rev = draft.revision();
+    if (!screenshot.isEmpty()) EXPECT_TRUE(top->grab().save(screenshot+"/before.png"));
+    QTest::keyClick(top,Qt::Key_Up);
+    ASSERT_EQ(draft.revision(),rev+1);
+    check({-1480,496,544}); // The top edge goes from 527 to 528.
+    QTest::keyClick(top,Qt::Key_Up);
+    check({-1480,512,544}); // Already aligned, so advance to 544.
+    QTest::keyClick(top,Qt::Key_Down);
+    check({-1480,496,544});
+    QTest::keyClick(top,Qt::Key_Right);
+    check({-1472,496,544});
+    if (!screenshot.isEmpty()) EXPECT_TRUE(top->grab().save(screenshot+"/aligned.png"));
+    QTest::keyClick(top,Qt::Key_Right);
+    check({-1456,496,544});
+    grid->setCurrentText("8");
+    QTest::keyClick(top,Qt::Key_Left);
+    check({-1464,496,544});
+    QTest::keyClick(top,Qt::Key_Down);
+    check({-1464,488,544});
+    for (int i=0; i<7; ++i) editor->undo(false);
+    ASSERT_EQ(draft.document().originalBytes(),bytes);
+
+    struct Case { const char* pane; Qt::Key key; QVector3D delta; };
+    grid->setCurrentText("16");
+    for (const auto& test : {
+        Case{"topView",Qt::Key_Left,{-8,0,0}}, Case{"topView",Qt::Key_Down,{0,-15,0}},
+        Case{"frontView",Qt::Key_Left,{-8,0,0}}, Case{"frontView",Qt::Key_Up,{0,0,8}},
+        Case{"sideView",Qt::Key_Right,{0,1,0}}, Case{"sideView",Qt::Key_Down,{0,0,-16}},
+        Case{"sideView",Qt::Key_Up,{0,0,8}}}) {
+        SCOPED_TRACE(test.pane);
+        auto* pane = editor->findChild<QWidget*>(test.pane);
+        ASSERT_TRUE(pane);
+        select();
+        pane->setFocus();
+        const auto before = draft.revision();
+        QTest::keyClick(pane,test.key);
+        ASSERT_EQ(draft.revision(),before+1);
+        check(initial+test.delta);
+        editor->undo(false);
+        EXPECT_EQ(draft.document().originalBytes(),bytes);
+    }
+}
+
+TEST(BrushSelection, ArrowsMovePointsWithoutSnapAndRejectOutOfBounds) {
+    Window w;
+    w.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(w.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","info_target"},{"origin","65534 5 1"}}));
+    studio->refreshDraft();
+    QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"GAMS","point-arrow-no-snap");
+    prefs.setValue("editor/selection/snap",false);
+    prefs.setValue("editor/grid/size","16");
+    editor->restoreConfiguration(prefs);
+    editor->locateEntity(1,true);
+    auto* top = editor->findChild<QWidget*>("topView");
+    ASSERT_TRUE(top);
+    top->setFocus();
+    const auto before = draft.document().originalBytes();
+    QTest::keyClick(top,Qt::Key_Right);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+    EXPECT_EQ(editor->selectedEntity(),1);
+    QTest::keyClick(top,Qt::Key_Up);
+    EXPECT_EQ(draft.firstValue(1,"origin"),"65534 21 1");
+    editor->undo(false);
+    EXPECT_EQ(draft.document().originalBytes(),before);
+}
+
+TEST(BrushSelection, ArrowsIgnoreEmptySelectionCameraAndNumbers) {
+    Window window;
+    window.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-13,-11,1},{19,21,33},"GRID"));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    auto* camera = editor->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(top && camera);
+    editor->findChild<QComboBox*>("editorGrid")->setCurrentText("16");
+    const auto before = draft.revision();
+    QTest::keyClick(top,Qt::Key_Right);
+    EXPECT_EQ(draft.revision(),before);
+    editor->locateEntity(0,true);
+    ASSERT_EQ(editor->selectedBrushes().size(),1);
+    QTest::keyClick(camera,Qt::Key_Right);
+    QTest::keyClick(top,Qt::Key_6);
+    QTest::keyClick(top,Qt::Key_Up,Qt::ShiftModifier);
+    QTest::keyClick(top,Qt::Key_6,Qt::KeypadModifier);
+    EXPECT_EQ(draft.revision(),before);
+    top->setFocus();
+    QTest::keyClick(top,Qt::Key_Right);
+    ASSERT_EQ(draft.revision(),before+1);
+    EXPECT_EQ(editor->brushScene().brushes.first().low,QVector3D(0,-11,1));
+    QKeyEvent repeat(QEvent::KeyPress,Qt::Key_Right,Qt::NoModifier,QString(),true);
+    QApplication::sendEvent(top,&repeat);
+    EXPECT_EQ(editor->brushScene().brushes.first().low,QVector3D(16,-11,1));
+}
+
+TEST(BrushSelection, ArrowRepeatsUsePendingSelectionPosition) {
+    Window window;
+    window.show();
+    QApplication::processEvents();
+    auto* editor = static_cast<MapEditor*>(window.centralWidget());
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto& draft = *studio->activeDraft();
+    ASSERT_TRUE(draft.addBox({-13,-11,1},{19,21,33},"GRID"));
+    const auto& doc = draft.document();
+    const auto box = doc.view(doc.entities().first().brushes.first().span).toByteArray();
+    ASSERT_TRUE(draft.appendGeneratedBrushes(draft.documentId(),draft.revision(),0,(box+'\n').repeated(2047),2047));
+    studio->refreshDraft();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    ASSERT_TRUE(top);
+    editor->findChild<QComboBox*>("editorGrid")->setCurrentText("16");
+    editor->locateEntity(0,true);
+    ASSERT_EQ(editor->selectedBrushes().size(),2048);
+    top->setFocus();
+    auto pending = [&] { return window.findChild<QFutureWatcherBase*>("pendingSelectionEdit"); };
+    QTest::keyClick(top,Qt::Key_Right);
+    ASSERT_TRUE(pending());
+    for (int i=0; i<2; ++i) {
+        QKeyEvent repeat(QEvent::KeyPress,Qt::Key_Right,Qt::NoModifier,QString(),true);
+        QApplication::sendEvent(top,&repeat);
+    }
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !pending(); },15000));
+    ASSERT_EQ(editor->brushScene().brushes.size(),2048);
+    for (const auto& brush : editor->brushScene().brushes)
+        ASSERT_EQ(brush.high,QVector3D(64,21,33)); // 19 -> 32 -> 48 -> 64
+}
+
 TEST(BrushSelection, ArrowKeysMoveSelectedBrushesOneCurrentGridStepInEachView) {
     Window w;
     w.resize(1440,900);
@@ -1561,6 +1836,7 @@ TEST(BrushSelection, ArrowKeysMoveSelectedBrushesOneCurrentGridStepInEachView) {
     studio->refreshDraft();
     QSettings prefs(QSettings::IniFormat,QSettings::UserScope,"GAMS","solid-arrow-keys");
     prefs.setValue("editor/grid/nudge",false); // Also covers configurations saved by older versions.
+    prefs.setValue("editor/selection/snap",false); // With snap off, preserve the original grid offset.
     editor->restoreConfiguration(prefs);
     editor->frame();
     auto* top = editor->findChild<QWidget*>("topView");
@@ -2898,6 +3174,7 @@ TEST(BrushSelection, AppliedViewOptionsControlGridDragMarqueeAndVertexNudge) {
     prefs.setValue("editor/grid/nudge",true);
     prefs.setValue("editor/grid/autoConfirm",false);
     prefs.setValue("editor/render/dragSelection",false);
+    prefs.setValue("editor/render/moveAxes",false); // Compare only the drag wire against the unselected view.
     prefs.setValue("editor/grid/size","16");
     editor->restoreConfiguration(prefs);
     editor->frame();

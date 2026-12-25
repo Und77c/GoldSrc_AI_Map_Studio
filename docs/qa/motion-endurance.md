@@ -53,7 +53,7 @@
 
 两版分别以一个独立进程跑完 60 圈，每圈 180 帧，实测 Vulkan 1920 × 1080。先跑旧版再跑新版，编译和其他测试均在计时段之外。镜头角度 t = 2° × (总步号 mod 180)，眼位 (−16 + 40 sin t, 32 sin 2t, 64 + 8 sin t)，偏航 12 sin t 度，俯仰 4 sin 2t 度。火车和电梯按原脚本移动，每一步的模拟时间推进 1/30 秒，60 圈对应 360 秒动画时间。每帧包含运动更新、渲染及同步回读 8,294,400 字节。计时排除加载、预热、摘要和写文件。平均 FPS 是帧数除以累计实测秒数，百分位取升序向上取整位置。以 1/60 秒为预算，逐帧用整数纳秒乘 60 与 10 亿比较。未测真实游戏、显示器实际呈现或不同显卡。
 
-保留带多圈入口的[基线程序](../../build_qa/motion5-1220/before.exe)、[新版测试程序](../../build_qa/motion5-1220/gams_ui_tests.exe)和[主程序](../../build_qa/motion5-1220/gams.exe)。以下命令从仓库根目录在新目录复测。运行和比对采用[同一驱动](../../build_qa/motion5-1220/long.py)。核对第一圈需要保留上轮的 optFleet16/frames.csv。
+保留带多圈入口的[基线程序](../../build_qa/motion5-1220/before.exe)、[新版测试程序（已清理）](refine-1224.md#archive-motion5-1220)和[主程序（已清理）](refine-1224.md#archive-motion5-1220)。以下命令从仓库根目录在新目录复测。运行和比对采用[同一驱动](../../build_qa/motion5-1220/long.py)。核对第一圈需要保留上轮的 optFleet16/frames.csv。
 
 ```powershell
 $src = "$PWD/build_qa/motion5-1220"

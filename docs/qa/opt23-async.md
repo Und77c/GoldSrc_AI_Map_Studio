@@ -78,7 +78,7 @@ $env:GAMS_ENDURANCE_CYCLES = "2"
 
 [首次界面回归](../../build_qa/opt23-async/ui.log)中 183 项通过，1 项失败。8193 条诊断的测试在提交后台读取后立即检查列表，实际为 0 行。仅调整该测试的等待时机，保留首屏 512 行、第 9 页唯一一条对应日志第 8193 行、再次打开回到首页等断言。使用 `gams_ui_tests.exe --gtest_filter=Desktop.LargeDiagnostics* --gtest_repeat=5` [连跑五次](../../build_qa/opt23-async/pagination.log)均通过，调用返回中位数为 7.330 毫秒，含等待首屏显示的中位数为 37.457 毫秒。测试等待包含事件循环的轮询间隔。
 
-回归包含 MAP 和 F5 保存旧 OpenGL 选项后仍选用 Vulkan、BSP 浏览、纹理首次绘制前释放、场景切换、F5 碰撞、FGD 旧值与默认值及 origin 原值保留。测试目录未找到名称含 OpenGL 的文件。[测试程序](../../build_qa/opt23-async/gams.exe) SHA-256 为 `F173795FE2DAB99F606F63DE520F89D5C406E6EFF2267A94680E6CA17688CA00`。移除进程环境中开发用 Qt 搜索路径后执行 `gams.exe --smoke-test` 并等待进程结束，[启动自检](../../build_qa/opt23-async/smoke.log)退出码为 0。
+回归包含 MAP 和 F5 保存旧 OpenGL 选项后仍选用 Vulkan、BSP 浏览、纹理首次绘制前释放、场景切换、F5 碰撞、FGD 旧值与默认值及 origin 原值保留。测试目录未找到名称含 OpenGL 的文件。[测试程序（已清理）](refine-1224.md#archive-opt23-async) SHA-256 为 `F173795FE2DAB99F606F63DE520F89D5C406E6EFF2267A94680E6CA17688CA00`。移除进程环境中开发用 Qt 搜索路径后执行 `gams.exe --smoke-test` 并等待进程结束，[启动自检](../../build_qa/opt23-async/smoke.log)退出码为 0。
 
 首次远距离定位、读取日志尾部 2 MiB 和导出仍会同步访问磁盘。大小及修改时间均未变化的原文件替换无法用这两项检测。大报告仍整份解析，x64 上限 256 MiB，x86 上限 96 MiB。填充样本不能代表大量真实诊断项的内存峰值。未验证 x86、真实编译器、真实地图、游戏内帧率或发布包。
 

@@ -33,9 +33,6 @@ struct PrimitiveParameters {
 class BrushReshape {
   public:
     static Result<QPair<int,int>> merge(MapDraft&, const BrushScene&, const BrushKeys&);
-    static Result<BrushKeys> mergePreservingShape(MapDraft&, const BrushScene&, const BrushKeys&);
-    static Result<BrushReshape> fitCliffToRoad(const MapDraft&, const BrushScene&, const BrushKeys& road,
-                                               const BrushKeys& cliff, bool lockTexture = true);
     static Result<BrushReshape> flattenBase(const MapDraft&, const BrushScene&, const BrushKeys&, bool lockUv = false);
     static Result<QList<DockProfile>> dockCandidates(const MapDraft&, const BrushScene&, const BrushKeys& moving,
                                                      const BrushKeys& fixed, int hiddenGroups = 0);

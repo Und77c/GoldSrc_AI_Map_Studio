@@ -38,8 +38,9 @@ struct PackageResource {
     QString source, gamePath, sha256;
     bool modelCompanion = false;
 };
-Result<QStringList> mapSkyFiles(const MapDocument&, const QStringList& roots);
+QString mapSkyName(const MapDocument&);
+Result<QStringList> mapSkyFiles(const MapDocument&, const QStringList& roots, const QString& faceDirectory = {});
 QList<Error> checkEntityResources(const MapDocument&, const QStringList& roots, const FgdCatalog&,
                                   QList<PackageResource>* package = nullptr, const QStringList& priorReferences = {},
-                                  const QString& pendingModelDirectory = {});
+                                  const QString& pendingModelDirectory = {}, const QString& skyDirectory = {});
 } // namespace gams::assets

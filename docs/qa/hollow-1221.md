@@ -1,6 +1,6 @@
 # 整片山体掏空专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/hollow-1221/gams.exe) · [操作说明](../../apps/desktop/README.md#把整座山掏空) · [测试源码](../../tests/integration/brush_reshape.cpp) · [普通缩放](../../build_qa/hollow-1221/dialog.png) · [200% 缩放](../../build_qa/hollow-1221/dialog2.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-hollow-1221) · [操作说明](../../apps/desktop/README.md#把整座山掏空) · [测试源码](../../tests/integration/brush_reshape.cpp) · [普通缩放](../../build_qa/hollow-1221/dialog.png) · [200% 缩放](../../build_qa/hollow-1221/dialog2.png)
 
 ## 实测问题
 

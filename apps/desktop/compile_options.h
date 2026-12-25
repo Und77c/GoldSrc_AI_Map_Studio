@@ -7,6 +7,7 @@
 #include <QLineEdit>
 #include <QMap>
 #include <QSettings>
+#include <QSpinBox>
 #include <optional>
 #include <functional>
 
@@ -28,6 +29,7 @@ class CompileOptions final : public QDialog {
                    std::function<void()> configureTools = {},
                    std::function<QMap<Stage, Family>()> stageFamilies = {}, bool offerTerrainLayers = false,
                    std::function<void()> editLights = {}, std::function<QString()> lightFilePath = {});
+    void addBuildLimits(QComboBox& outputMode, QSpinBox& threads, QSpinBox& timeout);
     static QString selectedProfileName(const QSettings& settings, const QString& visMode, const QString& radMode);
     QString seedDirectory() const;
     QString visMode() const { return vis.currentData().toString(); }

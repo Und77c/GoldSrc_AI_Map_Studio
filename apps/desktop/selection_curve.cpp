@@ -246,17 +246,4 @@ Result<SelectionCurve> makeSelectionCurve(const MapDraft& draft, const SceneBrus
     }
     return result;
 }
-
-Result<MapDocument> appendCurveBrushes(const MapDocument& input, const QByteArray& brushes) {
-    if (brushes.isEmpty()) return input;
-    for (const auto& entity : input.entities()) for (const auto& pair : entity.pairs) {
-        if (input.view(pair.key)!="classname" || input.view(pair.value)!="worldspawn") continue;
-        if (entity.region!=MapRegion::Known) return problem("无法向编译副本的 worldspawn 加入弯道。");
-        auto bytes=input.originalBytes();
-        if (bytes.size()+brushes.size()+1>maxMapBytes) return problem("生成后超过 MAP 大小限制。");
-        bytes.insert(entity.span.end-1,"\n"+brushes);
-        return MapDocument::parse(bytes);
-    }
-    return problem("无法向编译副本的 worldspawn 加入弯道。");
-}
-}
+} // namespace gams

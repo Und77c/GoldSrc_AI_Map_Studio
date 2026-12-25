@@ -3,7 +3,7 @@
 | Starting point | Command | What opens |
 | --- | --- | --- |
 | Map source | File → Open Map (Ctrl+O) | The four map views. RMF, JMF and VMF can be imported and saved as a GoldSrc MAP copy. |
-| GAMS project | File → Open Project | Choose `project.gams` to load the recorded map and resource paths. Check them in Tools → Project Explorer. |
+| GAMS project | File → Open Project | Choose `project.gams` to load the recorded map and resource paths. Check them in Tools → Resource Browser → Project Files. |
 | Blank map | File → New Map (Ctrl+N) | An untitled map. Use New Project to associate an existing MAP with project files and assets. |
 
 Ctrl+S saves the current MAP after backing it up as `123.map.bak`. Further backups are numbered. New and imported maps ask for a path the first time. Ctrl+Shift+S saves as a new MAP and switches to it. F4 exports a numbered copy.
@@ -17,20 +17,20 @@ An unchanged MAP needs no new backup. If the backup fails or the file changed ou
 ## Tools
 
 - On the map page, press F2 for Configure GAMS. Change grid, 3D view or game settings. Apply saves the settings and keeps the dialog open. OK saves and closes the dialog.
-- Compiler Detection lists the tools found for the selected family and directory. Run the detection after changing a program path.
-- Project Explorer shows files. Entity Studio shows map entities and their properties.
-- Under Build and Inspection, choose Build Workbench to select inputs, Build Log to watch output, Build History for previous runs, BSP Inspector to read a compiled map, or QA Report to inspect diagnostics.
-- Under Assets and Preview, choose Asset Manager, Resource Browser or WAD Browser. Resource Browser groups models, sprites, sounds and skyboxes. See [Textures and assets](materials.md).
+- Open Compiler Settings and run detection before saving a new path.
+- Entity Manager combines the entity report and Batch Edit. Use the report to locate an entity before editing it.
+- Under Build and Inspection, open Build History to review runs or expand Build input. Use Alt+F3 for output and QA Report for diagnostics, BSP data, entities and assets.
+- Resource Browser groups models, sprites, sounds, skyboxes, Asset Index, Project Files and WAD Textures. Shift+T also shows WAD textures for the current map. See [Textures and assets](materials.md).
 
 Tools open in separate windows alongside the map. Choose the same tool to bring it forward, or press F2 in its window to close it and return to the map.
 
-In Entity Studio, open **Review Changes**. Added, Modified and Deleted describe differences between the draft and the original file. **Field of a new entity** identifies a field on a newly created entity. Closing the table leaves the draft unchanged.
+In Entity Manager → Batch Edit, open **Review Changes**. Added, Modified and Deleted describe differences between the draft and the original file. **Field of a new entity** identifies a field on a newly created entity. Closing the table leaves the draft unchanged.
 
 ## Extensions and help
 
 Extensions → MCP server lets you start the local service or copy the stdio configuration.
 
-Help → GAMS Reference Manual (F1) reopens the last chapter you read during this session. Operation Statistics lists successful local operations such as creating paths, placing decals and exporting MAP copies.
+Help → GAMS Reference Manual (F1) reopens the last chapter you read during this session.
 
 Choose The303 or TWHL from Help to open the site in your default browser.
 

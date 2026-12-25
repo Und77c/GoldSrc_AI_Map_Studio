@@ -16,14 +16,13 @@ struct DistanceBox {
 };
 using DistanceKey = QPair<int, int>;
 using DistanceBoxes = QHash<int, DistanceBox>;
-std::optional<ObjectDistance> measureObjects(const BrushScene& scene, DistanceKey a, DistanceKey b,
-                                             const DistanceBoxes& boxes = {});
 using DistanceProjection = std::function<std::optional<QPointF>(QVector3D)>;
 
 class DistanceTool final : public QAction {
   public:
     explicit DistanceTool(QWidget* parent);
     QLabel* readout;
+    std::optional<ObjectDistance> measurement() const { return result; }
     void begin(const BrushScene& scene, const BrushKeys& selection, const FgdCatalog&, const MapModels&);
     const DistanceBoxes& pointBoxes() const { return boxes; }
     void pick(const BrushScene& scene, DistanceKey key, std::optional<QVector3D> snapped = {});

@@ -1,6 +1,6 @@
 # 实体百科中文属性详解回归
 
-2026-12-19，Windows x64、MSVC 2022、C++20、Qt 6 Widgets、Ninja、Release、GoogleTest。起点为 `8d95164`，无已暂存差异。保留此前两轮百科和混合框选、边界、测试及文档改动。仅在本轮新建的 `build_qa/guide-fields` 中构建[测试版](../../build_qa/guide-fields/gams.exe)。
+2026-12-19，Windows x64、MSVC 2022、C++20、Qt 6 Widgets、Ninja、Release、GoogleTest。起点为 `8d95164`，无已暂存差异。保留此前两轮百科和混合框选、边界、测试及文档改动。仅在本轮新建的 `build_qa/guide-fields` 中构建[测试版（已清理）](refine-1224.md#archive-guide-fields)。
 
 ## 实测
 

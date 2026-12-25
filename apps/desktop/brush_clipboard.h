@@ -23,7 +23,7 @@ struct PastePreview {
     QList<QVector3D> sourcePoints, points;
     bool boundsOnly{};
 };
-// Portable MAP fragment. Row zero carries world geometry, other rows carry brush entities.
+// Portable MAP fragment. Row zero carries world geometry. A selection may also contain points.
 class BrushClipboard {
   public:
     // In-process whole-world copy: the extent is known before the moved
@@ -31,8 +31,10 @@ class BrushClipboard {
     static BrushClipboard movingWorld(std::shared_future<std::shared_ptr<MapDraft>>, BrushKeys,
                                       QVector3D low, QVector3D high);
     bool localWorld() const { return movedWorld.valid(); }
+    // A key with index -1 identifies a point in a viewport selection.
     static Result<BrushClipboard> capture(const MapDraft&, const BrushKeys&);
     static Result<BrushClipboard> read(const QByteArray&, std::stop_token stop = {});
+    static Result<BrushClipboard> readSelection(const QByteArray&);
     static Result<BrushClipboard> readAssembly(const QByteArray&);
     bool isAssembly() const { return assembly_; }
     // Optional library-only view data. Never part of the MAP payload.
@@ -67,7 +69,8 @@ class BrushClipboard {
     Result<BrushClipboard> rewriteTerrain(const QList<TerrainTriangle>& surface,
                                          const std::function<double(const PrimitivePoint&)>& height,
                                          std::stop_token stop) const;
-    static Result<BrushClipboard> readFragment(const QByteArray&, std::stop_token, bool assembly);
+    enum class Fragment { Brushes, Selection, Assembly };
+    static Result<BrushClipboard> readFragment(const QByteArray&, std::stop_token, Fragment);
     Result<PastedSelection> pasteCopies(MapDraft&, const PasteSeries&, bool movingFirst) const;
     Result<bool> appendCopy(const MapDraft&, int world, QVector3D delta, const BrushRotation&, const PasteSeries&,
                             const QHash<QByteArray,QByteArray>& names, QByteArray& worldBrushes, QByteArray& owners) const;

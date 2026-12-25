@@ -10,7 +10,7 @@
 
 ## 实测
 
-工作区基于 `3c8c9b9`，保留既有 AGENTS.md 修改、未提交的关联图、[浏览记录](entity-graph.md)和[属性记录](entity-graph-edit.md)。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用项目合成房间、内存中创建的实体及测试 FGD。[测试版](../../build_qa/entity-graph-wire/gams.exe) SHA256 为 `BF8C57FBC7E892E45F7F72A80D93920685DC79B6D5A97F7E8B7BED33C39E683F`。
+工作区基于 `3c8c9b9`，保留既有 AGENTS.md 修改、未提交的关联图、[浏览记录](entity-graph.md)和[属性记录](entity-graph-edit.md)。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用项目合成房间、内存中创建的实体及测试 FGD。[测试版（已清理）](refine-1224.md#archive-entity-graph-wire) SHA256 为 `BF8C57FBC7E892E45F7F72A80D93920685DC79B6D5A97F7E8B7BED33C39E683F`。
 
 | Qt 缩放 | 结果 | 总用时 | 证据 |
 | --- | --- | --- | --- |

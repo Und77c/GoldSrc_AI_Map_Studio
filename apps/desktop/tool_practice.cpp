@@ -668,8 +668,6 @@ void ToolPractice::playFrame() {
         return advance(Phase::Choose, 950);
     }
     if (!ready || !pane || !pane->isVisible() || !mark || mark->parentWidget() != pane) return failed();
-    // Suppress personal operation counters only for the synchronous playback events.
-    QScopedValueRollback recording(e.operationCompleted, std::function<void(const QString&)>{});
     QScopedValueRollback dispatch(sending, true);
     if (phase == Phase::Confirm) {
         if (!waiting) return failed();

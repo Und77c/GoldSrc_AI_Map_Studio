@@ -1,6 +1,6 @@
 # Vulkan 线框与纹理双缓存专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/vk-cache-1221/gams.exe) · [计时与上传量](../../build_qa/vk-cache-1221/summary.csv) · [内存](../../build_qa/vk-cache-1221/memory.csv) · [画面对比](../../build_qa/vk-cache-1221/frames.csv)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-vk-cache-1221) · [计时与上传量](../../build_qa/vk-cache-1221/summary.csv) · [内存](../../build_qa/vk-cache-1221/memory.csv) · [画面对比](../../build_qa/vk-cache-1221/frames.csv)
 
 ## 原因和修改
 

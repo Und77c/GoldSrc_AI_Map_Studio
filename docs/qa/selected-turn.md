@@ -1,6 +1,6 @@
 # 框选固体实体后移动与转向
 
-2026-12-20，Windows x64，MSVC 2022，Qt 6 Widgets，Ninja Release，GoogleTest，RTX 5070。基线为 `8d95164` 加[原工作区](../../build_qa/selected-turn/status.txt)，无暂存差异，79 个已修改文件、48 个未跟踪项，保留[差异统计](../../build_qa/selected-turn/diff.txt)。在独立的 [build_qa/selected-turn](../../build_qa/selected-turn/) 构建[测试版](../../build_qa/selected-turn/gams.exe)。仅测合成数据。
+2026-12-20，Windows x64，MSVC 2022，Qt 6 Widgets，Ninja Release，GoogleTest，RTX 5070。基线为 `8d95164` 加[原工作区](../../build_qa/selected-turn/status.txt)，无暂存差异，79 个已修改文件、48 个未跟踪项，保留[差异统计](../../build_qa/selected-turn/diff.txt)。在独立的 [build_qa/selected-turn](../../build_qa/selected-turn/) 构建[测试版（已清理）](refine-1224.md#archive-selected-turn)。仅测合成数据。
 
 ## 实测
 

@@ -1,6 +1,6 @@
 # 2026-12-22 顶点大选区、Vulkan 线框和 F3 详细记录
 
-[启动测试版](../../build_qa/vertex-1222/gams.exe) · [新记录目录](../../build_qa/vertex-1222/qa-traces) · [实测数据](../../build_qa/vertex-1222/results.txt) · [分析脚本](../../build_qa/vertex-1222/analyze.py)
+[启动测试版（已清理）](refine-1224.md#archive-vertex-1222) · [新记录目录](../../build_qa/vertex-1222/qa-traces) · [实测数据](../../build_qa/vertex-1222/results.txt) · [分析脚本](../../build_qa/vertex-1222/analyze.py)
 
 ## 怎么复测
 

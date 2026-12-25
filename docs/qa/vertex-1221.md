@@ -1,6 +1,6 @@
 # 顶点选取和拖动专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/vertex-1221/gams.exe) · [新旧版本与输入摘要](../../build_qa/vertex-1221/hashes.txt) · [测量目录](../../build_qa/vertex-1221/)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-vertex-1221) · [新旧版本与输入摘要](../../build_qa/vertex-1221/hashes.txt) · [测量目录](../../build_qa/vertex-1221/)
 
 ## 条件与方法
 

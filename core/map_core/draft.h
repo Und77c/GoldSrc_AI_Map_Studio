@@ -114,13 +114,7 @@ class MapDraft {
                            std::optional<FaceMapping> mapping = {});
     Result<bool> paintFaces(quint64 expectedRevision, const QList<SurfaceEdit>& edits);
     Result<bool> paintFacesWithWadField(quint64 expectedRevision, const QList<SurfaceEdit>& edits, const PairEdit& wad);
-    Result<int> replaceTexture(quint64 expectedRevision, const QString& from, const QString& to);
     Result<BrushKeys> convertBrushes(const BrushKeys& selected, const QString& destinationClass);
-    Result<std::pair<int, int>> convertBrush(int entity, int brush, const QString& destinationClass);
-    Result<bool> moveBrush(int entityId, int index, const std::array<double, 3>& delta);
-    Result<bool> transformBrush(int entityId, int index, const std::array<double, 3>& anchor,
-                                const std::array<double, 3>& scale, const std::array<double, 3>& delta,
-                                const QString& newTexture = {});
     Result<bool> removeBrush(int entityId, int index);
     Result<bool> repairBrushSource(int entityId, int index, const QByteArray& replacement);
     bool undo();
@@ -133,7 +127,6 @@ class MapDraft {
     Result<bool> removePoint(int id);
     Result<bool> removeEntity(int id);
     // Remove the receiver and its now-orphaned incoming fields in one history step.
-    Result<bool> removeGraphEntity(quint64 expected, int id, bool keepBrushes, const QList<PairEdit>& references);
     Result<bool> removeGraphEntities(quint64 expected, const QSet<int>& ids, bool keepBrushes,
                                      const QList<PairEdit>& references);
     Result<int> pastePoint(const PointStamp& stamp, const std::array<double, 3>& origin);

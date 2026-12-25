@@ -9,8 +9,8 @@ class BrushPickIndex {
     QList<SceneBrush> source;
     ViewBvh tree;
     bool bounded{};
-    bool matches(const QList<SceneBrush>& brushes) const { return source.isSharedWith(brushes); }
   public:
+    bool matches(const QList<SceneBrush>& brushes) const { return source.isSharedWith(brushes); }
     void discardIfStale(const QList<SceneBrush>& brushes) {
         if (!source.isEmpty() && !matches(brushes)) *this = {};
     }

@@ -1,3 +1,6 @@
+#include "apps/desktop/texture_replace_dialog.h"
+#include "tests/fixtures/brush_operations.h"
+#include "tests/fixtures/import_texture.h"
 #include "apps/desktop/editor_materials.h"
 #include "apps/desktop/brush_paint.h"
 #include "core/map_core/autosave.h"
@@ -14,6 +17,8 @@
 #include <QSpinBox>
 #include <QColorDialog>
 #include <QTabBar>
+#include <QTabWidget>
+#include <QTableView>
 #include <QInputDialog>
 #include <QMessageBox>
 #include <QPainter>
@@ -604,10 +609,10 @@ TEST(EditorMaterials, MapWadFollowsMapAndSurvivesRecoveryAndRemoval) {
         Window window;
         auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
         auto* draft = studio->activeDraft();
-        const auto first = window.importTextureImage(png,"ONE",dir.path());
+        const auto first = gams::testImport::importTexture(window, png, "ONE");
         ASSERT_TRUE(first);
         temp = first.value();
-        ASSERT_TRUE(window.importTextureImage(png,"TWO",dir.path()));
+        ASSERT_TRUE(gams::testImport::importTexture(window, png, "TWO"));
         EXPECT_TRUE(draft->ownsTemporaryWad(temp));
         EXPECT_FALSE(QFileInfo::exists(pack));
         const auto old = saveRecoveryMap(*draft,dir.path(),1);
@@ -670,7 +675,7 @@ TEST(EditorMaterials, MapWadFollowsMapAndSurvivesRecoveryAndRemoval) {
     ASSERT_TRUE(draft->undo());
     studio->refreshDraft();
     EXPECT_TRUE(editor->hasMaterial("ONE"));
-    ASSERT_TRUE(window.importTextureImage(png,"THREE",dir.path()));
+    ASSERT_TRUE(gams::testImport::importTexture(window, png, "THREE"));
     const auto combined = PendingMapCopy::prepare(*draft,draft->revision(),dir.filePath("789.map"));
     ASSERT_TRUE(combined);
     ASSERT_TRUE(combined.value()->publish(*draft));
@@ -691,7 +696,7 @@ TEST(EditorMaterials, MapWadMergeReopensAndExtendsBackupWithoutRewritingSource) 
     ASSERT_TRUE(tile.save(png));
     {
         Window window;
-        ASSERT_TRUE(window.importTextureImage(png,"FIRST",dir.path()));
+        ASSERT_TRUE(gams::testImport::importTexture(window, png, "FIRST"));
         auto& draft = *static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"))->activeDraft();
         auto initial = PendingMapCopy::prepare(draft,draft.revision(),source);
         ASSERT_TRUE(initial && initial.value()->publish(draft));
@@ -702,7 +707,7 @@ TEST(EditorMaterials, MapWadMergeReopensAndExtendsBackupWithoutRewritingSource) 
     auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
     ASSERT_TRUE(studio->openMap(source));
     auto& draft = *studio->activeDraft();
-    ASSERT_TRUE(window.importTextureImage(png,"SECOND",dir.path()));
+    ASSERT_TRUE(gams::testImport::importTexture(window, png, "SECOND"));
     const auto recovery = saveRecoveryMap(draft,dir.path(),1);
     ASSERT_TRUE(recovery);
     EXPECT_FALSE(QFileInfo::exists(wadPath+".bak"));
@@ -727,7 +732,7 @@ TEST(EditorMaterials, MapWadMergeReopensAndExtendsBackupWithoutRewritingSource) 
     auto noop = PendingMapCopy::prepare(draft,draft.revision(),source);
     ASSERT_TRUE(noop && noop.value()->publish(draft));
     EXPECT_TRUE(noop.value()->wadBackup().isEmpty());
-    ASSERT_TRUE(window.importTextureImage(png,"THIRD",dir.path()));
+    ASSERT_TRUE(gams::testImport::importTexture(window, png, "THIRD"));
     ASSERT_TRUE(draft.addBox({0,0,0},{64,64,64},"THIRD"));
     EXPECT_FALSE(PendingMapCopy::prepare(draft,draft.revision(),source));
     auto copy = studio->prepareMapCopy(draft,draft.revision(),dir.filePath("copy.map"));
@@ -758,7 +763,7 @@ TEST(EditorMaterials, MapWadConflictAsksForNameAndPreservesExistingFile) {
     const auto source = dir.filePath("source.map");
     ASSERT_TRUE(writeFile(source,"{\n\"classname\" \"worldspawn\"\n\"wad\" \"123.wad\"\n}\n"));
     ASSERT_TRUE(studio->openMap(source));
-    ASSERT_TRUE(window.importTextureImage(png,"BLUE",dir.path()));
+    ASSERT_TRUE(gams::testImport::importTexture(window, png, "BLUE"));
     auto& draft = *studio->activeDraft();
     for (const auto& invalid : {"../escape","D:/escape","CON.wad","a;b"}) {
         auto bad = PendingMapCopy::prepare(draft,draft.revision(),map,invalid);
@@ -816,7 +821,7 @@ TEST(EditorMaterials, MapWadDiscardAndTamperProtection) {
     QString path;
     {
         Window window;
-        const auto staged = window.importTextureImage(png,"TILE",dir.path());
+        const auto staged = gams::testImport::importTexture(window, png, "TILE");
         ASSERT_TRUE(staged);
         path = staged.value();
         const auto archive = wad::Archive::open(path);
@@ -834,6 +839,43 @@ TEST(EditorMaterials, MapWadDiscardAndTamperProtection) {
     EXPECT_FALSE(QFileInfo::exists(QFileInfo(path).absolutePath()));
     EXPECT_TRUE(QFileInfo::exists(png));
 }
+TEST(EditorMaterials, IndependentWadSurvivesMapResetAndReloadUntilReturningToMap) {
+    EditorMaterials materials;
+    ASSERT_TRUE(materials.load({sample("workshop.wad")}).isEmpty());
+    WadBrowser browser;
+    browser.followMaterials(materials);
+    auto* details = browser.findChild<QLabel*>("wadDetails");
+    ASSERT_TRUE(details && details->text().contains("workshop.wad"));
+    ASSERT_TRUE(browser.openWads({sample("alternate.wad")}));
+    ASSERT_TRUE(materials.load({}).isEmpty());
+    EXPECT_TRUE(details->text().contains("alternate.wad"));
+    ASSERT_TRUE(materials.load({sample("workshop.wad")}).isEmpty());
+    browser.findChild<QPushButton*>("wadReload")->click();
+    EXPECT_TRUE(details->text().contains("alternate.wad"));
+    auto* back = browser.findChild<QPushButton*>("wadFollowMap");
+    ASSERT_TRUE(back);
+    back->click();
+    EXPECT_TRUE(details->text().contains("workshop.wad"));
+    ASSERT_TRUE(materials.load({}).isEmpty());
+    EXPECT_TRUE(details->text().isEmpty());
+}
+
+TEST(EditorMaterials, WadDetailsFollowTheMapEvenWhenTheLastPackIsRemoved) {
+    EditorMaterials materials;
+    ASSERT_TRUE(materials.load({sample("workshop.wad")}).isEmpty());
+    WadBrowser browser;
+    browser.followMaterials(materials);
+    auto* entries = browser.findChild<QTableView*>("wadEntries");
+    auto* details = browser.findChild<QLabel*>("wadDetails");
+    ASSERT_TRUE(entries && details && entries->model()->rowCount() > 0);
+    ASSERT_FALSE(details->text().isEmpty());
+    ASSERT_TRUE(materials.load({}).isEmpty());
+    EXPECT_EQ(entries->model()->rowCount(), 0);
+    EXPECT_TRUE(details->text().isEmpty());
+    EXPECT_TRUE(details->toolTip().isEmpty());
+    ASSERT_TRUE(materials.load({sample("alternate.wad")}).isEmpty());
+    EXPECT_TRUE(details->text().contains("alternate.wad"));
+}
 TEST(EditorMaterials, RemoveImportedTextureChecksUsageConfirmationAndUndo) {
     QTemporaryDir dir;
     QImage image(64,32,QImage::Format_RGB32);
@@ -846,9 +888,9 @@ TEST(EditorMaterials, RemoveImportedTextureChecksUsageConfirmationAndUndo) {
     auto* browse = editor->findChild<QPushButton*>("browseMaterial");
     auto* draft = studio->activeDraft();
     ASSERT_TRUE(browse && draft);
-    const auto tile = window.importTextureImage(png,"MY_TILE",dir.path());
+    const auto tile = gams::testImport::importTexture(window, png, "MY_TILE");
     ASSERT_TRUE(tile);
-    const auto other = window.importTextureImage(png,"KEEP",dir.path());
+    const auto other = gams::testImport::importTexture(window, png, "KEEP");
     ASSERT_TRUE(other);
     const auto before = draft->document().originalBytes();
     const auto open = [&](bool used, bool confirm) {
@@ -872,6 +914,16 @@ TEST(EditorMaterials, RemoveImportedTextureChecksUsageConfirmationAndUndo) {
                 return;
             }
             ASSERT_TRUE(remove->isEnabled());
+            auto* tabs = picker->findChild<QTabWidget*>("textureBrowserTabs");
+            ASSERT_TRUE(tabs);
+            tabs->setCurrentIndex(1);
+            auto* rows = picker->findChild<QTableView*>("wadEntries");
+            ASSERT_TRUE(rows && rows->model());
+            const auto contains = [rows](const QString& name) {
+                return !rows->model()->match(rows->model()->index(0,0), Qt::DisplayRole, name, 1, Qt::MatchExactly).isEmpty();
+            };
+            ASSERT_TRUE(contains("MY_TILE"));
+            tabs->setCurrentIndex(0);
             QTimer::singleShot(0,picker,[&] {
                 auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
                 if (!box) return;
@@ -884,6 +936,9 @@ TEST(EditorMaterials, RemoveImportedTextureChecksUsageConfirmationAndUndo) {
             remove->click();
             EXPECT_EQ(editor->hasMaterial("MY_TILE"),!confirm);
             EXPECT_TRUE(editor->hasMaterial("KEEP"));
+            tabs->setCurrentIndex(1);
+            EXPECT_EQ(contains("MY_TILE"), !confirm);
+            EXPECT_TRUE(contains("KEEP"));
         });
         browse->click();
         EXPECT_TRUE(visited);
@@ -931,7 +986,7 @@ TEST(EditorMaterials, RemoveImportedTextureProtectsOrdinaryAndChangedWads) {
     image.fill(Qt::yellow);
     const auto png = dir.filePath("mine.png");
     ASSERT_TRUE(image.save(png));
-    const auto imported = window.importTextureImage(png,"MINE",dir.path());
+    const auto imported = gams::testImport::importTexture(window, png, "MINE");
     ASSERT_TRUE(imported);
     const auto path = imported.value();
     const auto original = wad::Archive::open(path);
@@ -939,13 +994,13 @@ TEST(EditorMaterials, RemoveImportedTextureProtectsOrdinaryAndChangedWads) {
     ASSERT_TRUE(editor->removeImportedTexture(path,"MINE"));
     EXPECT_TRUE(draft->firstValue(0,"wad").isEmpty());
     EXPECT_FALSE(editor->hasMaterial("MINE"));
-    const auto again = window.importTextureImage(png,"MINE",dir.path());
+    const auto again = gams::testImport::importTexture(window, png, "MINE");
     ASSERT_TRUE(again);
     EXPECT_EQ(again.value(),path);
     ASSERT_TRUE(editor->removeImportedTexture(path,"MINE"));
     image.fill(Qt::red);
     ASSERT_TRUE(image.save(png));
-    const auto changed = window.importTextureImage(png,"MINE",dir.path());
+    const auto changed = gams::testImport::importTexture(window, png, "MINE");
     ASSERT_TRUE(changed);
     EXPECT_NE(changed.value(),path);
     EXPECT_EQ(wad::Archive::open(path).value().sha256(),original.value().sha256());
@@ -974,9 +1029,9 @@ TEST(EditorMaterials, RemoveImportedTextureRespectsPendingPreviewsAndRelativePat
     image.fill(Qt::cyan);
     const auto png = dir.filePath("blue.png");
     ASSERT_TRUE(image.save(png));
-    const auto blue = window.importTextureImage(png,"BLUE",dir.path());
+    const auto blue = gams::testImport::importTexture(window, png, "BLUE");
     ASSERT_TRUE(blue);
-    const auto extra = window.importTextureImage(png,"EXTRA",dir.path());
+    const auto extra = gams::testImport::importTexture(window, png, "EXTRA");
     ASSERT_TRUE(extra);
     EXPECT_FALSE(draft.firstValue(0,"wad").contains(dir.path()));
     editor->findChild<QComboBox*>("editorTool")->setCurrentIndex(5);
@@ -1052,6 +1107,13 @@ TEST(EditorMaterials, BrowserConvertsImageToSelectedWadWithoutCreatingBrushes) {
         picker->findChild<QCheckBox*>("usedMaterialsOnly")->setChecked(true);
         auto* add=picker->findChild<QPushButton*>("addTextureImage");
         ASSERT_TRUE(add && add->isVisible());
+        auto* tabs = picker->findChild<QTabWidget*>("textureBrowserTabs");
+        ASSERT_TRUE(tabs);
+        tabs->setCurrentIndex(1);
+        auto* entries = picker->findChild<QTableView*>("wadEntries");
+        ASSERT_TRUE(entries && entries->model());
+        const int before = entries->model()->rowCount();
+        tabs->setCurrentIndex(0);
         for (bool commit : {false,true}) {
             QTimer::singleShot(0,picker,[&,commit] {
                 auto* dialog=qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -1074,6 +1136,9 @@ TEST(EditorMaterials, BrowserConvertsImageToSelectedWadWithoutCreatingBrushes) {
             });
             add->click();
             if (!commit) EXPECT_EQ(studio->activeDraft()->document().originalBytes(),previous);
+            tabs->setCurrentIndex(1);
+            EXPECT_EQ(entries->model()->rowCount(), before + int(commit));
+            tabs->setCurrentIndex(0);
         }
         auto* tiles=picker->findChild<QListView*>("materialTiles");
         EXPECT_EQ(tiles->currentIndex().data().toString(),"{SAMPLE");
@@ -1422,6 +1487,66 @@ TEST(EditorMaterials, SortedPaletteSurvivesSourceOrderChangeAndPackFilter) {
         EXPECT_EQ(model->index(0,0).data(EditorMaterials::SizeRole).toSize(), QSize(32,16));
         paths.swapItemsAt(0, 1);
     }
+}
+TEST(EditorMaterials, ReloadInWadTabRefreshesTheMapPaletteAndRetriesMissingFiles) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("terrain.wad");
+    ASSERT_TRUE(QFile::copy(sample("workshop.wad"), path));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/game/resources", QVariantMap{{"wads", QStringList{path}}});
+    Window window;
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    EditorMaterials* palette = nullptr;
+    for (auto* child : editor->children())
+        if ((palette = dynamic_cast<EditorMaterials*>(child))) break;
+    ASSERT_TRUE(palette);
+    ASSERT_EQ(palette->textureSize("GAMS_RELAY"), QSize(128, 96));
+    bool visited = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* picker = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(picker);
+        const auto close = qScopeGuard([&] { picker->reject(); });
+        visited = true;
+        picker->findChild<QTabWidget*>("textureBrowserTabs")->setCurrentIndex(1);
+        auto* reload = picker->findChild<QPushButton*>("wadReload");
+        auto* entries = picker->findChild<QTableView*>("wadEntries");
+        ASSERT_TRUE(reload && entries);
+        const auto stamp = QFileInfo(path).lastModified();
+        const auto size = QFileInfo(path).size();
+        const auto original = palette->originalImage("GAMS_RELAY");
+        QFile changed(path);
+        ASSERT_TRUE(changed.open(QIODevice::ReadWrite));
+        const auto bytes = changed.readAll();
+        const int entry = bytes.indexOf("GAMS_RELAY");
+        ASSERT_GE(entry, 12);
+        // WAD3 miptex stores its first pixel offset after name, width and height.
+        const auto pixel = entry + qFromLittleEndian<quint32>(bytes.constData() + entry + 24);
+        ASSERT_LT(pixel, bytes.size());
+        ASSERT_TRUE(changed.seek(pixel));
+        ASSERT_EQ(changed.write(QByteArray(1, char(bytes.at(pixel) ^ 127))), 1);
+        ASSERT_TRUE(changed.flush());
+        ASSERT_TRUE(changed.setFileTime(stamp, QFileDevice::FileModificationTime));
+        changed.close();
+        ASSERT_EQ(QFileInfo(path).size(), size);
+        ASSERT_EQ(QFileInfo(path).lastModified(), stamp);
+        reload->click();
+        EXPECT_NE(palette->originalImage("GAMS_RELAY"), original);
+        ASSERT_TRUE(QFile::remove(path));
+        ASSERT_TRUE(QFile::copy(sample("alternate.wad"), path));
+        reload->click();
+        EXPECT_EQ(palette->textureSize("GAMS_RELAY"), QSize(32, 16));
+        EXPECT_EQ(palette->originalImage("GAMS_RELAY").size(), QSize(32, 16));
+        ASSERT_TRUE(QFile::remove(path));
+        reload->click();
+        EXPECT_EQ(entries->model()->rowCount(), 0);
+        EXPECT_FALSE(editor->hasMaterial("GAMS_RELAY"));
+        ASSERT_TRUE(QFile::copy(sample("workshop.wad"), path));
+        reload->click();
+        EXPECT_EQ(palette->textureSize("GAMS_RELAY"), QSize(128, 96));
+        EXPECT_GT(entries->model()->rowCount(), 0);
+    });
+    editor->findChild<QPushButton*>("browseMaterial")->click();
+    EXPECT_TRUE(visited);
 }
 TEST(EditorMaterials, PaletteReuseReopensChangedArchiveAndReportsMissingFile) {
     QTemporaryDir dir;
@@ -1814,7 +1939,7 @@ TEST(SurfaceProperties, FitAdjacentFacesAndUndoInClassicAndValve220) {
         MapDraft d(MapDocument::parse(raw).value());
         ASSERT_TRUE(d.addBox({0, 0, 0}, {32, 48, 8}, "BRICK"));
         ASSERT_TRUE(d.addBox({32, 0, 0}, {64, 48, 8}, "BRICK"));
-        auto owner = d.convertBrush(0, 1, "func_wall");
+        auto owner = gams::fixtures::bindBrush(d, 0, 1, "func_wall");
         ASSERT_TRUE(owner);
         ASSERT_TRUE(d.paintFace(owner.value().first, 0, 5, "BRICK", FaceMapping{{19, -6}, {2, 3}}));
         const auto before = d.document().originalBytes();
@@ -1846,9 +1971,11 @@ TEST(SurfaceProperties, FitAdjacentFacesAndUndoInClassicAndValve220) {
         EXPECT_EQ(saved, d.document().originalBytes());
         ASSERT_TRUE(d.undo());
         EXPECT_EQ(d.document().originalBytes(), before);
-        auto count = d.replaceTexture(d.revision(), "brick", "LONGER_NAME");
-        ASSERT_TRUE(count);
-        EXPECT_EQ(count.value(), 12);
+        const auto plan = planTextureReplacement(d, {"brick", "LONGER_NAME", TextureMatch::Exact,
+                                                    false, true, false, 1.}, {}, {}, {}, false);
+        ASSERT_TRUE(plan);
+        EXPECT_EQ(plan.value().edits.size(), 12);
+        ASSERT_TRUE(d.paintFaces(d.revision(), plan.value().edits));
         auto expected = before;
         expected.replace("BRICK", "LONGER_NAME");
         EXPECT_EQ(d.document().originalBytes(), expected);
@@ -2591,9 +2718,9 @@ TEST(SurfaceProperties, ReplaceDialogScopesPreviewScaleMarkAndHiddenObjects) {
     ASSERT_TRUE(d.addBox({0, 0, 0}, {32, 32, 32}, "WALL_A"));
     ASSERT_TRUE(d.addBox({64, 0, 0}, {96, 32, 32}, "WALL_B"));
     ASSERT_TRUE(d.addBox({128, 0, 0}, {160, 32, 32}, "WALL_C"));
-    auto hidden = d.convertBrush(0, 2, "func_wall");
+    auto hidden = gams::fixtures::bindBrush(d, 0, 2, "func_wall");
     ASSERT_TRUE(hidden);
-    auto other = d.convertBrush(0, 1, "func_wall");
+    auto other = gams::fixtures::bindBrush(d, 0, 1, "func_wall");
     ASSERT_TRUE(other);
     studio->refreshDraft();
     editor->locateEntity(hidden.value().first, false);

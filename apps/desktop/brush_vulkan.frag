@@ -17,11 +17,16 @@ layout(binding=1) uniform sampler2D diffuse[8];
 layout(binding=2) uniform sampler2D lightmap;
 layout(binding=3) uniform sampler2DArray lightLayers;
 layout(location=0) out vec4 result;
+#ifdef GAMS_COLOR_ONLY
+vec4 entityId;
+float reciprocalDepth;
+#else
 layout(location=1) out vec4 entityId;
+layout(location=2) out float reciprocalDepth;
+#endif
 bool onLine(float coordinate, float stepSize, float footprint) {
     return footprint < stepSize*.42 && abs(coordinate-stepSize*round(coordinate/stepSize)) <= min(stepSize*.22, footprint*.7);
 }
-layout(location=2) out float reciprocalDepth;
 ivec4 spritePixel(sampler2D frame, ivec2 texel) {
     if (any(lessThan(texel,ivec2(0))) || any(greaterThanEqual(texel,textureSize(frame,0)))) discard;
     return ivec4(round(texelFetch(frame,texel,0)*255.0));

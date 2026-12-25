@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "services/guidance/session.h"
 #include "services/guidance/review.h"
 #include "services/guidance/learning_record.h"
@@ -351,7 +352,7 @@ TEST(GuidanceAttempts, OnlyTwoRecentChangesToTheSameUnresolvedFieldCount) {
     auto change = [&](int key, int value, int seconds, QString reason = {}) {
         ++f.revision;
         session.observe(f, reason);
-        session.trackIssue(key,value,Session::Clock::time_point{} + std::chrono::seconds(seconds));
+        session.trackPlacement(Skill::None, -1, key, value, Session::Clock::time_point{} + std::chrono::seconds(seconds));
         return session.persistentIssue();
     };
     EXPECT_FALSE(change(1,10,0));
@@ -493,10 +494,10 @@ TEST(GuidanceState, RecognizesPreviewCancellationAndCommittedResultsOnlyAtMatchi
 TEST(GuidanceLesson, DirectLinkTracksDraftAndCannotCrossDocuments) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({0,0,0}, {16,8,16}, "BTN"));
-    auto source = draft.convertBrush(0, 0, "func_button");
+    auto source = gams::fixtures::bindBrush(draft, 0, 0, "func_button");
     ASSERT_TRUE(source);
     ASSERT_TRUE(draft.addBox({32,0,0}, {48,8,64}, "GATE"));
-    auto gate = draft.convertBrush(0, 0, "func_door");
+    auto gate = gams::fixtures::bindBrush(draft, 0, 0, "func_door");
     ASSERT_TRUE(gate);
     DoorConnection pair{source.value().first, gate.value().first};
     Session session;

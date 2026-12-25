@@ -1,5 +1,17 @@
 # GAMS 更新与 GitHub 发布
 
+## 测试版的编译器校验
+
+「在线更新编译器…」和「选择本地编译器…」共用四阶段检测。在线更新仍单独校验包大小、摘要、文件路径和各阶段的发布版本。缺少阶段、版本不匹配或取消时不启用该包。
+
+## 发布入口
+
+发布仍按下文的 GitHub Releases 流程执行。旧服务器接收、发布脚本和定时服务已移除。保留 GitHub 清单签名、编译器清单和本地测试工具。[清理记录](../../docs/qa/trim-1224.md)
+
+## Beta版 26
+
+版本 `0.1.0-beta.26` 使用更新序号 28。[签名清单](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/latest.json) 同时提供 Windows x64 和 x86 的包大小与摘要。随包工具及编译器更新条目沿用 Beta 25。[验证记录](../../docs/qa/beta26.md)
+
 ## Beta版 25
 
 版本 `0.1.0-beta.25` 使用更新序号 27。Windows x64 和 x86 共用[签名清单](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/latest.json)。内置工具和独立工具更新条目沿用 Beta 24 Fix 2。[升级验证](../../docs/qa/beta25.md)

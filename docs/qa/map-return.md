@@ -6,7 +6,7 @@
 
 ## 实测
 
-基于 `3c8c9b9` 的已有工作区，保留用户更改。Windows x64、MSVC 2022 19.44、C++20、Qt 6.8.1 Widgets、Ninja Release 和 GoogleTest 1.15.2。临时 INI 设置，使用仓库的房间样例、临时 MAP 副本、合成 BSP 和导入格式样例。测试版 [gams.exe](../../build_qa/map-return/gams.exe) 的 SHA256 为 `032FE6B9A9C82A34FD9C8CBD3FB6AD7338EE3C8B57E77A8D16057A3FF1082220`。
+基于 `3c8c9b9` 的已有工作区，保留用户更改。Windows x64、MSVC 2022 19.44、C++20、Qt 6.8.1 Widgets、Ninja Release 和 GoogleTest 1.15.2。临时 INI 设置，使用仓库的房间样例、临时 MAP 副本、合成 BSP 和导入格式样例。测试版 [gams.exe（已清理）](refine-1224.md#archive-map-return) 的 SHA256 为 `032FE6B9A9C82A34FD9C8CBD3FB6AD7338EE3C8B57E77A8D16057A3FF1082220`。
 
 100% 缩放下 16 项全部通过，用时 11.106 秒，见[日志](../../build_qa/map-return/final100/tests.log)和 [XML](../../build_qa/map-return/final100/tests.xml)。150% 缩放下相同 16 项全部通过，用时 11.899 秒，见[日志](../../build_qa/map-return/final150/tests.log)、[XML](../../build_qa/map-return/final150/tests.xml)和[返回欢迎页截图](../../build_qa/map-return/final150/returned.png)。两张截图均检查了按钮、最近记录和标签栏。
 

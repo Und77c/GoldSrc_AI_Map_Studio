@@ -28,7 +28,7 @@ cmake --build $b -j 8 --target gams gams_ui_tests
 
 ## 实测结果
 
-[配置](../../build_qa/bsp-chain/config.log)、[构建](../../build_qa/bsp-chain/build.log)和[手册资源更新后构建](../../build_qa/bsp-chain/verified.log)均完成。[测试版](../../build_qa/bsp-chain/gams.exe) SHA256 为 `F9DD67968CF4220679A94822846E908829684E5426A1AE07EE2DA412BAB7DCAA`。
+[配置](../../build_qa/bsp-chain/config.log)、[构建](../../build_qa/bsp-chain/build.log)和[手册资源更新后构建](../../build_qa/bsp-chain/verified.log)均完成。[测试版（已清理）](refine-1224.md#archive-bsp-chain) SHA256 为 `F9DD67968CF4220679A94822846E908829684E5426A1AE07EE2DA412BAB7DCAA`。
 
 | 条件 | 结果 | 记录 |
 | --- | --- | --- |

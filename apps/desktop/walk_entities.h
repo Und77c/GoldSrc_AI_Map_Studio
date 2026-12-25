@@ -2,11 +2,23 @@
 #include "walk_lighting.h"
 #include "view_bvh.h"
 #include <memory>
+#include <span>
 #include <QHash>
 #include <QMap>
 #include <QtMath>
 
 namespace gams {
+// An empty block index selects the linear sweep over the same collision geometry.
+struct CollisionWorld {
+    const BrushScene& scene;
+    std::span<const ViewBounds> blocks{};
+    int stride{};
+};
+WalkerStep movePlayer(const CollisionWorld&, WalkerState&, QVector3D& origin, QVector3D& velocity,
+                      QVector3D direction, bool jump, float dt, bool slow = false, int maxSpeed = 0,
+                      int airAcceleration = BrushScene::defaultAirAcceleration, bool duck = false,
+                      QVector3D push = {}, float gravityScale = 1);
+
 // One F5 session owns its moving geometry. The draft and its editor scene stay at rest.
 class WalkEntities {
   public:
@@ -17,6 +29,9 @@ class WalkEntities {
         QList<SceneBrush> brushes;
         std::vector<ViewBounds> blocks;
       public:
+        // Safe on a shared, immutable brush list. Check the owner against
+        // the current document on entry, never on the worker thread.
+        bool prepare(const QList<SceneBrush>& source);
         void invalidateIfChanged(const BrushScene& scene) {
             if (!brushes.isEmpty() && !brushes.isSharedWith(scene.brushes)) *this = {};
         }
@@ -26,6 +41,8 @@ class WalkEntities {
     WalkLighting& lighting() { return *lights; }
     bool canCacheWorld() const { return doors.isEmpty() && walls.isEmpty() && !lights->hasSurfaceLighting(); }
     const BrushScene& scene() const { return solids; }
+    bool blocksSpawn(QVector3D origin) const;
+    float initialFallLimit(float originZ) const;
     struct JumpMeasurement {
         QPointF origin;
         float takeoffSpeed{};

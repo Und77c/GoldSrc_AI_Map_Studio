@@ -30,7 +30,7 @@ Windows x64，基于 3c8c9b9 和工作区已有改动。使用 MSVC 2022 19.44�
 
 ## 构建和复现
 
-修改接口期间的[初次构建](../../build_qa/kit-object-properties/build.log)混用了旧调用方与新声明，出现 chooseEntityKit 链接错误。重新编译调用方后[构建通过](../../build_qa/kit-object-properties/check.log)。[三个仓库用例](../../build_qa/kit-object-properties/first.xml)通过，再次[构建验证](../../build_qa/kit-object-properties/verify.log)后运行表中两轮专项。保留[配置日志](../../build_qa/kit-object-properties/config.log)和[本机测试版](../../build_qa/kit-object-properties/gams.exe)，测试版 SHA-256 为 `F763FFD37F7EE8F4470366618320853BE74294E6FCC912D42D2ECF9F0A6F9196`。
+修改接口期间的[初次构建](../../build_qa/kit-object-properties/build.log)混用了旧调用方与新声明，出现 chooseEntityKit 链接错误。重新编译调用方后[构建通过](../../build_qa/kit-object-properties/check.log)。[三个仓库用例](../../build_qa/kit-object-properties/first.xml)通过，再次[构建验证](../../build_qa/kit-object-properties/verify.log)后运行表中两轮专项。保留[配置日志](../../build_qa/kit-object-properties/config.log)和[本机测试版（已清理）](refine-1224.md#archive-kit-object-properties)，测试版 SHA-256 为 `F763FFD37F7EE8F4470366618320853BE74294E6FCC912D42D2ECF9F0A6F9196`。
 
 在 VS 2022 x64 开发者 PowerShell 从项目根目录运行，使用新的独立目录。
 

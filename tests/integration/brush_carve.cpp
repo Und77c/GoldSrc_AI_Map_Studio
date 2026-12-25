@@ -1,3 +1,5 @@
+#include "apps/desktop/walk_entities.h"
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/brush_reshape.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/carve_merge.h"
@@ -75,7 +77,7 @@ TEST(BrushCarve, DoorAndWindowLeaveIndependentTexturedWallsAndSingleUndo) {
             WalkerState state;
             QVector3D velocity;
             for (int step = 0; step < 30; ++step)
-                scene.advanceWalker(state, eye, velocity, {0, 1, 0}, false, 0.025f);
+                movePlayer({scene}, state, eye, velocity, {0, 1, 0}, false, 0.025f);
             if (sill)
                 EXPECT_LT(eye.y(), 0);
             else
@@ -99,7 +101,7 @@ TEST(BrushCarve, ObliqueCutterUsesActualPlanesAcrossOwnersAndPreservesHiddenBrus
         auto d = world();
         ASSERT_TRUE(d.addBox({-72, -20, 0}, {72, -6, 80}, "FIRST"));
         ASSERT_TRUE(d.addBox({-72, 5, 0}, {72, 20, 80}, "SECOND"));
-        auto owner = d.convertBrush(0, 1, "func_wall");
+        auto owner = gams::fixtures::bindBrush(d, 0, 1, "func_wall");
         ASSERT_TRUE(owner);
         ASSERT_TRUE(
             d.apply(d.revision(), {{PairAction::Append, owner.value().first, 0, "targetname", "wall"}}));
@@ -792,7 +794,7 @@ void checkCompiledRecess(Recess kind, bool repair = false) {
         ASSERT_TRUE(d.addBox({-50, -50, -15}, {50, 50, 32}, "!H2O"));
         ASSERT_TRUE(d.addBox({-120, 60, 0}, {-95, 95, 44}, "CLIP"));
         ASSERT_TRUE(d.addBox({-120, -24, 0}, {-105, 20, 60}, "GRID"));
-        ASSERT_TRUE(d.convertBrush(0, d.document().entities().first().brushes.size() - 1, "func_wall"));
+        ASSERT_TRUE(gams::fixtures::bindBrush(d, 0, d.document().entities().first().brushes.size() - 1, "func_wall"));
         bytes = d.document().originalBytes().replace("grid.wad", "grid.wad;pool.wad");
     }
     if (kind == Recess::Submodel) {
@@ -1132,10 +1134,10 @@ TEST(BrushCarve, ContactAndDisjointOverlappingBoundsLeaveHistoryAndCutterAlone) 
 TEST(BrushCarve, CompletelyCoveredBrushEntitiesAndCutterDisappearTogether) {
     auto d = world();
     ASSERT_TRUE(d.addBox({-8, -8, 8}, {8, 8, 16}, "TARGET"));
-    auto owner = d.convertBrush(0, 0, "func_wall");
+    auto owner = gams::fixtures::bindBrush(d, 0, 0, "func_wall");
     ASSERT_TRUE(owner);
     ASSERT_TRUE(d.addBox({-16, -16, 0}, {16, 16, 32}, "TOOL"));
-    auto tool = d.convertBrush(0, 0, "func_wall");
+    auto tool = gams::fixtures::bindBrush(d, 0, 0, "func_wall");
     ASSERT_TRUE(tool);
     auto before = d.document().originalBytes();
     auto rev = d.revision();

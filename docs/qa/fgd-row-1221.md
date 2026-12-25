@@ -1,6 +1,6 @@
 # 对象属性下拉框与参数来源 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/fgd-row-1221/gams.exe) · [文件摘要](../../build_qa/fgd-row-1221/hash.log) · [类列表](../../build_qa/fgd-row-1221/images/group-list.png) · [分组属性](../../build_qa/fgd-row-1221/images/group-field.png) · [自定义键](../../build_qa/fgd-row-1221/images/group-custom.png) · [跨文件继承](../../build_qa/fgd-row-1221/images/field-source.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-fgd-row-1221) · [文件摘要](../../build_qa/fgd-row-1221/hash.log) · [类列表](../../build_qa/fgd-row-1221/images/group-list.png) · [分组属性](../../build_qa/fgd-row-1221/images/group-field.png) · [自定义键](../../build_qa/fgd-row-1221/images/group-custom.png) · [跨文件继承](../../build_qa/fgd-row-1221/images/field-source.png)
 
 ## 条件与复现步骤
 

@@ -130,11 +130,12 @@ void AssistantQuestions::setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMe
         grid->addWidget(button, 1 + slot/2, slot%2, 1, width);
         return button;
     };
-    const auto run = [this](QPushButton* button, auto read, const char* guide = "") {
-        connect(button, &QPushButton::clicked, this, [this, button, read, guide] {
+    const auto run = [this](QPushButton* button, auto read, const char* guide = "", bool checkSelection = false) {
+        connect(button, &QPushButton::clicked, this, [this, button, read, guide, checkSelection] {
             sync();
             if (button->isHidden()) return;
             optionsToggle->setChecked(false);
+            if (checkSelection && openSelectionCheck) return openSelectionCheck();
             fix.reset();
             discussed = displayed = {};
             clear();
@@ -148,7 +149,7 @@ void AssistantQuestions::setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMe
             render();
         });
     };
-    run(option("mapInspect","检查所选",0), reviewSelectedEntities, "entities");
+    run(option("mapInspect","检查所选",0), reviewSelectedEntities, "entities", true);
     run(option("mapTrace","分析触发链",1), [](const QuestionContext& c) {
         return triggerChain(c, Topic::Chain);
     }, "entities");
@@ -168,11 +169,12 @@ void AssistantQuestions::setupMapOptions(QVBoxLayout* layout, QMenu* guides, QMe
         return diagnoseFaults(c, true);
     }, "errors");
     run(option("mapLastBuild","上次编译",2), reviewLastBuild, "compile");
-    connect(option("mapIssues","检查问题",3), &QPushButton::clicked,
-            findChild<QPushButton*>("questionsCheck"), &QPushButton::click);
+    option("mapIssues","检查问题",3);
     option("mapGuides","制图专题",0)->setMenu(guides);
     option("mapCourses","选课",1)->setMenu(courses);
     option("mapBasics","基础操作",2)->setMenu(findChild<QAction*>("questionBasics")->menu());
+    option("mapLesson", "互动跟练…", 4);
+    option("mapBeginner", "新手引导", 5)->setEnabled(false);
     auto* library = option("mapSourceLessons", "THE303 与 TWHL 教程", 6, 2);
     connect(library, &QPushButton::clicked, this, [this] { showTutorialLessons(this); });
     auto* guide = option("mapOperations", "功能说明与演示", 10);
@@ -268,9 +270,11 @@ void AssistantQuestions::refreshMapOptions() {
     show("mapOverview", section == Map);
     show("mapDiagnosis", section == Map);
     show("mapLastBuild", section == Map);
-    show("mapIssues", section == Map || (section == Selection && !entity));
+    show("mapIssues", section == Map || (section == Selection && brush));
     show("mapGuides", section == Learn);
     show("mapCourses", section == Learn);
+    show("mapLesson", section == Learn);
+    show("mapBeginner", section == Learn && openGuide->isEnabled() && practiceSession.isNull());
     show("mapBasics", section == Learn && language == "zh-CN");
     show("mapSourceLessons", section == Learn && language == "zh-CN");
     show("mapOperations", language == "zh-CN" && !walking);

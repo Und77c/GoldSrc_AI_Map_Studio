@@ -75,7 +75,16 @@ class WalkMouse final : public QAbstractNativeEventFilter {
 };
 
 struct WalkCadence {
-    double deadline{}, lastFrame{};
+    double deadline{}, lastFrame{}, nextSync{};
+    // Shift only the next redraw, never the physics clock. Start shortly
+    // after vblank so small differences in render time stay on one side
+    // of the compositor deadline. Ignore mismatched refresh rates.
+    void align(double now, double step, double refresh, double remaining) {
+        if (!(refresh>0 && std::abs(step-refresh)<step*.01 &&
+              remaining>=0 && remaining<=refresh)) return;
+        const double error = std::remainder(now+remaining+1.-deadline,refresh);
+        deadline += std::clamp(error,-step*.1,step*.1);
+    }
     bool resumePending{};
     // Only a single due step may run on a restore paint. Leave catch-up to the timer.
     bool resumeOnPaint(qint64 elapsedMs, int stepMs, bool input, bool dirty) const {

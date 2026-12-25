@@ -1,6 +1,6 @@
 # 纹理浏览器移除自定义纹理 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/texture-remove-1221/gams.exe) · [未使用](../../build_qa/texture-remove-1221/browser-free.png) · [正在使用](../../build_qa/texture-remove-1221/browser-used.png) · [确认移除](../../build_qa/texture-remove-1221/browser-confirm.png) · [操作说明](../manual/materials.md#移除自定义纹理)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-texture-remove-1221) · [未使用](../../build_qa/texture-remove-1221/browser-free.png) · [正在使用](../../build_qa/texture-remove-1221/browser-used.png) · [确认移除](../../build_qa/texture-remove-1221/browser-confirm.png) · [操作说明](../manual/materials.md#移除自定义纹理)
 
 ## 结果
 

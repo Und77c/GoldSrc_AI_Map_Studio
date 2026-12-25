@@ -7,6 +7,7 @@
 #include "game_resources.h"
 #include "installed_game_models.h"
 #include "resource_browser.h"
+#include "sky_browser.h"
 #include "game_fgd_profiles.h"
 #include "mcp_service_dialog.h"
 #include <QDesktopServices>
@@ -435,21 +436,6 @@ QPixmap texturePreview(const QImage& image) {
     return tile;
 }
 }
-Result<QString> Window::importTextureImage(const QString& path, QString name, const QString&) {
-    const auto input=readTextureInput(path);
-    if (!input) return input.error();
-    name=name.trimmed().toUpper();
-    if (input.value().holes && !name.startsWith('!') && !name.startsWith('{')) name.prepend('{');
-    if (name.startsWith('{')) {
-        const auto problem = maskProblem(input.value());
-        if (!problem.isEmpty()) return Error{"wad.image", problem, path};
-    }
-    const auto bytes = wad::fromImage(input.value().image, name);
-    if (!bytes) return bytes.error();
-    const auto result=storeTextureImage(bytes.value(),name);
-    if (result) editor->selectMaterial(name);
-    return result;
-}
 Result<QString> Window::storeTextureImage(const QByteArray& bytes,const QString& name) {
     auto* draft = studio.activeDraft();
     if (!draft) return Error{"wad.import",uiText("请先打开地图。"),name};
@@ -876,9 +862,10 @@ void Window::syncEditorWads(bool reload) {
             const auto messages = checked->result();
             if (!messages.isEmpty()) console.appendPlainText(name + "\n" + messages.join('\n'));
         });
-        checked->setFuture(QtConcurrent::run([map = draft->document(), search, fgd = studio.catalog()] {
+        const auto skyFolder = skyDirectories(draft->sourcePath()).value(assets::mapSkyName(draft->document()).toLower());
+        checked->setFuture(QtConcurrent::run([map = draft->document(), search, fgd = studio.catalog(), skyFolder] {
             QStringList messages;
-            for (const auto& error : assets::checkEntityResources(map, search, fgd))
+            for (const auto& error : assets::checkEntityResources(map, search, fgd, nullptr, {}, {}, skyFolder))
                 messages << error.location + " · " + error.message;
             return messages;
         }));
@@ -969,7 +956,11 @@ Window* Window::showMapFile(const QString& path, const QString& filter, bool ent
         targetWindow = result.value();
     }
     rememberOpenedMap(path,filter);
-    if (entityPage) targetWindow->showToolWindow(&targetWindow->studio);
+    if (entityPage) {
+        auto* manager = targetWindow->findChild<QTabWidget*>("entityManager");
+        manager->setCurrentIndex(1);
+        showToolWindow(manager);
+    }
     return targetWindow;
 }
 
@@ -1043,7 +1034,9 @@ void Window::setupEditor(QMenu* file) {
                 rememberWads(project.wads);
         }
         syncEditorWads(newDocument);
+        if (newDocument) selectAssetScope(false);
         editor->refresh();
+        if (refreshEntityReport) refreshEntityReport();
     };
     static int nextUntitled = 0;
     const QFileInfo untitledName(uiText("未命名.map"));
@@ -1081,9 +1074,6 @@ void Window::setupEditor(QMenu* file) {
     auto* clearance = mapMenu->addAction(uiText("出生点与传送检测"));
     clearance->setObjectName("checkPlayerClearance");
     connect(clearance, &QAction::triggered, this, [this] { showPlayerClearance(*editor, studio); });
-    auto* report = mapMenu->addAction(uiText("实体报告…"));
-    report->setObjectName("entityReport");
-    connect(report, &QAction::triggered, this, &Window::showEntityReport);
     auto* graph = mapMenu->addAction(uiText("实体关联图…"));
     graph->setObjectName("entityGraph");
     connect(graph, &QAction::triggered, this, &Window::showEntityGraph);
@@ -1108,8 +1098,6 @@ void Window::setupEditor(QMenu* file) {
         statusBar()->showMessage(uiText("当前地图没有 worldspawn 实体。"));
     });
     auto* view = menuBar()->addMenu(uiText("视图(&V)"));
-    auto* home = view->addAction(uiText("地图编辑器"));
-    connect(home, &QAction::triggered, this, showEditor);
     auto* fit = view->addAction(uiText("显示全图"));
     connect(fit, &QAction::triggered, editor, &MapEditor::frame);
     auto* center2d = view->addAction(uiText("在二维视图居中所选对象"));
@@ -1135,13 +1123,11 @@ void Window::setupEditor(QMenu* file) {
         refreshEditorRoots();
         syncEditorWads(true);
     });
-    auto* resources = view->addAction(uiText("地图资源管理器…"));
+    auto* resources = view->addAction(uiText("地图资源索引…"));
     resources->setObjectName("openMapResources");
     connect(resources, &QAction::triggered, this, [this] {
-        auto context = editorAssetProject();
-        context.assetRoots = editorAssetRoots;
-        assetsPanel->setContext(context);
-        showToolWindow(assetsPanel);
+        selectAssetScope(false);
+        showAssetIndex();
     });
     auto* importImage=view->addAction(uiText("导入图片为地图纹理…"));
     importImage->setObjectName("importImageTexture");
@@ -1154,7 +1140,10 @@ void Window::setupEditor(QMenu* file) {
         if (editorWads.contains(path, Qt::CaseInsensitive) || !paletteWads.contains(path, Qt::CaseInsensitive)) return true;
         return addMapWads({path}, {}, true);
     };
-    editor->requestWads=[loadWads]{loadWads->trigger();};
+    editor->requestWads = [this, loadWads](MapEditor::WadRequest request) {
+        if (request == MapEditor::WadRequest::Reload) syncEditorWads(true);
+        else loadWads->trigger();
+    };
     editor->paintWithMaterialSources = [this](QStringList paths, const QList<SurfaceEdit>& edits) {
         paths.removeIf([&](const QString& path) {
             return editorWads.contains(path, Qt::CaseInsensitive) || !paletteWads.contains(path, Qt::CaseInsensitive);
@@ -1248,18 +1237,23 @@ void Window::setupEditor(QMenu* file) {
             dialog->close();
             activateMapWindow();
         });
-        connect(action, &QAction::triggered, content, [content] { showToolWindow(content); });
+        connect(action, &QAction::triggered, content, [this, content, id] {
+            if (id == "qaReport") reportTabs->setCurrentIndex(0);
+            showToolWindow(content);
+        });
     };
-    addToolWindowAction(advanced, "toolDetection");
-    advanced->addSeparator();
-    addToolWindowAction(advanced, "projectExplorer");
-    addToolWindowAction(advanced, "mapStudio");
+    setupEntityManager();
+    addToolWindowAction(advanced, "entityManager");
     auto* compileTools = advanced->addMenu(uiText("编译与检查"));
-    for (const auto* id : {"compilerStudio", "buildHistory", "console", "bspInspector", "qaReport"})
+    for (const auto* id : {"buildHistory", "qaReport"})
         addToolWindowAction(compileTools, id);
-    auto* resourceTools = advanced->addMenu(uiText("资源与预览"));
-    for (const auto* id : {"assetManager", "resourceBrowser", "wadBrowser"})
-        addToolWindowAction(resourceTools, id);
+    auto* showIssues = buildMenu->addAction(uiText("编译诊断"));
+    showIssues->setObjectName("showBuildIssues");
+    connect(showIssues, &QAction::triggered, this, [this] {
+        reportTabs->setCurrentIndex(1);
+        showToolWindow(reportTabs);
+    });
+    addToolWindowAction(advanced, "resourceBrowser");
     editor->properties = [this] { showMapProperties(editor->selectedEntity()); };
     auto* extensions = menuBar()->addMenu(uiText("扩展(&X)"));
     auto* mcpService = extensions->addAction(uiText("MCP 服务"));
@@ -1330,17 +1324,9 @@ void Window::setupEditor(QMenu* file) {
     connect(repeat, &QAction::triggered, this, [this] { saveEditorCopy(true); });
     auto* messages = compileMessages = new QDockWidget(uiText("消息"), this);
     messages->setObjectName("editorMessages");
-    auto* output = new QPlainTextEdit(messages);
-    output->setReadOnly(true);
-    // The dock outlives the console member and may still receive focus events during shutdown.
-    console.document()->setParent(output);
-    output->setDocument(console.document());
-    bindProblemLog(*output);
     bindProblemLog(console);
-    output->setLineWrapMode(QPlainTextEdit::NoWrap);
-    output->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
-    output->setPlaceholderText(console.placeholderText());
-    messages->setWidget(output);
+    console.setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    messages->setWidget(&console);
     addDockWidget(Qt::BottomDockWidgetArea, messages);
     resizeDocks({messages}, {height() / 5}, Qt::Vertical);
     messages->toggleViewAction()->setText(uiText("消息窗口"));
@@ -1379,7 +1365,6 @@ void Window::setupEditor(QMenu* file) {
     bar->addSeparator();
     fileButton(undo,QStyle::SP_ArrowBack);
     fileButton(redo,QStyle::SP_ArrowForward);
-    fileButton(home,QStyle::SP_DesktopIcon);
     auto* help = menuBar()->addMenu(uiText("帮助(&H)"));
     auto* checkUpdates = help->addAction(uiText("检查更新…"));
     checkUpdates->setObjectName("checkReleaseUpdates");
@@ -1388,15 +1373,9 @@ void Window::setupEditor(QMenu* file) {
     manual->setObjectName("openReferenceManual");
     manual->setShortcut(QKeySequence::HelpContents);
     connect(manual, &QAction::triggered, this, [this] { showReferenceManual(this); });
-    auto* tutor = help->addAction(uiText("制图助手"));
-    tutor->setObjectName("openTutorPanel");
-    connect(tutor, &QAction::triggered, editor, &MapEditor::showTutorPanel);
     auto* guide = help->addAction(uiText("实体百科…"));
     guide->setObjectName("openEntityGuide");
     connect(guide, &QAction::triggered, editor, &MapEditor::showEntityGuide);
-    auto* lesson = help->addAction(uiText("互动跟练…"));
-    lesson->setObjectName("openDoorLesson");
-    connect(lesson, &QAction::triggered, editor, &MapEditor::showDoorLesson);
     auto* questions = help->addAction(mapAssistantIcon(), uiText("地图助手…"));
     questions->setObjectName("openQuestions");
     questions->setToolTip(uiText("地图助手"));
@@ -1460,7 +1439,7 @@ void Window::setupEditor(QMenu* file) {
         editor->openPractice = [practiceWindow](LessonCourse course, bool room, bool inChat) {
             practiceWindow(course, room, inChat, false);
         };
-        auto* beginnerGuide = help->addAction(uiText("新手引导"));
+        auto* beginnerGuide = new QAction(uiText("新手引导"), editor);
         beginnerGuide->setObjectName("openBeginnerGuide");
         auto* panel = static_cast<AssistantQuestions*>(findChild<QDockWidget*>("assistantQuestions"));
         panel->setGuideAction(beginnerGuide);
@@ -1551,15 +1530,11 @@ void Window::setupEditor(QMenu* file) {
                 statusBar()->showMessage(url.toString(), 10000);
         });
     }
-    auto* statistics = help->addAction(uiText("操作统计…"));
-    statistics->setObjectName("operationStatistics");
-    connect(statistics, &QAction::triggered, this, &Window::showOperationStatistics);
-    editor->operationCompleted = [this](const QString& kind) { recordOperation(kind); };
-    studio.copySaved = [this] { recordOperation("export"); };
     const auto paths = activeGameFgds(settings);
     if (!paths.isEmpty() || !toolResources.fgds.isEmpty()) studio.importFgds(paths, toolResources.fgds);
     editor->restoreConfiguration(settings);
     editor->previewChanged = [this, undo, redo, erase, clearance] {
+        if (refreshEntityReport) refreshEntityReport();
         const bool editing = !editor->walkingPosition();
         for (auto* action : {undo, redo, erase, clearance}) action->setEnabled(editing);
     };
@@ -1570,6 +1545,8 @@ void Window::finishMapSave(const PendingMapCopy& saved, MapSaveMode saveMode, co
 #ifdef GAMS_QA_TRACE
     if (auto* log = QaTrace::forWidget(this)) log->action("save_complete",int(saveMode));
 #endif
+    if (saveMode != MapSaveMode::Current)
+        inheritSkyDirectory(studio.activeDraft()->document(), studio.openedPath(), studio.activeDraft()->lastCopy());
     if (saveMode==MapSaveMode::FirstSave) {
         studio.adoptSavedMap();
         rememberRecentMap(studio.openedPath());
@@ -1580,7 +1557,6 @@ void Window::finishMapSave(const PendingMapCopy& saved, MapSaveMode saveMode, co
         updateMapWindowTitle();
         editor->refresh();
     }
-    recordOperation("export");
     QStringList backups;
     if (!saved.mapBackup().isEmpty()) backups << QDir::toNativeSeparators(saved.mapBackup());
     if (!saved.wadBackup().isEmpty()) backups << QDir::toNativeSeparators(saved.wadBackup());
@@ -1801,11 +1777,15 @@ bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, con
     CompileOptions dialog(settings, visMode, radMode, this, historicalProfile, action, seedDir.text(), prepare,
                           [this] { showConfiguration(true); }, parameterFamilies, offerTerrainLayers,
                           [this] { editTextureLight({}); }, [this] { return editorRadPath(); });
+    const auto previousOutput = mode.currentIndex();
+    dialog.addBuildLimits(mode, threads, timeout);
     if (action == CompileAction::StartBuild)
         if (auto* dock = findChild<QDockWidget*>("assistantQuestions"))
             static_cast<AssistantQuestions*>(dock)->guideBuild(dialog);
     if (dialog.exec() != QDialog::Accepted)
         return false;
+    if (mode.currentIndex() != previousOutput)
+        settings.setValue("compiler/workbench/outputMode", mode.currentIndex());
     if (terrainLayers) *terrainLayers = dialog.useTerrainLayers() && terrainLayersSupported();
     seedDir.setText(dialog.seedDirectory());
     const auto vis = dialog.visMode(), rad = dialog.radMode();

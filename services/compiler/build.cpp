@@ -185,7 +185,7 @@ Result<SeedRecord> readSeedRecord(const BuildRequest& req, const CompilerAdapter
     return record;
 }
 Result<bool> seed(const BuildRequest& req, const QDir& dest, const BuildSnapshot& snapshot,
-                  const CompilerAdapter& adapter, Stage prerequisite, bool relightOnly, bool needsPortals,
+                  CompilerAdapter& adapter, Stage prerequisite, bool relightOnly, bool needsPortals,
                   const SeedRecord& record, QJsonObject& manifest) {
     const auto& obj = record.manifest;
     const QDir from(req.seedDirectory);
@@ -235,18 +235,15 @@ Result<bool> seed(const BuildRequest& req, const QDir& dest, const BuildSnapshot
                 }
                 return bad;
             }
-            const auto alternate = overrideFor(req, Stage(stage));
+            const StageTool tool(adapter, Stage(stage), req.toolDirectory, req.stageBackends, req.programs);
             if (row["extra_arguments"].toArray() != QJsonArray::fromStringList(requested.value()))
                 return Error{"build.seed", stageNames[stage] + " 附加参数与上次编译不一致，请重新运行该阶段。", from.path()};
-            const auto expectedFamily = alternate ? alternate->family : adapter.family();
+            const auto expectedFamily = tool.backend.family();
             const auto recordedFamily = row["family"].toString();
             if (recordedFamily != familyNames[int(expectedFamily)] &&
                 !(expectedFamily == Family::ValveSDK && recordedFamily == "HLTools"))
                 return bad;
-            const auto explicitProgram = req.programs.value(Stage(stage));
-            const auto program = alternate
-                ? adapterFor(alternate->family)->resolveProgram(Stage(stage), alternate->directory, explicitProgram)
-                : adapter.resolveProgram(Stage(stage), req.toolDirectory, explicitProgram);
+            const auto program = tool.resolve();
             const auto hash = hashFile(program);
             if (!hash || row["program_sha256"] != hash.value())
                 return bad;
@@ -597,20 +594,16 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         const auto* previousInputs = seedRecord && seedRecord.value().references ? &*seedRecord.value().references : nullptr;
         QString compilerWad;
         if (req.snapshotBuild.isEmpty()) {
-            const auto alternate = overrideFor(req, Stage::CSG);
-            const auto selected = alternate ? adapterFor(alternate->family) : nullptr;
-            const auto& csg = selected ? *selected : adapter;
-            if (usesSdhltToolWad(csg.family())) {
-                const auto directory = alternate ? alternate->directory : req.toolDirectory;
-                const auto program = csg.resolveProgram(Stage::CSG, directory, req.programs.value(Stage::CSG));
-                compilerWad = findSdhltToolWad(directory, program);
+            const StageTool csg(adapter, Stage::CSG, req.toolDirectory, req.stageBackends, req.programs);
+            if (usesSdhltToolWad(csg.backend.family())) {
+                compilerWad = findSdhltToolWad(csg.directory, csg.resolve());
             }
         }
         std::optional<MapDocument> inputMap;
         {
             const auto captured = req.snapshotBuild.isEmpty()
                 ? freezeInputs(req.project, req.draft, dir, req.fgd, problems, hullFile, previousInputs, {}, compilerWad,
-                               req.diskWadCandidates)
+                               req.diskWadCandidates, req.skyDirectories)
                 : reuseSnapshot(req.project, req.snapshotBuild, dir, req.expectedSnapshotId, req.fgd, problems, previousInputs);
             if (!captured)
                 return captured.error();
@@ -650,7 +643,17 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
             return file.gamePath.startsWith("models/gams/", Qt::CaseInsensitive) &&
                    file.gamePath.endsWith(".mdl", Qt::CaseInsensitive);
         });
-        const bool packageOutput = (req.embedTextures || req.packageForPlaytest || generatedModels) &&
+        if (req.snapshotBuild.isEmpty() && !req.skyDirectories.isEmpty()) {
+            const auto name = assets::mapSkyName(*inputMap);
+            if (!req.skyDirectories.value(name.toLower()).isEmpty()) result.customSky = name;
+        }
+        const bool packageSky = !result.customSky.isEmpty() || req.packageCustomSky;
+        if (packageSky) {
+            auto options = manifest["options"].toObject();
+            options["package_custom_sky"] = true;
+            manifest["options"] = options;
+        }
+        const bool packageOutput = (req.embedTextures || req.packageForPlaytest || generatedModels || packageSky) &&
                                    (plan != QList<Stage>{Stage::CSG} || req.options.onlyEntities);
         for (const auto value : snapshot->files) {
             const auto file = value.toObject();
@@ -757,12 +760,9 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
         }
         QList<Command> commands;
         for (const Stage s : plan) {
-            const auto alternate = overrideFor(req, s);
-            auto selected = alternate ? adapterFor(alternate->family) : nullptr;
-            if (selected) selected->shareCancellation(adapter);
-            auto& backend = selected ? *selected : adapter;
-            auto probe = backend.detect(s, alternate ? alternate->directory : req.toolDirectory, result.directory,
-                                        req.programs.value(s));
+            const StageTool tool(adapter, s, req.toolDirectory, req.stageBackends, req.programs);
+            auto& backend = tool.backend;
+            auto probe = tool.detect(result.directory);
             if (!probe)
                 return probe.error();
             const bool hasRad = snapshot->files.last().toObject()["role"] == "rad";

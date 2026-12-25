@@ -537,7 +537,7 @@ void addCompilerUpdateControls(QDialog& dialog, QVBoxLayout& layout, const updat
 
 void showCompilerUpdates(QWidget* parent) {
     QDialog dialog(parent);
-    dialog.setWindowTitle(uiText("更新内置编译器…"));
+    dialog.setWindowTitle(uiText("在线更新编译器…"));
     auto* layout = new QVBoxLayout(&dialog);
     auto* status = new QLabel(uiText("正在检查更新…"));
     layout->addWidget(status);

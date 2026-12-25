@@ -32,6 +32,7 @@ struct BspSource {
     BspViewVisibility visibility;
     BspCells cells;
     QJsonObject graph;
+    QJsonArray lumpRows;
     BrushScene scene;
     BspTextures textures;
     static Result<BspSource> read(const QString& path);

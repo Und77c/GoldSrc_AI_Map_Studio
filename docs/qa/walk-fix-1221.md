@@ -1,6 +1,6 @@
 # F5 行走节拍、切换与内存 · 2026-12-21
 
-[测试版](../../build_qa/walk-fix-1221/gams.exe) · [上轮压力测试](walk-stress-1221.md) · [基线数据](../../build_qa/walk-stress-1221/summary.csv) · [本轮工作区状态](../../build_qa/walk-fix-1221/start.txt)
+[测试版（已清理）](refine-1224.md#archive-walk-fix-1221) · [上轮压力测试](walk-stress-1221.md) · [基线数据](../../build_qa/walk-stress-1221/summary.csv) · [本轮工作区状态](../../build_qa/walk-fix-1221/start.txt)
 
 ## 条件和方法
 

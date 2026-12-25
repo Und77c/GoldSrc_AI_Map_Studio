@@ -11,7 +11,8 @@
 namespace gams {
 namespace {
 Error invalid(QString message) { return {"brush.selection", std::move(message), "MAP"}; }
-Result<QList<const SceneBrush*>> resolve(const MapDraft& d, const BrushScene& scene, const BrushKeys& keys) {
+Result<QList<const SceneBrush*>> resolve(const MapDraft& d, const BrushScene& scene, const BrushKeys& keys,
+                                         QSet<int>* points = nullptr) {
     QList<const SceneBrush*> result;
     for (const auto& b : scene.brushes) {
         if (!keys.contains({b.entity, b.index}))
@@ -21,7 +22,17 @@ Result<QList<const SceneBrush*>> resolve(const MapDraft& d, const BrushScene& sc
             return invalid(uiText("草稿已改变，请重新选择固体。"));
         result.append(&b);
     }
-    if (result.isEmpty() || result.size() != keys.size())
+    // Only deletion accepts mixed keys. Other operations still require every key to be a brush.
+    if (points && result.size() != keys.size()) {
+        for (const auto& [id,index] : keys) {
+            if (index != -1) continue;
+            if (!d.editable(id) || !d.document().entities().at(d.rowOfEntity(id)).brushes.isEmpty() ||
+                d.firstValue(id,"classname").compare("worldspawn",Qt::CaseInsensitive) == 0)
+                return invalid(uiText("无法安全写入整组选区。"));
+            points->insert(id);
+        }
+    }
+    if (keys.isEmpty() || result.size() + (points ? points->size() : 0) != keys.size())
         return invalid(uiText("请选择当前地图中的固体。"));
     return result;
 }
@@ -146,7 +157,8 @@ Result<bool> BrushSelection::erase(MapDraft& d, const BrushScene& scene, const B
 }
 Result<bool> BrushSelection::replaceWithModels(MapDraft& d, const BrushScene& scene, const BrushKeys& keys,
                                                const QByteArray& models, int count) {
-    auto selected = resolve(d, scene, keys);
+    QSet<int> points;
+    auto selected = resolve(d, scene, keys, count ? nullptr : &points);
     if (!selected)
         return selected.error();
     const auto& doc = d.document();
@@ -173,6 +185,8 @@ Result<bool> BrushSelection::replaceWithModels(MapDraft& d, const BrushScene& sc
         return true;
     }
     QHash<int, QList<int>> perOwner;
+    // A point has zero brushes, so the complete-owner removal below also covers it.
+    for (int id : std::as_const(points)) perOwner.insert(id, {});
     for (const auto* b : selected.value())
         perOwner[b->entity].append(b->index);
     Replacements changes;

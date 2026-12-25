@@ -42,7 +42,7 @@ $env:QT_QPA_PLATFORM='offscreen'
 & "$b/gams_ui_tests.exe" '--gtest_filter=BspWorkspace.RightClickCopiesWholeChainFromViewAndReportToMapWithoutGraph:BspWorkspace.StandaloneRightClickPropertiesRestoresCollapsedColumn'
 ```
 
-[配置](../../build_qa/bsp-properties/config.log) · [首次构建](../../build_qa/bsp-properties/build.log) · [最终构建](../../build_qa/bsp-properties/verified.log) · [测试版](../../build_qa/bsp-properties/gams.exe)
+[配置](../../build_qa/bsp-properties/config.log) · [首次构建](../../build_qa/bsp-properties/build.log) · [最终构建](../../build_qa/bsp-properties/verified.log) · [测试版（已清理）](refine-1224.md#archive-bsp-properties)
 
 测试版 SHA-256 为 `D5BFCE7361F37A88AE1BB818CFA78FD6BF6BB329DC483A2424A54220444DB148`。
 

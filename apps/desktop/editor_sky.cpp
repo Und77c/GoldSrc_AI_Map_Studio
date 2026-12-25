@@ -1,52 +1,37 @@
 #include "editor_sky.h"
 #include <QDateTime>
-#include <QDir>
 #include "core/assets/sky_face.h"
 #include <QFileInfo>
-#include <QRegularExpression>
 #include <algorithm>
 #include <cmath>
 
 namespace gams {
-void EditorSky::load(const QStringList& roots, const QString& name) {
-    static const QRegularExpression safe("^[a-zA-Z0-9_-]{1,64}$");
-    QStringList paths, stamp;
-    if (safe.match(name).hasMatch())
-        for (const auto& root : roots) {
-            const auto directory = QFileInfo(root).canonicalFilePath();
-            if (directory.isEmpty())
-                continue;
-            paths.clear();
-            stamp.clear();
-            for (const auto* suffix : {"rt", "lf", "bk", "ft", "up", "dn"}) {
-                const QFileInfo file(QDir(directory).filePath("gfx/env/" + name + suffix + ".tga"));
-                const auto path = file.canonicalFilePath();
-                const auto relative = QDir(directory).relativeFilePath(path);
-                if (path.isEmpty() || !QDir::isRelativePath(relative) || relative.startsWith("../"))
-                    break;
-                paths << path;
-                stamp << path << QString::number(file.size())
-                      << QString::number(file.lastModified().toMSecsSinceEpoch());
-            }
-            if (paths.size() == 6)
-                break;
-        }
-    if (paths.size() != 6) {
+void EditorSky::load(const QStringList& roots, const QString& name, const QString& faceDirectory) {
+    const auto located = assets::locateSky(name, roots, faceDirectory);
+    if (!located || !located.value().missing.isEmpty()) {
         faces = {};
         signature.clear();
         return;
     }
+    const auto& paths = located.value().paths;
+    QStringList stamp;
+    for (const auto& path : paths) {
+        const QFileInfo file(path);
+        stamp << file.canonicalFilePath() << QString::number(file.size())
+              << QString::number(file.lastModified().toMSecsSinceEpoch());
+    }
     if (signature == stamp)
         return;
-    signature = stamp;
     std::array<QImage, 6> loaded;
     for (int i = 0; i < 6; ++i) {
         loaded[i] = assets::readSkyFace(paths[i]);
         if (loaded[i].isNull()) {
             faces = {};
+            signature.clear();
             return;
         }
     }
+    signature = stamp;
     faces = std::move(loaded);
 }
 QRgb EditorSky::sample(QVector3D ray) const {

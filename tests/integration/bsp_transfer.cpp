@@ -582,6 +582,10 @@ TEST(BspTransfer, EmbeddedAndExternalTexturePriorityAndMissingResources) {
     EXPECT_EQ(textures.findWads(path, {}), QStringList({a, b}));
     EXPECT_FALSE(textures.loadWads({bad, wrong}, true).isEmpty());
     EXPECT_TRUE(textures.images.isEmpty());
+    auto reversed = source.value().textures;
+    reversed.loadWads({b, a}, false);
+    EXPECT_EQ(reversed.archives.value("GRID"), b);
+    EXPECT_EQ(reversed.images.value("GRID").pixelColor(4, 4), QColor(Qt::blue));
     textures.loadWads(textures.findWads(path, {}), false);
     ASSERT_EQ(textures.images.size(), 1);
     EXPECT_EQ(textures.images.value("GRID").pixelColor(4, 4), QColor(Qt::green));
@@ -1564,6 +1568,32 @@ TEST(BspWorkspace, BspGraphCopiesSelectionAndTimedChainToMapWithoutEditingSource
     EXPECT_TRUE(draft.undo());
 }
 
+TEST(BspWorkspace, ReportOpensTheInspectedBspInTheSharedWorkspace) {
+    QTemporaryDir dir;
+    const auto path = dir.filePath("data.bsp");
+    ASSERT_TRUE(writeInput(path, points()));
+    MapWorkspace host;
+    host.show();
+    auto* map = host.activeDocument();
+    ASSERT_TRUE(map);
+    map->inspect(path);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return !map->busy(); }));
+    auto* open = map->findChild<QPushButton*>("viewReportBsp");
+    ASSERT_TRUE(open && open->isVisible() && open->isEnabled());
+    open->click();
+    auto* bsp = host.activeBsp();
+    ASSERT_TRUE(bsp);
+    EXPECT_EQ(bsp->path, path);
+    auto* report = map->findChild<QTableWidget*>("lumps");
+    auto* panel = bsp->findChild<QTableWidget*>("bspLumpRows");
+    ASSERT_TRUE(report && panel);
+    ASSERT_EQ(report->rowCount(), 15);
+    ASSERT_EQ(panel->rowCount(), report->rowCount());
+    for (int row = 0; row < 15; ++row)
+        for (int col = 0; col < 4; ++col)
+            EXPECT_EQ(panel->item(row, col)->text(), report->item(row, col)->text());
+}
+
 TEST(BspWorkspace, OpenActionAddsReadOnlyTabCopiesToDirtyMapAndClosesWithoutChangingUndo) {
     if (QGuiApplication::platformName() != "offscreen")
         GTEST_SKIP() << "Uses the isolated clipboard";
@@ -1595,6 +1625,16 @@ TEST(BspWorkspace, OpenActionAddsReadOnlyTabCopiesToDirtyMapAndClosesWithoutChan
     auto* tabs = host.findChild<QTabBar*>("mapDocumentTabs");
     auto* bsp = host.activeBsp();
     ASSERT_TRUE(bsp && tabs);
+    auto* toggle = bsp->findChild<QAction*>("toggleBspData");
+    auto* rows = bsp->findChild<QTableWidget*>("bspLumpRows");
+    ASSERT_TRUE(toggle && rows);
+    EXPECT_FALSE(rows->isVisible());
+    toggle->trigger();
+    EXPECT_TRUE(rows->isVisible());
+    ASSERT_EQ(rows->rowCount(), 15);
+    EXPECT_EQ(rows->item(0, 0)->text(), "Entities");
+    toggle->trigger();
+    EXPECT_FALSE(rows->isVisible());
     ASSERT_EQ(tabs->count(), 2);
     EXPECT_EQ(tabs->currentIndex(), 1);
     EXPECT_EQ(tabs->tabText(1), "source.BSP");

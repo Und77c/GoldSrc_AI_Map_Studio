@@ -1,6 +1,6 @@
 # Vulkan 编辑操作专项实测
 
-2026-12-22，Windows x64、Ryzen 5 5600X、RTX 5070、Qt 6.8.1、MSVC 2022、Ninja Release、GAMS_QA_TRACE。基于 `3c8c9b9` 及现有工作区改动，另建 GoogleTest 程序链接同一份桌面编辑器源码。通过真实 Qt 窗口、控件、输入事件和相机接口操作。保留[上一测试版](../../build_qa/paint-gpu-1222/gams.exe)，未修改产品代码或用户配置。
+2026-12-22，Windows x64、Ryzen 5 5600X、RTX 5070、Qt 6.8.1、MSVC 2022、Ninja Release、GAMS_QA_TRACE。基于 `3c8c9b9` 及现有工作区改动，另建 GoogleTest 程序链接同一份桌面编辑器源码。通过真实 Qt 窗口、控件、输入事件和相机接口操作。保留[上一测试版（已清理）](refine-1224.md#archive-paint-gpu-1222)，未修改产品代码或用户配置。
 
 ## 实测结论
 

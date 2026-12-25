@@ -47,6 +47,14 @@ Result<BrushClipboard> BrushClipboard::capture(const MapDraft& d, const BrushKey
         int id = d.entityIdAt(row);
         const auto& e = doc.entities()[row];
         bool isWorld = d.firstValue(id, "classname").compare("worldspawn", Qt::CaseInsensitive) == 0;
+        if (e.brushes.isEmpty() && keys.contains({id,-1})) {
+            if (isWorld || !d.editable(id) || e.region != MapRegion::Known)
+                return invalid(uiText("无法安全写入整组选区。"));
+            entities.append(doc.view(e.span));
+            entities += '\n';
+            ++found;
+            continue;
+        }
         BrushSelection::Replacements omitted;
         bool used = false;
         for (int i = 0; i < e.brushes.size(); ++i) {
@@ -72,20 +80,24 @@ Result<BrushClipboard> BrushClipboard::capture(const MapDraft& d, const BrushKey
     }
     if (found == 0 || found != keys.size())
         return invalid(uiText("草稿已改变，请重新选择固体。"));
-    return read(world + "}\n" + entities);
+    return readSelection(world + "}\n" + entities);
 }
 Result<BrushClipboard> BrushClipboard::read(const QByteArray& bytes, std::stop_token stop) {
-    return readFragment(bytes, stop, false);
+    return readFragment(bytes, stop, Fragment::Brushes);
+}
+Result<BrushClipboard> BrushClipboard::readSelection(const QByteArray& bytes) {
+    return readFragment(bytes, {}, Fragment::Selection);
 }
 Result<BrushClipboard> BrushClipboard::readAssembly(const QByteArray& bytes) {
-    return readFragment(bytes, {}, true);
+    return readFragment(bytes, {}, Fragment::Assembly);
 }
-Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std::stop_token stop, bool assembly) {
+Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std::stop_token stop, Fragment kind) {
     auto doc = MapDocument::parse(bytes);
     if (!doc || doc.value().region() != MapRegion::Known || doc.value().entities().isEmpty())
         return invalid(uiText("剪贴板中的固体选区无法读取。"));
     BrushClipboard clip(doc.value());
-    clip.assembly_ = assembly;
+    clip.assembly_ = kind == Fragment::Assembly;
+    const bool allowPoints = kind != Fragment::Brushes;
     QVector3D low, high;
     QList<const MapBrush*> brushes;
     for (int row = 0; row < clip.source.entities().size(); ++row) {
@@ -100,22 +112,23 @@ Result<BrushClipboard> BrushClipboard::readFragment(const QByteArray& bytes, std
                     (value.compare("worldspawn", Qt::CaseInsensitive) == 0) != (row == 0))
                     return invalid(uiText("剪贴板实体的类别无效。"));
                 ++classes;
-            } else if (assembly && key == "model" && clip.source.view(pair.value).startsWith('*')) {
+            } else if ((clip.assembly_ || (allowPoints && e.brushes.isEmpty())) &&
+                       key == "model" && clip.source.view(pair.value).startsWith('*')) {
                 return invalid(uiText("剪贴板实体的类别无效。"));
             } else if (row > 0 && key == "origin") {
                 auto checked = movedOrigin(clip.source.view(pair.value), {});
                 if (!checked)
                     return checked.error();
-                if (assembly && e.brushes.isEmpty()) {
+                if (allowPoints && e.brushes.isEmpty()) {
                     auto v = parseMapVector(clip.source.view(pair.value));
                     if (!v || point) return invalid(uiText("点实体需要唯一的有效 origin。"));
                     point = QVector3D(v.value()[0], v.value()[1], v.value()[2]);
                 }
             }
         }
-        if (classes != 1 || (!assembly && row > 0 && e.brushes.isEmpty()))
+        if (classes != 1 || (!allowPoints && row > 0 && e.brushes.isEmpty()))
             return invalid(uiText("剪贴板只支持地图固体和固体实体。"));
-        if (assembly && row > 0 && e.brushes.isEmpty()) {
+        if (allowPoints && row > 0 && e.brushes.isEmpty()) {
             if (!point) return invalid(uiText("点实体需要唯一的有效 origin。"));
             clip.points.append(*point);
         }

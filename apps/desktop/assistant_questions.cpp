@@ -1,3 +1,4 @@
+#include <QStackedWidget>
 #include "assistant_questions.h"
 #include "lesson_focus.h"
 #include "basic_operations.h"
@@ -344,9 +345,20 @@ class ToolGuide final : public QFrame {
 
 void AssistantQuestions::attachTools(QToolBar* bar) { toolGuide->watch(bar); }
 
+void AssistantQuestions::displayPage(QWidget* page) {
+    auto* stack = static_cast<QStackedWidget*>(widget());
+    if (stack->indexOf(page) < 0) stack->addWidget(page);
+    stack->setCurrentWidget(page);
+    show();
+    raise();
+}
+
 void AssistantQuestions::setGuideAction(QAction* action) {
+    auto* start = findChild<QPushButton*>("mapBeginner");
+    start->setEnabled(true);
+    connect(start, &QPushButton::clicked, action, &QAction::trigger);
     openGuide->setEnabled(true);
-    openGuide->setVisible(chatProgress < 0);
+    refreshMapOptions();
     connect(openGuide, &QPushButton::clicked, action, &QAction::trigger);
 }
 
@@ -357,7 +369,11 @@ AssistantQuestions::AssistantQuestions(QWidget* parent, std::function<QuestionCo
     setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
     setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable | QDockWidget::DockWidgetFloatable);
     auto* panel = new AssistantBody;
-    setWidget(panel);
+    auto* stack = new QStackedWidget;
+    stack->setObjectName("assistantPages");
+    stack->addWidget(panel);
+    assistantPage = panel;
+    setWidget(stack);
     auto* outer = new QVBoxLayout(panel);
     outer->setContentsMargins(9, 6, 9, 9);
     outer->setSpacing(7);
@@ -374,7 +390,8 @@ AssistantQuestions::AssistantQuestions(QWidget* parent, std::function<QuestionCo
     context->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     context->setObjectName("questionContext");
     header->addWidget(context, 1);
-    openGuide = button(header, "questionBeginner", "新手引导");
+    openGuide = button(header, "questionBeginner", "继续跟练");
+    openGuide->hide();
     openGuide->setEnabled(false);
     auto* explain = button(header, "lessonExplain", "本步详解");
     connect(explain, &QPushButton::clicked, this, [this] { showLessonExamples(); });
@@ -471,8 +488,6 @@ AssistantQuestions::AssistantQuestions(QWidget* parent, std::function<QuestionCo
     auto* practice = menu->addAction(uiText("新开按钮练习场"));
     practice->setObjectName("questionPractice");
     practice->setVisible(false);
-    button(tools, "questionsCheck", "检查问题")->setFlat(true);
-    button(tools, "questionsLesson", "跟练窗口…")->setFlat(true);
     connect(reset, &QPushButton::clicked, this, [this] {
         fix.reset();
         discussed = displayed = {};
@@ -747,13 +762,15 @@ void AssistantQuestions::clear(const QString& greeting) {
 }
 void AssistantQuestions::setToolPractice(ToolPractice* practice, QWidget* card) {
     practiceSession = practice;
-    openGuide->setText(practice && !card ? uiText("继续跟练") : uiText("新手引导"));
+    openGuide->setText(practice && !card ? uiText("继续跟练") : QString{});
+    openGuide->setVisible(practice && !card);
+    refreshMapOptions();
     conversation->setVisible(!card);
     toolGuide->setEnabled(!card);
     toolGuide->leaveTool();
     if (card) {
-        if (card->parentWidget() != widget())
-            static_cast<QVBoxLayout*>(widget()->layout())->addWidget(card, 1);
+        if (card->parentWidget() != mainPage())
+            static_cast<QVBoxLayout*>(mainPage()->layout())->addWidget(card, 1);
         card->show();
     }
 }
@@ -771,7 +788,7 @@ void AssistantQuestions::offerBeginnerGuide(std::function<bool(bool)> start) {
         return;
     }
     if (!welcome) {
-        welcome = new QFrame(widget());
+        welcome = new QFrame(mainPage());
         welcome->setObjectName("beginnerWelcome");
         welcome->setStyleSheet(
             "QFrame#beginnerWelcome { background:#12314a; border:1px solid #3985a4; border-radius:8px; }"
@@ -840,14 +857,14 @@ void AssistantQuestions::offerBeginnerGuide(std::function<bool(bool)> start) {
         box->addWidget(begin);
         auto* skip = new QPushButton(uiText("跳过"));
         skip->setObjectName("beginnerSkip");
-        skip->setToolTip(uiText("帮助(&H)").remove('&') + " → " + uiText("新手引导"));
+        skip->setToolTip(uiText("地图助手") + " → " + uiText("学习中心") + " → " + uiText("新手引导"));
         box->addWidget(skip);
         box->addStretch();
         connect(skip, &QPushButton::clicked, this, &AssistantQuestions::dismissWelcome);
         connect(begin, &QPushButton::clicked, this, [this, start = std::move(start)] {
             if (start(false)) dismissWelcome();
         });
-        static_cast<QVBoxLayout*>(widget()->layout())->addWidget(welcome, 1);
+        static_cast<QVBoxLayout*>(mainPage()->layout())->addWidget(welcome, 1);
     }
     optionsToggle->setChecked(false);
     conversation->hide();
@@ -975,7 +992,7 @@ void AssistantQuestions::sync(bool force) {
         nextCourse == c.nextCourse && turns.isEmpty() && !proposal && !searching &&
         !lesson.isEmpty() && introduction == lesson && !c.lesson.isEmpty() &&
         lesson.section('\n',0,0) == c.lesson.section('\n',0,0);
-    auto* panel = static_cast<AssistantBody*>(widget());
+    auto* panel = static_cast<AssistantBody*>(mainPage());
     if (inlineOnly && revision == rev && isFloating() && !isAncestorOf(QApplication::focusWidget()) && selected != c.selected)
         panel->selectionChanged(context, introduction == c.lesson ? nullptr : history->viewport());
     else panel->flush();
@@ -1091,7 +1108,7 @@ void AssistantQuestions::sync(bool force) {
     clear(lostFix ? uiText("上次的对象已删除或类型已改变，请重新选择。") : greeting);
 }
 void AssistantQuestions::render() {
-    static_cast<AssistantBody*>(widget())->flush();
+    static_cast<AssistantBody*>(mainPage())->flush();
     const bool learning = chatProgress >= 0;
     const bool chat = inChat();
     mapOptions->setVisible(!chat && !learning && !proposal && !optionsToggle->isChecked() && !fix);
@@ -1153,7 +1170,7 @@ void AssistantQuestions::render() {
     const bool offering = pending && pending->offerQuiz;
     reviewChoices->setVisible(answering);
     reviewAgain->setVisible(offering);
-    openGuide->setVisible(openGuide->isEnabled() && !learning && !proposal);
+    openGuide->setVisible(openGuide->isEnabled() && !practiceSession.isNull() && !learning && !proposal);
     findChild<QPushButton*>("lessonExplain")->setVisible(language == "zh-CN" && learning && !walking &&
         !paused && !proposal && (course == int(LessonCourse::Door) || course == int(LessonCourse::FirstMap)));
     findChild<QPushButton*>("questionEnd")->setVisible(learning);

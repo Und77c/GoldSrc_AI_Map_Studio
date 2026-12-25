@@ -1,6 +1,6 @@
 # 实体类型显示 FGD 来源 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/fgd-source-1221/gams.exe) · [下拉列表](../../build_qa/fgd-source-1221/field-list.png) · [选中后](../../build_qa/fgd-source-1221/field-selected.png) · [200% 列表](../../build_qa/fgd-source-1221/zoom-list.png) · [200% 选中后](../../build_qa/fgd-source-1221/zoom-selected.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-fgd-source-1221) · [下拉列表](../../build_qa/fgd-source-1221/field-list.png) · [选中后](../../build_qa/fgd-source-1221/field-selected.png) · [200% 列表](../../build_qa/fgd-source-1221/zoom-list.png) · [200% 选中后](../../build_qa/fgd-source-1221/zoom-selected.png)
 
 ## 实测
 

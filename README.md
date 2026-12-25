@@ -1,8 +1,8 @@
 # GoldSrc AI Map Studio
 
-**[Beta版 25](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25)**　现在可以用实体关联图查看和编辑机关，复制整条关联链，或把它存入实体仓库。特殊粘贴支持实时预览。欢迎页可直接打开最近使用的地图。
+**[Beta版 26](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.26)**　在 3D 视图按 G 抓取选区，滚轮调远近，单击放下。连续移动可逐笔撤销。选中门可预览行程，实体关联图可追踪触发顺序。[验证记录](docs/qa/beta26.md)
 
-**0.1.0-beta.25** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.26** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 **视口空闲降耗**　MAP、F5 和 BSP 视口约 5 秒没有操作时，自动刷新降到每秒约 10 次以内。切到其他窗口或最小化后暂停自动刷新，回来后恢复。画质和用户原有的限帧设置不变。[空闲和恢复测试](docs/qa/vk-idle-1223.md)
 
@@ -14,7 +14,7 @@
 
 **历史与编译消息**　历史资源和大型报告改在后台读取。编译消息只显示近期内容，导出时保留完整日志和追加消息。[测试记录](docs/qa/opt23-async.md)
 
-**资源管理器**　资源管理器可识别中文 MAP 资源路径，并检查引用的 WAV。打开历史构建时会核对天空贴图和碰撞文件。大日志可以查看末尾、按问题跳转和导出原文。[合成回归与性能记录](docs/qa/opt23-review.md)
+**资源索引**　资源浏览器的「资源索引」页可识别中文 MAP 资源路径，并检查引用的 WAV。打开历史构建时会核对天空贴图和碰撞文件。大日志可以查看末尾、按问题跳转和导出原文。[合成回归与性能记录](docs/qa/opt23-review.md)
 
 **Beta版 23**　改进 3D 视图 WASD 移动、目标连线和二维实体名缩放。点实体按原有 SPR、模型或标记显示，保留地图坐标。[视图操作](docs/manual/views.md) · [更新日志](CHANGELOG.md) · [验证记录](docs/qa/beta23.md)
 
@@ -94,7 +94,7 @@
 
 **互动跟练**　打开「帮助 → 互动跟练」，在顶部选课。可以从画方块开始，接着把它做成滑动门、连接按钮，也可以单独练习放灯。没找到对应操作时点「我卡住了」。想直接试门，选「按钮控制滑动门 → F5 练习场」，跟着提示连接现成的按钮和门，再按 F5。[操作说明](apps/desktop/README.md#互动跟练)
 
-**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.25 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
+**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.26 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
 
 **M1 / M2 轻量版**　在右侧点「更多 → 选课 → 新开按钮练习场」。先点按钮，再按住 Ctrl 点门，按 Ctrl+K 连接。试试选反或按 Ctrl+Z 撤销，助手会根据草稿提示下一步。跟练由本机规则判断，不含模型和推理服务。[操作识别与测试](services/guidance/README.md)
 
@@ -171,11 +171,13 @@
 
 在「地图属性 → skyname → 天空盒浏览…」中搜索天空盒，用十字展开图预览[六面天空贴图](docs/manual/objects.md#在地图属性中选择天空盒)。选用前会检查同一目录下的六个 TGA 文件，指出缺失或无法读取的面。
 
+自制天空盒可直接选文件夹或任一面 TGA。按 F9 成功生成 BSP 后，程序将六张图片复制到 F2 中配置的 Mod 目录下的 `gfx/env`。同名文件内容不同时保留原文件并提示。
+
 主程序的 MAP 3D 视口、F5 漫游和 BSP 浏览只使用 Vulkan。Beta版 22 起，便携包不再附带 Qt OpenGL 模块。[减少整帧传输后的视口实测](docs/qa/vulkan-readback-2026-12-12.md)
 
 [与 J.A.C.K. 的流畅度对照](docs/qa/jack-viewport-fluidity.md) 使用同一份 `arte_drift.map` 副本，分别测量持续转头、前后移动和二维滚轮响应。
 
-独立的 [Vulkan GPU 3D 浏览测试版](docs/qa/vulkan-preview.md) 可只读打开 GoldSrc MAP 和 BSP v30，内置合成场景，并可进行 5 秒环绕帧率测试。
+MAP 视口、F5 漫游与 BSP 浏览共用编辑器内的 Vulkan 渲染器。[独立测试程序的历史测量](docs/qa/vulkan-preview.md)仅供对照。
 
 [三个渲染后端的同画质实测](docs/qa/viewport-api-compare.md) 记录了合成地图上转头的桌面帧间隔和点击到选中面高亮的延迟。
 
@@ -189,7 +191,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 最新功能操作动图
 
-以下功能均已包含在 [beta.25 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25) 中。
+以下功能均已包含在 [beta.26 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.26) 中。
 
 ### 沿笔画续建山体
 
@@ -255,13 +257,14 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 - **在对象属性里选声音**　打开 `ambient_generic` 的属性，点「声音浏览器」即可试听 WAV、另存循环副本并选用。其他实体也支持 FGD 标明的 `sound` 字段。点「使用此声音」填入相对路径，确认对象属性后才应用。[使用方法](docs/manual/objects.md#在实体属性中试听和选用声音)
 
-- **资源浏览器**　「工具 → 资源与预览 → 资源浏览器」把模型、精灵、声音和天空盒放在同一窗口。按 F2，在「游戏配置 → 目录」选择 Mod 目录或游戏主目录并应用，四个页签一起切换。也可在浏览器顶部临时切换目录。
+- **资源浏览器**　「工具 → 资源浏览器」把模型、精灵、声音和天空盒放在同一窗口。按 F2，在「游戏配置 → 目录」选择 Mod 目录或游戏主目录并应用，四个页签一起切换。也可在浏览器顶部临时切换目录。
 
-- **声音与 Cue 循环**　在资源浏览器的「声音 · WAV」页打开 WAV，或在资源管理器双击 WAV。点「从头循环」试听，点「另存循环副本…」将 Cue 写入新文件。原文件和地图保持不变。[操作与实体设置](docs/manual/materials.md#让环境音循环播放)
+- **声音与 Cue 循环**　在资源浏览器的「声音 · WAV」页打开 WAV，或在资源索引双击 WAV。点「从头循环」试听，点「另存循环副本…」将 Cue 写入新文件。原文件和地图保持不变。[操作与实体设置](docs/manual/materials.md#让环境音循环播放)
 
 - **实体关联图**　在「地图 → 实体关联图…」右键空白处创建实体，或点「加入画布…」搜索已有实体。从发送方右侧金点拖到空白处可创建并连接，拖到已有实体左侧蓝点可直接连接。点实体填写地图坐标，固体实体需绑定已有世界固体。双击实体改属性，右键实体可定位。双击连线改延迟，右键连线可断开。支持 Ctrl+Z 撤销和 Ctrl+Y 重做。[创建示例](docs/qa/entity-graph-create.md) · [拖线示例](docs/qa/entity-graph-wire.md)
   - 从空白处按住左键拖动，碰到卡片就能框选。按住 Shift 追加，按住 Ctrl 切换框内实体的选中状态。Esc 取消本次框选，单击空白处清空选择。[框选示例](docs/qa/entity-graph-select.md)
   - 单击实体，高亮所有直接关联的实体和连线。绿色是当前实体，蓝色是上游，橙色是下游，粉色是双向关联。在全图勾选「整条关联链」还会用紫色标出间接关联。按 Esc 清除高亮并保留框选。[高亮示例](docs/qa/graph-highlight.md)
+  - 点「检查与模拟」可查找被筛选隐藏的失效引用，按延迟预览触发顺序，追踪上游、下游或到指定实体的最短路径。打开「整理」可分组、写备注、锁定位置或显示小地图。预览只推演静态连线，遇到未知条件会停下对应分支。[操作和测试](docs/qa/graph-tools-1224.md)
   - 全图默认开启「简化连线」。单击一张卡片，只看与它相关的线。取消勾选可看全部连线。在「实体仓库 → 我的组合」选中保存的条目，点「删除组合…」可永久移除该条目，已放进地图的实体保留。[示例与验证](docs/qa/graph-clarity.md)
   - 框选后右键已选卡片，点「保存到实体仓库…」或按 Ctrl+Shift+S。默认只保存选中项，也可加入直接关联的实体或整条关联链。核对清单和 3D 预览，填写名称后即可在「我的组合」中复用。保存不会改动当前地图。[保存示例](docs/qa/entity-graph-save.md)
   - 按 Delete 或右键已选卡片可整组删除，确认前可核对清单。门等实体默认保留固体，可改为一起删除。Ctrl+Z 一次恢复整组。「从画布移除」只收起临时卡片。[删除示例](docs/qa/entity-graph-delete.md)
@@ -323,7 +326,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.25** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.25/GAMS-0.1.0-beta.25-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.26** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 **Beta 20 及更早版本需从上方 GitHub 链接手动升级一次。** Beta 21 起，两种位数均可在「帮助 → 检查更新…」中下载后续版本，保存工作后选择「重启并安装更新」。
 
@@ -453,9 +456,9 @@ VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-从 GitHub [下载 beta.25 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.25)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
+从 GitHub [下载 beta.26 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.26)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
 
-在「编译 → 编译器设置… → 更新内置编译器…」或「帮助 → 检查更新…」选择 [SDHLT](https://github.com/seedee/SDHLT/releases/latest) 或 [HLTools](https://github.com/speedrun-16/hltools/releases/latest)，点「更新内置」。GAMS 从 GitHub 下载正式版 Windows ZIP。下载慢或失败时，可直接点「打开 GitHub 手动下载」。保持窗口打开，把提示的 ZIP 保存到系统“下载”目录，GAMS 会自动校验并切换。文件在别处时点「选择已下载的 ZIP…」，无需解压。
+在「编译 → 编译器设置… → 在线更新编译器…」或「帮助 → 检查更新…」选择 [SDHLT](https://github.com/seedee/SDHLT/releases/latest) 或 [HLTools](https://github.com/speedrun-16/hltools/releases/latest)，点「更新内置」。GAMS 从 GitHub 下载正式版 Windows ZIP。下载慢或失败时，可直接点「打开 GitHub 手动下载」。保持窗口打开，把提示的 ZIP 保存到系统“下载”目录，GAMS 会自动校验并切换。文件在别处时点「选择已下载的 ZIP…」，无需解压。
 
 更新保存在 `gams.exe` 旁的 `compiler-toolsets`。通过校验和四阶段检测后，所有使用该内置工具组的配置跟随新版，手动设置的路径保留。若希望当前配置改用另一套工具，在帮助菜单的更新窗口点「安装并使用」。切换工具家族会重置单阶段指定。启动和每隔 6 小时检查一次，首次安装后默认自动跟进新版，可在更新窗口取消勾选。x86 版只提供 SDHLT。[更新说明](services/updates/README.md)
 
@@ -485,7 +488,7 @@ CSG 选 SDHLT 或 HLTools 时，GAMS 会把找到的 `sdhlt.wad` 自动加入本
 
 地图默认铺满编辑区。点菜单栏右上角的还原按钮，四个视图会一起缩成可拖动、可调整大小的地图内窗口。双击其标题栏可铺满编辑区。工具栏、属性面板和消息栏留在原位。
 
-选中 `zhlt.wad` 的纹理后，纹理面板、Shift+T 纹理浏览器、表面属性和 WAD 浏览器会显示它的用途。本机 ZHLT v34 包中的 19 种纹理均有说明。例如，选中 `ORIGIN` 可以看到如何用小刷子的中心指定旋转门的铰链。
+选中 `zhlt.wad` 的纹理后，纹理面板、Shift+T 纹理浏览器、表面属性和 WAD 纹理页会显示它的用途。本机 ZHLT v34 包中的 19 种纹理均有说明。例如，选中 `ORIGIN` 可以看到如何用小刷子的中心指定旋转门的铰链。
 
 MAP 透视图打开「实体名」后，走到 512 单位内可以看到实体的 `targetname`。走远或隔着墙时名字隐藏。MAP 和 BSP 都保留地图指定的 SPR 和模型。原来的编辑器 SPR 图标改成按 FGD 尺寸和颜色绘制的方块，缺省为边长 16 的亮紫红色方块。二维视图仍用紫色方格标出实体中心。[查看截图与验证记录](docs/qa/entity-visibility.md)
 
@@ -503,9 +506,9 @@ MAP 透视图打开「实体名」后，走到 512 单位内可以看到实体�
 
 从 Windows 任务栏关闭主窗口时，退出确认会显示在当前对象属性或文件选择窗口前面。点「取消」可回到原窗口，继续刚才的编辑。正常关闭程序主窗口后，下次启动会恢复窗口大小、位置、四视图、工具栏和面板布局。**窗口 → 保存为默认布局** 仍可单独存一套布局，供手动载入或打开地图时使用。
 
-纹理、模型、WAD 和精灵浏览器会记住各自的显示选项，例如缩略图大小、显示骨骼、透明镂空和播放帧率。编译工作台会记住 MAP 来源、编译阶段和输出类型，F9 会记住普通或专家模式。F2 再次打开时会回到上次查看的设置页。
+纹理、模型、WAD 和精灵浏览器会记住各自的显示选项，例如缩略图大小、显示骨骼、透明镂空和播放帧率。「编译历史」里的「编译输入」会记住 MAP 来源、编译阶段和输出类型，F9 会记住普通或专家模式。F2 再次打开时会回到上次查看的设置页。
 
-**启动 GAMS**　欢迎页提供「加载地图」（Ctrl+O）和「新建地图」（Ctrl+N）。也可以从资源管理器把一个或多个 `.map` 文件拖到欢迎页、地图视图、标签栏或 `gams.exe` 图标。再次拖入已打开的文件会回到原标签，保留未保存的修改。[欢迎页和拖放验证](docs/qa/map-launch.md)
+**启动 GAMS**　欢迎页提供「加载地图」（Ctrl+O）和「新建地图」（Ctrl+N）。也可以从 Windows 资源管理器把一个或多个 `.map` 文件拖到欢迎页、地图视图、标签栏或 `gams.exe` 图标。再次拖入已打开的文件会回到原标签，保留未保存的修改。[欢迎页和拖放验证](docs/qa/map-launch.md)
 
 欢迎页还列出最近打开的 10 张地图。单击文件名或下方的目录就能直接打开，点右侧的「×」只移除记录。旧版只记住文件夹，首次使用此功能时列表为空。[最近地图验证](docs/qa/recent-maps.md)
 
@@ -571,18 +574,20 @@ Press **F2 → General → Appearance → Language** on the map page. Open pages
 
 ## 工具窗口
 
-打开顶部的「工具」菜单，即可配置 GAMS、检测编译器，以及进入工程浏览器和实体工作台。
+在地图上按 F2 打开配置，在「游戏配置 → 编译器」直接检测所选工具。按 Alt+F3 查看或收起底部消息栏，双击有定位信息的日志行可跳转。按 Ctrl+Shift+P 导出消息。
 
 在「工具 → 配置 GAMS… → 常规 → 外观」可选择「跟随系统」「浅色」或「深色」。点击「应用」或「确定」后立即换色，实时编译日志、消息窗口和历史阶段日志也会同步。GAMS 会在下次启动时恢复上次保存的选择。
 
 在「配置 GAMS… → 3D视图」，拖动滑块或点击右侧数字直接输入，都能调整剪裁距离、模型渲染距离、相机 FOV、鼠标灵敏度、前进速度和加速时间。点「应用」或「确定」保存。两项距离都可输入 `0` 表示无限。
 
-| 入口 | 可用窗口 |
+| 入口 | 用途 |
 | --- | --- |
-| 编译与检查 | 编译工作台、编译历史、编译日志、BSP 检查器、检查报告 |
-| 资源与预览 | 资源管理器、资源浏览器（模型、精灵、声音、天空盒）、WAD 浏览器 |
+| 工具 → 编译与检查 | 编译历史（含编译输入）、检查报告（含编译诊断和 BSP 数据） |
+| 工具 → 资源浏览器 | 查看模型、精灵、声音、天空盒、资源索引、工程文件和 WAD 纹理。Shift+T 也能查看当前地图的 WAD |
+| 工具 → 实体管理 | 在「实体报告」筛选和定位，选中后点「批量编辑」修改属性 |
+| 地图助手 | 在「地图检查」点「检查问题」，在「学习中心」打开新手引导或互动跟练 |
 
-工具在独立窗口中打开，可以同时查看地图、日志和资源。再次选择同一项会唤回原窗口。在工具窗口按 F2 可关闭它并回到地图。编译工作台把 MAP 来源和编译参数分开，开始编译后可在下方查看状态和诊断。资源管理器上方可选目录，中间可筛选资源，底部可打开或放置所选资源。[开发记录](docs/tools-pages.md)
+按 F9 编译当前草稿，在专家模式设置输出类型、线程和超时。「编译历史 → 编译输入」可选择磁盘文件、工程草稿或历史快照。「编译 → 编译诊断」可直接定位问题。按 Ctrl+O 打开 BSP，在只读视图点「BSP 数据」查看各数据块。需要导出报告或查资源时，在「检查报告」点「打开 BSP…」。[开发记录](docs/tools-pages.md)
 
 ## GAMS 参考手册与编译入口
 
@@ -602,6 +607,12 @@ F9 遇到坏模型、坏精灵、分体模型缺少贴图，或地图声明了�
 
 F9 会把地图指定的六张天空贴图一起归档，启用打包后随地图分发。同一张 MAP 分阶段续编时，移除 FGD 后仍会检查和打包前一阶段已识别的自定义 WAV、主模型和精灵，并收齐主模型所需的贴图和动画组。缺面、WAV 损坏或 BSP 续编所需的中间文件缺失时，编译消息会列出文件名。[编译与排错](services/compiler/README.md)
 
+本地测试时，`Start-GAMS.cmd --print-path` 可查看将要启动的程序。脚本默认打开 `build_qa/editor/Release/gams.exe`。若有 `build_qa/active-editor.txt`，文件中应只有一行测试目录名（英文字母、数字、下划线或短横线），程序位于该目录的根层。指定目录无效时会提示错误。删除这个本地选择文件即可恢复使用默认预设。
+
+本地测试版的「检查所选」与「检查问题」共用检查面板，可直接进入「详情与修复…」。资源索引可切换「当前地图」与「整个工程」。F4 导出的 MAP 副本会在本机继承自制天空盒目录。外部替换 WAD 后，可在 WAD 页手动刷新。详见[桌面说明](apps/desktop/README.md)。
+
+在 Shift+T 的「WAD 纹理」页点「重新加载」可刷新同名替换的地图纹理包。添加或移除贴图后，两个页签会一起更新。如果单独打开其他 WAD，预览会留在该文件。点「返回地图纹理包」即可恢复跟随地图。[纹理刷新检查](docs/qa/consolidate-1224.md) · [独立预览与清理记录](docs/qa/refine-1224.md)
+
 双击 `Start-GAMS.cmd`，在地图页按 **F9** 或点 **文件 → 运行地图…**。也可用 `Start-GAMS.cmd --run-map` 直接打开普通编译窗口。**F2** 在地图页打开配置。
 
 **F2 → 游戏配置** 可为 Counter-Strike 或其他 Mod 分别保存设置。
@@ -610,7 +621,7 @@ F9 会把地图指定的六张天空贴图一起归档，启用打包后随地�
 | --- | --- |
 | 目录 | 指定游戏执行文件、游戏主目录、Mod 目录、地图源文件夹和外部模型浏览器。首次打开地图、上次打开的文件夹已移走，或首次另存未命名地图时，文件选择器优先打开配置的地图源文件夹。 |
 | 纹理 | 可选多个 WAD 或添加整个目录中的 WAD。列表显示纹理数和文件大小，上下箭头调整同名纹理的优先级。展开「当前地图已载入的 WAD」可核对当前地图成功解析的包。亮度影响编辑器预览，默认比例用于新建固体。 |
-| 编译器 | Counter-Strike 默认使用 SDHLT。新版工具已解压到本机时，点「更新编译器…」选择目录并检测。核对四个阶段的版本后点「使用此工具组」，再点「应用」。要单独换 VHLT，可在「高级工具组设置…」为该阶段选 VHLT 和对应目录。 |
+| 编译器 | Counter-Strike 默认使用 SDHLT。新版工具已解压到本机时，点「选择本地编译器…」选择目录并检测。核对四个阶段的版本后点「使用此工具组」，再点「应用」。要单独换 VHLT，可在「高级工具组设置…」为该阶段选 VHLT 和对应目录。 |
 
 「应用」保存并立即生效，「确定」保存并关闭。「取消」放弃上次应用之后的修改。切换游戏配置、调整亮度或浏览纹理时，当前 MAP 的内容保持原样。
 
@@ -650,9 +661,9 @@ F9 里可点「编译器设置…」为四个阶段各选一个本机程序。�
 
 左侧选灯泡时，右侧可选点实体类。选固体工具时可设形状、边数或分段以及厚度。选贴纹理、吸取纹理或贴花时，右侧显示当前纹理和浏览按钮。切换工具会保留上次选择。
 
-**使用自己的资源**　打开地图，在「视图 → 地图资源管理器… → 添加目录…」选择资源根目录，例如同时包含 `sound`、`models`、`sprites` 的文件夹。在 「文件」列表选中 WAV 可放置环境声音，选中 MDL 或 SPR 可填入实体的模型字段，选中 WAD 可将纹理包加入地图。
+**使用自己的资源**　打开地图，在「视图 → 地图资源索引… → 添加目录…」选择资源根目录，例如同时包含 `sound`、`models`、`sprites` 的文件夹。在 「文件」列表选中 WAV 可放置环境声音，选中 MDL 或 SPR 可填入实体的模型字段，选中 WAD 可将纹理包加入地图。
 
-**定位资源文件**　把完整路径粘贴到资源管理器的筛选框，就能选中已索引的文件。点「定位文件」或双击「文件路径」列，Windows 会打开所在文件夹并选中文件。也可以点「复制路径」。超过 2 GiB 校验上限的大目录仍能浏览，未校验的文件标为「仅路径」。[操作说明](docs/manual/materials.md#定位资源文件)
+**定位资源文件**　把完整路径粘贴到资源索引的筛选框，就能选中已索引的文件。点「定位文件」或双击「文件路径」列，Windows 会打开所在文件夹并选中文件。也可以点「复制路径」。超过 2 GiB 校验上限的大目录仍能浏览，未校验的文件标为「仅路径」。[操作说明](docs/manual/materials.md#定位资源文件)
 
 **把图片贴到地图上**　按 Shift+T →「添加图片…」，选择最多 3200 万像素的 PNG、JPEG 或 BMP。可自动识别，也可指定普通、水或透明纹理。窗口会说明规格是否符合，预览缩放、减色和镂空结果。水纹理能设置水下雾色和浓度，透明纹理支持透明 PNG 或纯蓝底。添加后先临时保存。保存 `123.map` 时生成同目录的 `123.wad`。重开后按 Ctrl+S 保存，程序先备份通过校验的 GAMS 图片包，再自动合并。普通 WAD 和校验失败的包受保护。移动地图时请带上 WAD。自动恢复副本有独立的纹理包。[图片规格和用法](docs/manual/materials.md#添加自定义图片)
 
@@ -743,11 +754,10 @@ F9 里可点「编译器设置…」为四个阶段各选一个本机程序。�
 | 选择编译方案 | 在 F9 窗口点「专家模式」，选「只看结构」「快速检查」「标准编译」，或自行搭配可见性和光照。「添加方案」可为组合命名。Shift+F9 用于提前保存选项；「编译 → 编译器设置」可在高级设置中为任一阶段指定工具组或执行文件 |
 | 比较两次编译 | 打开「工具 → 编译与检查 → 编译历史」，单击一次构建查看方案、总用时和各阶段用时。按住 Ctrl 再点另一条可以并排比较 |
 | 再用上次的光照和可见性设置 | 在「编译历史」单选一条记录，点「复用 F9 设置…」并保存。按 F9 核对选项，再点「开始编译」 |
-| 用上次的完整编译设置编译当前地图 | 在「编译历史」选中一次构建，点「恢复完整编译设置」。按 F9 编译当前草稿，或在编译工作台选好 MAP 来源后点「开始编译」 |
+| 用上次的完整编译设置编译当前地图 | 在「编译历史」选中一次构建，点「恢复完整编译设置」。按 F9 编译当前草稿，或在「编译历史 → 编译输入」选好 MAP 来源后点「开始编译」 |
 | 用同一份地图、设置和资源再编一次 | 在「编译历史」单选原构建，点「按原样重跑」。程序在新目录使用归档的 MAP、WAD、可选 RAD、CSG 碰撞配置，以及地图用到的天空、声音、模型、精灵和模型配套文件 |
 | 返回制图页 | F2。历史报告、资源浏览和高级参数集中在「工具」菜单 |
-| 检查地图实体 | 「地图 → 实体报告」顶部显示筛选命中数、总数和分类数量。可按实体类型、类名、属性名或值筛选，标记、定位、隐藏、查看属性或删除所选实体。「地图 → 地图属性」打开 worldspawn，确定后一次撤销可恢复整批属性。 |
-| 查看操作次数 | 「帮助 → 操作统计」显示本机自升级后成功创建固体、点实体、路径、贴花、裁切、雕刻、挖空、绑定固体实体和导出 MAP 副本的次数。 |
+| 检查地图实体 | 「工具 → 实体管理 → 实体报告」顶部显示筛选命中数、总数和分类数量。可按实体类型、类名、属性名或值筛选，标记、定位、隐藏、查看属性或删除所选实体。「地图 → 地图属性」打开 worldspawn，确定后一次撤销可恢复整批属性。 |
 | 在地图里看模型 | 给点实体填写工程资源目录内的相对 MDL 路径，如 `models/fan.mdl`。「2D视图 → 绘制模型」显示轮廓，「3D视图」可播放模型动作并调整模型显示距离。 |
 | 从实体属性选文件 | 选中实体后按 Alt+Enter，点资源属性值右侧的「…」。模型／精灵属性可选 MDL 或 SPR，精灵属性可选 SPR，声音属性可选 WAV。在文件列表中单击 MDL，右侧显示可拖动旋转、滚轮缩放的模型；单击 SPR，多帧精灵会自动循环播放。点「打开」后填入游戏使用的路径，例如 `models/props/fan.mdl`、`sprites/fx/glow.spr` 或 `ambient/wind.wav`。点「确定」应用到草稿，也可双击属性值手动输入。 |
 | 在 3D 视图预览和选中实体 | 点「确定」后，透视图显示 `cycler` 的模型，并自动播放 `env_sprite` 的多帧精灵。用选择工具单击可见模型即可选中所属实体。在开启「绘制模型」的二维窗口，也可点模型线框。 |
@@ -767,7 +777,7 @@ F9 里可点「编译器设置…」为四个阶段各选一个本机程序。�
 | 用 Counter-Strike 配置编译 | 在「游戏配置」选中 Counter-Strike，在「编译器」选择本机 VHLT 目录。打开已有的 CS 工程，按 F9 编译。人质救援图需要在 MAP 中放置双方出生点、人质和救援区域。 |
 | 检查灯光和发光纹理 | 如已在本地生成灯光测试工程，打开 `build_qa/light-check/on/project.gams`，按 F5 查看点光源、聚光灯、天窗和发光纹理对表面的近似直射光。闪烁灯会随时间明暗变化，走近按钮按 E 可切换命名灯。修改工程的 `lab.rad` 后退出并重新进入 F5 即可查看变化。要核对最终光照，按 F9，将 LIGHT（RAD）设为「正常」。本地截图位于 `build_qa/light-check/fixed/f5-lights.png`。 |
 | 检查 JACK 特殊纹理 | 如已在本地生成工具纹理展廊，打开 `build_qa/fgd-special-check/gallery/project.gams`，按 F5 查看 19 种材质。要比较同一纹理用在普通墙或触发区时的碰撞，以及 ZHLT 实体参数是否影响预览，可打开本地报告 `build_qa/fgd-special-check/report.md` 中的对照工程。 |
-| 配置编译器 | 「编译 → 编译器设置…」直接打开「游戏配置 → 编译器」。在「工具 → 编译工具检测」点「检测编译器」，按阶段核对路径、版本和参数 |
+| 配置编译器 | 「编译 → 编译器设置…」直接打开「游戏配置 → 编译器」。在同一页点「检测编译器」，按阶段核对路径、版本和参数 |
 
 启用「拖动时将所选内容对齐到网格」后，点实体按原点吸附，固体选区按边界吸附。关闭「在 2D 视图中自动确认选择」后，可用 Esc 放弃框选并保留上一次选择。使用顶点工具时，先单击顶点，再用方向键可以连续移动同一顶点。
 
@@ -790,48 +800,30 @@ ctest --preset msvc2022-editor
 
 ## 实体检查与手动修复
 
-在「实体工作台」选择实体，然后点「检查所选实体…」查看字段、引用和资源问题。双击诊断可定位字段。「Explain findings…」显示本地规则说明，可为单个或多个字段手填修复值，预览差异后应用。修复记录可导出。「点实体组合…」支持手填多个点实体并整批撤销。
+在「工具 → 实体管理 → 批量编辑」选择实体，然后点「检查所选实体…」查看字段、引用和资源问题。双击诊断可定位字段。「Explain findings…」显示本地规则说明，可为单个或多个字段手填修复值，预览差异后应用。修复记录可导出。「点实体组合…」支持手填多个点实体并整批撤销。
 
-## GAMS-P4.3 · 精灵浏览器 与 资源管理器
+## GAMS-P4.3 · 精灵浏览器 与 资源索引
 
-双击 `Start-GAMS.cmd`。在 **资源浏览器 → 精灵 · SPR → 打开 SPR…** 中打开 `tests/fixtures/spr/beacon.spr`，拖动时间轴查看各帧原点、分组时长，点击 **播放** 循环播放。也可打开 [示例工程](tests/fixtures/spr/project.gams)，进入 **资源管理器**。选择 `GAMS_RELAY` 查看六处刷面与两个 WAD 候选，双击可打开纹理；选择 `beacon.spr` 并拖到 **放入地图草稿…** 可在确认实体类和坐标后创建点实体。示例刻意保留一项缺失的 `missing_glow.spr`。
+双击 `Start-GAMS.cmd`。在 **资源浏览器 → 精灵 · SPR → 打开 SPR…** 中打开 `tests/fixtures/spr/beacon.spr`，拖动时间轴查看各帧原点、分组时长，点击 **播放** 循环播放。也可打开 [示例工程](tests/fixtures/spr/project.gams)，进入 **资源索引**。选择 `GAMS_RELAY` 查看六处刷面与两个 WAD 候选，双击可打开纹理；选择 `beacon.spr` 并拖到 **放入地图草稿…** 可在确认实体类和坐标后创建点实体。示例刻意保留一项缺失的 `missing_glow.spr`。
 
-使用 `msvc2022-p43` 预设构建和测试。[SPR 格式支持](core/spr_core/README.md) · [资源索引规则](core/assets/README.md) · [验收记录](docs/P4.3-report.md)
+使用 `msvc2022-editor` 预设构建和测试。[SPR 格式支持](core/spr_core/README.md) · [资源索引规则](core/assets/README.md) · [验收记录](docs/P4.3-report.md)
 
 ## GAMS-P4.2 · WAD3 纹理浏览器
 
-运行 `Start-GAMS.cmd`，通过 **WAD 浏览器 → 打开 WAD…** 打开一个或多个包，也可双击 工程浏览器 中的 WAD。选择纹理后可检查四级 mip、256 色调色板和每个纹素的索引、RGB 与透明度。可同时打开 `tests/fixtures/wad/workshop.wad` 和 `alternate.wad`，比较同名纹理。构建预设为 `msvc2022-p42`。[模块说明](core/wad_core/README.md) · [验收记录](docs/P4.2-report.md)
+运行 `Start-GAMS.cmd`，通过 **资源浏览器 → WAD 纹理 → 打开 WAD…** 打开一个或多个包，也可双击「资源浏览器 → 工程文件」中的 WAD。选择纹理后可检查四级 mip、256 色调色板和每个纹素的索引、RGB 与透明度。可同时打开 `tests/fixtures/wad/workshop.wad` 和 `alternate.wad`，比较同名纹理。构建预设为 `msvc2022-editor`。[模块说明](core/wad_core/README.md) · [验收记录](docs/P4.2-report.md)
 
 ## GAMS-P4.1 · GoldSrc MDL 模型浏览器
 
-运行 `Start-GAMS.cmd`，在 **资源浏览器 → 模型 · MDL → 打开 MDL…** 选择 GoldSrc v10 模型；同目录下的其他 MDL 可用顶部下拉框切换。自带动画样例是 `tests/fixtures/mdl/workshop_fan.mdl`。拖动模型旋转，滚轮缩放，点 **播放** 播放，拖时间轴查看指定帧。可切换皮肤、子模型和纹理，也可叠加骨架与包围盒。构建预设为 `msvc2022-p41`。[模块说明](core/mdl_core/README.md) · [验收报告](docs/P4.1-report.md)
-
-## GAMS-P3.3 · CS 1.6 移动校准与三维碰撞边界
-
-打开 BSP 的 3D 预览。第一人称默认使用 **CS 1.6 · DLL reference**，支持 100 Hz 干地移动与 KZ 轨迹回放。在 **Collision Preview → 3D hull** 中切换 Hull 0–3、模型范围与线框。**Probe view 256u** 从当前相机沿视线测量到 SOLID 边界的距离。构建和测试使用 `msvc2022-p33` 预设。[验收报告与运行证据](docs/P3.3-report.md)
-
-## GAMS-P3.2 · 第一人称移动与 KZ 轨迹
-
-双击 `Start-GAMS.cmd`，在 **BSP 检查器** 打开 BSP 并点击 **打开或重载三维预览**。可先试仓库自带的合成房间 `tests/fixtures/compiled/room.bsp`。在 Godot 窗口选 **Air accel 10** 或 **100**，再按 **First person · Record**。WASD 移动、鼠标转向、空格起跳、Ctrl 蹲伏，Esc 停止并返回原观察视角。**Replay trajectory** 用记录的输入重新计算每个 tick。
-
-绿色短线标起跳，蓝色短线标落点。水平距离按玩家中心计算。默认从选中的出生点开始；选 **Free camera** 可从观察相机下方放置站立 hull。HUD 显示速度、站蹲和接地状态。移动模拟使用独立的 100 Hz 预览档案。构建和测试使用 `msvc2022-p32` 预设。详见 [P3.2 验收报告](docs/P3.2-report.md)。
-
-## GAMS-P3.1 · Godot BSP 3D Viewer
-
-双击 `Start-GAMS.cmd`。在 **BSP 检查器 → 打开 BSP…** 选择编译后的地图，再点 **打开或重载三维预览**。独立打开 BSP 时，可用 **选择预览用 WAD…** 补充外部纹理；打开 GAMS 工程会自动采用工程的 WAD 列表。**编译工具检测 → Godot 4 可执行文件** 可选择本机已有的 Godot。
-
-窗口提供 BSP、原纹理、静态 Lightmap 和 Collision 四种模式。滚轮缩放，中键平移，右键旋转，按住右键加 WASD 可飞行。**Go to spawn** 循环定位出生点，**Frame map** 返回全图。碰撞截面可以选择模型、Hull 和 GoldSrc Z 高度。重新加载读取选定 BSP 的当前字节；**Reconnect viewer** 恢复上次选择的冻结快照。
-
-在 MSVC 2022 开发终端设置 `GAMS_QT_ROOT`、`GAMS_GTEST_SOURCE`、`GAMS_GODOT_EXECUTABLE` 后，依次执行 `cmake --preset msvc2022-p31`、`cmake --build --preset msvc2022-p31`、`ctest --preset msvc2022-p31`。可执行文件和随附的 Godot 工程位于 `build_qa/p31/Release`。本机验收环境、支持范围和真实副本结果见 [P3.1 验收报告](docs/P3.1-report.md)。
+运行 `Start-GAMS.cmd`，在 **资源浏览器 → 模型 · MDL → 打开 MDL…** 选择 GoldSrc v10 模型；同目录下的其他 MDL 可用顶部下拉框切换。自带动画样例是 `tests/fixtures/mdl/workshop_fan.mdl`。拖动模型旋转，滚轮缩放，点 **播放** 播放，拖时间轴查看指定帧。可切换皮肤、子模型和纹理，也可叠加骨架与包围盒。构建预设为 `msvc2022-editor`。[模块说明](core/mdl_core/README.md) · [验收报告](docs/P4.1-report.md)
 
 ## GAMS-P2.4 · 从草稿构建与追溯
 
-双击 `Start-GAMS.cmd`，打开 GAMS 工程，在「工程浏览器」双击 MAP 行并编辑实体。在 **编译工作台 → MAP 来源** 选择输入，再点击 **开始编译**。
+双击 `Start-GAMS.cmd`，打开 GAMS 工程，在「资源浏览器 → 工程文件」双击 MAP 行并编辑实体。在 **编译历史 → 编译输入 → MAP 来源** 选择输入，再点击 **开始编译**。
 
 | 输入 | 编译内容 |
 | --- | --- |
 | 磁盘上的工程 MAP（默认） | 工程配置的磁盘 MAP 和显式 WAD / RAD。旧工程可继续直接编译 |
-| 实体工作台的当前草稿 | 当前工程 MAP 的草稿。点击「开始编译」时固定 revision，编译期间可继续编辑，源文件和草稿保存状态均不受构建影响 |
+| 当前工程草稿 | 当前工程 MAP 的草稿。点击「开始编译」时固定 revision，编译期间可继续编辑，源文件和草稿保存状态均不受构建影响 |
 | 编译历史中选中的快照 | 在「编译历史」单选以前的构建，再用当前编译设置重新构建当时的 MAP / WAD / RAD。发布新的 build_id |
 
 **编译历史** 单选查看输入版本、原始和暂存 MAP 的 SHA256、阶段命令与 BSP 指纹。点击 **查看快照 MAP…** 可只读查看构建时的 MAP；Ctrl 选两行可并排比较。一个工程的每次构建单独保留输入文件，会占用相应磁盘空间。详情见 [P2.4 验收报告](docs/P2.4-report.md) 和 [构建快照说明](services/compiler/README.md)。
@@ -840,7 +832,7 @@ ctest --preset msvc2022-editor
 
 **未保存草稿崩溃恢复仍待实现、待验收。** 完整验收场景已单独登记，覆盖未另存且未构建时的异常退出、最后完整恢复点、损坏回退和原 MAP 哈希。[待办验收清单](docs/architecture/p2-backlog.md)
 
-本阶段预设为 `msvc2022-p24`，构建目录为 `build_qa/p24`。在已配置本项目依赖的开发终端依次执行 `cmake --preset msvc2022-p24`、`cmake --build --preset msvc2022-p24`、`ctest --preset msvc2022-p24`。
+本阶段预设为 `msvc2022-editor`，构建目录为 `build_qa/editor`。在已配置本项目依赖的开发终端依次执行 `cmake --preset msvc2022-editor`、`cmake --build --preset msvc2022-editor`、`ctest --preset msvc2022-editor`。
 
 ## GAMS-P2.3 · 审阅、撤销与 MAP 另存
 
@@ -848,15 +840,15 @@ ctest --preset msvc2022-editor
 
 **保存当前地图**　Ctrl+S 直接保存可写的 MAP。第一次保存新地图或导入的草稿时选择文件名。更新 `123.map` 前，程序先在同目录备份为 `123.map.bak`，之后按 `123.map.1.bak`、`123.map.2.bak` 编号。备份失败或检测到磁盘版本改变时停止保存。Ctrl+Shift+S 另存为新 MAP 并继续编辑新文件。F4 导出副本。[使用手册](docs/manual/projects.md) · [专项验证](docs/qa/map-save-1221.md)
 
-双击 `Start-GAMS.cmd`，在 **实体工作台 → 打开 MAP…** 打开源图。编辑后点击 **查看改动…** 可按实体 ID 和键值 ID 查看原值、新值及涉及的字节范围。**撤销 / 重做** 每次回退或重做一次完整操作，包括批量修改和模板创建。
+双击 `Start-GAMS.cmd`，在 **实体管理 → 批量编辑 → 打开 MAP…** 打开源图。编辑后点击 **查看改动…** 可按实体 ID 和键值 ID 查看原值、新值及涉及的字节范围。**撤销 / 重做** 每次回退或重做一次完整操作，包括批量修改和模板创建。
 
-点击 **另存 MAP 副本…**，选择已有目录中的新 `.map` 文件名，核对源路径、草稿版本、SHA256 和差异，再点击 **保存副本**。出现磁盘源文件变更提示时，可以取消、重新打开磁盘版本，或明确导出当前草稿。完成后界面显示已保存副本及其版本；后续编辑仍属于当前会话，编译工作台继续读取工程中指定的 MAP。
+点击 **另存 MAP 副本…**，选择已有目录中的新 `.map` 文件名，核对源路径、草稿版本、SHA256 和差异，再点击 **保存副本**。出现磁盘源文件变更提示时，可以取消、重新打开磁盘版本，或明确导出当前草稿。完成后界面显示已保存副本及其版本；后续编辑仍属于当前会话，编译历史 → 编译输入继续读取工程中指定的 MAP。
 
-Release 预设为 `msvc2022-p23`，输出目录为 `build_qa/p23`。依次运行 `cmake --preset msvc2022-p23`、`cmake --build --preset msvc2022-p23` 和 `ctest --preset msvc2022-p23`。操作示例和验证证据见 [P2.3 验收报告](docs/P2.3-report.md)。
+Release 预设为 `msvc2022-editor`，输出目录为 `build_qa/editor`。依次运行 `cmake --preset msvc2022-editor`、`cmake --build --preset msvc2022-editor` 和 `ctest --preset msvc2022-editor`。操作示例和验证证据见 [P2.3 验收报告](docs/P2.3-report.md)。
 
 ## GAMS-P2.2 · 实体工作台
 
-双击 `Start-GAMS.cmd`，在 **实体工作台 → 打开 MAP…** 打开 MAP。已打开 GAMS 工程时，也可双击 工程浏览器 的 MAP 行。项目自带的 `tests/fixtures/room/room.map` 可用于体验。
+双击 `Start-GAMS.cmd`，在 **实体管理 → 批量编辑 → 打开 MAP…** 打开 MAP。已打开 GAMS 工程时，也可双击「资源浏览器 → 工程文件」的 MAP 行。项目自带的 `tests/fixtures/room/room.map` 可用于体验。
 
 - 左侧显示 classname、targetname 和 entityId。按类型筛选、按 classname 分组，或输入名称和 `#实体号` 搜索。选中实体即可查看按源顺序排列的键值，双击打开放大的属性窗口。
 - 选择具体行后编辑 Key / Value，点击 **应用修改**。**添加字段** 追加一条，即使已有同名键也会保留。**删除字段** 仅删除选中行。Ctrl 或 Shift 多选后，相同键按各实体内的出现次序对齐。缺少所选行时，替换和删除按钮禁用。混合值保留原值，输入新值可批量替换。
@@ -864,7 +856,7 @@ Release 预设为 `msvc2022-p23`，输出目录为 `build_qa/p23`。依次运行
 - **用模板创建点实体…** 下拉框只列模板名和实体类名，一次最多显示 10 行。选中后在框下方查看实体类的 FGD 来源，悬停可看完整路径。用 **将所选实体存为模板…** 保存点实体的有序字段和重复键，即可在同一份草稿中重复使用。选中已保存模板时按其 `classname` 查找来源。模板窗口支持单独指定 origin、targetname、target。
 - 编辑只在当前内存草稿生效。界面显示原文件路径、SHA256 和草稿 revision，编译器继续读取项目配置的磁盘输入。关闭或更换有改动的草稿时会询问是否丢弃。P2.3 再提供保存。
 
-使用 MSVC 2022、Qt 6.8+ 和 GoogleTest 构建。设置下文的 `GAMS_QT_ROOT`、`GAMS_GTEST_SOURCE` 后依次运行 `cmake --preset msvc2022-p22`、`cmake --build --preset msvc2022-p22` 和 `ctest --preset msvc2022-p22`。输出位于 `build_qa/p22`。
+使用 MSVC 2022、Qt 6.8+ 和 GoogleTest 构建。设置下文的 `GAMS_QT_ROOT`、`GAMS_GTEST_SOURCE` 后依次运行 `cmake --preset msvc2022-editor`、`cmake --build --preset msvc2022-editor` 和 `ctest --preset msvc2022-editor`。输出位于 `build_qa/editor`。
 
 [P2.2 验收报告](docs/P2.2-report.md) · [草稿接口](core/map_core/README.md) · [FGD 模块](core/fgd/README.md)
 
@@ -874,15 +866,15 @@ P2.1 新增 C++ 只读 MAP 核心解析器，可按字节定位实体、重复�
 
 ## GAMS-P1.6 · Entity QA
 
-在 **BSP 检查器 → 打开 BSP…** 选择文件，再打开 **查看 BSP 实体…**。实体序号从 0 开始，顶部显示整份 BSP 的 SHA256。选择一个键值行即可查看它的目标或引用者，双击关联项可以往返。**检查报告** 页的实体警告可双击定位。**保存检查报告…** 导出 JSON 与 HTML。全程只读，无需 MAP 源文件。
+在 **检查报告 → 打开 BSP…** 选择文件，再打开 **查看 BSP 实体…**。实体序号从 0 开始，顶部显示整份 BSP 的 SHA256。选择一个键值行即可查看它的目标或引用者，双击关联项可以往返。**检查报告** 页的实体警告可双击定位。**保存检查报告…** 导出 JSON 与 HTML。全程只读，无需 MAP 源文件。
 
 可直接打开[合成演示 BSP](docs/qa/p16-results/entity-demo.bsp)。选择 #1 的 target 能看到两个目的地，双击 master 缺失警告会回到 #1。测试证据见 [P1.6 验收报告](docs/P1.6-report.md)。
 
-在已配置 Qt 6.8（含 Test）、GoogleTest 和 MSVC 2022 的环境中依次运行 `cmake --preset msvc2022-p16`、`cmake --build --preset msvc2022-p16`、`ctest --preset msvc2022-p16`。构建目录为 `build_qa/p16`。Qt 的 bin 应在 PATH 中。P1.6 可执行文件不存在时启动器沿用旧版本回退顺序。
+在已配置 Qt 6.8（含 Test）、GoogleTest 和 MSVC 2022 的环境中依次运行 `cmake --preset msvc2022-editor`、`cmake --build --preset msvc2022-editor`、`ctest --preset msvc2022-editor`。构建目录为 `build_qa/editor`。Qt 的 bin 应在 PATH 中。
 
 ## GAMS-P1.5 历史版本
 
-历史 P1.5 Release 位于 `out/p15/msvc/Release`。SDK 四程序在「编译工具检测」中显示为 Valve SDK。统一命令行 hltools 有单独选项。BSP 检查器显示纹理与光照摘要，检查报告可查看实体引用、碰撞树及光照跨度的诊断。
+历史 P1.5 Release 位于 `out/p15/msvc/Release`。SDK 四程序在「编译 → 编译器设置…」中显示为 Valve SDK。统一命令行 hltools 有单独选项。检查报告显示纹理与光照摘要，还可查看实体引用、碰撞树及光照跨度的诊断。
 
 [本轮实施与验收状态](docs/P1.5-report.md) · [实际编译器矩阵](docs/compiler/P1.5-matrix.md) · [真实地图测试状态](docs/qa/P1.5-real-maps.md) · [新增 QA 规则](docs/qa/P1.5-rules.md) · [自动化结果](docs/qa/p15-results/final/core.xml)
 
@@ -895,22 +887,22 @@ GAMS-P1 · C++20 / Qt 6 Widgets / MSVC 2022 x64。当前架构和构建记录见
 
 使用 CMake 3.24+。将 GAMS_QT_ROOT 设为 Qt MSVC x64 SDK 根目录，将 GAMS_GTEST_SOURCE 设为 GoogleTest 源目录（或提供已安装的 GTest CMake 包）。
 ```powershell
-cmake --preset msvc2022
-cmake --build --preset msvc2022
-ctest --preset msvc2022
+cmake --preset msvc2022-editor
+cmake --build --preset msvc2022-editor
+ctest --preset msvc2022-editor
 ```
-启动前将 Qt 的 bin 加入 PATH。可执行文件位于 out/msvc2022/Release/gams.exe。
+启动前将 Qt 的 bin 加入 PATH。可执行文件位于 build_qa/editor/Release/gams.exe。
 
-BSP 检查器读取 GoldSrc BSP v30，QA 输出 qa.json 和 qa.html。合成夹具位于 tests/fixtures，覆盖 15 个 lump。
+检查报告读取 GoldSrc BSP v30，QA 输出 qa.json 和 qa.html。合成夹具位于 tests/fixtures，覆盖 15 个 lump。
 
-双击 Start-GAMS.cmd 可启动本机 Release 构建。文件 → 新建工程… 可选择输出项目根目录和各输入文件。「编译工具检测」中选择工具族及目录，点击「检测编译器」查看四个阶段的路径、版本与参数。编译工作台提供整链或单阶段，结果见「编译历史」「检查报告」和「编译日志」。双击诊断可以定位日志。
+双击 Start-GAMS.cmd 可启动本机 Release 构建。文件 → 新建工程… 可选择输出项目根目录和各输入文件。「编译 → 编译器设置…」中选择工具族及目录，点击「检测编译器」查看四个阶段的路径、版本与参数。「编译历史 → 编译输入」提供整链或单阶段，结果见「编译历史」「检查报告」和底部消息栏。双击诊断可以定位日志。
 
 ## 复核本机示例
 
 1. 双击 `Start-GAMS.cmd`。
-2. 在 Project → Open project 打开 `tests/fixtures/room/project.gams`。在「工程浏览器」双击 BSP 行，可检查已用 Valve SDK 编译的合成房间。
+2. 在 Project → Open project 打开 `tests/fixtures/room/project.gams`。在「资源浏览器 → 工程文件」双击 BSP 行，可检查已用 Valve SDK 编译的合成房间。
 3. 用真实工具重建时，在 Settings 选 Valve SDK（P1 旧版显示 HLTools）和本机的 `Half-Life SDK\Hammer Editor\tools`，先执行 「检测编译器」。保持 Full VIS 未选中，以该 SDK 的默认 VIS 算法运行。模拟测试则选 GAMS synthetic compiler，并选择当前构建的 Release 目录（P1.5 为 `out/p15/msvc/Release`）。
-4. 在「编译工作台」点击「开始编译」。打开「编译历史」中的项目可回看检查报告和编译日志。
+4. 在「编译历史 → 编译输入」点击「开始编译」。打开「编译历史」中的项目可回看检查报告和编译日志。
 
 ## 构建环境
 
@@ -921,7 +913,7 @@ $env:GAMS_QT_ROOT = (Resolve-Path .deps).Path
 $env:GAMS_GTEST_SOURCE = (Resolve-Path .deps/googletest-1.15.2).Path
 ```
 
-补跑桌面测试时，在 Windows 桌面会话中设置 `QT_QPA_PLATFORM=windows` 可验证主程序的 Vulkan 硬件绘制。F9 合成地图测试从 `GAMS_RUN_MAP_VHLT` 读取本机编译器目录，人质救援用例还从 `GAMS_CS_FGD` 读取 Counter-Strike 的 FGD 文件。设置 `GAMS_LIVE_COMPILER_UPDATE_UI=1` 可检查在线更新窗口。Godot 独立窗口测试需要将 `GAMS_GODOT_EXECUTABLE` 指向本机的 Godot 可执行文件。
+补跑桌面测试时，在 Windows 桌面会话中设置 `QT_QPA_PLATFORM=windows` 可验证主程序的 Vulkan 硬件绘制。F9 合成地图测试从 `GAMS_RUN_MAP_VHLT` 读取本机编译器目录，人质救援用例还从 `GAMS_CS_FGD` 读取 Counter-Strike 的 FGD 文件。设置 `GAMS_LIVE_COMPILER_UPDATE_UI=1` 可检查在线更新窗口。
 
 Qt 要求 6.8 或更高的兼容版本。可从外部 SDK 路径构建。源码包只包含 GAMS、合成资源与验收证据。受限 Windows 会话可为当前进程设置 TrackFileAccess=false 并将 TEMP、TMP 指向可写目录，解决 MSBuild FileTracker 的权限错误。
 

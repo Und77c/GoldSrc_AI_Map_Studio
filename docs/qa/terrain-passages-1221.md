@@ -1,6 +1,6 @@
 # 对象库通道和河床专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/terrain-passages-1221/gams.exe) · [放置和拼接方法](../manual/objects.md#拼接通道和河床) · [GoogleTest 源码](../../tests/integration/shape_library.cpp)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-terrain-passages-1221) · [放置和拼接方法](../manual/objects.md#拼接通道和河床) · [GoogleTest 源码](../../tests/integration/shape_library.cpp)
 
 ## 实测
 

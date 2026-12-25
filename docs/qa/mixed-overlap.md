@@ -52,4 +52,4 @@ $env:PATH = "$PWD/.deps/bin;$env:PATH"
 
 混合专项每轮 [4/4](../../build_qa/mixed-overlap/batched.xml)，覆盖两种文件顺序、静态缓存开关、实体边框、独立点选编号及画面比对。另跑[普通斜面旧路线](../../build_qa/mixed-overlap/old-solid.log)和[透明精灵旧路线](../../build_qa/mixed-overlap/old-alpha.log)，各 3/3。[回归 187/187](../../build_qa/mixed-overlap/regression.log)，与专项有交集。包括旧 OpenGL 设置下继续使用 Vulkan、BSP 纹理与点选、F5 和标记绘制。此前间歇超时的 F5 开门测试本次通过，未改动漫游逻辑。
 
-按[清单](../../build_qa/mixed-overlap/cleanup.csv)核对后删除本轮 460 个中间文件与缓存，文件长度合计 540,067,067 字节（515.05 MiB）。保留[测试版](../../build_qa/mixed-overlap/gams.exe)、测试程序与依赖、样图及资源、测量日志。清理后不借助开发环境 PATH 再次运行[专项 4/4 通过](../../build_qa/mixed-overlap/clean.log)。
+按[清单](../../build_qa/mixed-overlap/cleanup.csv)核对后删除本轮 460 个中间文件与缓存，文件长度合计 540,067,067 字节（515.05 MiB）。保留[测试版（已清理）](refine-1224.md#archive-mixed-overlap)、测试程序与依赖、样图及资源、测量日志。清理后不借助开发环境 PATH 再次运行[专项 4/4 通过](../../build_qa/mixed-overlap/clean.log)。

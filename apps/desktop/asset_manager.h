@@ -18,6 +18,8 @@ class AssetManager final : public QWidget {
     void setContext(Project p, QString buildId = {}, QHash<QString, QString> fingerprints = {},
                     QString archive = {});
     void refresh();
+    void setLiveContext(Project, bool entireProject, bool canSwitch);
+    std::function<void(bool)> switchScope;
     std::optional<assets::Index> evidence() const;
     std::function<std::optional<MapDocument>(const QString&)> currentDraft;
     std::function<FgdCatalog()> currentFgd;
@@ -46,7 +48,7 @@ class AssetManager final : public QWidget {
     bool pending = false, dirty = true;
     AssetTable* model;
     QSortFilterProxyModel* proxy;
-    QComboBox *mode, *candidates;
+    QComboBox *scope, *mode, *candidates;
     QLineEdit* search;
     QTableView* table;
     QPushButton *open, *placeButton, *scan, *exportButton, *reveal, *copyPath;

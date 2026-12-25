@@ -77,8 +77,10 @@ QString gameFolder(const QString& base, const QString& profile) {
 ResourceBrowser::ResourceBrowser(QWidget* parent) : QWidget(parent) {
     setObjectName("resourceBrowser");
     auto* layout = new QVBoxLayout(this);
-    auto* row = new QHBoxLayout;
-    layout->addLayout(row);
+    auto* location = new QWidget;
+    auto* row = new QHBoxLayout(location);
+    row->setContentsMargins(0, 0, 0, 0);
+    layout->addWidget(location);
     roots = new QComboBox;
     roots->setObjectName("resourceRoots");
     roots->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
@@ -94,6 +96,9 @@ ResourceBrowser::ResourceBrowser(QWidget* parent) : QWidget(parent) {
     tabs = new QTabWidget;
     tabs->setObjectName("resourceTabs");
     layout->addWidget(tabs, 1);
+    connect(tabs, &QTabWidget::currentChanged, this, [this, location] {
+        location->setVisible(tabs->currentIndex() < 4);
+    });
     connect(roots, &QComboBox::currentIndexChanged, this, &ResourceBrowser::loadRoot);
     connect(refresh, &QPushButton::clicked, this, &ResourceBrowser::loadRoot);
     connect(choose, &QPushButton::clicked, this, [this] {
@@ -131,12 +136,37 @@ void ResourceBrowser::setRoots(const QString& game, const QVariantMap& resources
     loadRoot();
 }
 
+void ResourceBrowser::setPages(QWidget* index, QWidget* project, QWidget* wad) {
+    indexPage = index;
+    projectPage = project;
+    wadPage = wad;
+    if (!models) loadRoot();
+    else addPages();
+}
+
+void ResourceBrowser::addPages() {
+    if (!indexPage) return;
+    tabs->addTab(indexPage, uiText("资源索引"));
+    tabs->addTab(projectPage, uiText("工程文件"));
+    tabs->addTab(wadPage, uiText("WAD 纹理"));
+}
+
+void ResourceBrowser::showWad() {
+    if (wadPage) tabs->setCurrentWidget(wadPage);
+}
+
+void ResourceBrowser::showIndex() {
+    if (indexPage) tabs->setCurrentWidget(indexPage);
+}
+
 void ResourceBrowser::loadRoot() {
     const auto root = roots->currentData().toString();
     roots->setToolTip(roots->currentText());
     const int previous = tabs->currentIndex();
     // Dispose the old file watchers, playback and pending sky previews together.
     const QSignalBlocker block(tabs);
+    for (auto* page : {indexPage, projectPage, wadPage})
+        if (page) tabs->removeTab(tabs->indexOf(page));
     while (tabs->count()) delete tabs->widget(0);
     const auto dir = [&](const QString& name) { return root.isEmpty() ? QString{} : QDir(root).filePath(name); };
     const auto start = [&](const QString& name) { return QFileInfo(dir(name)).isDir() ? dir(name) : root; };
@@ -150,7 +180,9 @@ void ResourceBrowser::loadRoot() {
     addFiles(sprites, uiText("精灵") + " · SPR", "SPR", dir("sprites"));
     addFiles(sounds, uiText("声音") + " · WAV", "WAV", dir("sound"));
     tabs->addTab(createSkyPreview(tabs, {root}), uiText("天空盒"));
+    addPages();
     tabs->setCurrentIndex(qMax(0, previous));
+    roots->parentWidget()->setVisible(tabs->currentIndex() < 4);
 }
 
 static QWidget* fileList(ResourceBrowser* browser, const QString& type, const QString& directory) {

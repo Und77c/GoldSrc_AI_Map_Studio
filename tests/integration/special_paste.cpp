@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/brush_clipboard.h"
 #include "apps/desktop/brush_selection.h"
 #include "apps/desktop/map_editor.h"
@@ -62,7 +63,7 @@ TEST(SpecialPaste, CompoundStepsPreserveGroupPivotOwnerAndSingleHistoryEntry) {
         MapDraft d(MapDocument::parse(world(valve)).value());
         ASSERT_TRUE(d.addBox({-64, 0, 0}, {-32, 16, 32}, "LEFT"));
         ASSERT_TRUE(d.addBox({16, 0, 0}, {64, 16, 32}, "RIGHT"));
-        auto bound = d.convertBrush(0, 1, "func_wall");
+        auto bound = gams::fixtures::bindBrush(d, 0, 1, "func_wall");
         ASSERT_TRUE(bound);
         BrushKeys original{{0, 0}, bound.value()};
         auto tag = QUuid::createUuid();

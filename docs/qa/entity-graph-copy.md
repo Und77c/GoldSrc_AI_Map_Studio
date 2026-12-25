@@ -16,7 +16,7 @@ Ctrl+D 直接复制当前选择，向 X 轴正方向移动整组宽度向上取�
 
 ## 实测
 
-基于 `3c8c9b9` 和现有未提交工作，保留 AGENTS.md 的既有修改、关联图和历史验证文件。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用项目合成房间、内存草稿和测试 FGD。[测试版](../../build_qa/entity-graph-copy/gams.exe) SHA256 为 `BC78B1EC521E6CC56C4BBCD298871F9D85ABF9CCDEB6BFAE5EF6D5B2BD418426`。
+基于 `3c8c9b9` 和现有未提交工作，保留 AGENTS.md 的既有修改、关联图和历史验证文件。Windows x64、MSVC 2022、Qt 6.8.1 Widgets、Ninja Release、GoogleTest 1.15.2。使用项目合成房间、内存草稿和测试 FGD。[测试版（已清理）](refine-1224.md#archive-entity-graph-copy) SHA256 为 `BC78B1EC521E6CC56C4BBCD298871F9D85ABF9CCDEB6BFAE5EF6D5B2BD418426`。
 
 | Qt 缩放 | 通过 | 总用时 | 证据 |
 | --- | --- | --- | --- |

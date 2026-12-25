@@ -7,10 +7,6 @@
 namespace gams {
 namespace {
 constexpr double eps = .002;
-Error unsuitable() {
-    return {"seam.profile", uiText("无法识别连续的路边或岩壁脚。请分段选择，避开分叉、回头弯和台阶断层。"),
-            "MAP"};
-}
 double project(QVector3D p, QVector3D axis) { return double(p.x()) * axis.x() + double(p.y()) * axis.y(); }
 // Principal direction of the cliff footprint, weighted by area rather than by its triangulation.
 QVector3D lengthAxis(const QList<const SceneBrush*>& cliff) {
@@ -88,36 +84,29 @@ QVector3D lengthAxis(const QList<const SceneBrush*>& cliff) {
 struct Edge {
     QVector3D a, b;
     double lo, hi;
-    int face;
     QVector3D at(double t) const { return a + float((t - lo) / (hi - lo)) * (b - a); }
 };
 struct Outline {
     QList<Edge> edges;
     QList<double> knots;
-    double lo{}, span{}, middle{};
+    double lo{}, span{};
 };
-Outline outline(const QList<const SceneBrush*>& brushes, QVector3D along, QVector3D across, bool top) {
+Outline outline(const QList<const SceneBrush*>& brushes, QVector3D along, bool top) {
     Outline out;
-    double low = std::numeric_limits<double>::infinity(), high = -low;
-    int faceId = 0;
     for (auto* brush : brushes)
         for (const auto& face : brush->faces) {
             if ((top ? -face.inward.z() : face.inward.z()) <= 1e-7f)
                 continue;
-            ++faceId;
             for (int i = 0; i < face.vertices.size(); ++i) {
                 auto a = face.vertices[i], b = face.vertices[(i + 1) % face.vertices.size()];
                 auto u = project(a, along), v = project(b, along);
-                const auto w = project(a, across);
-                low = std::min(low, w);
-                high = std::max(high, w);
                 out.knots.append(u);
                 if (u > v) {
                     std::swap(a, b);
                     std::swap(u, v);
                 }
                 if (v - u > eps)
-                    out.edges.append({a, b, u, v, faceId});
+                    out.edges.append({a, b, u, v});
             }
         }
     if (out.knots.isEmpty())
@@ -125,116 +114,9 @@ Outline outline(const QList<const SceneBrush*>& brushes, QVector3D along, QVecto
     const auto [first, last] = std::minmax_element(out.knots.cbegin(), out.knots.cend());
     out.lo = *first;
     out.span = *last - *first;
-    out.middle = (low + high) * .5;
     std::sort(out.edges.begin(), out.edges.end(), [](const Edge& a, const Edge& b) { return a.lo < b.lo; });
     return out;
 }
-// Sweep the outline in longitudinal order. Pick the side facing the other selection.
-// An exposed edge must span the entire interval and agree with the next one at the joint.
-class Boundary {
-  public:
-    Boundary(const Outline& data, QVector3D toward, bool top) : data(data), toward(toward), top(top) {}
-    std::optional<std::pair<QVector3D, QVector3D>> interval(double a, double b) {
-        const double from = data.lo + a * data.span, to = data.lo + b * data.span, mid = (from + to) * .5;
-        while (next < data.edges.size() && data.edges[next].lo <= mid)
-            active.append(&data.edges[next++]);
-        active.removeIf([&](const Edge* edge) { return edge->hi < mid; });
-        const Edge* chosen = nullptr;
-        double best = -std::numeric_limits<double>::infinity(), height = best;
-        QHash<int, std::pair<double, double>> intervals;
-        for (auto* edge : active) {
-            const auto p = edge->at(mid);
-            const double side = project(p, toward), z = top ? p.z() : -p.z();
-            auto it = intervals.find(edge->face);
-            if (it == intervals.end())
-                intervals.insert(edge->face, {side, side});
-            else {
-                it->first = std::min(it->first, side);
-                it->second = std::max(it->second, side);
-            }
-            if (side > best + 1e-5 || (std::abs(side - best) <= 1e-5 && z > height)) {
-                best = side;
-                height = z;
-                chosen = edge;
-            }
-        }
-        if (!chosen)
-            return {};
-        auto spans = intervals.values();
-        std::sort(spans.begin(), spans.end());
-        double covered = spans.first().second;
-        for (const auto& [lo, hi] : spans) {
-            if (lo > covered + .02)
-                return {};
-            covered = std::max(covered, hi);
-        }
-        const auto p = chosen->at(from), q = chosen->at(to);
-        if (previous && (*previous - p).length() > .03f)
-            return {};
-        for (auto* edge : active)
-            if (project(edge->at(from) - p, toward) > .02 || project(edge->at(to) - q, toward) > .02)
-                return {};
-        previous = q;
-        return std::pair{p, q};
-    }
-
-  private:
-    const Outline& data;
-    QVector3D toward;
-    bool top;
-    qsizetype next{};
-    QList<const Edge*> active;
-    std::optional<QVector3D> previous;
-};
-} // namespace
-Result<RoadSeam> roadSeamProfile(const QList<const SceneBrush*>& road, const QList<const SceneBrush*>& cliff) {
-    if (road.isEmpty() || cliff.isEmpty())
-        return unsuitable();
-    RoadSeam result{lengthAxis(cliff), {}};
-    if (result.along.isNull())
-        return unsuitable();
-    QVector3D across(-result.along.y(), result.along.x(), 0);
-    const auto r = outline(road, result.along, across, true), c = outline(cliff, result.along, across, false);
-    if (r.span <= eps || c.span <= eps || std::abs(r.middle - c.middle) <= eps)
-        return unsuitable();
-    if (r.middle > c.middle)
-        across = -across;
-    Boundary roadEdge(r, across, true), cliffEdge(c, -across, false);
-    QList<double> samples{0., 1.};
-    for (auto* outline : {&r, &c})
-        for (double knot : outline->knots)
-            samples.append((knot - outline->lo) / outline->span);
-    std::sort(samples.begin(), samples.end());
-    const double tolerance = eps / std::max(r.span, c.span);
-    double last = 0;
-    for (double u : samples) {
-        if (u < 1 && (u - last <= tolerance || 1 - u <= tolerance))
-            continue;
-        if (u <= last)
-            continue;
-        const auto roadPair = roadEdge.interval(last, u), cliffPair = cliffEdge.interval(last, u);
-        if (!roadPair || !cliffPair)
-            return unsuitable();
-        if (result.stations.isEmpty())
-            result.stations.append({c.lo, roadPair->first - cliffPair->first});
-        SeamStation end{c.lo + u * c.span, roadPair->second - cliffPair->second};
-        auto& stops = result.stations;
-        if (stops.size() >= 2) {
-            const auto& a = stops[stops.size() - 2];
-            const auto& b = stops.last();
-            const auto expected = a.offset + float((b.distance - a.distance) / (end.distance - a.distance)) *
-                                                 (end.offset - a.offset);
-            if ((expected - b.offset).length() < .0005f)
-                stops.removeLast();
-        }
-        stops.append(end);
-        last = u;
-    }
-    if (result.stations.size() < 2)
-        return unsuitable();
-    return result;
-}
-namespace {
 struct StripOutline {
     Outline bottom, top;
 };
@@ -363,7 +245,7 @@ Result<QList<DockProfile>> vertexDockProfiles(const QList<const SceneBrush*>& se
                 break;
             const QVector3D side(-axis.y(), axis.x(), 0);
             auto strip = [&](const QList<const SceneBrush*>& brushes) {
-                return StripOutline{outline(brushes, axis, side, false), outline(brushes, axis, side, true)};
+                return StripOutline{outline(brushes, axis, false), outline(brushes, axis, true)};
             };
             const auto source = strip(selected);
             QList<double> knots = source.top.knots + source.bottom.knots;

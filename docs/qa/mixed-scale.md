@@ -1,6 +1,6 @@
 # 混合框选平移和拉伸测试
 
-2026-12-20，Windows x64，MSVC 2022，Qt 6 Widgets，CMake Ninja Release，GoogleTest。基线为 `8d95164a8c7c8f0520dab058332994400e5768eb` 加[已有改动](../../build_qa/mixed-scale/status.txt)。没有暂存差异，已修改 79 个文件，未跟踪 49 项，[改动统计](../../build_qa/mixed-scale/diff.txt)为增加 7,903 行、删除 806 行。仅在 [build_qa/mixed-scale](../../build_qa/mixed-scale/) 构建[测试版](../../build_qa/mixed-scale/gams.exe)，没有打包和发布。只使用合成数据和测试夹具。
+2026-12-20，Windows x64，MSVC 2022，Qt 6 Widgets，CMake Ninja Release，GoogleTest。基线为 `8d95164a8c7c8f0520dab058332994400e5768eb` 加[已有改动](../../build_qa/mixed-scale/status.txt)。没有暂存差异，已修改 79 个文件，未跟踪 49 项，[改动统计](../../build_qa/mixed-scale/diff.txt)为增加 7,903 行、删除 806 行。仅在 [build_qa/mixed-scale](../../build_qa/mixed-scale/) 构建[测试版（已清理）](refine-1224.md#archive-mixed-scale)，没有打包和发布。只使用合成数据和测试夹具。
 
 ## 行为和回归
 

@@ -593,4 +593,27 @@ std::optional<Finding> CompilerAdapter::parseOutput(const QString& line, const Q
     return Finding{"compiler.output", error ? "ERROR" : "WARNING", line.trimmed(), at,
                    "Review the stage log and source input."};
 }
+
+StageTool::StageTool(CompilerAdapter& main, Stage selected, const QString& defaultDirectory,
+                     const QMap<Stage, StageBackend>& overrides, const QMap<Stage, QString>& programs)
+    : custom(overrides.contains(selected) ? adapterFor(overrides.value(selected).family) : nullptr),
+      stage(selected), program(programs.value(selected)), backend(custom ? *custom : main),
+      directory(custom ? overrides.value(selected).directory : defaultDirectory) {
+    if (custom) custom->shareCancellation(main);
+}
+
+std::optional<Error> probeCompilerStages(CompilerAdapter& main, const QString& directory, const StageCheck& check,
+                                        const QMap<Stage, StageBackend>& overrides, const QMap<Stage, QString>& programs) {
+    QTemporaryDir work;
+    if (!work.isValid()) return Error{"compiler.probe", work.errorString(), directory};
+    for (int i = 0; i < stageNames.size(); ++i) {
+        if (main.isCancelled()) return Error{"compiler.cancelled", "Cancelled", directory};
+        const auto stage = Stage(i);
+        const StageTool tool(main, stage, directory, overrides, programs);
+        const auto probe = tool.detect(work.path());
+        if (auto stop = check(stage, probe)) return stop;
+    }
+    if (main.isCancelled()) return Error{"compiler.cancelled", "Cancelled", directory};
+    return {};
+}
 } // namespace gams

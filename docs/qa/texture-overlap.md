@@ -52,4 +52,4 @@ $env:PATH = "$PWD/.deps/bin;$env:PATH"
 
 ## 清理与复核
 
-保留报告和原始测量后，逐项校验路径和文件大小，按[清单](../../build_qa/overlap/cleanup.csv)清理本轮的 462 个编译中间文件和缓存。确认删除文件共 538,947,261 字节（513.98 MiB，按文件长度合计）。保留[主程序测试版](../../build_qa/overlap/gams.exe)、测试地图和相邻的两项资源、测试程序、运行依赖及日志。清理后不用开发环境的 PATH 单独运行测试程序，首次缺少 Qt6Test.dll，从项目 .deps 补入 QA 目录后，[4 项复核均通过](../../build_qa/overlap/clean.xml)，包括大型路线。
+保留报告和原始测量后，逐项校验路径和文件大小，按[清单](../../build_qa/overlap/cleanup.csv)清理本轮的 462 个编译中间文件和缓存。确认删除文件共 538,947,261 字节（513.98 MiB，按文件长度合计）。保留[主程序测试版（已清理）](refine-1224.md#archive-overlap)、测试地图和相邻的两项资源、测试程序、运行依赖及日志。清理后不用开发环境的 PATH 单独运行测试程序，首次缺少 Qt6Test.dll，从项目 .deps 补入 QA 目录后，[4 项复核均通过](../../build_qa/overlap/clean.xml)，包括大型路线。

@@ -20,7 +20,7 @@
 
 ## 实测
 
-基于 `3c8c9b9` 和已有未提交改动，Windows x64、MSVC 2022、Qt 6.8.1 Widgets、C++20、Ninja Release、GoogleTest 1.15.2。输入仅含合成房间、内存文档、内置组合与临时仓库。[测试版](../../build_qa/graph-clarity/gams.exe) SHA256 为 `4D70B78800AB8E172DA9A92977424B27885E17C3A8E6E829C9A417077F39897A`。
+基于 `3c8c9b9` 和已有未提交改动，Windows x64、MSVC 2022、Qt 6.8.1 Widgets、C++20、Ninja Release、GoogleTest 1.15.2。输入仅含合成房间、内存文档、内置组合与临时仓库。[测试版（已清理）](refine-1224.md#archive-graph-clarity) SHA256 为 `4D70B78800AB8E172DA9A92977424B27885E17C3A8E6E829C9A417077F39897A`。
 
 | Qt 缩放 | 专项结果 | 用时 | 证据 |
 | --- | --- | --- | --- |

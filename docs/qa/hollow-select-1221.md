@@ -1,6 +1,6 @@
 # 掏空后的自动选择 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/hollow-select-1221/gams.exe) · [改动前截图](../../build_qa/hollow-select-1221/before.png) · [改动后截图](../../build_qa/hollow-select-1221/after.png) · [测试源码](../../tests/integration/brush_reshape.cpp)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-hollow-select-1221) · [改动前截图](../../build_qa/hollow-select-1221/before.png) · [改动后截图](../../build_qa/hollow-select-1221/after.png) · [测试源码](../../tests/integration/brush_reshape.cpp)
 
 ## 实测
 

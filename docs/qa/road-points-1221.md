@@ -1,6 +1,6 @@
 # 弯曲路面和斜坡五点控制专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/road-points-1221/gams.exe) · [S 形路面](../../build_qa/road-points-1221/final/s-road.png) · [S 形斜坡](../../build_qa/road-points-1221/final/s-ramp.png) · [右侧面板](../../build_qa/road-points-1221/final/quick-road.png) · [两倍缩放](../../build_qa/road-points-1221/highdpi/s-road.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-road-points-1221) · [S 形路面](../../build_qa/road-points-1221/final/s-road.png) · [S 形斜坡](../../build_qa/road-points-1221/final/s-ramp.png) · [右侧面板](../../build_qa/road-points-1221/final/quick-road.png) · [两倍缩放](../../build_qa/road-points-1221/highdpi/s-road.png)
 
 ## 条件
 

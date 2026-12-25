@@ -1,6 +1,6 @@
 # 用模板创建点实体的类下拉框 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/fgd-template-1221/gams.exe) · [程序摘要](../../build_qa/fgd-template-1221/hash.log) · [CMake 配置](../../build_qa/fgd-template-1221/config.log) · [首次构建](../../build_qa/fgd-template-1221/build.log) · [更新嵌入手册后构建](../../build_qa/fgd-template-1221/rebuild.log)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-fgd-template-1221) · [程序摘要](../../build_qa/fgd-template-1221/hash.log) · [CMake 配置](../../build_qa/fgd-template-1221/config.log) · [首次构建](../../build_qa/fgd-template-1221/build.log) · [更新嵌入手册后构建](../../build_qa/fgd-template-1221/rebuild.log)
 
 ## 条件和复现
 

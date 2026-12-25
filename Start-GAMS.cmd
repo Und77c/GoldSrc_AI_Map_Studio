@@ -1,14 +1,38 @@
 @echo off
-setlocal
+setlocal EnableExtensions DisableDelayedExpansion
+set "GAMS_QA=%~dp0build_qa"
+set "GAMS_APP=%GAMS_QA%\editor\Release\gams.exe"
+rem A verified local QA build may override the standard editor preset.
+rem Accept one simple directory name, never a command or an absolute path.
+if not exist "%GAMS_QA%\active-editor.txt" goto selected
+set "GAMS_APP="
+"%SystemRoot%\System32\findstr.exe" /r "[^A-Za-z0-9_-]" "%GAMS_QA%\active-editor.txt" >nul
+if errorlevel 2 goto invalid
+if not errorlevel 1 goto invalid
+for /f "usebackq delims=" %%D in ("%GAMS_QA%\active-editor.txt") do (
+    if defined GAMS_APP goto invalid
+    set "GAMS_APP=%GAMS_QA%\%%D\gams.exe"
+)
+if not defined GAMS_APP goto invalid
+:selected
+if not exist "%GAMS_APP%" goto missing
+if exist "%GAMS_APP%\" goto missing
+if /i "%~1"=="--print-path" (
+    echo "%GAMS_APP%"
+    exit /b 0
+)
 if not defined GAMS_QT_ROOT set "GAMS_QT_ROOT=%~dp0.deps"
 set "PATH=%GAMS_QT_ROOT%\bin;%PATH%"
-set "GAMS_APP=%~dp0build_qa\editor\Release\gams.exe"
-for %%F in ("%~dp0build_qa\jack-workspace\Release\gams.exe" "%~dp0build_release\Release\gams.exe" "%~dp0build_qa\editor-mcp\Release\gams.exe" "%~dp0build_release\editor-preview\Release\gams.exe") do if exist "%%~fF" (
-  set "GAMS_CANDIDATE=%%~fF"
-  for /f %%I in ('powershell -NoProfile -Command "if (!(Test-Path -LiteralPath $env:GAMS_APP) -or (Get-Item -LiteralPath $env:GAMS_CANDIDATE).LastWriteTimeUtc -gt (Get-Item -LiteralPath $env:GAMS_APP).LastWriteTimeUtc) { 1 }"') do if "%%I"=="1" set "GAMS_APP=%%~fF"
-)
-if not exist "%GAMS_APP%" (
-  echo Build the msvc2022-editor Release preset first. See README.md.
-  exit /b 1
-)
+if /i "%~1"=="--smoke-test" goto smoke
 start "" "%GAMS_APP%" %*
+exit /b %errorlevel%
+:smoke
+"%GAMS_APP%" %*
+exit /b %errorlevel%
+:missing
+echo Editor missing: "%GAMS_APP%" 1>&2
+echo Build the msvc2022-editor Release preset or check build_qa\active-editor.txt. 1>&2
+exit /b 1
+:invalid
+echo Invalid build_qa\active-editor.txt. Expected one QA directory name. 1>&2
+exit /b 2

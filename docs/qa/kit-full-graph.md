@@ -50,7 +50,7 @@ foreach ($scale in '1','1.5') {
 }
 ```
 
-保留[配置](../../build_qa/kit-full-graph/config.log)、[构建](../../build_qa/kit-full-graph/build.log)、[取景修正](../../build_qa/kit-full-graph/refit.log)、[导航验证构建](../../build_qa/kit-full-graph/verify.log)、[最终构建](../../build_qa/kit-full-graph/adaptive.log)和[测试版](../../build_qa/kit-full-graph/gams.exe)。测试版 SHA-256 为 `1ED0EA429D47B96105AC07CE0B72AE4F8E1267A4E32C2732F3CB0F80CE789E13`。
+保留[配置](../../build_qa/kit-full-graph/config.log)、[构建](../../build_qa/kit-full-graph/build.log)、[取景修正](../../build_qa/kit-full-graph/refit.log)、[导航验证构建](../../build_qa/kit-full-graph/verify.log)、[最终构建](../../build_qa/kit-full-graph/adaptive.log)和[测试版（已清理）](refine-1224.md#archive-kit-full-graph)。测试版 SHA-256 为 `1ED0EA429D47B96105AC07CE0B72AE4F8E1267A4E32C2732F3CB0F80CE789E13`。
 
 ## 未验证项和限制
 

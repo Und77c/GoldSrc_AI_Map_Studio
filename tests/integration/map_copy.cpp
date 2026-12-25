@@ -1,3 +1,4 @@
+#include "tests/fixtures/import_texture.h"
 #include "apps/desktop/entity_studio.h"
 #include "apps/desktop/map_import.h"
 #include "apps/desktop/window.h"
@@ -61,7 +62,7 @@ TEST(CopyDesktop, BackupLimitsSeparateMapAndWadAndReuseNumbersInSaveOrder) {
         auto* draft = studio->activeDraft();
         previous << readMapBytes(map).value();
         const auto oldWad = readMapBytes(wad).value();
-        ASSERT_TRUE(window.importTextureImage(png,"TILE"+QString::number(i),dir.path()));
+        ASSERT_TRUE(gams::testImport::importTexture(window, png, "TILE"+QString::number(i)));
         ASSERT_TRUE(draft->addBox({i*80.,0,0},{i*80.+64,64,64},"BASE"));
         auto* save = window.findChild<QAction*>("saveEditorMap");
         ASSERT_TRUE(save);

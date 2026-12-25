@@ -1,6 +1,6 @@
 # Vulkan 动态 MDL 在大型 MAP 中的移动压测
 
-2026-12-20。基线为 `8d95164a8c7c8f0520dab058332994400e5768eb` 加现有工作区改动。开工时[77 项修改、43 个未跟踪项](../../build_qa/mdl-perf-1220/initial.txt)，无暂存。[差异统计](../../build_qa/mdl-perf-1220/diff.txt)与[渲染相关差异](../../build_qa/mdl-perf-1220/initial.diff)已保存。保留原有改动，只构建 [x64 QA 测试版](../../build_qa/mdl-perf-1220/gams.exe)。
+2026-12-20。基线为 `8d95164a8c7c8f0520dab058332994400e5768eb` 加现有工作区改动。开工时[77 项修改、43 个未跟踪项](../../build_qa/mdl-perf-1220/initial.txt)，无暂存。[差异统计](../../build_qa/mdl-perf-1220/diff.txt)与[渲染相关差异](../../build_qa/mdl-perf-1220/initial.diff)已保存。保留原有改动，只构建 [x64 QA 测试版（已清理）](refine-1224.md#archive-mdl-perf-1220)。
 
 ## 查到的原因
 

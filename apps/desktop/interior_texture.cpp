@@ -80,7 +80,7 @@ const QStringList targets{"NULL","NODRAW","SOLIDHINT","HINT","SKIP"};
 } // namespace
 
 InteriorTexture::InteriorTexture(MapEditor& e) : QObject(&e),editor(e) {
-    panel=new QFrame(e.questions->widget());
+    panel=new QFrame(e.questions->mainPage());
     panel->setObjectName("interiorPanel");
     auto* layout=new QVBoxLayout(panel);
     layout->setContentsMargins(6,4,6,4);
@@ -102,7 +102,7 @@ InteriorTexture::InteriorTexture(MapEditor& e) : QObject(&e),editor(e) {
     dismiss=new QPushButton("取消");
     dismiss->setObjectName("interiorCancel");
     buttons->addWidget(dismiss);
-    static_cast<QVBoxLayout*>(e.questions->widget()->layout())->insertWidget(0,panel);
+    static_cast<QVBoxLayout*>(e.questions->mainPage()->layout())->insertWidget(0,panel);
     auto* escape=new QShortcut(QKeySequence(Qt::Key_Escape),panel);
     escape->setContext(Qt::WidgetWithChildrenShortcut);
     connect(escape,&QShortcut::activated,this,[this]{ cancel(); });

@@ -56,6 +56,15 @@ class ViewportActivity final : public QObject {
         case QEvent::MouseButtonRelease:
         case QEvent::MouseMove:
         case QEvent::Wheel:
+            // Activation may precede the restore/show notification. A real
+            // foreground view can recover on the next input, never a hidden
+            // or background view receiving a queued event.
+            if (suspended() && view->isVisible() && view->isActiveWindow() &&
+                !view->window()->isMinimized()) {
+                idle.start();
+                set(State::Active);
+                break;
+            }
             input();
             break;
         default: break;

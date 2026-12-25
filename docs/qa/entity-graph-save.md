@@ -55,7 +55,7 @@ foreach ($scale in '1','1.5') {
 }
 ```
 
-本机保留[配置记录](../../build_qa/entity-graph-save/config.log)、[初次构建](../../build_qa/entity-graph-save/build.log)、[增量构建](../../build_qa/entity-graph-save/check.log)、[新增用例构建](../../build_qa/entity-graph-save/save.log)、[最后构建](../../build_qa/entity-graph-save/verify.log)及[测试版](../../build_qa/entity-graph-save/gams.exe)。测试版 SHA-256 为 `3C0B1B667F180EFEC95F4C0221F2A2A5E53605FF21C145CC600DA3C62C8A93F9`。
+本机保留[配置记录](../../build_qa/entity-graph-save/config.log)、[初次构建](../../build_qa/entity-graph-save/build.log)、[增量构建](../../build_qa/entity-graph-save/check.log)、[新增用例构建](../../build_qa/entity-graph-save/save.log)、[最后构建](../../build_qa/entity-graph-save/verify.log)及[测试版（已清理）](refine-1224.md#archive-entity-graph-save)。测试版 SHA-256 为 `3C0B1B667F180EFEC95F4C0221F2A2A5E53605FF21C145CC600DA3C62C8A93F9`。
 
 ## 限制与未验证项
 

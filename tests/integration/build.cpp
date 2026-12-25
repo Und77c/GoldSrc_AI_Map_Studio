@@ -1178,6 +1178,44 @@ TEST_F(CompilerBuild, PreflightAndPackageReferencedGameFiles) {
     }
     if (qEnvironmentVariableIsSet("GAMS_KEEP_PACKAGE_FIXTURE")) root.setAutoRemove(false);
 }
+TEST_F(CompilerBuild, CustomSkyFreezesLooseFilesAndReplaysWithoutLocalPaths) {
+    const auto source = root.filePath("outside");
+    ASSERT_TRUE(QDir().mkpath(source));
+    const auto bytes = QByteArray::fromHex("0000020000000000000000000100010018003070ef");
+    const QStringList sides{"rt", "lf", "bk", "ft", "up", "dn"};
+    for (const auto& side : sides) ASSERT_TRUE(writeFile(source + "/dawn" + side + ".tga", bytes));
+    req.skyDirectories.insert("dawn", source);
+    req.embedTextures = false;
+    const auto unrelated = build(req, adapter);
+    ASSERT_EQ(unrelated.status, "succeeded");
+    EXPECT_TRUE(unrelated.customSky.isEmpty());
+    EXPECT_TRUE(unrelated.packageFiles.isEmpty());
+    data.replace("\"worldspawn\"", "\"worldspawn\"\n\"skyname\" \"dawn\"");
+    ASSERT_TRUE(writeFile(req.project.map, data));
+    const auto first = build(req, adapter);
+    ASSERT_EQ(first.status, "succeeded") << read(first.directory + "/build.log").toStdString();
+    EXPECT_EQ(first.customSky, "dawn");
+    for (const auto& side : sides) {
+        EXPECT_EQ(read(first.directory + "/package/gfx/env/dawn" + side + ".tga"), bytes);
+        ASSERT_TRUE(QFile::remove(source + "/dawn" + side + ".tga"));
+    }
+    const auto missing = build(req, adapter);
+    EXPECT_TRUE(has(missing, "asset.missing"));
+    EXPECT_TRUE(missing.packageFiles.isEmpty());
+    const auto manifest = QJsonDocument::fromJson(read(first.directory + "/manifest.json")).object();
+    const auto history = readHistoricalBuild(manifest);
+    ASSERT_TRUE(history);
+    auto replay = history.value().request;
+    EXPECT_TRUE(replay.skyDirectories.isEmpty());
+    replay.project.root = root.path();
+    replay.snapshotBuild = first.directory;
+    replay.expectedSnapshotId = manifest["snapshot_id"].toString();
+    replay.expectedStages = manifest["stages"].toArray();
+    const auto restored = build(replay, adapter);
+    ASSERT_EQ(restored.status, "succeeded") << read(restored.directory + "/build.log").toStdString();
+    EXPECT_TRUE(restored.customSky.isEmpty());
+    EXPECT_EQ(restored.packageFiles, first.packageFiles);
+}
 TEST_F(CompilerBuild, PackagesCompleteSkyAndReplaysItFromTheArchive) {
     const QDir fixture(QStringLiteral(GAMS_FIXTURE_DIR "/room"));
     req.project.map = root.filePath("sky-room.map");

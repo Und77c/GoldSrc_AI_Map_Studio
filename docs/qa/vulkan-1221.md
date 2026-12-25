@@ -1,6 +1,6 @@
 # Vulkan 纹理切换专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/vulkan-1221/gams.exe) · [23 项功能验证](../../build_qa/vulkan-1221/final.log) · [逐帧对照](../../build_qa/vulkan-1221/verified.txt)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-vulkan-1221) · [23 项功能验证](../../build_qa/vulkan-1221/final.log) · [逐帧对照](../../build_qa/vulkan-1221/verified.txt)
 
 ## 测量条件
 

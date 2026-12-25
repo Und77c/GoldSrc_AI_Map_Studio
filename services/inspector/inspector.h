@@ -2,11 +2,16 @@
 #include "core/assets/index.h"
 #include "core/map_core/draft.h"
 #include <QJsonArray>
+#include <functional>
 
 namespace gams::inspector {
 struct Inputs {
     FgdCatalog catalog;
     std::optional<assets::Index> assets;
+
+    static Inputs capture(const FgdCatalog* catalog, const std::function<std::optional<assets::Index>()>& evidence) {
+        return {catalog ? *catalog : FgdCatalog{}, evidence ? evidence() : std::nullopt};
+    }
 };
 struct Evidence {
     QString documentId, revision, inputHash, schemaHash, assetState, assetSnapshotHash, assetFingerprint;

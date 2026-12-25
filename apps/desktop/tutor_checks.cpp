@@ -2,6 +2,7 @@
 #include "door_lesson.h"
 #include "services/compiler/player_clearance.h"
 #include "ui_language.h"
+#include <algorithm>
 
 namespace gams {
 namespace {
@@ -137,6 +138,12 @@ TutorReport checkDoorLinks(const MapDraft& draft) {
     return report;
 }
 
+void TutorReport::sortByLevel() {
+    std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+        return a.level < b.level;
+    });
+}
+
 TutorReport checkTutorSelection(const MapDraft& draft, const QList<int>& ids, const inspector::Inputs& inputs,
                                 const FirstMapProgress* room) {
     if (ids.isEmpty() || ids.size() > 16) return {{}, uiText("请选择 1 至 16 个实体。")};
@@ -235,9 +242,10 @@ TutorReport checkTutorSelection(const MapDraft& draft, const QList<int>& ids, co
             ? CheckLevel::Review : CheckLevel::Unknown;
         report.rows.append({item["entityId"].toInt(), level, key, assetStatus(state),
                             fieldText(key, {item["name"].toString()}) + "\n" + state,
-                            level == CheckLevel::Matched ? QString() : uiText("请在资源管理器中刷新索引后复查。"), {}});
+                            level == CheckLevel::Matched ? QString() : uiText("请在资源浏览器的「资源索引」中刷新后复查。"), {}});
     }
     if (report.rows.isEmpty()) report.notice = uiText("未发现字段提示或可列出的引用，未验证运行效果。");
+    report.sortByLevel();
     return report;
 }
 } // namespace gams

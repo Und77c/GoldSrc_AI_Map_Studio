@@ -1,6 +1,6 @@
 # 多结构内部纹理替换修复 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/interior-fix-1221/gams.exe) · [摘要](../../build_qa/interior-fix-1221/hash.log) · [最终专项日志](../../build_qa/interior-fix-1221/verified.log) · [重复验证](../../build_qa/interior-fix-1221/repeat.log)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-interior-fix-1221) · [摘要](../../build_qa/interior-fix-1221/hash.log) · [最终专项日志](../../build_qa/interior-fix-1221/verified.log) · [重复验证](../../build_qa/interior-fix-1221/repeat.log)
 
 ## 结果
 

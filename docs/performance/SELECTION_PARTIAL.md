@@ -38,7 +38,7 @@
 
 ## 清理与交付
 
-根据[本轮文件清单](../../build_qa/solid-drag/cleanup.csv)逐个核验并删除 486 个文件，包括合成网格、编译中间文件、缓存和冗余构建日志。按已删除文件长度合计 575,991,230 字节（549.31 MiB）。保留[测试版](../../build_qa/solid-drag/gams.exe)、运行依赖、测试程序、[配置](../../build_qa/solid-drag/config.log)、[最终构建日志](../../build_qa/solid-drag/verified-build.log)和实验记录。上述本机文件位于 Git 忽略的测试目录。
+根据[本轮文件清单](../../build_qa/solid-drag/cleanup.csv)逐个核验并删除 486 个文件，包括合成网格、编译中间文件、缓存和冗余构建日志。按已删除文件长度合计 575,991,230 字节（549.31 MiB）。保留[测试版（已清理）](../qa/refine-1224.md#archive-solid-drag)、运行依赖、测试程序、[配置](../../build_qa/solid-drag/config.log)、[最终构建日志](../../build_qa/solid-drag/verified-build.log)和实验记录。上述本机文件位于 Git 忽略的测试目录。
 
 ## 复现命令
 

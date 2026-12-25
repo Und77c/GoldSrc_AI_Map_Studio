@@ -1,5 +1,6 @@
 #include "core/assets/index.h"
 #include "core/assets/sky_face.h"
+#include "core/map_core/draft.h"
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
@@ -11,6 +12,16 @@ const QByteArray pixel = QByteArray::fromHex("0000020000000000000000000100010018
 bool putFace(const QString& path, const QByteArray& bytes = pixel) {
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+TEST(SkyBox, DuplicateSkyKeysUseTheSameFirstValueAsMapProperties) {
+    for (const QByteArray first : {QByteArray("dawn"), QByteArray("")}) {
+        const auto map = MapDocument::parse("{\"classname\" \"worldspawn\" \"skyname\" \"" + first +
+                                            "\" \"skyname\" \"night\"}");
+        ASSERT_TRUE(map);
+        MapDraft draft(map.value());
+        EXPECT_EQ(mapSkyName(map.value()), draft.firstValue(draft.entityIdAt(0), "skyname"));
+    }
 }
 
 TEST(SkyBox, EachMissingAndTruncatedFaceBlocksSelectionAndPreflight) {
@@ -58,6 +69,31 @@ TEST(SkyBox, EachMissingAndTruncatedFaceBlocksSelectionAndPreflight) {
     EXPECT_EQ(files.value().size(), 6);
 }
 
+TEST(SkyBox, LooseFolderOverridesOnlyTheChosenSkyAndNeverFallsBackToGameFiles) {
+    QTemporaryDir loose, game;
+    ASSERT_TRUE(loose.isValid() && QDir(game.path()).mkpath("gfx/env"));
+    const QStringList roots{game.path()};
+    EXPECT_EQ(skyNameFromFile("blue_1UP.TGA"), "blue_1");
+    EXPECT_TRUE(skyNameFromFile("blue.tga").isEmpty());
+    EXPECT_TRUE(skyNameFromFile("../bluelf.tga").isEmpty());
+    const auto map = MapDocument::parse(R"({"classname" "worldspawn" "skyname" "blue"})");
+    ASSERT_TRUE(map);
+    for (const auto* side : skySides) {
+        const auto name = QString("blue") + side + ".tga";
+        ASSERT_TRUE(putFace(game.filePath("gfx/env/" + name)));
+        ASSERT_TRUE(putFace(loose.filePath(name)));
+    }
+    EXPECT_EQ(skyNames({}, loose.path()), QStringList{"blue"});
+    const auto chosen = mapSkyFiles(map.value(), roots, loose.path());
+    ASSERT_TRUE(chosen);
+    for (const auto& path : chosen.value()) EXPECT_EQ(QFileInfo(path).absolutePath(), loose.path());
+    ASSERT_TRUE(QFile::remove(loose.filePath("blueup.tga")));
+    EXPECT_FALSE(mapSkyFiles(map.value(), roots, loose.path()));
+    ASSERT_TRUE(putFace(loose.filePath("blueup.tga"), "broken"));
+    EXPECT_FALSE(mapSkyFiles(map.value(), roots, loose.path()));
+    EXPECT_TRUE(mapSkyFiles(map.value(), roots));
+}
+
 TEST(SkyBox, GroupByNameNeverMixDirectoriesOrHideAnInvalidOverride) {
     QTemporaryDir primary, fallback;
     for (auto* root : {&primary, &fallback})
@@ -70,7 +106,11 @@ TEST(SkyBox, GroupByNameNeverMixDirectoriesOrHideAnInvalidOverride) {
     ASSERT_TRUE(putFace(primary.filePath("gfx/env/ignore.tga")));
     ASSERT_TRUE(putFace(primary.filePath("gfx/env/invalid namert.tga")));
     EXPECT_EQ(skyNames(roots), (QStringList{"amber-", "night_2"}));
+    EXPECT_FALSE(locateSky("../night_2", roots));
     EXPECT_FALSE(inspectSky("../night_2", roots, true));
+    const auto partial = locateSky("night_2", roots);
+    ASSERT_TRUE(partial);
+    EXPECT_EQ(partial.value().missing, QStringList{"gfx/env/night_2dn.tga"});
     auto box = inspectSky("night_2", roots, true);
     ASSERT_TRUE(box);
     EXPECT_EQ(box.value().missing, QStringList{"gfx/env/night_2dn.tga"});
@@ -78,6 +118,12 @@ TEST(SkyBox, GroupByNameNeverMixDirectoriesOrHideAnInvalidOverride) {
         ASSERT_TRUE(putFace(fallback.filePath(QString("gfx/env/night_2") + side + ".tga")));
     box = inspectSky("night_2", roots, true);
     ASSERT_TRUE(box && box.value().complete());
+    const auto paths = locateSky("night_2", roots);
+    ASSERT_TRUE(paths);
+    EXPECT_EQ(paths.value().paths, box.value().paths);
+    const auto custom = locateSky("night_2", roots, primary.filePath("gfx/env"));
+    ASSERT_TRUE(custom);
+    EXPECT_EQ(custom.value().missing, partial.value().missing);
     for (const auto& path : box.value().paths)
         EXPECT_TRUE(path.startsWith(fallback.path() + "/"));
     ASSERT_TRUE(putFace(primary.filePath("gfx/env/night_2dn.tga"), "bad"));

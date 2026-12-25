@@ -26,7 +26,7 @@
 
 ## 复测命令
 
-仓库根目录，VS 2022 x64 开发者环境。只构建[独立测试版](../../build_qa/ctrl-pick/gams.exe)，未打包发布。见[构建日志](../../build_qa/ctrl-pick/fixedBuild.log)。
+仓库根目录，VS 2022 x64 开发者环境。只构建[独立测试版（已清理）](refine-1224.md#archive-ctrl-pick)，未打包发布。见[构建日志](../../build_qa/ctrl-pick/fixedBuild.log)。
 
 ```powershell
 cmake -S . -B build_qa/ctrl-pick -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH=F:/GoldSrc_AI_Map_Studio/.deps -DGAMS_GTEST_SOURCE=F:/GoldSrc_AI_Map_Studio/.deps/googletest-1.15.2 -DGAMS_QSB=F:/GoldSrc_AI_Map_Studio/build_qa/view-api-compare-1210/tools/bin/qsb.exe -DGAMS_VULKAN_HEADERS=F:/GoldSrc_AI_Map_Studio/build_qa/vulkan-preview/deps/Vulkan-Headers-1.3.296/include -DBUILD_TESTING=ON

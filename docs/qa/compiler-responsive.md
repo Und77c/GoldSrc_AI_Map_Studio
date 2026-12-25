@@ -78,4 +78,4 @@ foreach ($batch in 'green','confirm','native','workbench','services','extra','de
 
 ## 清理与交付
 
-临时工程由 Qt 清理。另按[逐文件清单](../../build_qa/compiler-responsive/cleanup.csv)复核路径、重解析点、大小和占用后移除本轮 494 个构建中间文件与缓存，删除文件合计 569258231 字节（542.9 MiB，按文件长度统计），无清理失败。保留[当前测试版](../../build_qa/compiler-responsive/gams.exe)、运行依赖、测试程序、源码、构建及测试日志、XML 和测量数据。未覆盖上一轮测试版或其他用户文件。
+临时工程由 Qt 清理。另按[逐文件清单](../../build_qa/compiler-responsive/cleanup.csv)复核路径、重解析点、大小和占用后移除本轮 494 个构建中间文件与缓存，删除文件合计 569258231 字节（542.9 MiB，按文件长度统计），无清理失败。保留[当前测试版（已清理）](refine-1224.md#archive-compiler-responsive)、运行依赖、测试程序、源码、构建及测试日志、XML 和测量数据。未覆盖上一轮测试版或其他用户文件。

@@ -4,7 +4,7 @@
 
 ## 实测
 
-基线为 `3c8c9b9` 加已有工作区改动，保留上一轮标题栏修复。Windows 10 x64 19045、MSVC 2022 19.44、C++20、Qt 6.8.1 Widgets、GoogleTest 1.15.2、CMake Ninja Release。使用隔离 INI、合成几何和测试样例。[测试版 gams.exe](../../build_qa/paste-preview-1223/gams.exe) 的 SHA256 为 `35EA58ED16332FAE04FD973A8CBDBAC67DEE9E2D0914EF5535B702C7CA27B346`。
+基线为 `3c8c9b9` 加已有工作区改动，保留上一轮标题栏修复。Windows 10 x64 19045、MSVC 2022 19.44、C++20、Qt 6.8.1 Widgets、GoogleTest 1.15.2、CMake Ninja Release。使用隔离 INI、合成几何和测试样例。[测试版 gams.exe（已清理）](refine-1224.md#archive-paste-preview-1223) 的 SHA256 为 `35EA58ED16332FAE04FD973A8CBDBAC67DEE9E2D0914EF5535B702C7CA27B346`。
 
 | 平台与 Qt 缩放 | 专项结果 | 证据 |
 | --- | --- | --- |

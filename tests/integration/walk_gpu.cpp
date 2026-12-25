@@ -2,10 +2,17 @@
 #include "apps/desktop/brush_backend.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/map_models.h"
+#include "apps/desktop/missing_texture.h"
 #include "apps/desktop/walk_lighting.h"
 #include "apps/desktop/walk_entities.h"
 #include "apps/desktop/walk_coverage.h"
 #include "core/wad_core/archive.h"
+#include "apps/desktop/hardware_profile.h"
+#include <QSettings>
+#include <QScopeGuard>
+#include <QTemporaryDir>
+#include <QFile>
+#include <QTextStream>
 #include <QFileInfo>
 #include <QCryptographicHash>
 #include <QGuiApplication>
@@ -14,6 +21,424 @@
 #include <utility>
 namespace gams {
 namespace {
+std::shared_ptr<mdl::Model> cacheTestTriangle() {
+    auto mesh = std::make_shared<mdl::Model>();
+    mesh->bones.append(mdl::Bone{});
+    mesh->bones[0].parent = -1;
+    mesh->boneOrder = {0};
+    mdl::PartModel part;
+    part.vertices = {{-4,-4,0},{4,-4,0},{0,4,0}};
+    part.bones = {0,0,0};
+    mdl::Triangle tri{};
+    tri.corners = {{{0,0,0},{1,0,0},{2,0,0}}};
+    part.triangles.append(tri);
+    mesh->parts.append({"body",{part}});
+    return mesh;
+}
+
+hardware::Report sampleHardware() {
+    using namespace hardware;
+    return {{"Synthetic",8192*MiB,6000*MiB,10000*MiB,true},"CPU",16384*MiB,12,120,1,1.4,100,12};
+}
+
+TEST(HardwareProfile, MeasuredCostAndHardwareBoundThePreset) {
+    using namespace hardware;
+    auto r=sampleHardware();
+    EXPECT_TRUE(r.valid());
+    EXPECT_EQ(recommend(r),sizeof(void*)==8 ? Quality : Balanced);
+    r.device.discrete=false;
+    EXPECT_EQ(recommend(r),Balanced);
+    r.ram=6000*MiB;
+    EXPECT_EQ(recommend(r),Performance);
+    r=sampleHardware();
+    r.p95Ms=18;
+    EXPECT_EQ(recommend(r),Performance);
+    r.frames=0;
+    EXPECT_FALSE(r.valid());
+    EXPECT_EQ(recommend(r),Balanced);
+}
+
+TEST(HardwareProfile, FirstStartOnlyAndNoChangesOnFailure) {
+    using namespace hardware;
+    QTemporaryDir tmp;
+    ASSERT_TRUE(tmp.isValid());
+    QSettings s(tmp.filePath("new.ini"),QSettings::IniFormat);
+    s.setFallbacksEnabled(false);
+    EXPECT_TRUE(firstRun(s));
+    QSettings fast(tmp.filePath("fast.ini"),QSettings::IniFormat);
+    fast.setFallbacksEnabled(false);
+    ASSERT_TRUE(initialize(fast,sampleHardware()));
+    EXPECT_EQ(fast.value("editor/render/initialRecommendation").toInt(),int(recommend(sampleHardware())));
+    EXPECT_EQ(fast.value("editor/render/preset").toInt(),2);
+    EXPECT_FALSE(fast.value("editor/render/antialias").toBool());
+    EXPECT_EQ(fast.value("editor/render/farClip",-1).toInt(),0);
+    EXPECT_FALSE(initialize(s,{}));
+    EXPECT_TRUE(s.allKeys().isEmpty());
+    auto r=sampleHardware();
+    r.threads=2;
+    ASSERT_TRUE(initialize(s,r));
+    EXPECT_EQ(s.value("editor/render/farClip").toInt(),8192);
+    EXPECT_EQ(s.value("editor/render/preset").toInt(),1);
+    EXPECT_TRUE(s.value("editor/render/spatialCulling").toBool());
+    s.setValue("editor/render/filter",true);
+    EXPECT_FALSE(firstRun(s));
+    EXPECT_FALSE(initialize(s,sampleHardware()));
+    EXPECT_TRUE(s.value("editor/render/filter").toBool());
+    s.clear();
+    s.setValue("editor/render/fps",90);
+    EXPECT_FALSE(initialize(s,r));
+    EXPECT_EQ(s.allKeys().size(),1);
+}
+
+TEST(HardwareProfile, PressureShrinksFastAndRecoversWithMargin) {
+    using namespace hardware;
+    auto d=sampleHardware().device;
+    if constexpr (sizeof(void*) == 8) {
+        EXPECT_GE(cacheCap(d,-1),512*MiB);
+    } else {
+        EXPECT_EQ(cacheCap(d,-1),256*MiB);
+    }
+    d.available=180*MiB;
+    EXPECT_EQ(cacheCap(d,2048*MiB),64*MiB);
+    d.available=280*MiB;
+    EXPECT_EQ(cacheCap(d,64*MiB),64*MiB);
+    d.available=700*MiB;
+    EXPECT_EQ(cacheCap(d,64*MiB),128*MiB);
+    d.hostAvailable=400*MiB;
+    EXPECT_EQ(cacheCap(d,128*MiB),64*MiB);
+    EXPECT_LE(cacheCap({},-1),256*MiB);
+}
+
+TEST(HardwareProfile, SyntheticVulkanProbe) {
+    auto r=hardware::measure(QGuiApplication::primaryScreen());
+    ASSERT_TRUE(r.valid());
+    EXPECT_FALSE(r.cpu.isEmpty());
+    EXPECT_GT(r.device.local,0);
+    EXPECT_GT(r.threads,0);
+    EXPECT_GT(r.hz,0);
+    EXPECT_GE(r.p95Ms,r.medianMs);
+    qInfo().noquote() << hardware::summary(r);
+}
+
+#ifdef GAMS_VULKAN_FAULT_TESTS
+TEST(HardwareProfile, PressuredTextureCacheReleasesColdTiles) {
+    const auto old=qgetenv("GAMS_QA_FREE_HEAP_MIB");
+    const auto restore=qScopeGuard([&] {
+        if (old.isNull()) qunsetenv("GAMS_QA_FREE_HEAP_MIB");
+        else qputenv("GAMS_QA_FREE_HEAP_MIB",old);
+    });
+    QList<QImage> tiles;
+    for (int i=0;i<7;++i) {
+        QImage tile(2048,2048,QImage::Format_RGBA8888);
+        tile.fill(QColor(10+i,64,192));
+        tiles.append(tile);
+    }
+    const QList<WalkViewVertex> tri{{{-4,-4,2}},{{4,-4,2}},{{0,4,2}}};
+    const QSize size(64,64);
+    QImage expected;
+    for (int round=0;round<3;++round) for (int step=0;step<2;++step) {
+        const bool pressure=(step+round)%2;
+        qputenv("GAMS_QA_FREE_HEAP_MIB",pressure ? "192" : "4096");
+        WalkGpu gpu;
+        gpu.profile(true,false); // Same 128 MiB base limit for both runs.
+        QImage image(size,QImage::Format_RGB32);
+        QList<float> depth(64*64);
+        auto draw=[&](int first,int end) {
+            if (!gpu.begin(size,.5f,false,false)) return false;
+            for (int i=first;i<end;++i)
+                gpu.face(tri,{0,0,i},&tiles.at(i),0,1,nullptr,false);
+            return gpu.resolve(image,depth);
+        };
+        ASSERT_TRUE(draw(0,7));
+        const auto full=gpu.stats().textureCache;
+        ASSERT_GT(full,64ll<<20);
+        ASSERT_TRUE(draw(6,7));
+        if (expected.isNull()) expected=image.copy();
+        EXPECT_EQ(image,expected);
+        EXPECT_EQ(image.pixelColor(32,32),QColor(16,64,192));
+        // All seven tiles were active on the preceding frame. The cache can
+        // evict any of them and reload the visible one. Allow one begin()
+        // after the working set has narrowed, then require the full limit.
+        ASSERT_TRUE(draw(6,7));
+        EXPECT_EQ(image,expected);
+        EXPECT_EQ(gpu.stats().textureBytes,0);
+        auto remaining=gpu.stats().textureCache;
+        if (pressure) EXPECT_LE(remaining,64ll<<20);
+        else EXPECT_EQ(remaining,full);
+        QElapsedTimer timer;
+        timer.start();
+        for (int i=0;i<30;++i) {
+            ASSERT_TRUE(draw(6,7));
+            EXPECT_EQ(gpu.stats().textureBytes,0);
+            EXPECT_EQ(image,expected);
+        }
+        const double hot=timer.nsecsElapsed()/3.e7;
+        timer.restart();
+        // Return to the entire set. Hash iteration order is not an eviction contract.
+        ASSERT_TRUE(draw(0,7));
+        const auto revisit=timer.nsecsElapsed()/1.e6;
+        EXPECT_EQ(image.pixelColor(32,32),QColor(10,64,192));
+        EXPECT_EQ(gpu.stats().textureBytes,full-remaining);
+        qInfo("cacheQA pressure=%d full=%lld retained=%lld hot_ms=%.4f revisit_ms=%.4f bytes=%lld",
+              int(pressure),full,remaining,hot,revisit,gpu.stats().textureBytes);
+    }
+}
+#endif
+
+TEST(VulkanModelCache, EvictingColdWallDoesNotRebuildVisibleModel) {
+    auto mesh = cacheTestTriangle();
+    mesh->skins = {{0}};
+    QImage solid(2,2,QImage::Format_RGB32);
+    solid.fill(Qt::red);
+    mesh->textures = {{"red",0,solid}};
+    MapModel model;
+    model.mesh = mesh;
+    model.transform.translate(0,0,8);
+    WalkGpu gpu;
+    gpu.profile(true,false);
+    const QSize size(64,64);
+    QImage output(size,QImage::Format_RGB32);
+    QList<float> depth;
+    const QList<WalkViewVertex> wall{{{-4,-4,20}},{{4,-4,20}},{{0,4,20}}};
+    QList<QImage> tiles;
+    for (int i=0;i<8;++i) {
+        QImage tile(2048,2048,QImage::Format_ARGB32);
+        tile.fill(Qt::blue);
+        tiles.append(tile);
+    }
+    auto draw = [&](int start,int end,bool actor) {
+        ASSERT_TRUE(gpu.begin(size,.5f,false,false));
+        for (int i=start;i<end;++i) gpu.face(wall,{0,0,i},&tiles.at(i),0,1,nullptr,false);
+        if (actor) ASSERT_TRUE(gpu.model(model,{}, {},RenderStyle::Textured,7,false));
+        ASSERT_TRUE(gpu.resolve(output,depth));
+    };
+    draw(0,1,false);
+    draw(1,8,true);
+    EXPECT_GT(gpu.stats().modelBytes,0);
+    EXPECT_GT(gpu.stats().textureCache,128ll<<20);
+    const auto expected = output.copy();
+    draw(1,8,true);
+    EXPECT_EQ(output,expected);
+    EXPECT_EQ(gpu.stats().modelBytes,0);
+    EXPECT_EQ(gpu.stats().textureBytes,0);
+    draw(0,8,false);
+    draw(0,8,false);
+    EXPECT_EQ(gpu.stats().textureCache,128ll<<20);
+    draw(1,8,true);
+    EXPECT_EQ(output,expected);
+    EXPECT_GT(gpu.stats().modelBytes,0);
+}
+
+TEST(VulkanModelCache, BudgetReservesSpaceAndHonorsUnknownHeaps) {
+    EXPECT_EQ(colorCacheBudget(-1),256ll<<20);
+    EXPECT_EQ(colorCacheBudget(1ll<<30),256ll<<20);
+    EXPECT_EQ(colorCacheBudget(4ll<<30),sizeof(void*)==8 ? 1ll<<30 : 256ll<<20);
+    EXPECT_EQ(colorCacheBudget(12ll<<30),sizeof(void*)==8 ? 2ll<<30 : 256ll<<20);
+}
+
+TEST(VulkanModelCache, ProgressiveOpaqueTexturesPreserveCutoutsPickingAndFinalPixels) {
+    auto mesh = cacheTestTriangle();
+    mesh->skins = {{0},{1},{2}};
+    QImage solid(2,2,QImage::Format_Indexed8);
+    solid.setColorTable({qRgb(20,150,70)});
+    solid.fill(0);
+    auto blue = solid.copy();
+    blue.setColor(0,qRgb(30,120,210));
+    auto hole = solid.copy();
+    hole.setColor(0,qRgba(240,80,20,0));
+    mesh->textures = {{"first",0,solid},{"second",0,blue},{"hole",64,hole}};
+    MapModel model;
+    model.mesh = mesh;
+    WalkGpu gpu;
+    EditorCamera camera;
+    camera.largeCache = true;
+    gpu.profile(true,true);
+    const QSize size(64,64);
+    QImage image(size,QImage::Format_RGB32), ids(size,QImage::Format_ARGB32);
+    QList<float> depth(64*64);
+    auto draw = [&](bool progressive) {
+        if (progressive) gpu.limitModelUploads(16);
+        ASSERT_TRUE(gpu.begin(size,.5f,false,true));
+        for (int i=0;i<4;++i) {
+            model.skin = std::max(0,i-1);
+            model.transform.setToIdentity();
+            model.transform.translate(0,0,i==0 ? -8 : 14-i*3);
+            ASSERT_TRUE(gpu.model(model,camera,{},RenderStyle::Textured,i,false));
+        }
+        ASSERT_TRUE(gpu.resolve(image,depth,&ids));
+        EXPECT_EQ(ids.pixel(32,32),3u);
+        EXPECT_NEAR(depth[32*64+32],1./8,1.e-6);
+    };
+    draw(false);
+    const auto expected = image.copy();
+    EXPECT_EQ(image.pixelColor(32,32),QColor(30,120,210));
+    const auto stats = gpu.stats();
+    gpu.discardDocument();
+    if (sizeof(void*)<8 || stats.heapBudget-stats.heapUsage < (4ll<<30)) GTEST_SKIP() << "Needs heap budget";
+    draw(true);
+    ASSERT_TRUE(gpu.modelUploadsPending());
+    EXPECT_NE(image,expected);
+    draw(true);
+    EXPECT_FALSE(gpu.modelUploadsPending());
+    EXPECT_EQ(image,expected);
+    draw(true);
+    EXPECT_EQ(gpu.stats().textureBytes,0);
+    EXPECT_EQ(image,expected);
+    gpu.discardDocument();
+    draw(true);
+    EXPECT_TRUE(gpu.modelUploadsPending());
+    gpu.discardDocument();
+    EXPECT_FALSE(gpu.modelUploadsPending());
+    draw(false);
+    EXPECT_EQ(image,expected);
+}
+
+TEST(VulkanModelCache, RejectColdPoseBeforeUploadingAndKeepVisibleInstance) {
+    const auto parsed = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n"
+        "{\n\"classname\" \"cycler\"\n\"origin\" \"0 0 0\"\n\"model\" \"workshop_fan.mdl\"\n}\n");
+    ASSERT_TRUE(parsed);
+    MapDraft draft(parsed.value(),QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/test.map"));
+    auto scene = BrushScene::build(draft);
+    MapModels models;
+    models.refresh(draft,scene.points);
+    ASSERT_TRUE(models.get(draft.entityIdAt(1)));
+    EditorCamera camera;
+    camera.models = &models;
+    camera.yaw = camera.pitch = 0;
+    camera.profile = camera.largeCache = true;
+    WalkGpu gpu, reference;
+    auto draw = [&](WalkGpu& target) {
+        return renderMapGpu(target,scene,camera,{128,96},{},-1,-1,{},{},RenderStyle::Textured,false);
+    };
+    camera.eye = {160,0,0};
+    ASSERT_FALSE(draw(gpu).isNull());
+    EXPECT_EQ(gpu.stats().visibleModels,0);
+    EXPECT_EQ(gpu.stats().textureCache,0);
+    EXPECT_EQ(gpu.stats().modelBytes,0);
+    camera.eye = {-100,0,16};
+    const auto visible = draw(gpu);
+    EXPECT_EQ(gpu.stats().visibleModels,1);
+    EXPECT_GT(gpu.stats().textureCache,0);
+    camera.spatialCulling = false;
+    EXPECT_EQ(visible,draw(reference));
+    camera.spatialCulling = true;
+    EXPECT_EQ(draw(gpu),visible);
+    EXPECT_EQ(gpu.stats().textureBytes,0);
+}
+
+TEST(VulkanModelCache, LargeWorkingSetStaysResidentWithDeviceHeadroom) {
+    WalkGpu gpu;
+    gpu.profile(true,true);
+    const QSize size(64,64);
+    QImage output(size,QImage::Format_RGB32);
+    QList<float> depth;
+    const QList<WalkViewVertex> tri{{{-4,-4,2}},{{4,-4,2}},{{0,4,2}}};
+    QList<QImage> images;
+    auto draw = [&] {
+        ASSERT_TRUE(gpu.begin(size,.5f,false,false));
+        for (int i=0;i<images.size();++i)
+            gpu.face(tri,{0,0,i},&images.at(i),0,1,nullptr,false);
+        ASSERT_TRUE(gpu.resolve(output,depth));
+    };
+    draw();
+    const auto s = gpu.stats();
+    if (sizeof(void*)<8 || s.heapBudget-s.heapUsage < (4ll<<30)) GTEST_SKIP() << "Needs 4 GiB free";
+    for (int i=0;i<17;++i) {
+        QImage tile(2048,2048,QImage::Format_RGBA8888);
+        tile.fill(i ? Qt::green : Qt::red);
+        images.append(tile);
+    }
+    draw();
+    ASSERT_GT(gpu.stats().textureCache,256ll<<20);
+    const auto expected = output.copy();
+    draw();
+    EXPECT_EQ(gpu.stats().textureBytes,0);
+    EXPECT_EQ(output,expected);
+    gpu.discardDocument();
+    EXPECT_EQ(gpu.stats().textureCache,0);
+}
+
+TEST(VulkanModelCache, LocalShadedRoute) {
+    const auto path = qEnvironmentVariable("GAMS_MODEL_MAP");
+    const auto output = qEnvironmentVariable("GAMS_MODEL_CSV");
+    if (path.isEmpty() || output.isEmpty()) GTEST_SKIP() << "Opt-in read-only MAP benchmark";
+    QFile file(output);
+    ASSERT_TRUE(file.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+    QTextStream csv(&file);
+    csv << "index,ms,texture_bytes,uploads,cache,geometry,model_bytes,draws,visible,models,gpu_ms,heap,hash,passes,first_ms,max_upload\n";
+    const bool progressive = qEnvironmentVariableIntValue("GAMS_MODEL_PROGRESSIVE")!=0;
+    QElapsedTimer clock;
+    clock.start();
+    auto doc = MapDocument::read(path);
+    ASSERT_TRUE(doc);
+    MapDraft draft(doc.value(),path);
+    auto fgd = FgdCatalog::read(QStringLiteral(GAMS_SOURCE_DIR "/resources/fgd/Counter-Strike/counter-strike.zh-CN.fgd"));
+    ASSERT_TRUE(fgd);
+    const auto scene = BrushScene::build(draft,&fgd.value());
+    MapModels models;
+    models.roots = qEnvironmentVariable("GAMS_MODEL_ROOTS").split(';',Qt::SkipEmptyParts);
+    models.refresh(draft,scene.points,fgd.value());
+    QHash<QString,QImage> textures;
+    for (const auto& brush : scene.brushes)
+        for (const auto& face : brush.faces) textures.insert(face.texture.toUpper(),missingMapTexture());
+    for (const auto& name : qEnvironmentVariable("GAMS_MODEL_WADS").split(';',Qt::SkipEmptyParts)) {
+        auto archive = wad::Archive::open(name);
+        ASSERT_TRUE(archive);
+        int index = -1;
+        for (const auto& entry : archive.value().entries()) {
+            ++index;
+            auto it = textures.find(entry.name.toUpper());
+            if (it==textures.end() || it->cacheKey()!=missingMapTexture().cacheKey()) continue;
+            auto image = archive.value().image(index,0);
+            if (image) *it = image.value();
+        }
+    }
+    std::cout << "asset preparation ms=" << clock.elapsed() << " brushes=" << scene.brushes.size()
+              << " points=" << scene.points.size() << " missing models=" << models.loadReport().unresolved << '\n';
+    WalkGpu gpu;
+    EditorCamera camera;
+    camera.models = &models;
+    camera.modelDistance = 0;
+    camera.largeCache = camera.profile = camera.filter = camera.cacheStaticBrushes = true;
+    camera.transparentToolTextures = camera.entityOpacity = true;
+    const QSize size(671,368);
+    for (int i=-4; i<24; ++i) {
+        const int j = std::max(0,i);
+        camera.eye = j<12 ? QVector3D(-2672,2024,-8016) : QVector3D(-7200,4200,-2500);
+        camera.yaw = j<12 ? j*15.f : -65.f+(j-12)*6.f;
+        camera.pitch = j<12 ? 5.f+j*3 : -25.f+(j-12)*4;
+        QImage frame;
+        qint64 ns = 0, firstNs = 0, totalBytes = 0, peakBytes = 0;
+        int passes = 0, uploads = 0;
+        do {
+            ASSERT_LT(passes,33);
+            if (progressive) gpu.limitModelUploads(32<<20);
+            clock.start();
+            frame = renderMapGpu(gpu,scene,camera,size,textures,-1,-1,{},{},RenderStyle::Shaded,true);
+            ns += clock.nsecsElapsed();
+            if (++passes==1) firstNs = ns;
+            ASSERT_FALSE(frame.isNull());
+            const auto pass = gpu.stats();
+            totalBytes += pass.textureBytes;
+            peakBytes = std::max(peakBytes,pass.textureBytes);
+            uploads += pass.textureUploads;
+        } while (gpu.modelUploadsPending());
+        const auto s = gpu.stats();
+        if (i==-4) {
+            std::cout << gpu.device().toStdString() << " budget=" << s.heapBudget << std::endl;
+            ASSERT_TRUE(gpu.device().contains("Vulkan"));
+            ASSERT_EQ(s.size,size);
+            ASSERT_GT(s.models,0);
+        }
+        const auto hash = QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(frame.constBits()),
+            frame.sizeInBytes()),QCryptographicHash::Sha256).toHex();
+        csv << i << ',' << ns/1.e6 << ',' << totalBytes << ',' << uploads << ',' << s.textureCache
+            << ',' << s.geometryBytes << ',' << s.modelBytes << ',' << s.draws << ',' << s.visibleModels << ','
+            << s.models << ',' << s.gpuMs << ',' << s.heapUsage << ',' << hash << ',' << passes << ','
+            << firstNs/1.e6 << ',' << peakBytes << '\n';
+        csv.flush();
+    }
+}
 void checkDistantChecker(BrushApi api) {
     WalkGpu gpu(api);
     const QSize size(64, 64);
@@ -207,6 +632,38 @@ TEST(VulkanPreview, WireAndTexturedWorldSurviveSwitchesButNotEditsOrDiscard) {
     EXPECT_GT(gpu.stats().geometryBytes,0);
 }
 
+TEST(VulkanPreview, DenseWorldMatchesOrdinaryMaterialsAndPicking) {
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"})").value());
+    ASSERT_TRUE(draft.addBox({32,-18,-12},{48,0,12},"GRID"));
+    ASSERT_TRUE(draft.addBox({32,0,-12},{48,18,12},"{MASK"));
+    ASSERT_TRUE(draft.addBox({64,-45,-32},{69,45,32},"MISSING"));
+    auto scene = BrushScene::build(draft);
+    scene.points = {{31, {52,10,0}, "info_target"}};
+    EditorCamera camera{{0,0,0},0,0};
+    camera.largeCache = camera.cacheStaticBrushes = true;
+    QImage tile(8,8,QImage::Format_ARGB32);
+    tile.fill(Qt::blue);
+    QHash<QString,QImage> textures{{"GRID",tile}};
+    for (int i=0;i<8;++i) tile.setPixelColor(i,i,Qt::transparent);
+    textures.insert("{MASK",tile);
+    QImage ids;
+    camera.pointIds = &ids;
+    for (auto style : {RenderStyle::Textured, RenderStyle::Shaded}) {
+        WalkGpu fast(BrushApi::Vulkan), reference(BrushApi::Vulkan);
+        for (int revision=0;revision<2;++revision) {
+            textures["GRID"].fill(revision ? Qt::red : Qt::green);
+            camera.cacheDenseWorld = false;
+            const auto expected = renderMapGpu(reference,scene,camera,{128,96},textures,-1,-1,{},{},style,false);
+            ASSERT_FALSE(expected.isNull());
+            ASSERT_FALSE(ids.isNull());
+            const auto expectedIds = ids;
+            camera.cacheDenseWorld = true;
+            EXPECT_EQ(renderMapGpu(fast,scene,camera,{128,96},textures,-1,-1,{},{},style,false),expected);
+            EXPECT_EQ(ids,expectedIds);
+        }
+    }
+}
+
 TEST(VulkanPreview, MixedSelectionFastUploadMatchesOrdinaryStylesAndEdits) {
     if (sizeof(void*)<8 || QGuiApplication::platformName()=="offscreen") GTEST_SKIP();
     MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn" "zhlt_texturestep" "8"})").value());
@@ -377,6 +834,59 @@ TEST(VulkanPreview, DenseSelectionAbove128MiBReusesGeometryAcrossTurns) {
     EXPECT_EQ(gpu.staticBufferBytes(),0);
 }
 
+TEST(VulkanPreview, LargeWorldReservationRequiresKnownDeviceAndHostHeadroom) {
+    constexpr qint64 mib = 1ll<<20;
+    EXPECT_FALSE(fitsLargeWorld(300*mib,-1,4096*mib));
+    EXPECT_FALSE(fitsLargeWorld(300*mib,4096*mib,0));
+    EXPECT_FALSE(fitsLargeWorld(640*mib,2304*mib-1,4096*mib));
+    EXPECT_FALSE(fitsLargeWorld(640*mib,4096*mib,2944*mib-1));
+    EXPECT_FALSE(fitsLargeWorld(640*mib+1,4096*mib,4096*mib));
+    EXPECT_TRUE(fitsLargeWorld(640*mib,2304*mib,2944*mib));
+}
+
+TEST(VulkanPreview, LargeBudgetKeepsWorldAbove256MiBResident) {
+    if (sizeof(void*)<8 || QGuiApplication::platformName()=="offscreen") GTEST_SKIP();
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({64,-8,-8},{72,8,8},"GRID"));
+    ASSERT_TRUE(draft.addBox({-72,-8,-8},{-64,8,8},"GRID"));
+    auto scene = BrushScene::build(draft);
+    auto behind = scene.brushes.last();
+    EditorCamera camera{{0,0,0},0,0};
+    camera.profile = camera.cacheStaticBrushes = camera.largeCache = camera.spatialCulling = camera.cacheDenseWorld = true;
+    WalkGpu gpu(BrushApi::Vulkan);
+    QImage tile(16,16,QImage::Format_ARGB32);
+    for (int y=0;y<16;++y)
+        for (int x=0;x<16;++x) tile.setPixel(x,y,qRgb(13*x,15*y,93));
+    QHash<QString,QImage> textures{{"GRID",tile}};
+    auto draw = [&] {
+        return renderMapGpu(gpu,scene,camera,{96,96},textures,-1,-1,{},{},RenderStyle::Shaded,true);
+    };
+    const auto reference = draw();
+    ASSERT_FALSE(reference.isNull());
+    const auto stats = gpu.stats();
+    if (stats.heapBudget-stats.heapUsage < (3ll<<30)) GTEST_SKIP();
+    gpu.discardDocument();
+    for (int i=2;i<126000;++i) {
+        behind.index = i;
+        scene.brushes.append(behind);
+    }
+    EXPECT_EQ(reference,draw());
+    EXPECT_GT(gpu.staticBufferBytes(),256ll<<20);
+    EXPECT_EQ(gpu.stats().geometryBytes,gpu.staticBufferBytes());
+    camera.yaw = 5;
+    EXPECT_NE(reference,draw());
+    EXPECT_EQ(gpu.stats().geometryBytes,0);
+    camera.yaw = 0;
+    const auto front=scene.brushes.first();
+    scene.brushes[0]=behind;
+    scene.brushes[0].index=front.index;
+    EXPECT_NE(reference,draw());
+    scene.brushes[0]=front;
+    EXPECT_EQ(reference,draw());
+    gpu.discardDocument();
+    EXPECT_EQ(gpu.staticBufferBytes(),0);
+}
+
 TEST(VulkanPreview, DenseShadedWorldReusesGeometryDuringFastMotion) {
     if (sizeof(void*)<8 || QGuiApplication::platformName()=="offscreen") GTEST_SKIP();
     MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
@@ -435,6 +945,65 @@ TEST(VulkanPreview, LargeStreamSelectionMatchesSerialPixelsAcrossChunks) {
         const auto reference = draw(true);
         ASSERT_FALSE(reference.isNull());
         EXPECT_EQ(draw(false),reference);
+    }
+}
+
+TEST(VulkanPreview, PickingReadbackPreservesBlackAndBackgroundThroughLastPixel) {
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"})").value());
+    ASSERT_TRUE(draft.addBox({48,-8,-8},{52,8,8},"BLACK"));
+    auto scene = BrushScene::build(draft);
+    scene.points = {{31,{64,32,0},"info_target"}};
+    EditorCamera camera{{0,0,0},0,0};
+    QImage tile(8,8,QImage::Format_ARGB32);
+    tile.fill(Qt::black);
+    QHash<QString,QImage> textures{{"BLACK",tile}};
+    WalkGpu gpu(BrushApi::Vulkan);
+    for (int width : {160,161,162,163}) {
+        const QSize size(width,101);
+        QImage ids;
+        camera.pointIds = nullptr;
+        const auto expected = renderMapGpu(gpu,scene,camera,size,textures,-1,-1,{},{},RenderStyle::Textured,false);
+        ASSERT_FALSE(expected.isNull());
+        camera.pointIds = &ids;
+        const auto frame = renderMapGpu(gpu,scene,camera,size,textures,-1,-1,{},{},RenderStyle::Textured,false);
+        ASSERT_FALSE(frame.isNull());
+        EXPECT_EQ(frame,expected);
+        EXPECT_EQ(frame.pixel(width/2,50),qRgb(0,0,0));
+        EXPECT_NE(frame.pixel(width-1,100),qRgb(0,0,0));
+        ASSERT_EQ(ids.size(),size);
+        EXPECT_EQ(ids.pixel(width-1,100),0u);
+        bool found = false;
+        for (int x=0;x<width;++x) found |= ids.pixel(x,50)==32u;
+        EXPECT_TRUE(found);
+    }
+}
+
+TEST(VulkanPreview, LegacyMarkerPicksMatchFullPlaneAtEdgesAndBehindWalls) {
+    MapDraft draft(MapDocument::parse(R"({"classname" "worldspawn"}
+        {"classname" "light" "origin" "80 24 8"}
+        {"classname" "light" "origin" "80 -24 8"})").value());
+    ASSERT_TRUE(draft.addBox({48,-36,-24},{52,-4,24},"GRID"));
+    const auto scene=BrushScene::build(draft);
+    ASSERT_EQ(scene.points.size(),2);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.cacheStaticBrushes=camera.largeCache=camera.batchTextures=true;
+    const QSize size(83,61);
+    QImage ids;
+    camera.pointIds=&ids;
+    for (const auto style : {RenderStyle::LegacyLighting,RenderStyle::RayLighting,RenderStyle::Textured}) {
+        camera.spatialCulling=false;
+        ASSERT_FALSE(renderMap(scene,camera,size,{},-1,-1,0,{},{},style).isNull());
+        camera.spatialCulling=true;
+        int visible=0;
+        for (int y=0;y<size.height();++y) for (int x=0;x<size.width();++x) {
+            const int expected=int(ids.pixel(x,y))-1;
+            if (expected>=0) {
+                ++visible;
+                EXPECT_EQ(expected,draft.entityIdAt(1));
+            }
+            ASSERT_EQ(pickMapPoint(scene,camera,size,{x,y},{},0,style),expected) << x << "," << y;
+        }
+        EXPECT_GT(visible,0);
     }
 }
 
@@ -517,6 +1086,165 @@ TEST(VulkanPreview, ResidentLightingTracksLampMaterialsAndSelection) {
     compare(draw(true),draw(false));
 }
 
+TEST(VulkanPreview, SlicedLightingRechecksBudgetSceneAndLampBeforeUpload) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-32,-32,-8},{32,32,0},"FLOOR"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","0 0 48"},
+        {"targetname","lamp"},{"_light","255 170 100 500"}}));
+    const auto scene=BrushScene::build(draft);
+    WalkLighting direct(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    WalkLighting sliced(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    WalkLightmap original,prepared,denied;
+    std::vector<WalkLighting::AtlasTile> tiles;
+    ASSERT_TRUE(direct.bakePreview(scene,original,tiles));
+    const auto budget=original.colors.size();
+    ASSERT_GT(budget,0);
+    auto finish=[&](const BrushScene& world) {
+        int steps=0;
+        while (sliced.advancePreview(world,4<<20)) ASSERT_LT(++steps,256);
+    };
+    ASSERT_NO_FATAL_FAILURE(finish(scene));
+    ASSERT_TRUE(sliced.bakePreview(scene,prepared,tiles,budget));
+    EXPECT_TRUE(prepared.colors==original.colors);
+    EXPECT_FALSE(sliced.bakePreview(scene,denied,tiles,budget-1));
+    EXPECT_TRUE(denied.colors.isEmpty());
+    ASSERT_NO_FATAL_FAILURE(finish(scene));
+    ASSERT_TRUE(sliced.toggle("lamp"));
+    ASSERT_TRUE(sliced.bakePreview(scene,prepared,tiles));
+    EXPECT_FALSE(prepared.colors==original.colors);
+    ASSERT_NO_FATAL_FAILURE(finish(scene));
+    ASSERT_TRUE(draft.addBox({64,64,0},{128,128,24},"WALL"));
+    const auto replacement=BrushScene::build(draft);
+    ASSERT_TRUE(sliced.bakePreview(replacement,prepared,tiles));
+    EXPECT_EQ(tiles.size(),12u);
+}
+
+TEST(VulkanPreview, RejectsOverBudgetAtlasBeforeAllocatingPixels) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-32,-32,-8},{32,32,0},"FLOOR"));
+    ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},{"origin","0 0 48"}}));
+    auto scene=BrushScene::build(draft);
+    WalkLighting light(draft,scene,{},WalkLighting::Shadows::DirectLight);
+    WalkLightmap fit, denied;
+    std::vector<WalkLighting::AtlasTile> tiles;
+    ASSERT_TRUE(light.bakePreview(scene,fit,tiles));
+    ASSERT_GT(fit.colors.size(),0);
+    EXPECT_FALSE(light.bakePreview(scene,denied,tiles,fit.colors.size()-1));
+    EXPECT_TRUE(denied.colors.isEmpty());
+    EXPECT_TRUE(light.bakePreview(scene,denied,tiles,fit.colors.size()));
+    EXPECT_EQ(denied.colors.size(),fit.colors.size());
+}
+
+TEST(VulkanPreview, DensePointLightsMatchIndividualFacesWithAndWithoutShadows) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-264,-212,-16},{280,240,0},"FLOOR"));
+    for (int i=0;i<12;++i) {
+        const double x=-226+38*i;
+        ASSERT_TRUE(draft.addBox({x,-56,0},{x+25,64,117},"WALL"));
+    }
+    for (int i=0;i<144;++i)
+        ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},
+            {"origin",QString("%1 %2 %3").arg((i%12)*48-264).arg((i/12)*40-212).arg(i%3 ? 176 : 64)},
+            {"_light","84 137 239 32"}}));
+    const auto world=BrushScene::build(draft);
+    WalkGpu gpu;
+    for (auto mode : {WalkLighting::Shadows::DirectLight,WalkLighting::Shadows::HardwareOnly}) {
+        const auto device=mode==WalkLighting::Shadows::HardwareOnly ? gpu.rayDevice() : nullptr;
+        if (mode==WalkLighting::Shadows::HardwareOnly && !device) continue;
+        WalkLighting batched(draft,world,{},mode,device);
+        WalkLighting individual(draft,world,{},mode,device);
+        std::vector<WalkLighting::SurfaceRequest> requests;
+        for (const auto& solid : world.brushes) {
+            for (int face=0;face<solid.faces.size();++face) {
+                const auto normal=solid.faces.at(face).inward;
+                int axis=0;
+                for (int j=1;j<3;++j)
+                    if (std::abs(normal[j])>std::abs(normal[axis])) axis=j;
+                requests.push_back({&solid,face,axis,{}});
+            }
+        }
+        batched.sampleSurfaces(requests,true,false);
+        ASSERT_FALSE(batched.hardwareFailed());
+        for (const auto& request : requests) {
+            const auto* ref=individual.surface(*request.brush,request.faceIndex,request.axis);
+            ASSERT_NE(ref,nullptr);
+            ASSERT_FALSE(ref->colors.isEmpty());
+            ASSERT_TRUE(request.result.colors==ref->colors) << request.brush->index << " face " << request.faceIndex;
+        }
+    }
+}
+
+TEST(VulkanPreview, RepeatedShadowBatchesAndAtlasTiming) {
+    WalkGpu gpu;
+    const auto device=gpu.rayDevice();
+    if (!device) GTEST_SKIP() << "No Vulkan ray queries";
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({-128,-128,-8},{128,128,0},"FLOOR"));
+    ASSERT_TRUE(draft.addBox({-8,-8,0},{8,8,64},"PILLAR"));
+    for (int x : {-72,-40,40,72})
+        ASSERT_TRUE(draft.createPoint(draft.revision(),{{"classname","light"},
+            {"origin",QString("%1 24 96").arg(x)},{"_light","255 170 100 500"}}));
+    auto scene=BrushScene::build(draft);
+    auto shadow=VulkanShadows::create(scene.brushes,device);
+    ASSERT_TRUE(shadow);
+    const auto path=qEnvironmentVariable("GAMS_SHADOW_CSV");
+    const bool measure=!path.isEmpty();
+    QFile file(path);
+    if (measure) ASSERT_TRUE(file.open(QIODevice::NewOnly|QIODevice::WriteOnly));
+    auto record=[&](const char* name,int lap,qint64 ns,QByteArrayView data) {
+        if (!measure) return;
+        file.write(QByteArray(name)+','+QByteArray::number(lap)+','+QByteArray::number(ns)+','+
+            QCryptographicHash::hash(data,QCryptographicHash::Sha256).toHex()+'\n');
+    };
+    QElapsedTimer clock;
+    std::vector<ShadowRay> rays;
+    for (int i=-1;i<(measure ? 96 : 6);++i) {
+        const auto count=measure || i%2 ? VulkanShadows::batchCapacity : size_t(i+1);
+        rays.resize(count);
+        for (size_t j=0;j<count;++j)
+            rays[j]={{(j+i)%2 ? 200.f : 30.f,4,80},128,{0,0,-1}};
+        clock.start();
+        ASSERT_TRUE(shadow->trace(rays));
+        const auto elapsed=clock.nsecsElapsed();
+        for (size_t j=0;j<count;++j) ASSERT_EQ(rays[j].hit<0,bool((j+i)%2));
+        record("rays",i,elapsed,QByteArrayView(reinterpret_cast<const char*>(rays.data()),rays.size()*sizeof(ShadowRay)));
+    }
+    std::array<ShadowRay,1> hit{{{{30,4,80},128,{0,0,-1}}}};
+    std::array<ShadowRay,2> miss{{{{200,4,80},128,{0,0,-1}},{{200,4,80},128,{0,0,-1}}}};
+    ASSERT_TRUE(shadow->enqueue(hit));
+    ASSERT_TRUE(shadow->enqueue(miss));
+    EXPECT_FALSE(shadow->enqueue(hit));
+    EXPECT_FALSE(shadow->collect(miss));
+    ASSERT_TRUE(shadow->collect(hit));
+    EXPECT_GE(hit[0].hit,0);
+    ASSERT_TRUE(shadow->collect(miss));
+    EXPECT_LT(miss[1].hit,0);
+    EXPECT_FALSE(shadow->collect(hit));
+    if (!measure) return;
+    // Many independent tiles with identical geometry isolate query and atlas preparation.
+    const auto floor=scene.brushes.first();
+    for (int i=0;i<1024;++i) {
+        auto tile=floor;
+        tile.index=i+2;
+        scene.brushes.append(tile);
+    }
+    WalkLighting light(draft,scene,{},WalkLighting::Shadows::HardwareOnly,device);
+    ASSERT_TRUE(light.hardwareShadows());
+    for (int lap=-1;lap<8;++lap) {
+        WalkLightmap atlas;
+        std::vector<WalkLighting::AtlasTile> tiles;
+        clock.start();
+        ASSERT_TRUE(light.bakePreview(scene,atlas,tiles));
+        auto elapsed=clock.nsecsElapsed();
+        ASSERT_TRUE(light.hardwareShadows());
+        // Padding at the end of an atlas row has no defined value.
+        QByteArray pixels;
+        for (const auto& tile:tiles)
+            pixels.append(reinterpret_cast<const char*>(&atlas.colors[tile.y*atlas.width+tile.x]),sizeof(QVector3D));
+        record("atlas",lap,elapsed,pixels);
+    }
+}
+
 TEST(VulkanPreview, ResidentLightingRayShadowMatchesStreamedOccluder) {
     WalkGpu gpu, reference;
     const auto device=gpu.rayDevice();
@@ -562,6 +1290,29 @@ TEST(VulkanPreview, ResidentLightingRayShadowMatchesStreamedOccluder) {
         EXPECT_LE(worst,1);
         EXPECT_TRUE(rays.hardwareShadows() && check.hardwareShadows());
     }
+    if (sizeof(void*)<8 || !gpu.staticBufferBytes()) return;
+    camera.eye.setY(0);
+    const auto both=gpu.stats().textureCache;
+    for (int cycle=0;cycle<3;++cycle) {
+        EXPECT_EQ(draw(gpu,direct,true),lit);
+        EXPECT_EQ(gpu.stats().textureBytes,0);
+        EXPECT_EQ(gpu.stats().textureCache,both);
+        const auto shadowed=draw(gpu,rays,true);
+        EXPECT_NE(shadowed,lit);
+        EXPECT_EQ(gpu.stats().textureBytes,0);
+        EXPECT_EQ(gpu.stats().textureCache,both);
+    }
+    // A replacement preview must invalidate only its own lighting slot.
+    ASSERT_TRUE(check.hardwareShadows());
+    const auto previousRayFrame=draw(gpu,rays,true);
+    EXPECT_EQ(draw(gpu,check,true),previousRayFrame);
+    EXPECT_GT(gpu.stats().textureBytes,0);
+    EXPECT_EQ(draw(gpu,direct,true),lit);
+    EXPECT_EQ(gpu.stats().textureBytes,0);
+    gpu.discardDocument();
+    EXPECT_EQ(gpu.stats().textureCache,0);
+    EXPECT_EQ(draw(gpu,direct,true),lit);
+    EXPECT_GT(gpu.stats().textureBytes,0);
 }
 
 TEST(VulkanPreview, WalkShadingReusesTexturedWorldAndMatchesStreamedPixels) {
@@ -821,10 +1572,16 @@ TEST(VulkanReadback, RetainedFrameSurvivesResizeRendererDestructionAndEditsToCop
         black.fill(Qt::black);
         snapshot = renderMapGpu(gpu, scene, camera, size, {{"BLACK",black}}, -1,-1, {},{}, RenderStyle::Textured, false);
         ASSERT_FALSE(snapshot.isNull());
-        for (const auto next : {QSize(64,64), size, QSize(320,180)}) {
+        // The light preview uses the medium-sized colour transfer path.
+        const QSize medium(1004,647);
+        const auto held=renderMapGpu(gpu,scene,camera,medium,{{"BLACK",black}},-1,-1,{},{},RenderStyle::Textured,false);
+        ASSERT_EQ(held.size(),medium);
+        const auto expected=held.copy();
+        for (const auto next : {medium,medium,QSize(64,64), size, QSize(320,180)}) {
             const auto frame = renderMapGpu(gpu, {}, camera, next, {}, -1,-1, {},{}, RenderStyle::Flat, false);
             ASSERT_EQ(frame.size(), next);
             EXPECT_EQ(frame.pixel(0,0), qRgb(28,34,41));
+            EXPECT_EQ(held,expected);
         }
     }
     auto copy = snapshot;
@@ -2131,19 +2888,28 @@ TEST(VulkanToolTransparency, KeepsBackgroundHolesDepthAndPointIdsWhenSwitchingVi
         camera.filter = filter;
         for (auto size : {QSize(211,133), QSize(320,180), QSize(211,133)}) {
             const QPoint at(size.width()/2, size.height()/2);
-            for (int mode : {0,1,2,3,0}) {
-                scene.points[0].position.setX(mode == 1 ? 14 : 52);
+            // At x=14 the near face of the 16-unit marker fills the viewport.
+            // Also check x=23, still in front of CLIP but with clear corners.
+            for (int mode : {0,1,4,2,3,0}) {
+                scene.points[0].position.setX(mode == 1 ? 14 : mode == 4 ? 23 : 52);
                 textures["CLIP"].fill(mode == 2 ? Qt::transparent : Qt::red);
                 const int hidden = mode == 3 ? ClipGroup : 0;
                 const auto cpu = renderMap(scene,camera,size,textures,-1,-1,hidden,{},{},RenderStyle::Textured,false);
                 const auto expectedId = ids.pixel(at);
+                const auto expectedCorner = ids.pixel(3,5);
+                EXPECT_EQ(expectedCorner, mode == 1 ? 32u : 0u);
                 const auto frame = renderMapGpu(gpu,scene,camera,size,textures,-1,-1,{},{},RenderStyle::Textured,false,hidden);
                 ASSERT_FALSE(frame.isNull());
                 EXPECT_EQ(frame.pixel(at), cpu.pixel(at));
                 EXPECT_EQ(frame.pixel(3,5), cpu.pixel(3,5));
                 EXPECT_EQ(ids.pixel(at), expectedId);
                 EXPECT_EQ(ids.pixel(at), mode ? 32u : 0u);
-                EXPECT_EQ(ids.pixel(3,5), 0u);
+                EXPECT_EQ(ids.pixel(3,5), expectedCorner);
+                if (mode == 1) {
+                    EXPECT_EQ(ids.pixel(3,5), 32u);
+                } else {
+                    EXPECT_EQ(ids.pixel(3,5), 0u);
+                }
                 if (!mode) EXPECT_TRUE(gpu.overlayDepth().isEmpty());
             }
         }

@@ -1,3 +1,4 @@
+#include "apps/desktop/brush_selection.h"
 #include "apps/desktop/brush_backend.h"
 #include "apps/desktop/brush_pick_index.h"
 #include "apps/desktop/coplanar_faces.h"
@@ -10,6 +11,7 @@
 #include <QCryptographicHash>
 #include <cstring>
 #include <QtMath>
+#include <QtEndian>
 #include "apps/desktop/walk_gpu.h"
 #include <gtest/gtest.h>
 #include <QGuiApplication>
@@ -59,6 +61,33 @@ TEST(ViewPerformance, LargeOpaqueMipmapScan) {
         clock.start();
         ASSERT_TRUE(needsMipmaps(image));
         if (trace) qInfo("mip_scan_us=%lld",clock.nsecsElapsed()/1000);
+    }
+}
+
+TEST(ViewPerformance, ParallelVolumeTreeKeepsOrderAndRefitsAcrossPartitions) {
+    constexpr int count=65539;
+    auto bounds=[](int i) {
+        const QVector3D point(i%127,i%233,i%19);
+        return ViewBounds{point,point+QVector3D(2,2,2)};
+    };
+    ViewBvh serial,parallel;
+    QThreadPool pool;
+    pool.setMaxThreadCount(4);
+    serial.build(count,bounds);
+    parallel.build(count,bounds,&pool);
+    for (int i : {0,1,16384,32768,count-1}) {
+        const ViewBounds moved{{-8,-8,-8},{0,0,0}};
+        serial.refit(i,moved);
+        parallel.refit(i,moved);
+    }
+    for (int size : {1,32,256}) {
+        const ViewBounds box{{-4,-4,-4},{float(size),float(size),float(size)}};
+        auto query=[&](const ViewBvh& tree) {
+            std::vector<int> result;
+            tree.query([&](const auto& b){return b.intersects(box);},[&](int id){result.push_back(id);});
+            return result;
+        };
+        EXPECT_EQ(query(serial),query(parallel));
     }
 }
 
@@ -727,6 +756,20 @@ TEST(ViewPerformance, VulkanStreamedSelectionPreservesAnimatedAndTransparentBrus
     visible.remove({0,1});
     EXPECT_NE(turned,draw(dense));
     EXPECT_EQ(draw(visible),draw(dense));
+    // A live G selection on a large map uses the parallel stream. A drop
+    // uploads the same scene. Neither may bake a permanent selection tint.
+    const auto expected = draw(visible);
+    for (int i=0;i<2048;++i) {
+        auto copy = behind;
+        copy.entity = i+3000;
+        scene.brushes.append(copy);
+    }
+    EXPECT_EQ(expected,draw(visible));
+    camera.cacheStaticBrushes = camera.largeCache = true;
+    EXPECT_EQ(expected,draw(visible));
+    const auto clear = draw({});
+    EXPECT_NE(expected,clear);
+    EXPECT_EQ(expected,draw(visible));
 }
 
 TEST(ViewPerformance, Round11IndexedWireVulkan) {
@@ -1645,6 +1688,274 @@ TEST(ViewPerformance, VulkanAnimatedModelLookupSurvivesSparseRefresh) {
     EXPECT_EQ(models.get(2)->skin,1);
 }
 
+TEST(ViewPerformance, VulkanStreamGroupCullingMatchesSerialAfterEdits) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    auto doc=MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(doc);
+    MapDraft draft(doc.value());
+    // Shared rear boxes exceed the 640 MiB static cap without allocating that mesh.
+    ASSERT_TRUE(draft.addBox({-128,-12,-8},{-112,12,8},"A"));
+    ASSERT_TRUE(draft.addBox({96,-16,-8},{128,16,8},"A"));
+    const auto boxes=BrushScene::build(draft).brushes;
+    ASSERT_EQ(boxes.size(),2);
+    BrushScene scene;
+    scene.brushes=QList<SceneBrush>(311297,boxes.first());
+    scene.brushes.last()=boxes.last();
+    for (int i=0;i<scene.brushes.size();++i) scene.brushes[i].index=i;
+    WalkGpu gpu(BrushApi::Vulkan);
+    EditorCamera camera{{0,0,0},0,0};
+    camera.cacheStaticBrushes=camera.largeCache=camera.cacheDenseWorld=true;
+    auto draw = [&](bool cull) {
+        camera.spatialCulling=cull;
+        return renderMapGpu(gpu,scene,camera,{128,80},{},-1,-1,{},{},RenderStyle::Textured,true);
+    };
+    const auto first=draw(true);
+    ASSERT_TRUE(gpu.isVulkan());
+    ASSERT_FALSE(first.isNull());
+    EXPECT_EQ(gpu.streamGroups(scene).size(),4865);
+    EXPECT_EQ(first,draw(false));
+    scene.brushes.last()=boxes.first();
+    EXPECT_TRUE(gpu.streamGroups(scene).empty());
+    EXPECT_NE(first,draw(true));
+    scene.brushes[63]=boxes.last();
+    EXPECT_EQ(first,draw(true));
+    camera.yaw=25;
+    const auto turned=draw(true);
+    EXPECT_EQ(turned,draw(false));
+    scene.brushes[63].entity=1;
+    EXPECT_FALSE(draw(true).isNull());
+    EXPECT_TRUE(gpu.streamGroups(scene).empty());
+}
+
+TEST(ViewPerformance, VulkanBspReturnToLeaf) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    auto doc=MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(doc);
+    MapDraft draft(doc.value());
+    for (int i=0;i<2048;++i) {
+        const QVector3D lo(128+32*(i%32),32*(i/32)-1024,0);
+        ASSERT_TRUE(draft.addBox({lo.x(),lo.y(),0},{lo.x()+16,lo.y()+16,32},"A"));
+    }
+    BspSource source;
+    const auto boxes=BrushScene::build(draft).brushes;
+    ASSERT_EQ(boxes.size(),2048);
+    auto world=boxes.first();
+    world.faces.clear();
+    for (const auto& b : boxes) world.faces.append(b.faces);
+    world.high=boxes.last().high;
+    world.axisAlignedBox=false;
+    source.scene.brushes.append(world);
+    source.scene.points={{1,{0,256,48},"info_target"},{2,{0,-256,48},"info_target"}};
+    auto& v=source.visibility;
+    v.root=0;
+    v.nodes=QByteArray(24,0);
+    v.planes=QByteArray(20,0);
+    qToLittleEndian<qint16>(-2,v.nodes.data()+4);
+    qToLittleEndian<qint16>(-3,v.nodes.data()+6);
+    qToLittleEndian<quint32>(0x3f800000u,v.planes.data()+4); // Y normal
+    auto& p=v.world;
+    p.visLeaves=2;
+    p.faceCount=int(world.faces.size());
+    p.compressed=QByteArray::fromHex("0102");
+    p.leaves=QByteArray(84,0);
+    p.marks=QByteArray(2*p.faceCount,0);
+    for (int i=0;i<p.faceCount;++i) qToLittleEndian<quint16>(i,p.marks.data()+2*i);
+    const int split=p.faceCount/2-6;
+    for (int i=0;i<2;++i) {
+        char* leaf=p.leaves.data()+28*(i+1);
+        qToLittleEndian<int>(i,leaf+4);
+        qToLittleEndian<quint16>(i ? 0 : split,leaf+20);
+        qToLittleEndian<quint16>(i ? split : p.faceCount-split,leaf+22);
+    }
+    BspView view(source,nullptr);
+    view.resize(640,360);
+    view.setPvs(true);
+    view.setLabelsVisible(false);
+    view.setTextured(true);
+    QImage reference[2];
+    const bool trace=qEnvironmentVariableIsSet("GAMS_VIEW_TRACE");
+    bool roomy=false;
+    for (int i=0;i<34;++i) {
+        const int side=i%2;
+        ASSERT_TRUE(view.locate(1+side));
+        const auto frame=view.grab().toImage();
+        ASSERT_FALSE(frame.isNull());
+        EXPECT_EQ(view.pvsRejected(),side ? p.faceCount-split : split);
+        if (i<2) reference[side]=frame;
+        else EXPECT_EQ(reference[side],frame);
+        if (trace) {
+            ASSERT_TRUE(view.property("bspGeometryBytes").isValid());
+            const auto bytes=view.property("bspGeometryBytes").toLongLong();
+            std::cout << "leaf " << i << " bytes=" << bytes << " ms="
+                      << view.property("bspRenderMs").toDouble() << std::endl;
+            if (i<2) {
+                EXPECT_GT(bytes,0);
+                roomy=view.property("bspLargeHeap").toBool();
+            } else if (roomy && sizeof(void*)==8) EXPECT_EQ(bytes,0);
+        }
+    }
+    EXPECT_NE(reference[0],reference[1]);
+    view.setPvs(false);
+    EXPECT_FALSE(view.grab().isNull());
+    EXPECT_EQ(view.pvsRejected(),-1);
+    view.setPvs(true);
+    EXPECT_EQ(view.grab().toImage(),reference[1]);
+    BspTextures replacement;
+    QImage tile(16,16,QImage::Format_ARGB32);
+    tile.fill(Qt::red);
+    replacement.images.insert("A",tile);
+    view.setMaterials(replacement);
+    const auto changed=view.grab().toImage();
+    EXPECT_NE(changed,reference[1]);
+    if (trace) EXPECT_GT(view.property("bspGeometryBytes").toLongLong(),0);
+    ASSERT_TRUE(view.locate(1));
+    EXPECT_NE(view.grab().toImage(),reference[0]);
+    view.setMaterials({});
+    EXPECT_EQ(view.grab().toImage(),reference[0]);
+    p.compressed=QByteArray::fromHex("0000");
+    BspView invalid(source,nullptr);
+    invalid.setPvs(true);
+    ASSERT_TRUE(invalid.locate(1));
+    EXPECT_FALSE(invalid.grab().isNull());
+    EXPECT_EQ(invalid.pvsRejected(),-1);
+}
+
+// Deliberately isolate submission, culling and readback from parsing, the
+// desktop refresh rate and fill-rate changes caused by growing the scene.
+TEST(ViewPerformance, VulkanDenseThroughput) {
+    QFile file(qEnvironmentVariable("GAMS_DENSE_CSV"));
+    if (file.fileName().isEmpty() || QGuiApplication::platformName()!="windows" || sizeof(void*)<8) GTEST_SKIP();
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+    QTextStream csv(&file);
+    csv << "count,width,step,ns,gpu_ms,record_ms,finish_ms,visibility_ms,geometry,heap,hash\n";
+    auto doc = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(doc);
+    MapDraft draft(doc.value());
+    ASSERT_TRUE(draft.addBox({-512,-12,0},{-480,12,64},"A"));
+    for (int i=0;i<1024;++i) {
+        const QVector3D lo(256+96*(i/32),96*(i%32)-1536,0);
+        ASSERT_TRUE(draft.addBox({lo.x(),lo.y(),0},{lo.x()+48,lo.y()+48,128},"A"));
+    }
+    const auto boxes = BrushScene::build(draft).brushes;
+    ASSERT_EQ(boxes.size(),1025);
+    for (int n : {100000,300000,500000,1000000}) {
+        BrushScene scene;
+        // Shared rear boxes have distinct brush IDs and never enter the frustum.
+        scene.brushes = QList<SceneBrush>(n-1024,boxes.first());
+        scene.brushes.append(boxes.sliced(1));
+        for (int i=0;i<n;++i) scene.brushes[i].index=i;
+        WalkGpu gpu(BrushApi::Vulkan);
+        EditorCamera camera{{0,0,64},0,0};
+        camera.cacheStaticBrushes=camera.cacheDenseWorld=camera.largeCache=true;
+        camera.profile=camera.batchTextures=camera.spatialCulling=true;
+        for (int width : {1920,2560,3840}) {
+            for (int i=-3;i<48;++i) {
+                camera.yaw=.35f*i-8;
+                QElapsedTimer timer;
+                timer.start();
+                const auto image=renderMapGpu(gpu,scene,camera,{width,width*9/16},{},-1,-1,{},{},RenderStyle::Textured,true);
+                const auto ns=timer.nsecsElapsed();
+                ASSERT_TRUE(gpu.isVulkan());
+                ASSERT_FALSE(image.isNull());
+                const auto stats=gpu.stats();
+                csv << n << ',' << width << ',' << i << ',' << ns << ',' << stats.gpuMs << ',' << stats.recordMs
+                    << ',' << stats.finishMs << ',' << stats.visibilityMs << ',' << stats.geometryBytes << ','
+                    << stats.heapUsage << ',';
+                if (i>=0 && i%16==0)
+                    csv << QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(image.constBits()),
+                              image.sizeInBytes()),QCryptographicHash::Sha256).toHex();
+                csv << '\n';
+            }
+            csv.flush();
+        }
+    }
+}
+
+TEST(ViewPerformance, VulkanRepeatedModelRows) {
+    QFile file(qEnvironmentVariable("GAMS_MODEL_ROWS_CSV"));
+    if (file.fileName().isEmpty() || QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    ASSERT_TRUE(file.open(QIODevice::WriteOnly|QIODevice::NewOnly));
+    QTextStream csv(&file);
+    csv << "count,animated,step,ns,visible,draws,bytes,hash\n";
+    QTemporaryDir tmp;
+    for (int i=0;i<10;++i)
+        ASSERT_TRUE(QFile::copy(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/workshop_fan.mdl"),
+                                tmp.filePath(QString("fan%1.mdl").arg(i))));
+    for (int n : {100,500,1000,2000,4000}) {
+        BrushScene scene;
+        for (int i=0;i<n;++i)
+            scene.points.append(ScenePoint{i+1,{900.f+82*(i%70/2),(i%2 ? 1.f : -1.f)*(115+48*(i/70)),52},"cycler"});
+        MapModels models;
+        models.refreshBsp(tmp.filePath("synthetic.bsp"),scene.points,{},[](int id,const char* key) -> QString {
+            return !std::strcmp(key,"model") ? QString("fan%1.mdl").arg((id-1)%10) : QString{};
+        });
+        ASSERT_TRUE(models.get(n));
+        ASSERT_GT(models.get(n)->mesh->sequences.first().frames,1);
+        for (bool animated : {false,true}) {
+            WalkGpu gpu(BrushApi::Vulkan);
+            EditorCamera camera{{0,0,64},0,0};
+            camera.models=&models;
+            camera.modelDistance=0;
+            camera.largeCache=camera.profile=camera.batchTextures=camera.spatialCulling=true;
+            for (int i=-4;i<48;++i) {
+                camera.yaw=i*.35f-8;
+                camera.modelSeconds=animated ? (i+5)/60. : 0.;
+                QElapsedTimer timer;
+                timer.start();
+                const auto image=renderMapGpu(gpu,scene,camera,{1320,746},{},-1,-1,{},{},RenderStyle::Textured,true);
+                const auto ns=timer.nsecsElapsed();
+                ASSERT_TRUE(gpu.isVulkan());
+                ASSERT_FALSE(image.isNull());
+                const auto stats=gpu.stats();
+                ASSERT_EQ(stats.models,n);
+                ASSERT_GT(stats.visibleModels,0);
+                if (i<0) continue;
+                csv << n << ',' << int(animated) << ',' << i << ',' << ns << ',' << stats.visibleModels
+                    << ',' << stats.modelDraws << ',' << stats.modelBytes << ',';
+                if (i%8==0)
+                    csv << QCryptographicHash::hash(QByteArrayView(reinterpret_cast<const char*>(image.constBits()),
+                              image.sizeInBytes()),QCryptographicHash::Sha256).toHex();
+                csv << '\n';
+            }
+        }
+    }
+}
+
+TEST(ViewPerformance, VulkanOppositeRowsKeepAnimatedIdsAndBatchAcrossGaps) {
+    if (QGuiApplication::platformName()!="windows") GTEST_SKIP();
+    BrushScene scene;
+    for (int i=0;i<240;++i)
+        scene.points.append(ScenePoint{i+1,{1200.f+90*(i%40/2),(i%2 ? 1.f : -1.f)*(140+90*(i/40)),0},"cycler"});
+    MapModels models;
+    models.refreshBsp(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/mdl/synthetic.bsp"),
+        scene.points,{},[](int id,const char* key) -> QString {
+            if (!std::strcmp(key,"model")) return "workshop_fan.mdl";
+            if (!std::strcmp(key,"skin")) return QString::number(id%2);
+            return {};
+        });
+    ASSERT_TRUE(models.get(1));
+    EditorCamera camera{{0,0,32},0,0};
+    camera.models=&models;
+    camera.modelDistance=0;
+    camera.largeCache=camera.profile=true;
+    WalkGpu gpu,reference;
+    QImage ids,expected;
+    auto draw=[&](WalkGpu& renderer,bool batch) {
+        camera.batchTextures=batch;
+        camera.pointIds=batch ? &ids : &expected;
+        return renderMapGpu(renderer,scene,camera,{800,480},{},2,-1,{},{},RenderStyle::Textured,true);
+    };
+    for (double t : {.125,.25,.625}) {
+        camera.modelSeconds=t;
+        const auto actual=draw(gpu,true);
+        ASSERT_FALSE(actual.isNull());
+        EXPECT_EQ(actual,draw(reference,false));
+        EXPECT_EQ(ids,expected);
+        ASSERT_EQ(gpu.stats().visibleModels,240);
+        EXPECT_LE(gpu.stats().modelDraws,4);
+    }
+}
+
 TEST(ViewPerformance, VulkanAnimatedGridBatchesAcrossSkinsButPreservesTies) {
     if (QGuiApplication::platformName() != "windows") GTEST_SKIP();
     BrushScene scene;
@@ -1762,7 +2073,11 @@ TEST(ViewPerformance, VulkanAnimatedPoseUpdatesOnlyChangedBones) {
             first = frame;
         } else {
             EXPECT_LT(gpu.stats().modelBytes,initial);
-            if (seconds == .25) EXPECT_NE(first,frame);
+            if (seconds == .25) {
+                EXPECT_NE(first,frame);
+                // The test fan rotates only its blades and central hub.
+                EXPECT_LT(gpu.stats().modelBytes,384*qsizetype(sizeof(BrushGpuVertex)));
+            }
             if (seconds == .1) EXPECT_EQ(first,frame);
         }
     }
@@ -1865,7 +2180,7 @@ TEST(ViewPerformance, VulkanParallelOverlapPreservesCutsAcrossWorkerBoundaries) 
 
 // Synthetic fixture only. Drive the train and lift here so no game process
 // or game-specific entity simulation is needed to reproduce the workload.
-TEST(ViewPerformance, VulkanMovingSolidsRetainDistantOverlapCuts) {
+static void checkMovingCuts(int padding, QThreadPool* pool) {
     auto doc = MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
     ASSERT_TRUE(doc);
     MapDraft draft(doc.value());
@@ -1874,14 +2189,14 @@ TEST(ViewPerformance, VulkanMovingSolidsRetainDistantOverlapCuts) {
     auto scene = BrushScene::build(draft);
     const auto original = scene.brushes;
     auto spare = original[0];
-    for (int i=0;i<1100;++i) scene.brushes.append(spare);
+    for (int i=0;i<padding;++i) scene.brushes.append(spare);
     QImage tile(16,16,QImage::Format_ARGB32);
     tile.fill(Qt::red);
     const QHash<QString,QImage> textures{{"A",tile}};
     EditorCamera camera;
     camera.transparentToolTextures = true;
     CoplanarFaces live;
-    auto draw = [&] { return live.visible(scene,camera,textures,0); };
+    auto draw = [&] { return live.visible(scene,camera,textures,0,pool); };
     const auto stable = draw().brushes.at(5).faces;
     ASSERT_FALSE(stable.isSharedWith(original[5].faces));
     for (int y : {32,0,80,8,8,0}) {
@@ -1904,6 +2219,59 @@ TEST(ViewPerformance, VulkanMovingSolidsRetainDistantOverlapCuts) {
             for (int j=0;j<a.size();++j) EXPECT_EQ(a[j].vertices,b[j].vertices);
         }
     }
+}
+
+TEST(ViewPerformance, GrabbedGroupKeepsSameCutsAsColdProjection) {
+    MapDraft draft(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
+    ASSERT_TRUE(draft.addBox({0,0,0},{16,16,16},"A"));
+    const auto box = BrushScene::build(draft).brushes.first();
+    auto at = [&](int i, float x) {
+        auto b = box;
+        b.index = i;
+        const QVector3D delta(x,i*24.f,0);
+        b.low+=delta;
+        b.high+=delta;
+        for (auto& face : b.faces) {
+            face.distance+=QVector3D::dotProduct(face.inward,delta);
+            for (auto& p : face.vertices) p+=delta;
+        }
+        return b;
+    };
+    BrushScene scene;
+    for (int i=0;i<4096;++i) scene.brushes.append(at(i,0));
+    QImage texture(4,4,QImage::Format_RGB32);
+    texture.fill(Qt::red);
+    const QHash<QString,QImage> textures{{"A",texture}};
+    QThreadPool pool;
+    pool.setMaxThreadCount(4);
+    CoplanarFaces live;
+    EditorCamera camera;
+    live.visible(scene,camera,textures,0,&pool);
+    for (float offset : {8.f,32.f,4.f}) {
+        for (int i=1;i<4096;i+=16) {
+            auto b=at(i-1,offset);
+            b.index=i;
+            scene.brushes[i]=b;
+        }
+        const auto updated=live.visible(scene,camera,textures,0,&pool);
+        const auto cold=CoplanarFaces{}.visible(scene,camera,textures,0);
+        for (int i=0;i<4096;++i) {
+            const auto& actual=updated.brushes.at(i).faces;
+            const auto& expected=cold.brushes.at(i).faces;
+            ASSERT_EQ(actual.size(),expected.size());
+            for(int j=0;j<actual.size();++j) ASSERT_EQ(actual.at(j).vertices,expected.at(j).vertices);
+        }
+    }
+}
+
+TEST(ViewPerformance, VulkanMovingSolidsRetainDistantOverlapCuts) {
+    checkMovingCuts(1100,nullptr);
+}
+
+TEST(ViewPerformance, VulkanMovingSolidsInGroupedLeavesMatchSingleLeaves) {
+    QThreadPool pool;
+    pool.setMaxThreadCount(4);
+    checkMovingCuts(8197,&pool);
 }
 
 TEST(ViewPerformance, VulkanMovingBrushesKeepUnchangedTerrain) {
@@ -2987,7 +3355,7 @@ TEST(ViewPerformance, IncrementalEditsMatchColdBuild) {
     };
     check(0);
     check(2);
-    ASSERT_TRUE(draft.moveBrush(0,1,{8,0,0}));
+    ASSERT_TRUE(BrushSelection::transform(draft, BrushScene::build(draft), {{0, 1}}, {8,0,0}, 0, 1, 0, false));
     check(1);
     ASSERT_TRUE(draft.paintBrush(0,0,"CLIP"));
     check(1);
@@ -3006,7 +3374,7 @@ TEST(ViewPerformance, EditTiming) {
     const auto doc = MapDocument::read(path);
     ASSERT_TRUE(doc);
     MapDraft draft(doc.value());
-    auto changed = draft.moveBrush(0,0,{0,0,8});
+    auto changed = BrushSelection::transform(draft, BrushScene::build(draft), {{0, 0}}, {0,0,8}, 0, 1, 0, false);
     ASSERT_TRUE(changed);
     BrushMeshCache cache;
     std::vector<double> full, incremental;

@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/entity_graph_copy.h"
 #include "apps/desktop/entity_graph_layout.h"
@@ -8,7 +9,13 @@
 #include <QMimeData>
 #include <QContextMenuEvent>
 #include <QDialogButtonBox>
+#include <QKeyEvent>
 #include <QMenu>
+#include <QListWidget>
+#include <QTabWidget>
+#include <QTreeWidget>
+#include <QSlider>
+#include <QInputDialog>
 #include <QRadioButton>
 #include <QScopeGuard>
 #include <QSpinBox>
@@ -165,7 +172,7 @@ TEST_F(EntityGraphCreate, BlankMenuFindsBilingualPointAndSupportsUndoRedo) {
 TEST_F(EntityGraphCreate, DragFromButtonCreatesOnlyCompatibleManagerAndOpensProperties) {
     const auto index = int(draft->document().entities().first().brushes.size());
     ASSERT_TRUE(draft->addBox({0,0,0}, {16,16,16}, "GRID"));
-    const auto button = draft->convertBrush(0, index, "func_button");
+    const auto button = gams::fixtures::bindBrush(*draft, 0, index, "func_button");
     ASSERT_TRUE(button);
     const int from = button.value().first;
     const auto revision = draft->revision();
@@ -286,13 +293,13 @@ TEST(EntityGraphDeleteCore, FailedCleanupOrMissingWorldCannotPublishPartialDelet
     const PairEdit cleanup{PairAction::Remove, from, map.pairId(from, 2), {}, {}};
     int commits = 0;
     map.setHistorySink([&](quint64, const DraftSnapshot&, const DraftSnapshot&) { ++commits; });
-    EXPECT_FALSE(map.removeGraphEntity(version, 0, false, {}));
-    EXPECT_FALSE(map.removeGraphEntity(version, 0, true, {}));
-    EXPECT_FALSE(map.removeGraphEntity(version - 1, to, false, {cleanup}));
-    EXPECT_FALSE(map.removeGraphEntity(version, to, false, {cleanup, cleanup}));
+    EXPECT_FALSE(map.removeGraphEntities(version, {0}, false, {}));
+    EXPECT_FALSE(map.removeGraphEntities(version, {0}, true, {}));
+    EXPECT_FALSE(map.removeGraphEntities(version - 1, {to}, false, {cleanup}));
+    EXPECT_FALSE(map.removeGraphEntities(version, {to}, false, {cleanup, cleanup}));
     EXPECT_EQ(commits, 0);
     EXPECT_EQ(map.document().originalBytes(), before);
-    ASSERT_TRUE(map.removeGraphEntity(version, to, false, {cleanup}));
+    ASSERT_TRUE(map.removeGraphEntities(version, {to}, false, {cleanup}));
     EXPECT_EQ(commits, 1);
     EXPECT_EQ(map.rowOfEntity(to), -1);
     EXPECT_TRUE(map.firstValue(from, "target").isEmpty());
@@ -300,12 +307,12 @@ TEST(EntityGraphDeleteCore, FailedCleanupOrMissingWorldCannotPublishPartialDelet
     EXPECT_EQ(map.document().originalBytes(), before);
     EXPECT_EQ(map.pairId(from, 2), cleanup.pairId);
     ASSERT_TRUE(map.addBox({0,0,0}, {32,16,32}, "GRID"));
-    const auto solid = map.convertBrush(0, 0, "func_door");
+    const auto solid = gams::fixtures::bindBrush(map, 0, 0, "func_door");
     ASSERT_TRUE(solid);
     ASSERT_TRUE(map.apply(map.revision(), {{PairAction::Set, 0, map.pairId(0,0), "classname", "no_world"}}));
     const auto broken = map.document().originalBytes();
     const auto rev = map.revision();
-    EXPECT_FALSE(map.removeGraphEntity(rev, solid.value().first, true, {cleanup}));
+    EXPECT_FALSE(map.removeGraphEntities(rev, {solid.value().first}, true, {cleanup}));
     EXPECT_EQ(map.document().originalBytes(), broken);
     EXPECT_EQ(map.revision(), rev);
 }
@@ -536,6 +543,28 @@ TEST(EntityGraphCopyCore, CustomReferencesSharedNamesAndSnapshots) {
     EXPECT_EQ(map.document().originalBytes(), before);
 }
 
+TEST_F(EntityGraphCopy, BoardAndCardsReserveOnlyGraphCopyShortcuts) {
+    graph(draft->entityIdAt(2), [&](QDialog& dialog) {
+        auto* board = dialog.findChild<QWidget*>("graphBoard");
+        auto* card = dialog.findChild<QWidget*>("graphCenter");
+        ASSERT_TRUE(board && card);
+        // The viewport can still own Qt's shortcuts on the first turn of dialog.exec().
+        auto claimed = [](QWidget* target, Qt::Key key, Qt::KeyboardModifiers modifiers) {
+            QKeyEvent event(QEvent::ShortcutOverride, key, modifiers);
+            QApplication::sendEvent(target, &event);
+            return event.isAccepted();
+        };
+        for (auto* target : {board, card}) {
+            for (auto key : {Qt::Key_C, Qt::Key_V, Qt::Key_D}) {
+                EXPECT_TRUE(claimed(target, key, Qt::ControlModifier)) << target->objectName().toStdString() << int(key);
+                EXPECT_FALSE(claimed(target, key, Qt::NoModifier));
+                EXPECT_FALSE(claimed(target, key, Qt::ControlModifier | Qt::ShiftModifier));
+            }
+            EXPECT_FALSE(claimed(target, Qt::Key_Z, Qt::ControlModifier));
+        }
+    });
+}
+
 TEST_F(EntityGraphCopy, CtrlClickCopiesButtonTimerAndWholeDoorInOneStep) {
     const int base = int(draft->document().entities().first().brushes.size());
     ASSERT_TRUE(draft->addBox({0,0,0}, {16,16,16}, "GRID"));
@@ -570,6 +599,7 @@ TEST_F(EntityGraphCopy, CtrlClickCopiesButtonTimerAndWholeDoorInOneStep) {
         ASSERT_TRUE(status && status->text().contains("3"));
         capture(dialog, "copy-selection");
         QTest::keyClick(board, Qt::Key_C, Qt::ControlModifier);
+        EXPECT_EQ(status->text(), uiText("已复制 %1 个实体。按 Ctrl+V 指定粘贴位置。").arg(3));
         EXPECT_EQ(draft->revision(), version);
         inspectNext(dialog, "graphPasteDialog", [](QDialog& paste) {
             auto* field = paste.findChild<QLineEdit*>("graphPastePosition");
@@ -686,9 +716,12 @@ TEST_F(EntityGraphCopy, WorldAndExternalRevisionCannotPaste) {
     graph(draft->entityIdAt(2), [&](QDialog& dialog) {
         auto* board = dialog.findChild<QWidget*>("graphBoard");
         auto* search = dialog.findChild<QLineEdit*>("graphSearch");
-        ASSERT_TRUE(board && search);
+        auto* status = dialog.findChild<QLabel*>("graphStatus");
+        ASSERT_TRUE(board && search && status);
         QTest::keyClick(board, Qt::Key_V, Qt::ControlModifier);
+        EXPECT_EQ(status->text(), uiText("请先在关联图中复制实体。"));
         QTest::keyClick(board, Qt::Key_C, Qt::ControlModifier);
+        EXPECT_EQ(status->text(), uiText("已复制 %1 个实体。按 Ctrl+V 指定粘贴位置。").arg(1));
         search->setText("worldspawn");
         QTest::keyClick(search, Qt::Key_Return);
         QTest::keyClick(board, Qt::Key_D, Qt::ControlModifier);
@@ -718,6 +751,230 @@ void scrollAt(QWidget* widget, QPoint pos, int steps) {
     QWheelEvent wheel(pos, widget->mapToGlobal(pos), QPoint(), QPoint(0, steps*120),
                       Qt::NoButton, {}, Qt::NoScrollPhase, false);
     QApplication::sendEvent(widget, &wheel);
+}
+
+using EntityGraphTools = EntityGraphCreate;
+
+TEST_F(EntityGraphTools, InspectorFindsHiddenSourcesAndSeparatesConditionsFromSignals) {
+    const auto ids = draft->createPoints(draft->revision(),{
+        {{"classname","trigger_relay"},{"origin","0 0 0"},{"target","bad_gate"},{"delay","-2"}},
+        {{"classname","trigger_auto"},{"origin","10 0 0"},{"target","!activator"}},
+        {{"classname","trigger_relay"},{"origin","20 0 0"},{"targetname","loop"},{"target","loop"}},
+        {{"classname","trigger_relay"},{"origin","30 0 0"},{"master","lock"},{"target","lamp"}},
+        {{"classname","multisource"},{"origin","40 0 0"},{"targetname","lock"}},
+        {{"classname","light"},{"origin","50 0 0"},{"targetname","lamp"}},
+        {{"classname","light"},{"origin","60 0 0"},{"targetname","lamp"}}
+    });
+    ASSERT_TRUE(ids);
+    const auto revision = draft->revision();
+    graph(ids.value().at(3),[&](QDialog& dialog) {
+        dialog.findChild<QPushButton*>("graphInspect")->click();
+        auto* panel = dialog.findChild<QTabWidget*>("graphTools");
+        auto* issues = dialog.findChild<QListWidget*>("graphIssues");
+        auto* linked = dialog.findChild<QCheckBox*>("graphLinkedOnly");
+        ASSERT_TRUE(panel && issues && linked && panel->isVisible() && linked->isChecked());
+        for (const QString text : {"bad_gate","无效延迟","动态目标","可能循环","同名"})
+            EXPECT_FALSE(issues->findItems(text,Qt::MatchContains).isEmpty()) << text.toStdString();
+        capture(dialog,"graph-check");
+        panel->setCurrentIndex(1);
+        dialog.findChild<QPushButton*>("graphStep")->click();
+        auto* log = dialog.findChild<QListWidget*>("graphEvents");
+        ASSERT_EQ(log->count(),1);
+        EXPECT_TRUE(log->item(0)->text().contains("条件未知"));
+        panel->setCurrentIndex(0);
+        const auto bad = issues->findItems("bad_gate",Qt::MatchContains);
+        ASSERT_EQ(bad.size(),1);
+        issues->itemClicked(bad.first());
+        EXPECT_FALSE(linked->isChecked());
+        EXPECT_TRUE(dialog.findChild<QComboBox*>("graphMatches")->currentText().startsWith("#"+QString::number(ids.value().first())));
+        issues->setCurrentItem(bad.first());
+        dialog.findChild<QPushButton*>("graphIgnore")->click();
+        EXPECT_TRUE(bad.first()->isHidden());
+        dialog.findChild<QPushButton*>("graphCheck")->click();
+        EXPECT_FALSE(issues->findItems("bad_gate",Qt::MatchContains).first()->isHidden());
+    });
+    EXPECT_EQ(draft->revision(),revision);
+}
+
+TEST_F(EntityGraphTools, PreviewOrdersRepeatedOutputsStopsEachLoopAndFollowsPaths) {
+    const auto ids = draft->createPoints(draft->revision(),{
+        {{"classname","multi_manager"},{"origin","0 0 0"},{"lamp","3"},{"lamp#1","1"},{"again","0.25"}},
+        {{"classname","trigger_relay"},{"origin","10 0 0"},{"targetname","again"},{"target","again"},{"delay","0.25"}},
+        {{"classname","light"},{"origin","20 0 0"},{"targetname","lamp"}}
+    });
+    ASSERT_TRUE(ids);
+    const auto revision = draft->revision();
+    graph(ids.value().first(),[&](QDialog& dialog) {
+        dialog.findChild<QPushButton*>("graphInspect")->click();
+        auto* panel = dialog.findChild<QTabWidget*>("graphTools");
+        panel->setCurrentIndex(1);
+        auto* step = dialog.findChild<QPushButton*>("graphStep");
+        auto* log = dialog.findChild<QListWidget*>("graphEvents");
+        step->click();
+        ASSERT_EQ(log->count(),5);
+        EXPECT_TRUE(log->item(2)->text().contains("回路"));
+        EXPECT_TRUE(log->item(3)->text().startsWith("1.000"));
+        EXPECT_TRUE(log->item(4)->text().startsWith("3.000"));
+        step->click();
+        EXPECT_EQ(log->currentRow(),1);
+        capture(dialog,"graph-preview");
+        dialog.findChild<QPushButton*>("graphReplay")->click();
+        auto* play = dialog.findChild<QPushButton*>("graphPlay");
+        EXPECT_EQ(play->text(),"暂停");
+        play->click();
+        EXPECT_EQ(play->text(),"播放");
+        EXPECT_EQ(log->currentRow(),0);
+        dialog.findChild<QComboBox*>("graphSpeed")->setCurrentIndex(3);
+        play->click();
+        EXPECT_TRUE(QTest::qWaitFor([&]{ return log->currentRow()==4; },2000));
+        EXPECT_EQ(play->text(),"播放");
+        dialog.findChild<QSlider*>("graphTimeline")->setValue(1);
+        EXPECT_EQ(log->currentRow(),1);
+        panel->setCurrentIndex(2);
+        auto* direction = dialog.findChild<QComboBox*>("graphDirection");
+        auto* end = dialog.findChild<QComboBox*>("graphEnd");
+        direction->setCurrentIndex(3);
+        end->setCurrentIndex(end->count()-1);
+        int highlighted{};
+        for (auto* card : dialog.findChildren<QAbstractButton*>("graphNode"))
+            if (card->isVisible() && card->accessibleDescription()=="间接关联") ++highlighted;
+        EXPECT_EQ(highlighted,1);
+        auto* tree = dialog.findChild<QTreeWidget*>("graphEntityList");
+        ASSERT_TRUE(tree && tree->isVisible());
+        const auto list = tree->findItems("*light*lamp",Qt::MatchWildcard|Qt::MatchRecursive);
+        ASSERT_EQ(list.size(),1);
+        capture(dialog,"graph-route");
+        tree->itemClicked(list.first(),0);
+        EXPECT_TRUE(dialog.findChild<QComboBox*>("graphMatches")->currentText().contains("lamp"));
+        direction->setCurrentIndex(1);
+        direction->setCurrentIndex(2);
+        panel->setCurrentIndex(1);
+        EXPECT_EQ(log->count(),0);
+    });
+    EXPECT_EQ(draft->revision(),revision);
+}
+
+TEST_F(EntityGraphTools, FoldLockNavigateAndUndoAreLayoutOnly) {
+    const auto ids = draft->createPoints(draft->revision(),{
+        {{"classname","trigger_auto"},{"origin","0 0 0"},{"target","a"}},
+        {{"classname","trigger_relay"},{"origin","10 0 0"},{"targetname","a"},{"target","b"}},
+        {{"classname","light"},{"origin","20 0 0"},{"targetname","b"}}
+    });
+    ASSERT_TRUE(ids);
+    const auto revision = draft->revision();
+    graph(ids.value().first(),[&](QDialog& dialog) {
+        dialog.findChild<QPushButton*>("graphInspect")->click();
+        auto* panel = dialog.findChild<QTabWidget*>("graphTools");
+        panel->setCurrentIndex(3);
+        dialog.findChild<QCheckBox*>("graphNavigator")->click();
+        auto* mini = dialog.findChild<QLabel*>("graphMiniMap");
+        ASSERT_TRUE(mini && mini->isVisible());
+        auto count = [&] {
+            int n{};
+            for (auto* card : dialog.findChildren<QAbstractButton*>("graphNode")) n += card->isVisible();
+            return n;
+        };
+        EXPECT_EQ(count(),3);
+        for (auto* card : dialog.findChildren<QAbstractButton*>("graphNode"))
+            if (card->isVisible() && !card->text().startsWith("b"))
+                QTest::mouseClick(card,Qt::LeftButton,Qt::ControlModifier);
+        dialog.findChild<QPushButton*>("graphLock")->click();
+        dialog.findChild<QLineEdit*>("graphGroupName")->setText("启动");
+        dialog.findChild<QLineEdit*>("graphNote")->setText("开灯");
+        dialog.findChild<QPushButton*>("graphGroup")->click();
+        dialog.findChild<QPushButton*>("graphFold")->click();
+        EXPECT_EQ(count(),1);
+        capture(dialog,"graph-organize");
+        dialog.findChild<QPushButton*>("graphUndo")->click();
+        EXPECT_EQ(count(),3);
+        dialog.findChild<QPushButton*>("graphRedo")->click();
+        EXPECT_EQ(count(),1);
+        QTest::mouseClick(mini,Qt::LeftButton,{},mini->rect().center());
+    });
+    EXPECT_EQ(draft->revision(),revision);
+    graph(ids.value().first(),[&](QDialog& dialog) {
+        dialog.findChild<QPushButton*>("graphInspect")->click();
+        auto* panel = dialog.findChild<QTabWidget*>("graphTools");
+        panel->setCurrentIndex(3);
+        auto* groups = dialog.findChild<QComboBox*>("graphGroups");
+        ASSERT_EQ(groups->count(),2);
+        groups->setCurrentIndex(1);
+        EXPECT_TRUE(groups->currentText().contains("启动"));
+        EXPECT_EQ(dialog.findChild<QLineEdit*>("graphNote")->text(),"开灯");
+    });
+}
+
+TEST_F(EntityGraphTools, OverlappingOutputsAskWhichPairBeforeChangingDelay) {
+    const auto ids = draft->createPoints(draft->revision(),{
+        {{"classname","multi_manager"},{"origin","0 0 0"},{"lamp","0"},{"lamp#1","3"}},
+        {{"classname","light"},{"origin","20 0 0"},{"targetname","lamp"}}
+    });
+    ASSERT_TRUE(ids);
+    graph(ids.value().first(),[&](QDialog& dialog) {
+        dialog.findChild<QPushButton*>("graphOverview")->click();
+        auto* board = dialog.findChild<QWidget*>("graphBoard");
+        QPoint point;
+        int n{};
+        for (auto* card : board->findChildren<QAbstractButton*>("graphNode"))
+            if (card->isVisible()) { point += card->geometry().center(); ++n; }
+        ASSERT_EQ(n,2);
+        bool seen{};
+        QTimer::singleShot(0,&dialog,[&] {
+            auto* menu = qobject_cast<QMenu*>(QApplication::activePopupWidget());
+            if (!menu) return;
+            seen = true;
+            QAction* second{};
+            for (auto* action : menu->actions()) if (action->text().contains("lamp#1")) second = action;
+            EXPECT_TRUE(second);
+            if (!second) { menu->close(); return; }
+            menu->setActiveAction(second);
+            QTimer::singleShot(0,&dialog,[] {
+                auto* box = qobject_cast<QInputDialog*>(QApplication::activeModalWidget());
+                ASSERT_TRUE(box);
+                box->setTextValue("6");
+                box->accept();
+            });
+            QTest::keyClick(menu,Qt::Key_Return);
+        });
+        QTest::mouseDClick(board,Qt::LeftButton,{},point/2);
+        QApplication::processEvents();
+        EXPECT_TRUE(seen);
+        EXPECT_EQ(draft->firstValue(ids.value().first(),"lamp"),"0");
+        EXPECT_EQ(draft->firstValue(ids.value().first(),"lamp#1"),"6");
+    });
+}
+
+TEST_F(EntityGraphTools, KillAndDynamicReferencesDoNotTriggerAndEventBudgetIsBounded) {
+    const auto ids = draft->createPoints(draft->revision(),{
+        {{"classname","trigger_relay"},{"origin","0 0 0"},{"target","!activator"},{"killtarget","bank"}},
+        {{"classname","light"},{"origin","20 0 0"},{"targetname","bank"}},
+        {{"classname","multi_manager"},{"origin","30 0 0"},{"a","0"},{"a#1","0"}}
+    });
+    ASSERT_TRUE(ids);
+    for (int i=0; i<12; ++i) {
+        const auto next = QString(QChar('b'+i));
+        ASSERT_TRUE(draft->createPoint(draft->revision(),{{"classname","multi_manager"},{"origin","8 0 0"},
+            {"targetname",QString(QChar('a'+i))},{next,"0"},{next+"#1","0"}}));
+    }
+    graph(ids.value().first(),[&](QDialog& dialog) {
+        dialog.findChild<QPushButton*>("graphInspect")->click();
+        dialog.findChild<QTabWidget*>("graphTools")->setCurrentIndex(1);
+        auto* log = dialog.findChild<QListWidget*>("graphEvents");
+        auto* step = dialog.findChild<QPushButton*>("graphStep");
+        step->click();
+        ASSERT_EQ(log->count(),3);
+        EXPECT_EQ(log->findItems("动态目标",Qt::MatchContains).size(),1);
+        EXPECT_EQ(log->findItems("不模拟删除",Qt::MatchContains).size(),1);
+        auto* matches = dialog.findChild<QComboBox*>("graphMatches");
+        const int start = matches->findText("#"+QString::number(ids.value().last())+" ",Qt::MatchStartsWith);
+        ASSERT_GE(start,0);
+        matches->setCurrentIndex(start);
+        matches->activated(start);
+        EXPECT_EQ(log->count(),0);
+        step->click();
+        ASSERT_EQ(log->count(),2049);
+        EXPECT_TRUE(log->item(2048)->text().contains("截断"));
+    });
 }
 
 using EntityGraphHighlight = EntityGraphCreate;
@@ -1174,10 +1431,16 @@ TEST(EntityGraphLayoutCore, ReopenedMapRemapsStableIdsAndRejectsDifferentContent
     p.pins = {3};
     p.layout.positions["i/2/3/1"] = QPointF(15.5, -9.25);
     p.layout.positions["a/3"] = QPointF(80,40);
+    p.layout.groups.append({"控制","测试",{2,3},2,true});
+    p.layout.locked.insert(3);
     const auto bytes = encode(p, map);
     MapDraft reopened(MapDocument::parse(map.document().originalBytes()).value());
     const auto recovered = decode(bytes, reopened);
     EXPECT_EQ(recovered.focus, 1);
+    ASSERT_EQ(recovered.layout.groups.size(),1);
+    EXPECT_EQ(recovered.layout.groups.first().ids,(QList<int>{1,2}));
+    EXPECT_TRUE(recovered.layout.groups.first().folded);
+    EXPECT_EQ(recovered.layout.locked,QSet<int>{2});
     EXPECT_EQ(recovered.pins, QList<int>{2});
     EXPECT_EQ(recovered.layout.positions.value("i/1/2/1"), QPointF(15.5,-9.25));
     EXPECT_EQ(recovered.layout.positions.value("a/2"), QPointF(80,40));
@@ -1675,6 +1938,8 @@ TEST(EntityGraphSaveCore, MixedSnapshotMetadataPlacementAndNameConflicts) {
     selection.view.focus = m;
     selection.view.pins = {d,points.value()[0]};
     selection.view.layout.overview = true;
+    selection.view.layout.groups.append({"机关","门",{m,d,points.value()[0]},1,true});
+    selection.view.layout.locked = {d,points.value()[0]};
     selection.view.layout.positions["a/"+QString::number(m)] = {-200,50};
     selection.view.layout.positions["a/"+QString::number(points.value()[0])] = {250,-90};
     selection.view.layout.positions[QString("o/%1/%2/2").arg(m).arg(d)] = {200,15};
@@ -1694,6 +1959,9 @@ TEST(EntityGraphSaveCore, MixedSnapshotMetadataPlacementAndNameConflicts) {
     EXPECT_EQ(stored.value().bytes.count("\"classname\""),3);
     const auto prefs = kitGraphLayout(meta,{10,13});
     EXPECT_EQ(prefs.focus,10);
+    ASSERT_EQ(prefs.layout.groups.size(),1);
+    EXPECT_EQ(prefs.layout.groups.first().ids,(QList<int>{10,13}));
+    EXPECT_EQ(prefs.layout.locked,QSet<int>{13});
     EXPECT_EQ(prefs.pins,QList<int>{13});
     EXPECT_EQ(prefs.layout.positions.size(),2);
     EXPECT_EQ(prefs.layout.positions.value("o/10/13/2"),QPointF(200,15));
@@ -1724,6 +1992,10 @@ TEST(EntityGraphSaveCore, MixedSnapshotMetadataPlacementAndNameConflicts) {
     settings.setValue(key,graph_layout::encode(existing,dest));
     applyKitLayout(settings,dest,meta,placed.value());
     const auto restored = graph_layout::decode(settings.value(key).toByteArray(),dest);
+    ASSERT_EQ(restored.layout.groups.size(),1);
+    EXPECT_EQ(restored.layout.groups.first().ids,(QList<int>{timer,gate}));
+    EXPECT_TRUE(restored.layout.groups.first().folded);
+    EXPECT_EQ(restored.layout.locked,QSet<int>{gate});
     EXPECT_EQ(restored.layout.positions.value("a/1"),QPointF(5,6));
     EXPECT_EQ(restored.layout.positions.value("a/3"),QPointF(-200,50));
     EXPECT_EQ(restored.layout.positions.value("o/3/4/2"),QPointF(200,15));

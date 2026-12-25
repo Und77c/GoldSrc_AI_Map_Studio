@@ -11,6 +11,8 @@
 #include <QTimer>
 #include <QStandardPaths>
 #include "vulkan_defaults.h"
+#include "hardware_profile.h"
+#include <QDebug>
 #ifdef GAMS_VIEWPORT_LAB
 #include <QDir>
 #include <QMessageBox>
@@ -29,11 +31,21 @@ int main(int argc, char** argv) {
         QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)+"/test-profile");
 #endif
     if (app.arguments().contains("--smoke-test")) {
+        if (!smokeSettings.isValid()) return 1;
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, smokeSettings.path());
     }
     QSettings settings(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
 #if defined(Q_OS_WIN) && !defined(GAMS_VIEWPORT_LAB)
+    if (gams::hardware::firstRun(settings)) {
+        const auto report=gams::hardware::measure(app.primaryScreen());
+        const bool applied=gams::hardware::initialize(settings,report);
+        if (app.arguments().contains("--smoke-test"))
+            qInfo().noquote() << gams::hardware::summary(report)
+                << "applied" << applied << "preset" << settings.value("editor/render/preset",-1).toInt()
+                << "suggested" << settings.value("editor/render/initialRecommendation",-1).toInt()
+                << "probe_ms" << report.elapsedMs;
+    }
     gams::upgradeVulkanDefaults(settings);
 #endif
     gams::loadUiLanguage(settings);

@@ -39,10 +39,6 @@ int Session::matchingAttempts() const {
     return count;
 }
 
-void Session::trackIssue(size_t key, size_t value, Clock::time_point now) {
-    trackPlacement(Skill::None, -1, key, value, now);
-}
-
 void Session::trackPlacement(Skill skill, int entity, size_t key, size_t value, Clock::time_point now) {
     if (!issue.active || issue.key != key || issue.skill != skill || issue.entity != entity) {
         // A changed cause (e.g. outside -> blocked) interrupts the timed run,

@@ -1,6 +1,6 @@
 # SDHLT 与 HLTools 内置版本更新专项 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/compiler-github-1221/gams.exe) · [程序摘要](../../build_qa/compiler-github-1221/hash.log) · [配置](../../build_qa/compiler-github-1221/config.log) · [最终构建](../../build_qa/compiler-github-1221/rebuild3.log)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-compiler-github-1221) · [程序摘要](../../build_qa/compiler-github-1221/hash.log) · [配置](../../build_qa/compiler-github-1221/config.log) · [最终构建](../../build_qa/compiler-github-1221/rebuild3.log)
 
 ## 实测
 

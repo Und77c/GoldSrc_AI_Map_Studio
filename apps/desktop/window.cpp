@@ -10,8 +10,10 @@
 #include "compile_file_copies.h"
 #include "map_editor.h"
 #include "resource_browser.h"
+#include "sky_browser.h"
 #include "wad_browser.h"
 #include "asset_manager.h"
+#include "bsp_data.h"
 #include "core/map_core/source.h"
 #include "services/compiler/history.h"
 #include "services/compiler/bsp_capacity.h"
@@ -19,6 +21,7 @@
 #include <QCloseEvent>
 #include <QCryptographicHash>
 #include <QDialogButtonBox>
+#include <QDockWidget>
 #include <QDesktopServices>
 #include <QDir>
 #include <QDirIterator>
@@ -99,14 +102,6 @@ void populateIssues(QListWidget& list, const Report& report, int page, QListWidg
         selector->setValue(1);
         selector->setVisible(pages > 1);
     }
-}
-QFormLayout* formSection(QBoxLayout& pageLayout, const QString& title) {
-    auto* box = new QGroupBox(title);
-    pageLayout.addWidget(box);
-    auto* form = new QFormLayout(box);
-    form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-    form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-    return form;
 }
 QString buildStatus(const QString& value) {
     if (value == "succeeded") return uiText("编译成功");
@@ -282,8 +277,6 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
                 alert(this, r.error());
         }
     });
-    addToolWindow(&explorer, uiText("工程浏览器"));
-    addToolWindow(&studio, uiText("实体工作台"));
     explorer.setObjectName("projectExplorer");
     explorer.setHeaderLabels({uiText("文件类型"), uiText("路径")});
     explorer.header()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
@@ -292,6 +285,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     auto* wadBrowser = new WadBrowser(this);
     resourceBrowser = new ResourceBrowser(this);
     assetsPanel = new AssetManager(this);
+    assetsPanel->switchScope = [this](bool entire) { selectAssetScope(entire); };
     wadBrowser->setObjectName("wadBrowser");
     assetsPanel->setObjectName("assetManager");
     assetsPanel->currentDraft = [this](const QString& path) -> std::optional<MapDocument> {
@@ -315,9 +309,11 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     };
     assetsPanel->openFile = [this, wadBrowser](const QString& path, const QString& type, int member, const QString& sha) {
         QWidget* target = nullptr;
-        if (type == "WAD" && wadBrowser->openWads({path}, sha, member))
-            target = wadBrowser;
-        else if (resourceBrowser->openFile(path, type, sha))
+        if (type == "WAD") {
+            if (!wadBrowser->openWads({path}, sha, member)) return false;
+            resourceBrowser->showWad();
+            target = resourceBrowser;
+        } else if (resourceBrowser->openFile(path, type, sha))
             target = resourceBrowser;
         if (target)
             showToolWindow(target);
@@ -341,7 +337,8 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     };
     connect(&explorer, &QTreeWidget::itemDoubleClicked, this, [this, wadBrowser](QTreeWidgetItem* item) {
         if (item->text(0) == "WAD" && !item->text(1).isEmpty()) {
-            showToolWindow(wadBrowser);
+            resourceBrowser->showWad();
+            showToolWindow(resourceBrowser);
             wadBrowser->openWads({item->text(1)});
         }
         if (item->text(0) == "MAP" && !item->text(1).isEmpty())
@@ -355,18 +352,17 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         addToolWindow(content, title);
         return content;
     };
-    auto* compiler = page("compilerStudio", uiText("编译工作台"));
-    auto* compilerLayout = new QVBoxLayout(compiler);
-    auto* source = formSection(*compilerLayout, uiText("编译输入"));
+    auto* historyPage = page("buildHistory", uiText("编译历史"));
+    auto* historyLayout = new QVBoxLayout(historyPage);
+    auto* compiler = new QWidget;
+    compiler->setObjectName("historyBuildOptions");
+    auto* compilerLayout = new QGridLayout(compiler);
+    compilerLayout->setContentsMargins(0, 0, 0, 0);
     auto* projectAssets = new QPushButton(uiText("查看工程资源…"));
     projectAssets->setObjectName("projectAssets");
     connect(projectAssets, &QPushButton::clicked, this, [this] {
-        auto context = project;
-        if (studio.draft() && QFileInfo(studio.draft()->sourcePath()) == QFileInfo(project.map))
-            for (const auto& wad : editorWads)
-                if (!context.wads.contains(wad, Qt::CaseInsensitive)) context.wads.append(wad);
-        assetsPanel->setContext(context);
-        showToolWindow(assetsPanel);
+        selectAssetScope(true);
+        showAssetIndex();
     });
     stage.addItem("CSG → BSP → VIS → RAD");
     stage.addItems(stageNames);
@@ -377,17 +373,18 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     userPreferences::remember(stage, "compiler/workbench/stage", true);
     userPreferences::remember(mode, "compiler/workbench/outputMode", true);
     buildInput.addItems(
-        {uiText("磁盘上的工程 MAP"), uiText("实体工作台的当前草稿"), uiText("编译历史中选中的快照")});
+        {uiText("磁盘上的工程 MAP"), uiText("当前工程草稿"), uiText("编译历史中选中的快照")});
     buildInput.setObjectName("buildInput");
     userPreferences::remember(buildInput, "compiler/workbench/input", true);
-    source->addRow(uiText("MAP 来源"), &buildInput);
+    compilerLayout->addWidget(new QLabel(uiText("MAP 来源")), 0, 0);
+    compilerLayout->addWidget(&buildInput, 0, 1);
+    compilerLayout->addWidget(new QLabel(uiText("编译阶段")), 0, 2);
+    compilerLayout->addWidget(&stage, 0, 3);
     seedDir.setPlaceholderText(uiText("仅单独运行 BSP、VIS 或 RAD 时使用"));
-    source->addRow(uiText("前置编译目录"), picker(seedDir, compiler, true));
-    source->addRow(projectAssets);
-    source->setAlignment(projectAssets, Qt::AlignLeft);
-    auto* options = formSection(*compilerLayout, uiText("编译参数"));
-    options->addRow(uiText("编译阶段"), &stage);
-    options->addRow(uiText("输出类型"), &mode);
+    compilerLayout->addWidget(new QLabel(uiText("前置编译目录")), 1, 0);
+    compilerLayout->addWidget(picker(seedDir, compiler, true), 1, 1, 1, 3);
+    compilerLayout->addWidget(new QLabel(uiText("输出类型")), 2, 0);
+    compilerLayout->addWidget(&mode, 2, 1);
     auto* limits = new QWidget;
     auto* limitRow = new QHBoxLayout(limits);
     limitRow->setContentsMargins(0, 0, 0, 0);
@@ -407,23 +404,41 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     limitRow->addWidget(timeoutLabel);
     limitRow->addWidget(&timeout);
     limitRow->addStretch();
-    options->addRow(limits);
+    compilerLayout->addWidget(limits, 2, 2, 1, 2);
     visQuality.setObjectName("visQuality");
     extraRad.setObjectName("extraRad");
     visQuality.addItem(uiText("正常"), "normal");
     visQuality.addItem(uiText("快速"), "fast");
     visQuality.addItem(uiText("完整"), "full");
-    options->addRow(uiText("VIS 可见性"), &visQuality);
-    options->addRow(&extraRad);
+    compilerLayout->addWidget(new QLabel(uiText("VIS 可见性")), 3, 0);
+    compilerLayout->addWidget(&visQuality, 3, 1);
+    compilerLayout->addWidget(&extraRad, 3, 2, 1, 2);
     auto* buildActions = new QHBoxLayout;
-    compilerLayout->addLayout(buildActions);
+    auto* inputs = new QPushButton(uiText("编译输入"));
+    inputs->setObjectName("toggleBuildInputs");
+    inputs->setCheckable(true);
+    compiler->hide();
+    connect(inputs, &QPushButton::toggled, compiler, &QWidget::setVisible);
+    buildActions->addWidget(inputs);
+    buildActions->addWidget(projectAssets);
+    connect(inputs, &QPushButton::toggled, &run, &QWidget::setVisible);
+    run.hide();
     buildActions->addWidget(&run);
     buildActions->addWidget(&stop);
     status.setTextFormat(Qt::PlainText);
     status.setWordWrap(true);
     buildActions->addWidget(&status, 1);
-    auto* diagnostics = new QGroupBox(uiText("编译诊断"));
-    compilerLayout->addWidget(diagnostics, 1);
+    auto* reports = page("qaReport", uiText("检查报告"));
+    auto* reportLayout = new QVBoxLayout(reports);
+    reportTabs = new QTabWidget;
+    reportTabs->setObjectName("reportTabs");
+    reportLayout->addWidget(reportTabs);
+    auto* summary = new QWidget;
+    auto* diagnostics = new QWidget;
+    auto* data = new QWidget;
+    reportTabs->addTab(summary, uiText("检查报告"));
+    reportTabs->addTab(diagnostics, uiText("编译诊断"));
+    reportTabs->addTab(data, uiText("BSP 数据"));
     auto* diagnosticsLayout = new QVBoxLayout(diagnostics);
     auto* issuePage = new QSpinBox;
     issuePage->setObjectName("issuePage");
@@ -437,69 +452,34 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     });
     issues.setAlternatingRowColors(true);
     issues.setObjectName("issues");
-    auto* inspector = page("bspInspector", uiText("BSP 检查器"));
-    auto* iv = new QVBoxLayout(inspector);
+    auto* iv = new QVBoxLayout(data);
     auto* bspActions = new QHBoxLayout;
-    iv->addLayout(bspActions);
+    reportLayout->insertLayout(0, bspActions);
+    loadBsp.setObjectName("inspectBspFile");
     bspActions->addWidget(&loadBsp);
+    auto* viewBsp = new QPushButton(uiText("浏览 BSP…"));
+    viewBsp->setObjectName("viewReportBsp");
+    bspActions->addWidget(viewBsp);
+    connect(viewBsp, &QPushButton::clicked, this, [this] {
+        if (!reportBspPath.isEmpty()) openBspIfSelected(this, reportBspPath);
+    });
     bspActions->addWidget(&openEntities);
     auto* bspAssets = new QPushButton(uiText("查看 BSP 资源…"));
+    bspAssets->setObjectName("reportBspAssets");
+    bspAssets->setEnabled(false);
+    viewBsp->setEnabled(false);
     bspActions->addWidget(bspAssets);
     bspActions->addStretch();
-    auto* previewGroup = new QGroupBox(uiText("三维预览"));
-    auto* previewLayout = new QVBoxLayout(previewGroup);
-    iv->addWidget(previewGroup);
-    auto* previewRow = new QGridLayout;
-    previewLayout->addLayout(previewRow);
-    auto* showViewer = new QPushButton(uiText("打开或重载三维预览"), inspector);
-    auto* reconnect = new QPushButton(uiText("重新连接预览器"), inspector);
-    auto* closePreview = new QPushButton(uiText("关闭预览场景"), inspector);
-    auto* chooseWads = new QPushButton(uiText("选择预览用 WAD…"), inspector);
-    previewRow->addWidget(showViewer, 0, 0);
-    previewRow->addWidget(chooseWads, 0, 1);
-    previewRow->addWidget(reconnect, 1, 0);
-    previewRow->addWidget(closePreview, 1, 1);
-    previewRow->setColumnStretch(2, 1);
-    showViewer->setObjectName("open3DPreview");
-    closePreview->setObjectName("close3DPreview");
-    previewStatus.setObjectName("previewStatus");
-    connect(chooseWads, &QPushButton::clicked, this, [this] {
-        auto paths = QFileDialog::getOpenFileNames(this, uiText("选择本次预览使用的 WAD"), project.root, "WAD3 (*.wad)");
-        if (!paths.isEmpty()) {
-            previewWads = paths;
-            previewStatus.setText(uiText("请重新加载预览以使用 ") + paths.join(", "));
-        }
-    });
-    previewStatus.setWordWrap(true);
-    previewLayout->addWidget(&previewStatus);
-    preview.status = [this](QString text) { previewStatus.setText(text); };
-    connect(showViewer, &QPushButton::clicked, this, [this] {
-        auto path = previewPath;
-        if (!QFileInfo(path).isFile())
-            path = QFileDialog::getOpenFileName(this, uiText("选择要预览的 BSP"), project.root, "GoldSrc BSP (*.bsp)");
-        if (path.isEmpty()) return;
-        auto result = preview.open(path, previewWads);
-        if (!result) { alert(this,result.error()); return; }
-        if (!preview.processId()) {
-            auto start = preview.launch(previewExe.text());
-            if (!start) alert(this,start.error());
-        }
-    });
-    connect(reconnect, &QPushButton::clicked, this, [this] {
-        auto result = preview.launch(previewExe.text());
-        if (!result) previewStatus.setText(result.error().message);
-    });
-    connect(closePreview, &QPushButton::clicked, this, [this] { preview.closeScene(); });
     inspected.setTextInteractionFlags(Qt::TextSelectableByMouse);
     inspected.setWordWrap(true);
-    iv->addWidget(&inspected);
+    reportLayout->insertWidget(1, &inspected);
     resourceSummary.setWordWrap(true);
     resourceSummary.hide();
     iv->addWidget(&resourceSummary);
     connect(bspAssets, &QPushButton::clicked, this, [this] {
-        if (previewPath.isEmpty())
+        if (reportBspPath.isEmpty())
             return;
-        QFileInfo info(previewPath);
+        QFileInfo info(reportBspPath);
         if (info.fileName() == "level.bsp" &&
             QFileInfo::exists(info.dir().filePath("snapshot/snapshot.json"))) {
             openBuildAssets(info.absolutePath());
@@ -509,13 +489,13 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         if (QFileInfo(project.bsp) != info) {
             p.map.clear();
             p.rad.clear();
+            p.wads.clear();
         }
-        p.bsp = previewPath;
-        p.wads = previewWads;
+        p.bsp = reportBspPath;
         if (p.root.isEmpty())
             p.root = info.absolutePath();
         assetsPanel->setContext(p);
-        showToolWindow(assetsPanel);
+        showAssetIndex();
     });
     openEntities.setObjectName("openEntities");
     openEntities.setEnabled(false);
@@ -524,15 +504,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         browser.raise();
     });
     iv->addWidget(&lumps, 1);
-    lumps.setObjectName("lumps");
-    lumps.verticalHeader()->hide();
-    lumps.setAlternatingRowColors(true);
-    lumps.setColumnCount(4);
-    lumps.setHorizontalHeaderLabels({uiText("数据块"), uiText("偏移量"), uiText("字节数"), uiText("记录数")});
-    lumps.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    lumps.setEditTriggers(QAbstractItemView::NoEditTriggers);
-    auto* historyPage = page("buildHistory", uiText("编译历史"));
-    auto* historyLayout = new QVBoxLayout(historyPage);
+    initBspTable(lumps, "lumps");
     auto* historySplit = new QSplitter(Qt::Vertical);
     historyLayout->addWidget(historySplit, 1);
     historySplit->addWidget(&history);
@@ -633,8 +605,9 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     connect(&frozenMap, &QPushButton::clicked, this, &Window::viewFrozenMap);
     historyDetails();
     history.setObjectName("history");
-    auto* reports = page("qaReport", uiText("检查报告"));
-    auto* rv = new QVBoxLayout(reports);
+    historyLayout->addLayout(buildActions);
+    historyLayout->addWidget(compiler);
+    auto* rv = new QVBoxLayout(summary);
     auto* reportActions = new QHBoxLayout;
     rv->addLayout(reportActions);
     exportQa.setObjectName("exportQa");
@@ -663,9 +636,11 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     qa.setObjectName("qaReportBody");
     qa.setPlaceholderText(uiText("打开 BSP 或运行编译后，可在这里查看检查结果。"));
     rv->addWidget(&qa);
-    auto* config = page("toolDetection", uiText("编译工具检测"));
-    auto* configLayout = new QVBoxLayout(config);
-    auto* cv = formSection(*configLayout, uiText("主编译器"));
+    // Persistent settings shared by the editor, history and the temporary F2 form.
+    auto* stored = new QWidget(this);
+    stored->hide();
+    family.setParent(stored);
+    toolDir.setParent(stored);
     auto familyLabels = familyNames;
     familyLabels[int(Family::Mock)] = uiText("合成测试编译器");
     familyLabels[int(Family::UnifiedHLTools)] = uiText("HLTools（统一命令行）");
@@ -673,21 +648,9 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     for (int i = 0; i < familyNames.size(); ++i) family.setItemData(i, familyNames[i]);
     family.setObjectName("family");
     toolDir.setObjectName("toolDir");
-    cv->addRow(uiText("编译器工具组"), &family);
-    previewExe.setText(settings.value("godotExecutable", qEnvironmentVariable("GAMS_GODOT_EXECUTABLE",
-        QString::fromUtf8(GAMS_DEFAULT_GODOT))).toString());
-    connect(&previewExe, &QLineEdit::textChanged, this, [this](const QString& path) {
-        settings.setValue("godotExecutable",path);
-    });
-    cv->addRow(uiText("编译器目录"), picker(toolDir, config, true));
-    auto* advanced = new QPushButton(uiText("高级工具组设置…"), config);
-    advanced->setCheckable(true);
-    configLayout->addWidget(advanced);
-    auto* overrides = formSection(*configLayout, uiText("编译器工具组"));
-    advanced->setObjectName("detectionAdvancedSettings");
-    overrides->parentWidget()->hide();
-    connect(advanced, &QPushButton::toggled, overrides->parentWidget(), &QWidget::setVisible);
     auto stageOverride = [&](QString stageName, QComboBox& choice, QLineEdit& dir) {
+        choice.setParent(stored);
+        dir.setParent(stored);
         choice.addItem(uiText("跟随主工具组"));
         choice.addItems(familyLabels);
         choice.setItemData(0, "inherit");
@@ -697,13 +660,8 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         const auto key = "editor/compiler/" + stageName;
         choice.setCurrentIndex(qBound(0,settings.value(key+"/family",0).toInt(),int(familyNames.size())));
         dir.setText(settings.value(key+"/directory").toString());
-        overrides->addRow(stageName + uiText(" 工具组"), &choice);
-        auto* pathPicker=picker(dir,config,true);
-        overrides->addRow(stageName + uiText(" 目录"), pathPicker);
-        pathPicker->setEnabled(choice.currentIndex()>0);
-        connect(&choice, &QComboBox::currentIndexChanged, this, [this, key, pathPicker, stageName](int index) {
+        connect(&choice, &QComboBox::currentIndexChanged, this, [this, key, stageName](int index) {
             settings.setValue(key + "/family", index);
-            pathPicker->setEnabled(index > 0);
             auto programs = settings.value("editor/compiler/programs").toMap();
             if (programs.remove(stageName)) settings.setValue("editor/compiler/programs", programs);
         });
@@ -713,20 +671,8 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     };
     for (int i = 0; i < stageNames.size(); ++i)
         stageOverride(stageNames[i], stageFamilies[i], stageDirectories[i]);
-    auto* previewForm = formSection(*configLayout, uiText("三维预览程序"));
-    previewForm->addRow(uiText("Godot 4 可执行文件"), picker(previewExe, config, false, uiText("可执行文件 (*.exe);;所有文件 (*)")));
-    toolInfo.setReadOnly(true);
-    toolInfo.setObjectName("toolInfo");
-    toolInfo.setAccessibleName(uiText("检测结果"));
-    auto* detection = new QGroupBox(uiText("检测结果"));
-    configLayout->addWidget(detection, 1);
-    auto* detectionLayout = new QVBoxLayout(detection);
-    detectionLayout->addWidget(&detect, 0, Qt::AlignLeft);
-    detectionLayout->addWidget(&toolInfo, 1);
-    addToolWindow(&console, uiText("编译日志"));
     addToolWindow(resourceBrowser, uiText("资源浏览器"));
-    addToolWindow(wadBrowser, uiText("WAD 浏览器"));
-    addToolWindow(assetsPanel, uiText("资源管理器"));
+    resourceBrowser->setPages(assetsPanel, &explorer, wadBrowser);
     console.setReadOnly(true);
     console.setPlaceholderText(uiText("编译开始后，命令和输出会显示在这里。"));
     console.setLineWrapMode(QPlainTextEdit::NoWrap);
@@ -744,13 +690,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     const auto savedVis = settings.value("visQuality", settings.value("fullVis", false).toBool() ? "full" : "normal");
     visQuality.setCurrentIndex(qMax(0, visQuality.findData(savedVis)));
     extraRad.setChecked(settings.value("extraRad", false).toBool());
-    auto refresh = [this] {
-        const auto bundled = bundledCompilerDirectory(Family(family.currentIndex()),
-            ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
-        toolInfo.setPlainText(toolDir.text().isEmpty() && stagePaths("editor/compiler/programs").isEmpty() && bundled.isEmpty()
-                                  ? uiText("尚未配置编译器。") : uiText("尚未检测，请点击「检测编译器」。"));
-    };
-    connect(&family, &QComboBox::currentIndexChanged, this, [this, refresh](int index) {
+    connect(&family, &QComboBox::currentIndexChanged, this, [this](int index) {
         settings.setValue("family", index);
         settings.remove("editor/compiler/architecture");
         auto programs = settings.value("editor/compiler/programs").toMap();
@@ -758,14 +698,11 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             if (!stageFamilies[i].currentIndex()) programs.remove(stageNames[i]);
         settings.setValue("editor/compiler/programs", programs);
         refreshCompilerResources();
-        refresh();
     });
-    connect(&toolDir, &QLineEdit::textChanged, this, [this, refresh](const QString& path) {
+    connect(&toolDir, &QLineEdit::textChanged, this, [this](const QString& path) {
         settings.setValue("toolDir", path);
         refreshCompilerResources();
-        refresh();
     });
-    refresh();
     connect(&threads, &QSpinBox::valueChanged, this, [this](int n) { settings.setValue("threads", n); });
     connect(&timeout, &QSpinBox::valueChanged, this, [this](int n) { settings.setValue("timeout", n); });
     connect(&visQuality, &QComboBox::currentIndexChanged, this, [this]() { settings.setValue("visQuality", visQuality.currentData()); });
@@ -775,7 +712,6 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         if (adapter)
             adapter->cancel();
     });
-    connect(&detect, &QPushButton::clicked, this, &Window::probe);
     connect(&loadBsp, &QPushButton::clicked, this, [this] {
         auto p = QFileDialog::getOpenFileName(this, uiText("选择要检查的 BSP"), project.root, "GoldSrc BSP (*.bsp)");
         if (!p.isEmpty())
@@ -819,7 +755,9 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
             statusBar()->showMessage(uiText("无法读取 build.log 第 %1 行。").arg(pos), 8000);
             return;
         }
-        showToolWindow(&console);
+        compileMessages->show();
+        compileMessages->raise();
+        console.setFocus();
         QTextCursor cursor(block);
         cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
         console.setTextCursor(cursor);
@@ -841,12 +779,14 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
         }
         status.setText(v.status);
         statusBar()->showMessage(v.kind == "build" && !v.details.isEmpty() ? v.details : v.status + " " + v.path);
-        if (v.kind == "probe")
-            toolInfo.setPlainText(v.details);
-        else {
+        if (v.kind != "probe") {
+            reportBspPath = v.kind == "build" ? QDir(v.path).filePath("level.bsp") : v.path;
             applyReport(v.report);
             inspected.setText(v.path);
-            previewPath = v.kind == "build" ? QDir(v.path).filePath("level.bsp") : v.path;
+            if (v.kind == "inspect") {
+                reportTabs->setCurrentIndex(0);
+                showToolWindow(reportTabs);
+            }
             if (v.kind == "build" && v.historyGeneration == historyGeneration)
                 updateHistory(v.history);
         }
@@ -884,14 +824,8 @@ void Window::setBusy(bool value) {
     if (value) rerunHistory.setEnabled(false);
     else if (history.selectedItems().size() == 1) historyDetails();
     for (auto* w : QList<QWidget*>{&stage, &mode, &threads, &visQuality, &extraRad, &timeout, &family, &toolDir,
-                                   &seedDir, &detect, &loadBsp, &history, &buildInput})
+                                   &seedDir, &loadBsp, &history, &buildInput})
         w->setEnabled(!value);
-    if (auto* advanced = findChild<QPushButton*>("detectionAdvancedSettings")) {
-        advanced->setEnabled(!value);
-        stageFamilies.front().parentWidget()->setEnabled(!value);
-    }
-    if (toolDir.parentWidget())
-        toolDir.parentWidget()->setEnabled(!value);
     if (seedDir.parentWidget())
         seedDir.parentWidget()->setEnabled(!value);
     openAction->setEnabled(!value);
@@ -1030,10 +964,8 @@ void Window::bindProject(const Project& input, const QString& path) {
     liveMapHash.clear();
     historyLog::clear(console);
     syncEditorWads(true);
-    assetsPanel->setContext(project);
-    preview.closeScene();
-    previewPath = project.bsp;
-    previewWads = project.wads;
+    selectAssetScope(true);
+    reportBspPath = project.bsp;
     buildInput.setCurrentIndex(userPreferences::index("compiler/workbench/input", buildInput.count(), 0));
     explorer.clear();
     auto row = [&](QString type, QString val) { new QTreeWidgetItem(&explorer, {type, val}); };
@@ -1068,43 +1000,31 @@ QMap<Stage, StageBackend> Window::selectedStageBackends() const {
     }
     return result;
 }
-void Window::probe() {
-    if (busy_)
-        return;
-    const QString dir = toolDir.text();
-    adapter = adapterFor(Family(family.currentIndex()));
-    adapter->architecture = ToolArchitecture(settings.value("editor/compiler/architecture").toInt());
+void Window::probeCompilers(Family selectedFamily, ToolArchitecture arch, const QString& dir,
+                            const QMap<Stage, StageBackend>& backends, const QMap<Stage, QString>& programs) {
+    if (busy_) return;
+    adapter = adapterFor(selectedFamily);
+    adapter->architecture = arch;
     auto a = adapter;
-    const auto backends = selectedStageBackends();
-    const auto programs = stagePaths("editor/compiler/programs");
     launch([dir, a, backends, programs] {
-        QTemporaryDir work;
         QStringList lines;
-        bool ok = work.isValid();
-        if (ok)
-            for (int i = 0; i < 4; ++i) {
-                const auto backend = backends.constFind(Stage(i));
-                auto selected = a;
-                auto directory = dir;
-                if (backend != backends.cend()) {
-                    selected = adapterFor(backend->family);
-                    selected->shareCancellation(*a);
-                    directory = backend->directory;
-                }
-                auto p = selected->detect(Stage(i), directory, work.path(), programs.value(Stage(i)));
-                ok &= bool(p);
-                if (p)
-                    lines << stageNames[i] + "  " + p.value().version + "\n" + p.value().program + "\n" +
-                                 p.value().flags.join(' ') +
-                                 (p.value().rejected.isEmpty()
-                                      ? QString()
-                                      : uiText("\n不支持的参数：") + p.value().rejected.join(' ')) +
-                                 "\n";
-                else
-                    lines << stageNames[i] + "  " + p.error().message + "  " + p.error().location;
-                if (a->isCancelled())
-                    break;
+        bool ok = true;
+        const auto error = probeCompilerStages(*a, dir, [&](Stage stage, const Result<Probe>& probe) -> std::optional<Error> {
+            const auto& name = stageNames.at(int(stage));
+            if (probe) {
+                const auto& info = probe.value();
+                lines << name + "  " + info.version + "\n" + info.program + "\n" + info.flags.join(' ') +
+                         (info.rejected.isEmpty() ? QString() : uiText("\n不支持的参数：") + info.rejected.join(' ')) + "\n";
+            } else {
+                ok = false;
+                lines << name + "  " + probe.error().message + "  " + probe.error().location;
             }
+            return {};
+        }, backends, programs);
+        if (error) {
+            ok = false;
+            lines << error->message;
+        }
         return JobView{
             "probe", ok ? uiText("已检测到四个编译阶段") : uiText("编译器检测未完成"), dir, lines.join('\n'), {}};
     });
@@ -1123,7 +1043,7 @@ void Window::compile() {
     if (buildInput.currentIndex() == 1) {
         const auto& draft = studio.draft();
         if (!draft || QFileInfo(draft->sourcePath()) != QFileInfo(project.map)) {
-            status.setText(uiText("请先在实体工作台打开本工程的 MAP 草稿。"));
+            status.setText(uiText("请先打开本工程的 MAP 草稿。"));
             return;
         }
         req.draft = BuildMapRevision::capture(*draft);
@@ -1143,9 +1063,11 @@ void Window::compile() {
     else if (stage.currentIndex())
         req.single = Stage(stage.currentIndex() - 1);
     startBuild(std::move(req));
+    compileMessages->show();
 }
 void Window::startBuild(BuildRequest req, std::optional<GamePlaytest> playtest) {
     req.packageForPlaytest = playtest.has_value();
+    if (req.snapshotBuild.isEmpty()) req.skyDirectories = skyDirectories(req.project.map);
     req.smallBrushVolume = settings.value("editor/build/smallBrushVolume", defaultSmallBrushVolume).toDouble();
     req.embedTextures = settings.value("editor/build/embedTextures", true).toBool();
     req.repairCarvedSurfaces = settings.value("editor/build/repairCarvedSurfaces", false).toBool();
@@ -1189,9 +1111,12 @@ void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<Game
     liveMapHash = req.draft && req.snapshotBuild.isEmpty() && !req.map2Curve
                       ? req.draft->map.sha256() : QString();
     historyLog::clear(console);
+    reportBspPath.clear();
+    inspected.clear();
     applyReport({});
     pendingLogPath.clear();
-    launch([this, req, a, playtest, cached = historyRows, generation = ++historyGeneration] {
+    const auto mod = gamePath(settings.value("editor/game/resources").toMap(), "modDir");
+    launch([this, req, a, playtest, mod, cached = historyRows, generation = ++historyGeneration] {
         auto log = [this](const QString& s) {
             QMutexLocker lock(&logMutex);
             pendingLog.append(s);
@@ -1211,6 +1136,11 @@ void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<Game
             const auto started = playtest->start(r, [a] { return a->isCancelled(); });
             message = started ? uiText("已请求游戏加载地图 %1").arg(started.value())
                               : uiText("编译成功，游戏测试启动失败：%1").arg(started.error().message + " " + started.error().location);
+        } else if (!playtest && r.status == "succeeded" && !r.customSky.isEmpty() &&
+                   !r.packageFiles.isEmpty() && !a->isCancelled()) {
+            const auto copied = copyCustomSky(r, mod, [a] { return a->isCancelled(); });
+            message = copied ? uiText("天空盒已就绪：%1").arg(QDir::toNativeSeparators(copied.value()))
+                             : uiText("编译成功，天空盒未复制：%1").arg(copied.error().message + " " + copied.error().location);
         }
         return JobView{"build", r.status, r.directory, message, r.report,
                        readBuildHistory(req.project.root, cached), generation};
@@ -1279,16 +1209,11 @@ void Window::applyReport(const Report& rep) {
     const auto digest = graph.value("bsp_sha256").toString();
     const auto count = graph.value("records").toArray().size();
     openEntities.setEnabled(!digest.isEmpty() && count > 0);
-    lumps.setRowCount(0);
     refreshReportLabels();
-    for (auto v : rep.stats["lumps"].toArray()) {
-        auto obj = v.toObject();
-        int idx = lumps.rowCount();
-        lumps.insertRow(idx);
-        int col = 0;
-        for (auto key : {"name", "offset", "bytes", "records"})
-            lumps.setItem(idx, col++, new QTableWidgetItem(obj[key].toVariant().toString()));
-    }
+    fillBspTable(lumps, rep.stats["lumps"].toArray());
+    const bool available = QFileInfo(reportBspPath).isFile();
+    findChild<QPushButton*>("viewReportBsp")->setEnabled(available);
+    findChild<QPushButton*>("reportBspAssets")->setEnabled(available);
     exportQa.setEnabled(!busy_ && !rep.items.isEmpty());
 }
 void Window::loadProjectHistory() {
@@ -1434,7 +1359,7 @@ void Window::restoreHistorySettings(bool rerun) {
         launchBuild(std::move(replay), historical.family);
         return;
     }
-    statusBar()->showMessage(uiText("已恢复编译设置。按 F9 编译当前草稿，或在编译工作台选择输入后开始。"));
+    statusBar()->showMessage(uiText("已恢复编译设置。按 F9 编译当前草稿，或在编译历史中选择编译输入。"));
 }
 void Window::historyDetails() {
     const auto selected = history.selectedItems();
@@ -1541,7 +1466,7 @@ void Window::historyDetails() {
             restoreSettings.setEnabled(!busy_ && bool(restore));
             rerunHistory.setEnabled(!busy_ && bool(restore) && !m["snapshot_id"].toString().isEmpty() &&
                                     QFileInfo(path + "/snapshot/snapshot.json").isFile());
-            restoreSettings.setToolTip(restore ? uiText("将记录的设置用于下次 F9 或工作台编译。") : restore.error().message);
+            restoreSettings.setToolTip(restore ? uiText("将记录的设置用于下次编译。") : restore.error().message);
         }
         builds.append(values);
     }
@@ -1565,10 +1490,27 @@ void Window::historyDetails() {
     provenance.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
     provenance.horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
 }
+void Window::selectAssetScope(bool entireProject) {
+    const bool hasProject = !project.root.isEmpty();
+    const bool hasMap = studio.draft().has_value();
+    if (!hasMap || !hasProject) entireProject = hasProject;
+    auto context = entireProject ? project : editorAssetProject();
+    if (!entireProject) {
+        context.assetRoots = editorAssetRoots;
+    } else if (hasMap && QFileInfo(studio.draft()->sourcePath()) == QFileInfo(project.map)) {
+        for (const auto& wad : editorWads)
+            if (!context.wads.contains(wad, Qt::CaseInsensitive)) context.wads.append(wad);
+    }
+    assetsPanel->setLiveContext(std::move(context), entireProject, hasMap && hasProject);
+}
+void Window::showAssetIndex() {
+    resourceBrowser->showIndex();
+    showToolWindow(resourceBrowser);
+}
 void Window::openBuildAssets(const QString& path) {
     // Keep the panel's generation check across verification and indexing.
     assetsPanel->setContext(project, QDir(path).dirName(), {}, path);
-    showToolWindow(assetsPanel);
+    showAssetIndex();
 }
 void Window::bindProblemLog(QPlainTextEdit& view, const QString& archive, QDialog* dialog) {
     view.setToolTip(uiText("双击含实体和固体编号或坐标的编译消息，可定位到地图。"));
@@ -1760,6 +1702,7 @@ void Window::showHistory() {
     const QString dir = history.currentItem()->data(Qt::UserRole).toString();
     const auto size = QFileInfo(dir + "/qa.json").size();
     const bool background = size > 1024 * 1024 && size <= reportLimitMiB * 1024 * 1024;
+    reportBspPath = QDir(dir).filePath("level.bsp");
     if (background) applyReport({});
     const auto generation = ++reportGeneration;
     auto display = [this, dir, generation](const Report& report) {
@@ -1785,6 +1728,7 @@ void Window::showHistory() {
     logArchive = dir;
     liveMapHash.clear();
     historyLog::load(console, dir + "/build.log");
-    showToolWindow(qa.parentWidget());
+    reportTabs->setCurrentIndex(0);
+    showToolWindow(reportTabs);
 }
 } // namespace gams

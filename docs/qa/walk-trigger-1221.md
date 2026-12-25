@@ -2,7 +2,7 @@
 
 ## 怎样试走
 
-用[本次测试版](../../build_qa/walk-trigger-1221/gams.exe)打开[固定合成工程](../../tests/fixtures/room/walk-trigger.gams)。工程引用[合成地图](../../tests/fixtures/room/walk-trigger.map)、[网格纹理](../../tests/fixtures/room/grid.wad)和[面板与警示纹理](../../tests/fixtures/wad/workshop.wad)。请保留这些文件的相对位置。
+用[本次测试版（已清理）](refine-1224.md#archive-walk-trigger-1221)打开[固定合成工程](../../tests/fixtures/room/walk-trigger.gams)。工程引用[合成地图](../../tests/fixtures/room/walk-trigger.map)、[网格纹理](../../tests/fixtures/room/grid.wad)和[面板与警示纹理](../../tests/fixtures/wad/workshop.wad)。请保留这些文件的相对位置。
 
 1. 按 F5 后暂时不按方向键。出生点位于购买区和推动区，玩家自动进入传送区，落地后面向[控制面板门](../../build_qa/walk-trigger-1221/route/gate.png)。
 2. 按住 W。走进一次性触发区后，门升起。继续前进，在[黄黑警示墙前](../../build_qa/walk-trigger-1221/route/clip.png)被不可见的 CLIP 挡住。按 Esc 退出。

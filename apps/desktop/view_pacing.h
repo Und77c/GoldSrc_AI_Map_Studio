@@ -127,6 +127,8 @@ class ViewPacing {
             period>=8 && period<=10 && remaining>renderMs+.5 && remaining<renderMs+2.25;
         return {ticks,tight};
     }
+    struct Refresh { double period{}, remaining{}; };
+    static Refresh desktopRefresh(QWindow* window);
     Schedule navigationDelay(QWindow* window);
 };
 } // namespace gams

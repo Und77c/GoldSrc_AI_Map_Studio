@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/assistant_questions.h"
 #include "apps/desktop/door_lesson.h"
 #include "apps/desktop/window.h"
@@ -323,10 +324,10 @@ TEST_F(AssistantFollowUp, BuildFollowUpUsesLatestResultAndRevision) {
 
 TEST_F(AssistantFollowUp, RechecksOriginalButtonWithoutChangingSelection) {
     ASSERT_TRUE(draft.addBox({0,0,0},{16,8,64},"DOOR"));
-    auto door = draft.convertBrush(0,0,"func_door");
+    auto door = gams::fixtures::bindBrush(draft, 0,0,"func_door");
     ASSERT_TRUE(door);
     ASSERT_TRUE(draft.addBox({32,0,0},{48,16,16},"BUTTON"));
-    auto button = draft.convertBrush(0,0,"func_button");
+    auto button = gams::fixtures::bindBrush(draft, 0,0,"func_button");
     ASSERT_TRUE(button);
     const int a = button.value().first, b = door.value().first;
     context.selected = a;

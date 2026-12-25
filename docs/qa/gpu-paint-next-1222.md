@@ -1,6 +1,6 @@
 # 大选区纹理与 Vulkan 专项实测
 
-2026-12-22，基于 `3c8c9b9` 和已有工作区修改。Windows x64、Ryzen 5 5600X、RTX 5070、MSVC 2022、Qt 6.8.1、Ninja Release、GAMS_QA_TRACE。保留[上一测试版](../../build_qa/paint-gpu-1222/gams.exe)，单独生成[本轮测试版](../../build_qa/gpu-paint-next-1222/gams.exe)。测试版 SHA-256 为 `1FAFB7D30BB64DE1CF2BEC6A260214BC26BD1B830E8123802A81EBE4458221DC`。
+2026-12-22，基于 `3c8c9b9` 和已有工作区修改。Windows x64、Ryzen 5 5600X、RTX 5070、MSVC 2022、Qt 6.8.1、Ninja Release、GAMS_QA_TRACE。保留[上一测试版（已清理）](refine-1224.md#archive-paint-gpu-1222)，单独生成[本轮测试版（已清理）](refine-1224.md#archive-gpu-paint-next-1222)。测试版 SHA-256 为 `1FAFB7D30BB64DE1CF2BEC6A260214BC26BD1B830E8123802A81EBE4458221DC`。
 
 ## 数据范围
 

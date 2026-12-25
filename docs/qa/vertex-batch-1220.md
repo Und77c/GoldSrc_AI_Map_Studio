@@ -78,7 +78,7 @@ Windows x64、MSVC 2022、Qt 6.8.1、GoogleTest 1.15.2、Ninja Release。实窗�
 - [相关 GoogleTest](../../build_qa/vertex-batch-1220/ui.log) 和 [XML](../../build_qa/vertex-batch-1220/ui.xml) 中 104 项通过，0 项失败，3 项按条件跳过，另有 5 项禁用。跳过项中的全图顶点压力和[固体拖动、微调、复制](../../build_qa/vertex-batch-1220/solid.log)已在提供合成网格后单独跑通，未使用外部岩壁地图。新增[重叠与批量回归](../../build_qa/vertex-batch-1220/added.log)也通过。
 - 单独检查 [100%](../../build_qa/vertex-batch-1220/local-1.log) 和 [200%](../../build_qa/vertex-batch-1220/local-2.log) 下局部边移动、重合后再次拖动取消和撤销。两档结果内容一致。
 - MAP 视口、F5 与 BSP 浏览的 Vulkan 相关用例通过，旧 OpenGL 选项未改变主视口渲染器。测试目录[未检出 OpenGL 模块](../../build_qa/vertex-batch-1220/modules.log)。[测试版启动检查](../../build_qa/vertex-batch-1220/smoke.log)退出码为 0。
-- [全量构建](../../build_qa/vertex-batch-1220/third-build.log)和[最终增量构建](../../build_qa/vertex-batch-1220/final-build.log)成功。[测试程序](../../build_qa/vertex-batch-1220/gams.exe)保留在独立工作区。
+- [全量构建](../../build_qa/vertex-batch-1220/third-build.log)和[最终增量构建](../../build_qa/vertex-batch-1220/final-build.log)成功。[测试程序（已清理）](refine-1224.md#archive-vertex-batch-1220)保留在独立工作区。
 
 ## 清理核验
 

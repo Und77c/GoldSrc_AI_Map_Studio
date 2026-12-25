@@ -66,7 +66,7 @@ Windows x64、MSVC 2022、Qt 6.8.1、GoogleTest 1.15.2、Ninja Release。实窗�
 
 - 10 组全选末步截图的文件哈希与上版一致，且每组与松开后的截图一致。见[逐图核对](../../build_qa/vertex-drop-1220/images.log)和 200% 松开后 [2D](../../build_qa/vertex-drop-1220/stress-drop-2-67-2D.png)、[3D](../../build_qa/vertex-drop-1220/stress-drop-2-67-3D.png)。远距离下相邻红点连成色块。
 - [回归日志](../../build_qa/vertex-drop-1220/ui.log)和 [XML](../../build_qa/vertex-drop-1220/ui.xml)中 105 项通过、0 项失败、3 项条件跳过，另有 5 项禁用。两项需要合成网格的跳过项已单独通过，包括上述顶点测试及[固体操作](../../build_qa/vertex-drop-1220/solid.log)。未使用外部岩壁地图。局部边拖动和撤销的 [100%](../../build_qa/vertex-drop-1220/local-1.log)、[200%](../../build_qa/vertex-drop-1220/local-2.log)均通过。
-- MAP、F5 与 BSP 浏览的 Vulkan 回归通过，旧 OpenGL 选项未改变主视口渲染器。测试目录[未检出 OpenGL 模块](../../build_qa/vertex-drop-1220/modules.log)。[初始构建](../../build_qa/vertex-drop-1220/build.log)、[最终构建](../../build_qa/vertex-drop-1220/final-build.log)及[测试版](../../build_qa/vertex-drop-1220/gams.exe)的[启动检查](../../build_qa/vertex-drop-1220/smoke.log)通过。
+- MAP、F5 与 BSP 浏览的 Vulkan 回归通过，旧 OpenGL 选项未改变主视口渲染器。测试目录[未检出 OpenGL 模块](../../build_qa/vertex-drop-1220/modules.log)。[初始构建](../../build_qa/vertex-drop-1220/build.log)、[最终构建](../../build_qa/vertex-drop-1220/final-build.log)及[测试版（已清理）](refine-1224.md#archive-vertex-drop-1220)的[启动检查](../../build_qa/vertex-drop-1220/smoke.log)通过。
 
 ## 限制
 

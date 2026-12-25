@@ -1,6 +1,6 @@
 # 空心房间的站立空间检查 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/hollow-fit-1221/gams.exe) · [空间不足](../../build_qa/hollow-fit-1221/fit.png) · [200% 缩放](../../build_qa/hollow-fit-1221/fit2.png) · [整片山体](../../build_qa/hollow-fit-1221/dialog.png) · [测试源码](../../tests/integration/brush_reshape.cpp)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-hollow-fit-1221) · [空间不足](../../build_qa/hollow-fit-1221/fit.png) · [200% 缩放](../../build_qa/hollow-fit-1221/fit2.png) · [整片山体](../../build_qa/hollow-fit-1221/dialog.png) · [测试源码](../../tests/integration/brush_reshape.cpp)
 
 ## 实测
 

@@ -1,6 +1,6 @@
 # 弯道和常用对象专项验证 · 2026-12-21
 
-[Windows x64 测试版](../../build_qa/curved-road-1221/gams.exe) · [对象库](../../build_qa/curved-road-1221/final/slope.png) · [右侧面板](../../build_qa/curved-road-1221/final/quick.png) · [通道](../../build_qa/curved-road-1221/final/tunnel.png) · [两倍缩放](../../build_qa/curved-road-1221/highdpi/quick.png)
+[Windows x64 测试版（已清理）](refine-1224.md#archive-curved-road-1221) · [对象库](../../build_qa/curved-road-1221/final/slope.png) · [右侧面板](../../build_qa/curved-road-1221/final/quick.png) · [通道](../../build_qa/curved-road-1221/final/tunnel.png) · [两倍缩放](../../build_qa/curved-road-1221/highdpi/quick.png)
 
 ## 验证范围
 

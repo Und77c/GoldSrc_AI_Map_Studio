@@ -14,7 +14,7 @@ const QByteArray source = "// PRIVATE_COMMENT\n{\"origin\" \"bad\" \"private\" \
 QJsonObject applyRepair(MapDraft& draft, bool local = false) {
     Broker broker(draft, {0});
     if (local)
-        broker.bindLocalProvider("http://127.0.0.1:1234/v1/chat/completions", "synthetic-model",
+        broker.bindModelProvider("http://127.0.0.1:1234/v1/chat/completions", "synthetic-model",
                                  QString(64, 'a'));
     const auto id =
         broker.sharedEvidence().value("findings").toArray()[0].toObject().value("findingId").toString();

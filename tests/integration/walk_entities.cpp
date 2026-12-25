@@ -1,3 +1,4 @@
+#include "tests/fixtures/brush_operations.h"
 #include "apps/desktop/walk_entities.h"
 #include "apps/desktop/editor_render.h"
 #include "apps/desktop/walk_gpu.h"
@@ -41,7 +42,7 @@ void room(MapDraft& d, const QString& activator, int& door, int& source, bool ro
             ASSERT_TRUE(d.addBox({-48, 22, 32}, {-40, 28, 48}, "SWITCH"));
         else
             ASSERT_TRUE(d.addBox({-52, -24, 0}, {-44, 24, 72}, "AAATRIGGER"));
-        auto control = d.convertBrush(0, 1, activator);
+        auto control = gams::fixtures::bindBrush(d, 0, 1, activator);
         ASSERT_TRUE(control);
         source = control.value().first;
     }
@@ -51,7 +52,7 @@ void room(MapDraft& d, const QString& activator, int& door, int& source, bool ro
 }
 // Loaded MAPs can contain brush classes outside the editor's quick-bind list.
 Result<int> addWalkZone(MapDraft& draft, const QString& classname) {
-    const auto owner = draft.convertBrush(0,1,"trigger_once");
+    const auto owner = gams::fixtures::bindBrush(draft, 0,1,"trigger_once");
     if (!owner) return owner.error();
     const int id = owner.value().first;
     const auto changed = draft.apply(draft.revision(),{{PairAction::Set,id,draft.pairId(id,0),"classname",classname}});
@@ -90,6 +91,7 @@ TEST(WalkEntities, ReenteringStaticWorldUsesCurrentCollisionAndToolFaces) {
     const auto floor = scene.brushes.constFirst();
     for (int i=0;i<128;++i) scene.brushes.append(floor);
     WalkEntities::WorldCache cache;
+    ASSERT_TRUE(cache.prepare(scene.brushes));
     auto cross = [&](bool solid) {
         WalkEntities world(draft,scene,{},WalkGame::CounterStrike,&cache);
         EXPECT_EQ(world.scene().brushes.isSharedWith(scene.brushes),solid);
@@ -102,6 +104,7 @@ TEST(WalkEntities, ReenteringStaticWorldUsesCurrentCollisionAndToolFaces) {
     cross(true);
     scene.brushes[1].faces[0].texture = "NOCLIP";
     cross(false);
+    EXPECT_FALSE(cache.prepare(scene.brushes));
     scene.brushes[1].faces[0].texture = "WALL";
     cross(true);
 }
@@ -755,7 +758,7 @@ TEST(WalkEntities, SmallStuckOffsetsRestoreWallSlideWithoutCrossingThinWalls) {
     }
     WalkerState player;
     QVector3D pos{4,0,36.03125f}, vel{2000,0,0};
-    scene.advanceWalker(player,pos,vel,{1,0,0},false,.01f);
+    movePlayer({scene}, player,pos,vel,{1,0,0},false,.01f);
     EXPECT_EQ(pos,QVector3D(4,0,36.03125f));
     EXPECT_TRUE(vel.isNull());
 }
@@ -767,11 +770,11 @@ TEST(WalkEntities, VelocityLimitPrecedesGroundFrictionAndInvalidAxesDoNotPoisonM
     for (auto game : {WalkGame::CounterStrike,WalkGame::HalfLife}) {
         WalkerState state{game};
         QVector3D pos{0,0,36.03125f}, vel{3000,0,0};
-        scene.advanceWalker(state,pos,vel,{},false,.01f);
+        movePlayer({scene}, state,pos,vel,{},false,.01f);
         EXPECT_NEAR(vel.x(),1920.f,.001f);
         EXPECT_NEAR(pos.x(),19.2f,.001f);
         vel = {float(qQNaN()),100,0};
-        scene.advanceWalker(state,pos,vel,{},false,.01f);
+        movePlayer({scene}, state,pos,vel,{},false,.01f);
         EXPECT_FLOAT_EQ(vel.x(),0.f);
         EXPECT_NEAR(vel.y(),96.f,.001f);
         EXPECT_NEAR(pos.y(),.96f,.001f);
@@ -862,7 +865,7 @@ TEST(WalkEntities, ReplaysCs16DllDryMovementAt100Hz) {
             ASSERT_EQ(row[1].toInt(), tick);
             const auto yaw = qDegreesToRadians(row[5].toFloat());
             const QVector3D forward{std::cos(yaw),std::sin(yaw),0}, right{forward.y(),-forward.x(),0};
-            scene.advanceWalker(state, pos, vel, forward * row[3].toFloat() + right * row[4].toFloat(),
+            movePlayer({scene}, state, pos, vel, forward * row[3].toFloat() + right * row[4].toFloat(),
                                 row[6].toInt(), .01f, false, 250, row[2].toInt(), row[7].toInt());
             auto vectorAt = [&](int i) { return QVector3D(row[i].toFloat(),row[i+1].toFloat(),row[i+2].toFloat()); };
             maxPos = std::max(maxPos, (pos - vectorAt(8)).length());
@@ -915,16 +918,16 @@ TEST(WalkEntities, HalfLifeRepeatsFullJumpsAndOnlyLimitsExcessiveTakeoffSpeed) {
     const auto floor = BrushScene::build(draft);
     WalkerState state{WalkGame::HalfLife};
     QVector3D pos{0,0,36.03125f}, velocity{500,0,0};
-    floor.advanceWalker(state, pos, velocity, {}, true, .01f);
+    movePlayer({floor}, state, pos, velocity, {}, true, .01f);
     const float jump = velocity.z();
     EXPECT_GT(jump, 250.f);
     EXPECT_FLOAT_EQ(velocity.x(), 500.f);
     EXPECT_FLOAT_EQ(state.staminaMs, 0.f);
     for (int i = 0; i < 100 && !state.grounded; ++i)
-        floor.advanceWalker(state, pos, velocity, {}, false, .01f);
+        movePlayer({floor}, state, pos, velocity, {}, false, .01f);
     ASSERT_TRUE(state.grounded);
     velocity.setX(600);
-    floor.advanceWalker(state, pos, velocity, {}, true, .01f);
+    movePlayer({floor}, state, pos, velocity, {}, true, .01f);
     EXPECT_FLOAT_EQ(velocity.z(), jump);
     EXPECT_NEAR(velocity.x(), 320.f * 1.7f * .65f, .02f);
 }
@@ -935,8 +938,8 @@ TEST(WalkEntities, CounterStrafeStopsSoonerThanReleasingTheKey) {
     WalkerState brake, coast;
     QVector3D a{0,0,36.03125f}, b = a, va{250,0,0}, vb = va;
     for (int i = 0; i < 8; ++i) {
-        floor.advanceWalker(brake, a, va, {-1,0,0}, false, .01f);
-        floor.advanceWalker(coast, b, vb, {}, false, .01f);
+        movePlayer({floor}, brake, a, va, {-1,0,0}, false, .01f);
+        movePlayer({floor}, coast, b, vb, {}, false, .01f);
         if (i == 0) {
             EXPECT_FLOAT_EQ(va.x(), 215);
             EXPECT_FLOAT_EQ(vb.x(), 240);
@@ -955,7 +958,7 @@ TEST(WalkEntities, WalksOverEighteenUnitStepButStopsAtNineteen) {
         WalkerState player;
         QVector3D pos{0,0,36.03125f}, vel;
         for (int i = 0; i < 65; ++i)
-            scene.advanceWalker(player, pos, vel, {1,0,0}, false, .01f);
+            movePlayer({scene}, player, pos, vel, {1,0,0}, false, .01f);
         if (height == 18) {
             EXPECT_GT(pos.x(), 100);
             EXPECT_NEAR(pos.z(), 54, .04);
@@ -985,7 +988,7 @@ TEST(WalkEntities, AirborneHullStopsAtThinWallAndSlidesAlongIt) {
     const auto scene = BrushScene::build(d);
     WalkerState player;
     QVector3D pos{-17,0,64}, vel{2000,150,0};
-    scene.advanceWalker(player, pos, vel, {}, false, .01f);
+    movePlayer({scene}, player, pos, vel, {}, false, .01f);
     EXPECT_NEAR(pos.x(), 4 - 16 - .03125f, .001f);
     EXPECT_NEAR(pos.y(), 1.5f, .001f);
     EXPECT_FLOAT_EQ(vel.x(), 0);
@@ -1007,7 +1010,7 @@ TEST(WalkEntities, FullStepAcrossThinWallsMatchesNearestIndividualContact) {
         }
         WalkerState player;
         QVector3D pos{0,0,64}, velocity{direction * 2000,100,0};
-        scene.advanceWalker(player, pos, velocity, {}, false, .05f);
+        movePlayer({scene}, player, pos, velocity, {}, false, .05f);
         EXPECT_NEAR(pos.x(), direction * (distance - 1.f/32), .001f);
         EXPECT_NEAR(pos.y(), 5.f, .001f);
         EXPECT_FLOAT_EQ(velocity.x(), 0.f);
@@ -1040,6 +1043,14 @@ TEST(WalkEntities, LargeSessionMatchesLinearSweepsAcrossThinWallsAndStanceChange
     for (float sign : {-1.f,1.f}) {
         WalkEntities world(draft,scene);
         ASSERT_EQ(world.scene().brushes.size(),scene.brushes.size());
+        for (float x : {-66.f,-15.f,0.f,25.f,25.01f,80.f,511.f})
+            for (float y : {0.f,512.f})
+                for (float z : {35.f,36.f,120.f}) {
+                    const QVector3D p{x,y,z};
+                    EXPECT_EQ(world.blocksSpawn(p),scene.blocksCamera(p));
+                }
+        EXPECT_FLOAT_EQ(world.initialFallLimit(37),-4112);
+        EXPECT_FLOAT_EQ(world.initialFallLimit(-1024),-5120);
         WalkerState state;
         QVector3D pos{0,0,64}, velocity{2000*sign,100,0};
         auto expected = pos, speed = velocity;
@@ -1048,7 +1059,7 @@ TEST(WalkEntities, LargeSessionMatchesLinearSweepsAcrossThinWallsAndStanceChange
             const QVector3D wish{(tick/30)%2 ? sign : -sign,0,0};
             const bool jump = tick==100, duck = tick>=32 && tick<90;
             const float dt = tick ? .01f : .05f;
-            scene.advanceWalker(state,expected,speed,wish,jump,dt,false,250,10,duck);
+            movePlayer({scene}, state,expected,speed,wish,jump,dt,false,250,10,duck);
             world.advance(pos,velocity,wish,jump,dt,false,250,10,duck);
             EXPECT_EQ(pos,expected);
             EXPECT_EQ(velocity,speed);
@@ -1108,7 +1119,7 @@ TEST(WalkEntities, DistantBrushesPreserveTheLocalWalkingRoute) {
         QList<QVector3D> positions;
         for (int tick = 0; tick < 1200; ++tick) {
             const bool forward = (tick / 32) % 2 == 0;
-            scene.advanceWalker(walker, pos, velocity, {forward ? 1.f : -1.f,0,0},
+            movePlayer({scene}, walker, pos, velocity, {forward ? 1.f : -1.f,0,0},
                                 tick % 96 == 0, .01f);
             positions.append(pos);
         }
@@ -1169,7 +1180,7 @@ TEST(WalkEntities, CrouchedWalkerPassesUnderRaisedTriggerUntilStanding) {
     int door = -1, button = -1;
     ASSERT_NO_FATAL_FAILURE(room(draft, "func_button", door, button));
     ASSERT_TRUE(draft.addBox({-80, -8, 40}, {-64, 8, 52}, "AAATRIGGER"));
-    const auto trigger = draft.convertBrush(0, 1, "trigger_once");
+    const auto trigger = gams::fixtures::bindBrush(draft, 0, 1, "trigger_once");
     ASSERT_TRUE(trigger);
     ASSERT_TRUE((DoorConnection{trigger.value().first, door}.apply(draft, draft.revision())));
     WalkEntities walk(draft, BrushScene::build(draft));
@@ -1278,7 +1289,7 @@ TEST(WalkEntities, ButtonTogglesNamedFlickerAndRestartRestoresInitiallyDark) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
     ASSERT_TRUE(draft.addBox({-96, -96, -16}, {96, 96, 0}, "FLOOR"));
     ASSERT_TRUE(draft.addBox({32, 0, 32}, {40, 12, 48}, "BUTTON"));
-    auto button = draft.convertBrush(0, 1, "func_button");
+    auto button = gams::fixtures::bindBrush(draft, 0, 1, "func_button");
     ASSERT_TRUE(button);
     ASSERT_TRUE(
         draft.apply(draft.revision(), {{PairAction::Append, button.value().first, 0, "target", "lamp"}}));
@@ -2274,14 +2285,14 @@ TEST(WalkEntities, TileShadowsMatchIndividualRaysAcrossAnOccluderEdge) {
     }
 }
 
-TEST(WalkEntities, FirstTurnShadowBatchesMatchIndividualFacesAcrossOpenings) {
+static void checkFirstTurnShadows(int count, bool switched=true) {
     MapDraft d(MapDocument::parse("{\"classname\" \"worldspawn\"}").value());
     ASSERT_TRUE(d.addBox({-240,-240,-16},{240,240,0},"FLOOR"));
     ASSERT_TRUE(d.addBox({-600,-320,64},{-12,320,80},"WALL"));
     ASSERT_TRUE(d.addBox({12,-320,64},{600,320,80},"WALL"));
-    for (int i=0; i<8; ++i)
+    for (int i=0; i<count; ++i)
         ASSERT_TRUE(d.createPoint(d.revision(),{{"classname","light"},
-            {"origin",QString("%1 0 160").arg(i*12-42)},{"targetname","lamps"}}));
+            {"origin",QString("%1 0 160").arg((i%8)*12-42)},{"targetname",switched ? "lamps" : ""}}));
     const auto small = BrushScene::build(d);
     auto large = small;
     // Distant solids enable the BVH. The reference checks all three brushes.
@@ -2323,10 +2334,20 @@ TEST(WalkEntities, FirstTurnShadowBatchesMatchIndividualFacesAcrossOpenings) {
             }
             EXPECT_EQ(requests[1].result.ambientOnly,pass==1);
             EXPECT_TRUE(requests[0].result.ambientOnly);
+            if (!switched) break;
             ASSERT_TRUE(batch.toggle("lamps"));
             ASSERT_TRUE(reference.toggle("lamps"));
         }
     }
+}
+
+TEST(WalkEntities, FirstTurnShadowBatchesMatchIndividualFacesAcrossOpenings) {
+    checkFirstTurnShadows(8);
+}
+
+TEST(WalkEntities, DenseFirstTurnShadowHintsMatchIndividualFacesAcrossOpenings) {
+    checkFirstTurnShadows(136);
+    checkFirstTurnShadows(137,false);
 }
 
 TEST(WalkEntities, BatchedShadowsMatchIndividualFacesAfterLightChanges) {
@@ -3314,11 +3335,11 @@ TEST(WalkEntities, ExplicitHingeHorizontalAxesAndReverseDirection) {
     for (int flags : {64, 128, 66, 130}) {
         MapDraft d(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n").value());
         ASSERT_TRUE(d.addBox({-4, 0, 0}, {4, 40, 60}, "PANEL"));
-        auto bound = d.convertBrush(0, 0, "func_door_rotating");
+        auto bound = gams::fixtures::bindBrush(d, 0, 0, "func_door_rotating");
         ASSERT_TRUE(bound);
         const int door = bound.value().first;
         ASSERT_TRUE(d.addBox({-50, -2, 32}, {-48, 2, 38}, "SWITCH"));
-        auto button = d.convertBrush(0, 0, "func_button");
+        auto button = gams::fixtures::bindBrush(d, 0, 0, "func_button");
         ASSERT_TRUE(button);
         ASSERT_TRUE((DoorConnection{button.value().first, door}.apply(d, d.revision())));
         ASSERT_TRUE(d.apply(d.revision(), {{PairAction::Append, door, 0, "origin", "0 0 60"},
@@ -3409,7 +3430,7 @@ TEST(WalkEntities, RelayQueuesEachPressAndResetsWithThePreview) {
 
 void addRotatingDoor(MapDraft& d, int x, int& leaf) {
     ASSERT_TRUE(d.addBox({double(x - 4), -40, 0}, {double(x + 4), 40, 88}, "LEAF"));
-    auto rotating = d.convertBrush(0, 1, "func_door_rotating");
+    auto rotating = gams::fixtures::bindBrush(d, 0, 1, "func_door_rotating");
     ASSERT_TRUE(rotating);
     leaf = rotating.value().first;
     ASSERT_TRUE(d.apply(d.revision(), {{PairAction::Append, leaf, 0, "origin", QString("%1 40 44").arg(x)}}));

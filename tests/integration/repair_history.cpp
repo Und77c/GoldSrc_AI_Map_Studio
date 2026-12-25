@@ -153,7 +153,9 @@ TEST(ExplanationDesktop, OfflineGuideAndEmptySelectionNeverClaimFullValidation) 
             mapBytes += '}';
         }
         MapDraft draft(MapDocument::parse(mapBytes).value());
-        ExplanationDialog dialog(draft, {0});
+        const auto report = inspector::inspect(draft, {0}, {});
+        ASSERT_TRUE(report);
+        ExplanationDialog dialog(draft, {0}, report.value());
         dialog.show();
         EXPECT_FALSE(dialog.findChild<QPushButton*>("explainGenerate"));
         const auto guide = dialog.findChild<QPlainTextEdit*>("explainGuide")->toPlainText();
@@ -161,6 +163,7 @@ TEST(ExplanationDesktop, OfflineGuideAndEmptySelectionNeverClaimFullValidation) 
         if (mode != 1) {
             EXPECT_TRUE(guide.contains("位置需要三个有效数字"));
             if (mode == 2) {
+                EXPECT_TRUE(dialog.findChild<QLabel*>("explainStatus")->text().contains("定位字段"));
                 ai::Broker bounded(draft, {0});
                 EXPECT_FALSE(bounded.valid());
             }

@@ -1,3 +1,4 @@
+#include "apps/desktop/walk_entities.h"
 #include "apps/desktop/brush_stamp.h"
 #include "apps/desktop/map_editor.h"
 #include "apps/desktop/window.h"
@@ -86,7 +87,7 @@ TEST(BrushStamp, WalkUpTheRotatedCopyInItsNewDirection) {
     WalkerState state;
     QVector3D velocity;
     for (int i = 0; i < 80 && eye.y() > 120; ++i)
-        scene.advanceWalker(state, eye, velocity, {0, -1, 0}, false, 0.01f);
+        movePlayer({scene}, state, eye, velocity, {0, -1, 0}, false, 0.01f);
     EXPECT_LT(eye.y(), 125);
     EXPECT_GT(eye.z(), *start + 40);
     EXPECT_FALSE(scene.blocksCamera(eye));

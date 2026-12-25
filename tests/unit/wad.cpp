@@ -1,6 +1,4 @@
-#include "core/bsp_core/scene.h"
 #include "core/wad_core/archive.h"
-#include "tests/fixtures/preview.h"
 #include <QCryptographicHash>
 #include <QFile>
 #include <QJsonArray>
@@ -296,7 +294,7 @@ TEST(Wad, BadMipIsIsolatedAndBoundedByItsOwnEntry) {
     EXPECT_EQ(duplicates.value()[0].name, duplicates.value()[1].name);
     EXPECT_TRUE(duplicates.value()[1].previewable());
 }
-TEST(Wad, BspStillResolvesFirstArchiveInConfiguredOrder) {
+TEST(Wad, ArchivesPreserveDifferentPixelsForIdenticalNames) {
     QTemporaryDir tmp;
     auto bytes = read(sample("sdk_tile.wad"));
     int table = number(bytes, 8), p = number(bytes, table);
@@ -308,14 +306,14 @@ TEST(Wad, BspStillResolvesFirstArchiveInConfiguredOrder) {
     ASSERT_TRUE(write(first, bytes));
     bytes[p + number(bytes, p + 24)] = char(93);
     ASSERT_TRUE(write(second, bytes));
-    auto bsp = fixture::bsp();
-    for (bool reverse : {false, true}) {
-        auto s = gams::importScene(bsp, reverse ? QStringList{second, first} : QStringList{first, second});
-        ASSERT_TRUE(s) << s.error().message.toStdString();
-        auto t = s.value()["textures"].toArray().first().toObject();
-        auto pixels = QByteArray::fromBase64(t["indices"].toString().toLatin1());
-        ASSERT_FALSE(pixels.isEmpty());
-        EXPECT_EQ(quint8(pixels[0]), reverse ? 93 : 23);
+    for (const auto& path : {first, second}) {
+        const auto archive = Archive::open(path);
+        ASSERT_TRUE(archive);
+        ASSERT_FALSE(archive.value().entries().isEmpty());
+        const auto& tile = archive.value().entries().first();
+        EXPECT_EQ(tile.name, "GRID");
+        EXPECT_EQ(quint8(archive.value().contents().at(tile.offset + number(bytes, p + 24))),
+                  path == second ? 93 : 23);
     }
 }
 } // namespace

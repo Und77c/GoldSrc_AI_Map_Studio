@@ -99,6 +99,34 @@ QString CompileOptions::selectedProfileName(const QSettings& settings, const QSt
     return saved.value(name).toStringList() == current ? name : QString();
 }
 
+void CompileOptions::addBuildLimits(QComboBox& outputMode, QSpinBox& threads, QSpinBox& timeout) {
+    auto* row = new QHBoxLayout;
+    auto* output = new QComboBox;
+    output->setObjectName("f9OutputMode");
+    for (int i = 0; i < outputMode.count(); ++i) output->addItem(outputMode.itemText(i));
+    output->setCurrentIndex(outputMode.currentIndex());
+    row->addWidget(output, 1);
+    auto addLimit = [&](QSpinBox& source, const QString& title, const char* id) {
+        auto* label = new QLabel(title);
+        auto* field = new QSpinBox;
+        field->setObjectName(id);
+        field->setRange(source.minimum(), source.maximum());
+        field->setSpecialValueText(source.specialValueText());
+        field->setSuffix(source.suffix());
+        field->setValue(source.value());
+        label->setBuddy(field);
+        row->addWidget(label);
+        row->addWidget(field);
+        connect(this, &QDialog::accepted, this, [field, &source] { source.setValue(field->value()); });
+    };
+    addLimit(threads, uiText("线程数"), "f9Threads");
+    addLimit(timeout, uiText("单阶段超时"), "f9Timeout");
+    findChild<QFormLayout*>("expertCompileForm")->insertRow(1, uiText("输出类型"), row);
+    connect(this, &QDialog::accepted, this, [output, &outputMode] {
+        outputMode.setCurrentIndex(output->currentIndex());
+    });
+}
+
 QString CompileOptions::seedDirectory() const { return seed->text().trimmed(); }
 
 CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, const QString& currentRad,
@@ -118,6 +146,7 @@ CompileOptions::CompileOptions(QSettings& settings, const QString& currentVis, c
     stages->setContentsMargins(0, 0, 0, 0);
     auto* expert = new QWidget;
     auto* form = new QFormLayout(expert);
+    form->setObjectName("expertCompileForm");
     form->setContentsMargins(0, 0, 0, 0);
     pages->addWidget(normal);
     pages->addWidget(expert);

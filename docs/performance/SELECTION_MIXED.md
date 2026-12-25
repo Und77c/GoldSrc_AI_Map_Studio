@@ -31,7 +31,7 @@
 
 混合拖动仍按次提交。未测上次提交前再次起拖、混合伸缩、实际显示延迟、真实地图、x86、BSP 或发布包。后 7 次移动中仍包含 Vulkan 更新的开销，不能从上述数据推算连续帧率。未运行游戏或 HLDS，未打包。
 
-构建时 Ninja 没有正确识别本机 MSVC 中文头文件依赖。发现后停止了首次增量构建的测试启动脚本，按编译日志[列出的对象文件](../../build_qa/mixed-speed/rebuild.csv)重编受影响的 50 个编译单元，再运行界面测试。新增计数器初次编译时遇到 const 限定问题，已修正。[最终构建](../../build_qa/mixed-speed/marker-build.log)和[测试版程序](../../build_qa/mixed-speed/gams.exe)保存在 Git 忽略目录。
+构建时 Ninja 没有正确识别本机 MSVC 中文头文件依赖。发现后停止了首次增量构建的测试启动脚本，按编译日志[列出的对象文件](../../build_qa/mixed-speed/rebuild.csv)重编受影响的 50 个编译单元，再运行界面测试。新增计数器初次编译时遇到 const 限定问题，已修正。[最终构建](../../build_qa/mixed-speed/marker-build.log)和[测试版程序（已清理）](../qa/refine-1224.md#archive-mixed-speed)保存在 Git 忽略目录。
 
 ## 清理
 
