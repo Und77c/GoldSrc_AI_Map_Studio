@@ -10,6 +10,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScreen>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QTextBrowser>
@@ -196,6 +197,112 @@ QTextBrowser* reader(const char* name) {
     return page;
 }
 } // namespace
+
+EntityHelp::EntityHelp(QWidget* parent) : QDialog(parent) {
+    setObjectName("entityHelp");
+    auto* layout = new QVBoxLayout(this);
+    search = new QLineEdit;
+    search->setObjectName("entityHelpSearch");
+    search->setPlaceholderText(uiText("搜索属性或选项"));
+    search->setClearButtonEnabled(true);
+    layout->addWidget(search);
+    auto* noMatch = new QLabel(uiText("没有匹配项"));
+    noMatch->hide();
+    layout->addWidget(noMatch);
+    page = reader("entityHelpPage");
+    layout->addWidget(page);
+    auto* close = new QPushButton(uiText("关闭"));
+    close->setAutoDefault(false);
+    layout->addWidget(close, 0, Qt::AlignRight);
+    connect(close, &QPushButton::clicked, this, &QDialog::close);
+    connect(search, &QLineEdit::textChanged, this, [this, noMatch](const QString& query) {
+        page->moveCursor(QTextCursor::Start);
+        noMatch->setVisible(!query.isEmpty() && !page->find(query));
+    });
+    connect(search, &QLineEdit::returnPressed, this, [this] {
+        if (!search->text().isEmpty() && !page->find(search->text())) {
+            page->moveCursor(QTextCursor::Start);
+            page->find(search->text());
+        }
+    });
+    const auto area = parent->screen()->availableGeometry().adjusted(12, 12, -12, -48);
+    resize(QSize(460, 620).boundedTo(area.size()));
+    const auto owner = parent->frameGeometry();
+    int x = owner.right() + 12;
+    if (x + width() > area.right()) x = owner.left() - width() - 12;
+    move(qBound(area.left(), x, area.right() - width() + 1),
+         qBound(area.top(), owner.top(), area.bottom() - height() + 1));
+}
+
+void EntityHelp::present(const FgdCatalog& definitions, const QString& name, const QStringList& keys,
+                         const QString& selectedKey) {
+    setWindowTitle(uiText("实体说明") + " · " + name);
+    search->clear();
+    const auto language = uiLanguage();
+    const bool chinese = language == "zh-CN";
+    const auto cls = definitions.classes().value(name.toLower());
+    QString html = "<h2>" + name.toHtmlEscaped() + "</h2>";
+    if (cls.name.isEmpty()) {
+        html += paragraph(uiText("当前 FGD 没有此类定义，无法核实游戏支持情况。"));
+    } else {
+        if (!cls.description.isEmpty()) html += paragraph(cls.description);
+        if (cls.sourceFile.startsWith(":/fgd/")) {
+            const auto entry = entryFor(cls, language);
+            const auto purpose = entry.purpose.isEmpty() ? guidePurpose(name.toLower()) : entry.purpose;
+            if (!purpose.isEmpty()) html += paragraph(purpose);
+            if (!entry.example.isEmpty()) html += paragraph(entry.example);
+        }
+    }
+    html += heading(uiText("属性详解"));
+    QSet<QString> written;
+    auto addField = [&](const QString& key, const FgdField* field) {
+        const auto lower = key.toLower();
+        if (lower.isEmpty() || lower == "classname" || written.contains(lower)) return;
+        written.insert(lower);
+        QString title = key.toHtmlEscaped();
+        if (field) {
+            if (!field->label.isEmpty()) title = field->label.toHtmlEscaped() + " · " + title;
+            title += " &lt;" + field->type.toHtmlEscaped() + "&gt;";
+        }
+        if (key.compare(selectedKey, Qt::CaseInsensitive) == 0)
+            title = "<a name='selected'>" + title + "</a>";
+        html += "<p><b>" + title + "</b>";
+        QString meaning;
+        if (!field) {
+            meaning = chinese ? rawFieldHelp(name, lower, {}).meaning : explainField(name.toLower(), lower);
+            if (meaning.isEmpty()) meaning = uiText("当前 FGD 没有此字段定义。");
+        } else if (field->ambiguous) {
+            meaning = uiText("FGD 定义冲突，仅显示原值。");
+        } else {
+            meaning = field->helpText;
+            if (meaning.isEmpty() && chinese) meaning = chineseFieldHelp(cls, *field).meaning;
+            if (meaning.isEmpty()) meaning = explainField(name.toLower(), lower);
+            if (meaning.isEmpty()) meaning = fieldHint(cls, *field);
+        }
+        if (!meaning.isEmpty()) html += "<br>" + meaning.toHtmlEscaped();
+        if (field && !field->ambiguous) {
+            if (field->defaultValue) {
+                const auto& value = *field->defaultValue;
+                html += chinese ? "<br>FGD 默认值：" : "<br>FGD default: ";
+                html += (value.isEmpty() ? uiText("空字符串") : value).toHtmlEscaped();
+            }
+            for (const auto& option : field->options) {
+                const auto value = option.value.isEmpty() ? uiText("空字符串") : option.value;
+                html += "<br>　" + value.toHtmlEscaped() + " = " + option.label.toHtmlEscaped();
+                if (option.checked) html += chinese ? "（默认勾选）" : " (default on)";
+            }
+        }
+        html += "</p>";
+    };
+    // Keep the form order, but place custom keys after the declared fields.
+    for (const auto& key : keys)
+        if (const auto* field = definitions.field(name, key)) addField(key, field);
+    for (const auto& field : cls.fields) addField(field.key, &field);
+    for (const auto& key : keys) addField(key, nullptr);
+    page->setHtml(html);
+    show();
+    if (written.contains(selectedKey.toLower())) page->scrollToAnchor("selected");
+}
 
 EntityGuide::EntityGuide(QWidget* parent) : QDialog(parent) {
     setWindowTitle(uiText("实体百科 · 离线"));

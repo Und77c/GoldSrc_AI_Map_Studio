@@ -1,4 +1,5 @@
 #pragma once
+#include "compiler_parameters.h"
 #include "core/project/result.h"
 #include <QCheckBox>
 #include <QComboBox>
@@ -12,8 +13,6 @@
 #include <functional>
 
 namespace gams {
-enum class Stage;
-enum class Family;
 enum class CompileAction { SaveOptions, StartBuild };
 
 struct RecordedBuildQuality {
@@ -27,9 +26,10 @@ class CompileOptions final : public QDialog {
                    const QString& historicalProfile = {}, CompileAction action = CompileAction::SaveOptions,
                    const QString& seedDirectory = {}, std::function<bool(bool)> prepareBuild = {},
                    std::function<void()> configureTools = {},
-                   std::function<QMap<Stage, Family>()> stageFamilies = {}, bool offerTerrainLayers = false,
+                   std::function<ParameterSources()> parameterSources = {}, bool offerTerrainLayers = false,
                    std::function<void()> editLights = {}, std::function<QString()> lightFilePath = {});
     void addBuildLimits(QComboBox& outputMode, QSpinBox& threads, QSpinBox& timeout);
+    QSize sizeHint() const override;
     static QString selectedProfileName(const QSettings& settings, const QString& visMode, const QString& radMode);
     QString seedDirectory() const;
     QString visMode() const { return vis.currentData().toString(); }

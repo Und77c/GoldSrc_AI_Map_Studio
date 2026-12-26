@@ -764,7 +764,12 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     const float lens = viewport.width() * camera.focalRatio;
     // Broad phase for a single pick pixel. Keep the usual triangle coverage,
     // clipping, alpha tests and transparent ordering for every possible hit.
-    const bool narrow = ((samplePoint && camera.largeCache) || (hit && (camera.transparentToolTextures || resolvePlanes))) &&
+    // A prepared index is independent of the GPU texture budget. Only use
+    // the exact scene snapshot and keep the full path for wire strokes.
+    const bool indexedPixel=(samplePoint || hit) && style!=RenderStyle::Wireframe &&
+                            pickIndex && pickIndex->canSample(scene.brushes);
+    const bool narrow = (indexedPixel || (samplePoint && camera.largeCache) ||
+                         (hit && (camera.transparentToolTextures || resolvePlanes))) &&
                         camera.spatialCulling &&
                         !camera.surfacePreview && selectionDelta.isNull() && lens > 0;
     const auto sampleRay = narrow ? f + r*((.5f-centerX)/lens) + up*((centerY-.5f)/lens) : QVector3D{};
@@ -985,7 +990,8 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             saved.resident = paintWorld.brushes;
             saved.materials = paintTextures;
         }
-    } else if (gpu && camera.cacheStaticBrushes && !camera.lighting && (gpuWire || !camera.surfacePreview) && selectionDelta.isNull() &&
+    } else if (gpu && (camera.cacheStaticBrushes || (vulkan && camera.patchOnly)) &&
+        !camera.lighting && (gpuWire || !camera.surfacePreview) && selectionDelta.isNull() &&
         (rangeSelection || !highlightSelection || ((brush < 0 || bspSelection) && selection.isEmpty() &&
                                  (!selectedFaces || selectedFaces->isEmpty()))))
         pass = gpu->prepareStaticBrushes(scene, camera, textures, style, hiddenGroups, bspSelection ? entity : -1,
@@ -1024,10 +1030,10 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
     const auto groups = streamWorld && camera.animationFrame<0 && camera.cacheStaticBrushes &&
         camera.spatialCulling && scene.brushes.size()>=32768 && !gpu->bspMarkers() && !hit && !samplePoint
         ? gpu->streamGroups(scene) : std::span<const WalkGpu::StreamGroup>{};
-    const bool liveTerrain = streamWorld && groups.empty() &&
-        (camera.animationFrame>=0 || std::any_of(scene.brushes.cbegin(),scene.brushes.cend(),
-                                                 [](const auto& b){return b.entity!=0;})) &&
-        gpu->prepareLiveTerrain(scene,camera,textures);
+    const bool liveTerrain = streamWorld &&
+        (!groups.empty() || camera.animationFrame>=0 ||
+         std::any_of(scene.brushes.cbegin(),scene.brushes.cend(),[](const auto& b){return b.entity!=0;})) &&
+        gpu->prepareLiveTerrain(scene,camera,textures,!groups.empty());
     bool worldSpace = pass == WalkGpu::BrushPass::Upload;
     bool deferredOnly = false;
     struct Translucent {
@@ -1065,6 +1071,10 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         for (auto& q : batch.workers) q.clear();
     });
     WalkCoverage* coverage = nullptr;
+    // Sample only the first few submitted faces for large opaque blockers.
+    // These are the exact view-space polygons sent to this frame's depth pass.
+    std::optional<WalkCoverage> streamMask;
+    int probes=groups.empty() || camera.transparentToolTextures ? 0 : 64;
     if (batchLighting && vulkan && camera.spatialCulling &&
         !hit && !samplePoint && !camera.surfacePreview && !camera.previewBrush && !selectedFaces &&
         selectionDelta.isNull() && !size.isEmpty() && lens>0) {
@@ -1556,6 +1566,14 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
                     }
                     continue;
                 }
+                if (probes>0 && !groups.empty()) {
+                    --probes;
+                    if (!clipNear && !dynamicSky && alpha==255 && nearZ>1.01f &&
+                        screenBounds(poly).width()>=size.width()/8) {
+                        if (!streamMask) streamMask.emplace(size,lens,scene.brushes.size());
+                        streamMask->add(vertices,texture,camera.masked,camera.farClip);
+                    }
+                }
                 gpu->faceSpan(vertices,keyFace,texture,flatColor,light,lighting,
                               rangeSelection && worldSpace ? SelectionTint::None : tint,
                               dynamicSky && nativeSky,{},255,worldSpace && &solid==camera.previewBrush);
@@ -2020,7 +2038,7 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
             !ViewBounds{solid.low,solid.high}.ray(camera.eye,sampleRay,sampleEnd)) return;
         // Live terrain excludes edits, hidden groups and selection. Keep
         // ordinary world rows out of the general polygon/lighting path.
-        if (liveTerrain && !solid.entity && !solid.renderMode && solid.low!=solid.high) {
+        if (liveTerrain && !probes && !solid.entity && !solid.renderMode && solid.low!=solid.high) {
             const auto center = (solid.low+solid.high)*.5f-camera.eye;
             const auto half = (solid.high-solid.low)*.5f;
             if (outsideView(center,half)) return;
@@ -2463,14 +2481,45 @@ static QImage rasterizeMap(const BrushScene& original, EditorCamera camera, QSiz
         pickIndex->query(camera.eye,sampleRay,sampleEnd,candidates);
         for (int i : candidates) submitBrush(scene.brushes.at(i));
     } else if (!groups.empty()) {
-        qsizetype first = 0;
-        for (const auto& group : groups) {
+        gpu->beginIndexedStream();
+        auto visible=[&](const WalkGpu::StreamGroup& group) {
+            const auto center=(group.low+group.high)*.5f-camera.eye;
+            const auto half=(group.high-group.low)*.5f+QVector3D(.25f,.25f,.25f);
+            return !outsideView(center,half) &&
+                   (!streamMask || !streamMask->hiddenBrush(center,half,r,up,f));
+        };
+        qsizetype leaf=0;
+        for (const auto& parent : gpu->streamBlocks()) {
             if (stop.stop_requested()) return {};
-            const auto center = (group.low+group.high)*.5f-camera.eye;
-            const auto half = (group.high-group.low)*.5f+QVector3D(.25f,.25f,.25f);
-            if (!outsideView(center,half))
-                for (auto i=first;i<group.end;++i) submitBrush(scene.brushes.at(i));
-            first = group.end;
+            if (!visible(parent)) {
+                leaf=parent.end;
+                continue;
+            }
+            for (;leaf<parent.end;++leaf) {
+                if (stop.stop_requested()) return {};
+                if (!visible(groups[leaf])) continue;
+                gpu->noteStreamGroup(leaf);
+                const auto first=leaf ? groups[leaf-1].end : 0;
+                const auto end=groups[leaf].end;
+                // Refine a surviving leaf only once a large opaque face
+                // has established coverage. Preserve order across the wall.
+                for (auto i=first;i<end;) {
+                    const auto next=std::min(i+8,end);
+                    if (streamMask) {
+                        const auto& b=scene.brushes.at(i);
+                        ViewBounds box{b.low,b.high};
+                        for (auto j=i+1;j<next;++j) {
+                            const auto& other=scene.brushes.at(j);
+                            box.include({other.low,other.high});
+                        }
+                        if (!visible({box.lo,box.hi,next})) {
+                            i=next;
+                            continue;
+                        }
+                    }
+                    for (;i<next;++i) submitBrush(scene.brushes.at(i));
+                }
+            }
         }
     } else if (!parallelWalk() && !streamSelection()) {
         for (const auto& solid : scene.brushes) {
@@ -2839,13 +2888,13 @@ int pickMapPoint(const BrushScene& scene, EditorCamera camera, QSize viewport, Q
 
 std::optional<MapSurfaceHit> pickMapSurface(const BrushScene& scene, EditorCamera camera, QSize viewport,
                                         QPoint pixel, const QHash<QString, QImage>& textures,
-                                        int hiddenGroups, RenderStyle style) {
+                                        int hiddenGroups, RenderStyle style, const BrushPickIndex* index) {
     if (!QRect(QPoint(), viewport).contains(pixel)) return {};
     camera.pointIds = nullptr;
     MapSurfaceHit hit;
     rasterizeMap(scene, camera, viewport, textures, -1, -1, hiddenGroups, {}, {},
                  style == RenderStyle::Wireframe ? RenderStyle::Textured : style,
-                 false, nullptr, false, pixel, &hit);
+                 false, nullptr, false, pixel, &hit, nullptr, {}, false, index);
     if (hit.normal.isNull()) return {};
     const float lens = viewport.width() * camera.focalRatio;
     const auto forward = camera.forward(), right = camera.right();

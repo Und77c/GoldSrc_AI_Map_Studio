@@ -5,10 +5,18 @@
 
 namespace gams {
 QString zhltTextureHelp(const QString& wadPath, const QString& texture) {
-    if (QFileInfo(wadPath).fileName().compare("zhlt.wad", Qt::CaseInsensitive) != 0) return {};
+    const auto pack = QFileInfo(wadPath).fileName().toLower();
+    if (pack != "zhlt.wad" && pack != "sdhlt.wad") return {};
     static const QHash<QString, const char*> descriptions{
+        {"!CUR_0", "水流沿 +X 方向推动玩家（俯视图向右）。"},
+        {"!CUR_90", "水流沿 +Y 方向推动玩家（俯视图向上）。"},
+        {"!CUR_180", "水流沿 -X 方向推动玩家（俯视图向左）。"},
+        {"!CUR_270", "水流沿 -Y 方向推动玩家（俯视图向下）。"},
+        {"!CUR_UP", "水流向上（+Z）推动玩家，让玩家浮向水面。"},
+        {"!CUR_DWN", "水流向下（-Z）推动玩家，让玩家沉向水底。"},
         {"AAATRIGGER", "贴在触发实体上，方便看清触发范围。触发效果由实体类型决定。"},
         {"BEVEL", "让这一面的碰撞边界贴着原来的平面，可用于修正斜边处卡住玩家的问题。"},
+        {"BEVELHINT", "和 SOLIDHINT 一样隐藏该面并保留实体体积，同时让这一面的碰撞边界不向外扩张。"},
         {"BLACK_HIDDEN", "隐藏这个面，但保留它的光照贴图。可放在模型下方，让模型采到该处的光照。"},
         {"BOUNDINGBOX", "用一个六面都贴此纹理的方块指定笔刷实体的包围盒。"},
         {"CLIP", "做一道看不见的挡板，阻挡玩家和使用碰撞壳的怪物。常用来封住栏杆间隙。"},
@@ -26,6 +34,7 @@ QString zhltTextureHelp(const QString& wadPath, const QString& texture) {
         {"SKIP", "用于 HINT 刷的其余面。编译器忽略这些面，只沿 HINT 面分割。"},
         {"SKY", "让这个面显示地图设置的天空盒，常用来封住室外区域的顶部。"},
         {"SOLIDHINT", "保留刷子的实心体积，让编译器忽略这个分割面。可减少复杂地形上多余的面切割。"},
+        {"SPLITFACE", "用这个刷子切分与它相交的表面。编译后刷子本身不可见。"},
     };
     const auto description = descriptions.value(texture.toUpper(), nullptr);
     return description ? uiText(description) : QString{};

@@ -38,13 +38,15 @@ For mountains, cliffs or rocks, choose a shape in the block tool and drag its bo
 
 ## Select tools and inputs
 
+On 64-bit Windows, automatic selection prefers HLTools x64 and falls back to a complete SDHLT x64 toolset. On 32-bit Windows it selects SDHLT x86. Only bundled tools receive online updates.
+
 Open **Compiler Settings → Update compilers online…** or **Help → Check for Updates**. Choose SDHLT or HLTools (x64 only). If the download stalls, choose **Download manually on GitHub**. Keep the window open and save the indicated ZIP to Downloads, or choose **Select downloaded ZIP…** for another location. GAMS checks the size, SHA-256, version and all four stages before switching the bundled default. A fallback version is labelled when GitHub cannot confirm the latest release.
 
 Custom paths stay in place. Choose **Install and use** in the Help update window to switch the current profile. Changing families resets individual stage overrides. You can turn off subsequent automatic updates in the same window.
 
-To switch to a compiler version already extracted on your computer, open **Compiler Settings → Select local compilers…**. Choose the family and the folder containing the executables, then click **Detect Compilers**. Review the version and path for each stage, click **Use this toolset**, then **Apply** or **OK** in Settings. This switches all four stages in the current game profile, including any with individually configured programs.
+Open **Advanced toolset settings** to see CSG, BSP, VIS and LIGHT (RAD) together. Paste an executable path or browse with the button beside each field. Clear a path to use the main toolset. Return to the main page to check the programs. Click Apply or OK to save.
 
-On the map page press F2 → Game Configuration → Compilers, or open Compiler Settings in F9. In advanced toolchain settings, choose the main family and its program directory.
+On the map page press F2 → Game Configuration → Compilers, or open Compiler Settings in F9. In advanced settings, select a program for each stage you wish to override.
 
 | Installed programs | Family |
 | --- | --- |
@@ -52,7 +54,6 @@ On the map page press F2 → Game Configuration → Compilers, or open Compiler 
 | Names starting with sdhl | SDHLT |
 | qcsg, qbsp2, vis, qrad | Valve SDK |
 | One hltools program for all stages | HLTools (unified CLI) |
-| Four gams_mock programs | Synthetic test compiler |
 
 Each of CSG, BSP, VIS and RAD can use its own toolset. Fill in a stage executable to override its family directory. Run detection in Compiler Settings before saving to check paths, versions and supported arguments.
 
@@ -70,7 +71,9 @@ For a point-entity property change, choose Update Entities Only for CSG, skip BS
 
 ## SDHLT and HLTools parameters
 
-In F9 or Shift+F9, select a stage in normal mode or a command row in expert mode. The parameter list follows the toolset assigned to that stage. Choose a switch, set its value and click **Add parameter**. Paths with spaces are quoted automatically. You can add `-wadinclude` or `-waddir` more than once.
+F9 and Shift+F9 read the version and help of each stage separately. Mix SDHLT, VHLT, ZHLT and HLTools as needed. Hover over the version to see the program path. Reopen the dialog or return from compiler settings to refresh. If detection fails, enter arguments manually. The tables are references for SDHLT 1.3.1 and HLTools 1.27.0.
+
+In F9 or Shift+F9, select a stage in normal mode or a command row in expert mode. The parameter list follows the toolset assigned to that stage. In normal mode, choose a switch, set its value and click **Add parameter**. In expert mode, click a name below the command to read its description. Check the box to enable it. Edits to a checked parameter immediately update the command. Incomplete color or number groups keep the previous value. For repeatable paths, use **Add parameter** for each additional entry. Uncheck to remove the argument or reset the stage mode to normal. Edit repeated entries individually in Extra Arguments. Items without boxes are for reference. Paths with spaces are quoted automatically. You can add `-wadinclude` or `-waddir` more than once.
 
 | Stage | SDHLT | HLTools |
 | --- | --- | --- |
@@ -84,9 +87,9 @@ In F9 or Shift+F9, select a stage in normal mode or a command row in expert mode
 
 ## Expert mode and profiles
 
-Select a command in the lower list and edit its arguments above. For example, adding `-threads 2` to VIS immediately shows `$vis_exe -threads 2 "$bspdir/$file"`. In **Parameters**, choose **Map input** to place the input at the end. GAMS supplies it automatically if omitted. The other menu entries insert a variable at the cursor or replace the selected text. In the build directory, `$file` expands to `level`, `$file.$ext` to `level.map`, and `$path` and `$bspdir` both refer to that directory.
+Select a command in the list. Set its mode above the list and edit its arguments below. For example, adding `-threads 2` to VIS immediately shows `$vis_exe -threads 2 "$bspdir/$file"`. In **Insert variable**, choose **Map input** to place the input at the end. GAMS supplies it automatically if omitted. The other menu entries insert a variable at the cursor or replace the selected text. In the build directory, `$file` expands to `level`, `$file.$ext` to `level.map`, and `$path` and `$bspdir` both refer to that directory.
 
-Clear a checkbox to skip a stage for this build. **Delete** removes its row. **New** restores the stage with its saved arguments or adds a file-copy command for the selected stage.
+Clear a checkbox to skip a stage for this build. **Delete** removes its row. **New** restores the stage with its saved arguments. Use **Copy Files** next to the file check to keep a copy. Select **Save current combination** to enter a new profile name.
 
 In F9, open Expert Mode and choose a stage. Its checkbox enables it. Move Up and Move Down can swap VIS and LIGHT.
 
@@ -110,7 +113,7 @@ Enable automatic texture embedding and asset packaging in F9. Once the build pro
 
 ## Use bundled tools
 
-In Compiler Settings, select SDHLT or HLTools, click **Use bundled toolset** and apply the change. GAMS first checks the installed update, then looks in `compiler-toolsets/sdhlt` or `compiler-toolsets/hltools` beside the application. An explicit executable path for a stage still takes priority. If CSG finds a required `sdhlt.wad` missing from the map’s WAD list, it can add the located file to the build copy without changing the source MAP.
+Use **Restore automatic selection** to clear all overrides and return to the bundled toolset. GAMS first checks the installed update, then looks in `compiler-toolsets/sdhlt` or `compiler-toolsets/hltools` beside the application. An explicit executable path for a stage still takes priority. If CSG finds a required `sdhlt.wad` missing from the map’s WAD list, it can add the located file to the build copy without changing the source MAP.
 
 For SDHLT ambient occlusion, add `-ao` before tuning the effect. Use `-aoscale` for range, `-aolevel` for sampling, `-aoopacity` for strength and `-aocolor` for the RGB tint. Use `-aostats` to log statistics. In HLTools 1.27.0, VIS recognizes `-maxdistance` but does not enforce the distance limit.
 

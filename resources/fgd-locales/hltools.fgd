@@ -1,0 +1,576 @@
+// GoldSrc AI Map Studio | HLTools 1.27.0 (20f45f8)
+// https://github.com/speedrun-16/hltools/tree/v1.27.0
+// Use alongside a game FGD. Omit unset parameters to inherit compiler settings.
+
+@PointClass color(255 128 64) = info_portal : "One-way visibility to a named leaf"
+[
+    target(target_destination) : "Destination info_leaf"
+    neighbor(integer) : "Source leaf hops (0–16)" : "0"
+]
+
+@PointClass color(80 205 170) = info_leaf : "Visibility destination for info_portal"
+[
+    targetname(target_source) : "Leaf name"
+]
+
+@PointClass color(240 96 96) = info_overview_point : "Overview visibility"
+[
+    reverse(choices) : "Visibility direction" : "0" =
+    [
+        0 : "See the whole map from here"
+        1 : "See here from anywhere"
+    ]
+]
+
+@BaseClass = HLToolsGeometry
+[
+    zhlt_detaillevel(integer) : "Detail level (0 is structural)" : "0"
+    zhlt_clipnodedetaillevel(integer) : "Collision detail level" : "0"
+    zhlt_chopdown(integer) : "Cut this many lower detail levels" : "0"
+    zhlt_chopup(integer) : "Allow cuts from this many higher levels" : "0"
+    zhlt_coplanarpriority(integer) : "Coplanar priority (higher wins)" : "0"
+    zhlt_noclip(choices) : "Skip collision hulls" : "0" =
+    [
+        0 : "No"
+        1 : "Yes"
+    ]
+    zhlt_invisible(choices) : "Replace visible faces with NULL" : "0" =
+    [
+        0 : "No"
+        1 : "Yes"
+    ]
+    zhlt_hull1(target_destination) : "Custom shape for hull 1"
+    zhlt_hull2(target_destination) : "Custom shape for hull 2"
+    zhlt_hull3(target_destination) : "Custom shape for hull 3"
+    zhlt_transform(string) : "Transform (scale, x y z, or scale x y z)"
+]
+
+@SolidClass base(HLToolsGeometry) = func_group : "Group brushes into world geometry"
+[
+]
+
+@SolidClass base(HLToolsGeometry) = func_detail : "Detail brushes (set detail level above 0)"
+[
+]
+
+@SolidClass = info_hullshape : "Custom collision shape (one brush plus optional ORIGIN)"
+[
+    targetname(target_source) : "Shape name"
+    defaulthulls(flags) : "Default hulls (combine 2, 4 and 8)" =
+    [
+        2 : "Hull 1" : 0
+        4 : "Hull 2" : 0
+        8 : "Hull 3" : 0
+    ]
+    disabled(choices) : "Use standard hull expansion" : "0" =
+    [
+        0 : "No"
+        1 : "Yes"
+    ]
+]
+
+@BaseClass = HLToolsWorld
+[
+    wadcfgfile(string) : "WAD configuration file"
+    wadconfig(string) : "WAD configuration name"
+]
+
+@BaseClass base(HLToolsGeometry) = HLToolsModel
+[
+    zhlt_usemodel(string) : "Reuse brush model by name (null clears it)"
+    zhlt_minsmaxs(string) : "Override bounds (min XYZ then max XYZ)"
+    _minlight(string) : "Minimum lighting (0–1)"
+    style(integer) : "Emission style (0–63, -1 switch, -2 reversed, -3 linked)"
+    light_origin(target_destination) : "Lighting reference point"
+    zhlt_lightflags(choices) : "Model shadows" : "0" =
+    [
+        0 : "No shadows"
+        2 : "Opaque volume"
+        10 : "Faces only"
+    ]
+    zhlt_customshadow(string) : "Shadow transmission (scalar or RGB)"
+    zhlt_striprad(choices) : "Remove lightmaps" : "0" =
+    [
+        0 : "No"
+        1 : "Yes"
+    ]
+    zhlt_copylight(target_destination) : "Copy lighting from target"
+    zhlt_embedlightmap(choices) : "Bake lighting into textures" : "0" =
+    [
+        0 : "No"
+        1 : "Yes"
+    ]
+    zhlt_embedlightmapresolution(choices) : "Embedded lightmap resolution" : "1" =
+    [
+        1 : "1 unit"
+        2 : "2 units"
+        4 : "4 units"
+        8 : "8 units"
+        16 : "16 units"
+    ]
+]
+
+@BaseClass = HLToolsDirection
+[
+    target(target_destination) : "Aim at target"
+    angles(string) : "Pitch yaw roll"
+    pitch(integer) : "Pitch override"
+    _light(color255) : "Light color and brightness"
+]
+
+@PointClass base(HLToolsDirection) color(255 222 88) = info_sunlight : "Sun for runtime model lighting only"
+[
+]
+
+@BaseClass base(HLToolsDirection) = HLToolsLight
+[
+    angle(integer) : "Yaw override"
+    style(integer) : "Light style (0–63)" : "0"
+    zhlt_stylecoring(string) : "Cutoff for nonzero light styles"
+    _fade(string) : "Distance fade (0 inherits global)" : "0"
+    _fast(choices) : "Gather direct light through patches" : "0" =
+    [
+        0 : "No"
+        1 : "Yes"
+    ]
+    _cone(string) : "Inner cone in degrees"
+    _cone2(string) : "Outer cone (defaults to inner)"
+    zhlt_usestyle(string) : "Light style source (null disables)"
+]
+
+@BaseClass base(HLToolsLight) = HLToolsEmitter
+[
+    _radius(string) : "Soft shadow radius (0 inherits global)"
+    _sky(choices) : "Use directional light as sunlight" : "0" =
+    [
+        0 : "No"
+        1 : "Yes"
+    ]
+]
+
+@BaseClass base(HLToolsLight) = HLToolsSky
+[
+    _diffuse_light(color255) : "Diffuse sky near the sun"
+    _diffuse_light2(color255) : "Diffuse sky opposite the sun"
+    _spread(string) : "Sun spread in degrees (0–180)" : "0"
+]
+
+@BaseClass = HLToolsSwitch
+[
+    targetname(target_source) : "Switch name"
+    style(integer) : "Light style (0–63)" : "0"
+    zhlt_usestyle(string) : "Light style source (null disables)"
+    convertto(choices) : "Runtime light class" : "light" =
+    [
+        "light" : "Point light"
+        "light_spot" : "Spotlight"
+    ]
+    pattern(string) : "Runtime light pattern"
+    spawnflags(flags) =
+    [
+        1 : "Initially dark" : 0
+        2048 : "Excluded in deathmatch" : 0
+    ]
+]
+
+@PointClass base(HLToolsSwitch) color(230 191 67) = light_shadow : "Switchable shadow on an opaque brush model"
+[
+    target(target_destination) : "Shadow caster (zhlt_lightflags bit 2)"
+]
+
+@PointClass base(HLToolsSwitch) color(230 191 67) = light_bounce : "Switchable reflected lighting"
+[
+    target(target_destination) : "Reflecting brush model"
+]
+
+@PointClass base(HLToolsSwitch) color(255 220 70) = light_surface : "Texture light filtered by surface"
+[
+    _tex(string) : "Texture name (required)"
+    _light(color255) : "Emitted color and brightness"
+    _frange(string) : "Maximum distance to face center"
+    _fdist(string) : "Maximum distance to face plane"
+    _fclass(string) : "Restrict to entity class"
+    _fname(target_destination) : "Restrict to named entity"
+    _texcolor(color255) : "Override reflectivity RGB"
+    _scale(string) : "Emission scale (0 disables)" : "1"
+    _cone(string) : "Inner cone in degrees" : "90"
+    _cone2(string) : "Outer cone in degrees" : "90"
+    _chop(string) : "Patch size (minimum 1)"
+    _texlightgap(string) : "Maximum gap for emitted light"
+    _fast(choices) : "Light sampling" : "0" =
+    [
+        0 : "Automatic"
+        1 : "Fast per patch"
+        2 : "Accurate per luxel"
+    ]
+]
+
+@BaseClass = HLToolsTextureTable
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_texlights : "Texture name → brightness or RGB and brightness"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_minlights : "Texture name → minimum brightness (0–1)"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_unlittextures : "Texture name → 1 for a fullbright surface"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_chopscale : "Texture name → positive patch size multiplier"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_smoothvalue : "Texture name → smoothing angle in degrees"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_translucent : "Texture name → transmission (0–1 or RGB)"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_angularfade : "Texture name → angular power and optional scale"
+[
+]
+
+@PointClass color(106 180 255) = info_compile_parameters : "HLTools defaults (command line takes priority)"
+[
+    // CSG
+    csg_wadtextures(choices) : "CSG · Reference external WAD textures" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    csg_wadinclude(string) : "CSG · Embed textures matching WAD name"
+    csg_nowadautodetect(choices) : "CSG · Keep unused WAD paths" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    csg_wadcfgfile(string) : "CSG · WAD configuration file"
+    csg_wadconfig(string) : "CSG · WAD configuration name"
+    csg_cliptype(choices) : "CSG · Collision expansion" : "" =
+    [
+        "" : "Inherit"
+        "smallest" : "Smallest"
+        "normalized" : "Normalized"
+        "simple" : "Simple"
+        "precise" : "Precise"
+        "legacy" : "Legacy"
+    ]
+    csg_noclip(choices) : "CSG · Skip collision hulls" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    csg_noskyclip(choices) : "CSG · Skip sky collision copies" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    csg_scale(string) : "CSG · Scale map about origin"
+    csg_worldextent(integer) : "CSG · World extent per axis"
+    csg_brushunion(string) : "CSG · Overlap warning threshold"
+    csg_hullfile(string) : "CSG · Collision hull file"
+    csg_nullfile(string) : "CSG · List of entities to hide"
+    csg_nullifytrigger(choices) : "CSG · Replace trigger faces with NULL" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    csg_nolightopt(choices) : "CSG · Keep duplicate light names" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    csg_threads(integer) : "CSG · Worker threads"
+    // BSP
+    bsp_maxnodesize(integer) : "BSP · Maximum node size"
+    bsp_subdivide(integer) : "BSP · Face subdivision limit"
+    bsp_noopt(choices) : "BSP · Keep unused planes and texture info" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_noclipnodemerge(choices) : "BSP · Keep duplicate collision nodes" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_notjunc(choices) : "BSP · Skip T-junction fixes" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_nobrink(choices) : "BSP · Skip collision edge fixes" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_noclip(choices) : "BSP · Skip collision hulls" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_nohull2(choices) : "BSP · Skip hull 2" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_nofill(choices) : "BSP · Skip outside fill and leak checks" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_noinsidefill(choices) : "BSP · Keep empty enclosed spaces" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_leakonly(choices) : "BSP · Stop after reporting leaks" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_allleaks(choices) : "BSP · Report all leaks in one pointfile" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_nonulltex(choices) : "BSP · Render NULL faces" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    bsp_threads(integer) : "BSP · Worker threads"
+    // VIS
+    vis_nofull(choices) : "VIS · Use normal visibility" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    vis_fast(choices) : "VIS · Approximate visibility" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    vis_nofixprt(choices) : "VIS · Skip portal file rewrite" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    vis_threads(integer) : "VIS · Worker threads"
+    // RAD
+    rad_extra(choices) : "RAD · Extra sampling" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_fast(choices) : "RAD · Fast lighting without bounces" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_gpu(choices) : "RAD · Vulkan direct light gathering" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_bounce(integer) : "RAD · Bounce count"
+    rad_chop(string) : "RAD · Patch size"
+    rad_texchop(string) : "RAD · Texture emitter patch size"
+    rad_vismatrix(choices) : "RAD · Visibility matrix" : "" =
+    [
+        "" : "Inherit"
+        "normal" : "Dense"
+        "sparse" : "Sparse"
+        "off" : "On demand"
+    ]
+    rad_compress(integer) : "RAD · Scalar compression (0–2)"
+    rad_rgbcompress(integer) : "RAD · RGB compression (0–3)"
+    rad_incremental(choices) : "RAD · Cache light transfers" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_scale(string) : "RAD · Intensity multiplier"
+    rad_colourscale(string) : "RAD · Intensity per channel (RGB)"
+    rad_gamma(string) : "RAD · Lightmap gamma"
+    rad_colourgamma(string) : "RAD · Gamma per channel (RGB)"
+    rad_ambient(string) : "RAD · Ambient RGB (0–1)"
+    rad_minlight(string) : "RAD · Minimum brightness (0–255)"
+    rad_limiter(string) : "RAD · Brightness limit"
+    rad_pre25(choices) : "RAD · Use old brightness limit (188)" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_sky(string) : "RAD · Sky diffuse multiplier"
+    rad_dlight(string) : "RAD · Direct light threshold"
+    rad_dscale(string) : "RAD · Direct light multiplier"
+    rad_fade(string) : "RAD · Distance fade"
+    rad_coring(string) : "RAD · Low light cutoff"
+    rad_smooth(string) : "RAD · Smoothing angle"
+    rad_smooth2(string) : "RAD · Smoothing across texture seams"
+    rad_blur(string) : "RAD · Lightmap blur"
+    rad_nolerp(choices) : "RAD · Disable sample interpolation" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_softsky(choices) : "RAD · Soft skylight" : "" =
+    [
+        "" : "Inherit"
+        0 : "Off"
+        1 : "On"
+    ]
+    rad_noskyfix(choices) : "RAD · Disable sky lighting fix" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_texlightgap(string) : "RAD · Maximum texture light gap"
+    rad_notexscale(choices) : "RAD · Ignore texture scale for patches" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_nosubdivide(choices) : "RAD · Disable patch subdivision" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_noemitterrange(choices) : "RAD · Disable emitter range clipping" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_nobleedfix(choices) : "RAD · Disable light bleed fix" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_notextures(choices) : "RAD · Ignore texture colors in bounces" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_texreflectgamma(string) : "RAD · Reflectivity gamma"
+    rad_texreflectscale(string) : "RAD · Reflectivity multiplier"
+    rad_depth(string) : "RAD · Transmission depth"
+    rad_lightradius(string) : "RAD · Default light radius for soft shadows"
+    rad_softsamples(integer) : "RAD · Shadow rays per light per sample"
+    rad_ao(choices) : "RAD · Ambient occlusion" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_aodist(string) : "RAD · AO ray length"
+    rad_aorays(integer) : "RAD · AO rays per sample"
+    rad_aostrength(string) : "RAD · AO strength (0–1)"
+    rad_aofalloff(choices) : "RAD · AO distance falloff" : "" =
+    [
+        "" : "Inherit"
+        "binary" : "Binary"
+        "linear" : "Linear"
+        "quadratic" : "Quadratic"
+        "smooth" : "Smooth"
+    ]
+    rad_aoambient(string) : "RAD · AO on ambient light (0–1)"
+    rad_aobounce(string) : "RAD · AO on bounced light (0–1)"
+    rad_aodirect(string) : "RAD · AO on direct light (0–1)"
+    rad_aobias(string) : "RAD · AO ray origin offset"
+    rad_aoflat(choices) : "RAD · Disable AO color correction" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_aodebug(choices) : "RAD · Bake AO preview" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_noopaque(choices) : "RAD · Disable brush model shadows" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_blockopaque(choices) : "RAD · Opaque volumes block light" : "" =
+    [
+        "" : "Inherit"
+        0 : "Off"
+        1 : "On"
+    ]
+    rad_nostudioshadow(choices) : "RAD · Ignore studio model shadows" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_customshadowwithbounce(choices) : "RAD · Transmit bounced light through custom shadows" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_rgbtransfers(choices) : "RAD · Preserve colored shadow transfers" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_nospread(choices) : "RAD · Disable sun spread" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_lights(string) : "RAD · Extra texture light file"
+    rad_waddir(string) : "RAD · WAD search directory"
+    rad_lightdata(integer) : "RAD · Light data budget (KB)"
+    rad_texdata(integer) : "RAD · Texture budget (KB)"
+    rad_dump(choices) : "RAD · Write patch debug files" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_dumpgather(choices) : "RAD · Write per-face gather data" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_drawsample(string) : "RAD · Sample sphere (x y z radius)"
+    rad_drawpatch(choices) : "RAD · Write patch points" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_drawedge(choices) : "RAD · Write edge points" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_drawlerp(choices) : "RAD · Write interpolation points" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_drawnudge(choices) : "RAD · Write sample offset points" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_drawoverload(choices) : "RAD · Write overload points" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_circus(choices) : "RAD · Highlight unlit samples" : "" =
+    [
+        "" : "Inherit"
+        1 : "Yes"
+    ]
+    rad_jitter(string) : "RAD · Position jitter (x y z)"
+    rad_colourjitter(string) : "RAD · Color jitter (RGB)"
+    rad_threads(integer) : "RAD · Worker threads"
+]

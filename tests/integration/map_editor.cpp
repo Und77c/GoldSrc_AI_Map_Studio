@@ -42,6 +42,7 @@
 #include <QPainter>
 #include <QDoubleSpinBox>
 #include <QScopeGuard>
+#include <QStyleHints>
 #include <QJsonDocument>
 #include <QTabBar>
 #include <QTabWidget>
@@ -5871,6 +5872,7 @@ TEST(CompileOptions, ExpertCommandRowsEditInsertRemoveAndRestore) {
     auto* variables = dialog.findChild<QPushButton*>("compileParameterMenu")->menu();
     auto* remove = dialog.findChild<QPushButton*>("compileCommandDelete");
     auto* create = dialog.findChild<QPushButton*>("compileCommandNew")->menu();
+    EXPECT_EQ(create->actions().size(), 4);
     field->setText("-wadinclude \"old room\"");
     field->setSelection(field->text().indexOf("old"), 3);
     for (auto* action : variables->actions())
@@ -5878,8 +5880,9 @@ TEST(CompileOptions, ExpertCommandRowsEditInsertRemoveAndRestore) {
     EXPECT_EQ(field->text(), "-wadinclude \"$file room\"");
     variables->actions().first()->trigger();
     variables->actions().first()->trigger();
-    dialog.findChild<QComboBox*>("compilerParameterOption")->setCurrentText("-verbose");
-    dialog.findChild<QPushButton*>("compilerParameterAdd")->click();
+    auto* parameters = dialog.findChild<QListWidget*>("compilerParameterList");
+    ASSERT_TRUE(parameters && parameters->isVisible());
+    parameters->findItems("-verbose", Qt::MatchExactly).first()->setCheckState(Qt::Checked);
     EXPECT_EQ(field->text(), "-wadinclude \"$file room\" -verbose " + stageMapOperand);
     EXPECT_EQ(list->item(0)->text(), "$csg_exe " + field->text());
     const auto evidence = qEnvironmentVariable("GAMS_RUN_MAP_SCREENSHOTS");
@@ -5895,10 +5898,11 @@ TEST(CompileOptions, ExpertCommandRowsEditInsertRemoveAndRestore) {
         const auto close = qScopeGuard([&] { copies->reject(); });
         auto* rows = copies->findChild<QTableWidget*>("copyFileRows");
         ASSERT_TRUE(rows);
+        copies->findChild<QPushButton*>("addFileCopy")->click();
         ASSERT_EQ(rows->rowCount(), 1);
         EXPECT_EQ(rows->item(0, 0)->text(), "$file.bsp");
     });
-    create->actions().last()->trigger();
+    dialog.findChild<QPushButton*>("editStageFileCopies")->click();
     remove->click();
     EXPECT_TRUE(list->item(2)->isHidden());
     EXPECT_EQ(dialog.visMode(), "off");
@@ -5909,7 +5913,8 @@ TEST(CompileOptions, ExpertCommandRowsEditInsertRemoveAndRestore) {
     EXPECT_FALSE(list->item(2)->isHidden());
     EXPECT_EQ(list->currentRow(), 2);
     dialog.findChild<QPushButton*>("compileCommandDown")->click();
-    EXPECT_EQ(dialog.findChild<QLineEdit*>("compileProgram")->text(), "$vis_exe");
+    EXPECT_TRUE(list->currentItem()->text().startsWith("$vis_exe "));
+    EXPECT_TRUE(dialog.findChild<QComboBox*>("editorVisMode")->isVisible());
     remove->click();
     dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
     CompileOptions reopened(prefs, "off", "normal", nullptr);
@@ -5924,6 +5929,239 @@ TEST(CompileOptions, ExpertCommandRowsEditInsertRemoveAndRestore) {
     reopened.reject();
     EXPECT_EQ(prefs.value("editor/build/removedCommands").toStringList(), QStringList{"VIS"});
 }
+TEST(CompileOptions, ExpertChecksShowHelpAndRoundTripCommandText) {
+    auto* hints = QApplication::styleHints();
+    const auto restore = qScopeGuard([&] { hints->unsetColorScheme(); });
+    hints->setColorScheme(Qt::ColorScheme::Dark);
+    QTemporaryDir root;
+    QSettings prefs(root.filePath("run.ini"), QSettings::IniFormat);
+    prefs.setValue("editor/build/expertView", true);
+    auto available = [] {
+        return QMap<Stage, Family>{{Stage::CSG, Family::UnifiedHLTools}, {Stage::VIS, Family::SDHLT},
+                                   {Stage::RAD, Family::UnifiedHLTools}};
+    };
+    CompileOptions dialog(prefs, "normal", "normal", nullptr, {}, CompileAction::StartBuild, {}, {}, [] {}, available);
+    QComboBox output;
+    output.addItem("检查构建（QA）");
+    QSpinBox threads, timeout;
+    threads.setSpecialValueText("编译器默认值");
+    timeout.setMaximum(3600);
+    timeout.setSuffix(" 秒");
+    timeout.setValue(600);
+    dialog.addBuildLimits(output, threads, timeout);
+    dialog.show();
+    QApplication::processEvents();
+    auto* commands = dialog.findChild<QListWidget*>("compileCommands");
+    auto* list = dialog.findChild<QListWidget*>("compilerParameterList");
+    auto* help = dialog.findChild<QLabel*>("compilerParameterDescription");
+    auto* field = dialog.findChild<QLineEdit*>("stageArgumentsCSG");
+    auto* decimal = dialog.findChild<QDoubleSpinBox*>("compilerParameterDecimal");
+    auto* apply = dialog.findChild<QPushButton*>("compilerParameterAdd");
+    ASSERT_TRUE(list && list->isVisible() && commands && help && field && decimal && apply);
+    EXPECT_FALSE(dialog.findChild<QLineEdit*>("compileProgram"));
+    EXPECT_FALSE(dialog.findChild<QLineEdit*>("compileProfileName")->isVisible());
+    EXPECT_FALSE(apply->isVisible());
+    EXPECT_FALSE(dialog.findChild<QLabel*>("editorBuildPlan")->isVisible());
+    auto find = [&](const QString& name) { return list->findItems(name, Qt::MatchExactly).value(0); };
+    auto* clip = find("-noclip");
+    auto* threshold = find("-brushunion");
+    ASSERT_TRUE(clip && threshold);
+    auto click = [&](QListWidgetItem* item, bool check) {
+        list->scrollToItem(item);
+        QApplication::processEvents();
+        const auto rect = list->visualItemRect(item);
+        QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, rect.topLeft() + QPoint(check ? 8 : 36, rect.height() / 2));
+    };
+    click(clip, false);
+    EXPECT_TRUE(help->text().contains("碰撞外壳"));
+    EXPECT_TRUE(field->text().isEmpty());
+    click(clip, true);
+    EXPECT_EQ(field->text(), "-noclip");
+    click(threshold, true);
+    EXPECT_FALSE(apply->isVisible());
+    EXPECT_TRUE(help->text().contains("重叠笔刷"));
+    EXPECT_EQ(field->text(), "-noclip -brushunion 0.1");
+    decimal->selectAll();
+    QTest::keyClicks(decimal, "0.25");
+    EXPECT_EQ(field->text(), "-noclip -brushunion 0.25");
+    EXPECT_TRUE(commands->currentItem()->text().contains(field->text()));
+    auto checkLayout = [&] {
+        QApplication::processEvents();
+        auto top = [&](QWidget* w) { return w->mapTo(&dialog, QPoint()).y(); };
+        EXPECT_LE(top(commands) + commands->height(), top(list));
+        EXPECT_LE(top(list) + list->height(), top(field));
+        EXPECT_LE(top(decimal) + decimal->height(), top(field));
+        EXPECT_TRUE(commands->viewport()->rect().contains(commands->visualItemRect(commands->item(3)).center()));
+        EXPECT_GT(list->visualItemRect(list->item(1)).left(), list->visualItemRect(list->item(0)).left());
+        EXPECT_LT(dialog.height(), 590);
+    };
+    checkLayout();
+    RecordProperty("width", dialog.width());
+    RecordProperty("height", dialog.height());
+    const auto evidence = qEnvironmentVariable("GAMS_RUN_MAP_SCREENSHOTS");
+    if (!evidence.isEmpty()) {
+        QApplication::processEvents();
+        EXPECT_TRUE(dialog.grab().save(QDir(evidence).filePath("expert-checks.png")));
+    }
+    const QString custom = "-label \"room -noclip $file\"  -wadinclude \"a b.wad\"";
+    field->setText(custom + " -BRUSHUNION 0.75 " + stageMapOperand);
+    EXPECT_EQ(clip->checkState(), Qt::Unchecked);
+    EXPECT_DOUBLE_EQ(decimal->value(), 0.75);
+    decimal->setValue(0.3);
+    EXPECT_EQ(field->text(), custom + " -brushunion 0.3 " + stageMapOperand);
+    click(threshold, true);
+    EXPECT_EQ(field->text(), custom + " " + stageMapOperand);
+    decimal->setValue(0.5);
+    EXPECT_EQ(field->text(), custom + " " + stageMapOperand);
+    EXPECT_EQ(apply->text(), "添加参数");
+    EXPECT_FALSE(apply->isVisible());
+    click(clip, true);
+    EXPECT_EQ(field->text(), custom + " -noclip " + stageMapOperand);
+    click(clip, true);
+    EXPECT_EQ(field->text(), custom + " " + stageMapOperand);
+    commands->setCurrentRow(2);
+    ASSERT_TRUE(find("-fast") && find("-full"));
+    find("-fast")->setCheckState(Qt::Checked);
+    EXPECT_EQ(dialog.visMode(), "fast");
+    find("-full")->setCheckState(Qt::Checked);
+    EXPECT_EQ(find("-fast")->checkState(), Qt::Unchecked);
+    EXPECT_EQ(dialog.visMode(), "full");
+    find("-full")->setCheckState(Qt::Unchecked);
+    EXPECT_EQ(dialog.visMode(), "normal");
+    EXPECT_TRUE(dialog.findChild<QLineEdit*>("stageArgumentsVIS")->text().isEmpty());
+    commands->setCurrentRow(3);
+    ASSERT_TRUE(find("-lights") && find("-drawsample"));
+    auto* last = list->item(list->count() - 1);
+    click(last, false);
+    EXPECT_EQ(list->currentItem(), last);
+    EXPECT_TRUE(list->viewport()->rect().contains(list->visualItemRect(last).center()));
+    click(find("-gpu"), true);
+    EXPECT_TRUE(help->text().contains("Vulkan"));
+    EXPECT_EQ(dialog.findChild<QLineEdit*>("stageArgumentsRAD")->text(), "-gpu");
+    QApplication::processEvents();
+    EXPECT_LE(commands->mapTo(&dialog, commands->rect().bottomLeft()).y(), list->mapTo(&dialog, QPoint()).y());
+    EXPECT_GE(help->height(), help->heightForWidth(help->width()));
+    if (!evidence.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(evidence).filePath("expert-rad.png")));
+    EXPECT_FALSE(find("-lights")->flags().testFlag(Qt::ItemIsUserCheckable));
+    list->setCurrentItem(find("-lights"));
+    EXPECT_TRUE(help->text().contains("RAD"));
+    auto* rad = dialog.findChild<QLineEdit*>("stageArgumentsRAD");
+    rad->setText("-gpu -drawsample -32 0 1.5 16 -bounce 4");
+    find("-drawsample")->setCheckState(Qt::Unchecked);
+    EXPECT_EQ(rad->text(), "-gpu -bounce 4");
+    dialog.findChild<QComboBox*>("compileProfiles")->setCurrentText("标准编译");
+    EXPECT_EQ(find("-gpu")->checkState(), Qt::Unchecked);
+    EXPECT_TRUE(rad->text().isEmpty());
+    dialog.reject();
+    EXPECT_FALSE(prefs.contains("editor/build/stageArguments"));
+}
+
+TEST(CompileOptions, ExpertChecksApplyEditsWithoutResettingInputOrOtherStages) {
+    QTemporaryDir root;
+    QSettings prefs(root.filePath("run.ini"), QSettings::IniFormat);
+    prefs.setValue("editor/build/expertView", true);
+    const QString original = "-cliptype precise -hullfile \"room one.hul\" -threads 2";
+    prefs.setValue("editor/build/stageArguments", QVariantMap{{"CSG", original}, {"RAD", "-aocolor 1 2 3 -bounce 7"}});
+    CompileOptions dialog(prefs, "normal", "normal", nullptr, {}, CompileAction::SaveOptions, {}, {}, {}, [] {
+        return QMap<Stage, Family>{{Stage::CSG, Family::SDHLT}, {Stage::RAD, Family::SDHLT}};
+    });
+    dialog.show();
+    auto* list = dialog.findChild<QListWidget*>("compilerParameterList");
+    auto* commands = dialog.findChild<QListWidget*>("compileCommands");
+    auto* csg = dialog.findChild<QLineEdit*>("stageArgumentsCSG");
+    auto* rad = dialog.findChild<QLineEdit*>("stageArgumentsRAD");
+    auto* value = dialog.findChild<QSpinBox*>("compilerParameterValue");
+    auto* choices = dialog.findChild<QComboBox*>("compilerParameterChoices");
+    auto* operand = dialog.findChild<QLineEdit*>("compilerParameterOperand");
+    auto* color = dialog.findChild<QLineEdit*>("compilerParameterColor");
+    ASSERT_TRUE(list && commands && csg && rad && value && choices && operand && color);
+    auto select = [&](const QString& flag) {
+        auto* item = list->findItems(flag, Qt::MatchExactly).value(0);
+        ASSERT_TRUE(item);
+        list->setCurrentItem(item);
+    };
+    select("-threads");
+    select("-cliptype");
+    EXPECT_EQ(choices->currentText(), "precise");
+    EXPECT_EQ(csg->text(), original);
+    choices->setCurrentText("legacy");
+    EXPECT_EQ(csg->text(), "-cliptype legacy -hullfile \"room one.hul\" -threads 2");
+    select("-threads");
+    value->selectAll();
+    QTest::keyClicks(value, "16");
+    EXPECT_TRUE(csg->text().endsWith("-threads 16"));
+    value->stepDown();
+    EXPECT_TRUE(csg->text().endsWith("-threads 15"));
+    select("-hullfile");
+    const auto before = csg->text();
+    operand->setText("\"missing");
+    EXPECT_EQ(csg->text(), before);
+    operand->setText("room.hul");
+    operand->setCursorPosition(4);
+    QTest::keyClicks(operand, " two");
+    EXPECT_EQ(operand->cursorPosition(), 8);
+    EXPECT_EQ(csg->text(), "-cliptype legacy -hullfile \"room two.hul\" -threads 15");
+    EXPECT_TRUE(commands->currentItem()->text().contains(csg->text()));
+    commands->setCurrentRow(3);
+    select("-bounce");
+    EXPECT_EQ(value->value(), 7);
+    value->setValue(0);
+    select("-aocolor");
+    color->setText("16 32");
+    EXPECT_EQ(rad->text(), "-aocolor 1 2 3 -bounce 0");
+    QTest::keyClicks(color, " 48");
+    EXPECT_EQ(rad->text(), "-aocolor 16 32 48 -bounce 0");
+    select("-drawsample");
+    operand->setText("-32 0 1 16");
+    EXPECT_EQ(rad->text(), "-aocolor 16 32 48 -bounce 0");
+    list->currentItem()->setCheckState(Qt::Checked);
+    operand->setText("0 0 0");
+    EXPECT_TRUE(rad->text().endsWith("-drawsample -32 0 1 16"));
+    operand->setText("0 0 -1 64");
+    EXPECT_TRUE(rad->text().endsWith("-drawsample 0 0 -1 64"));
+    commands->setCurrentRow(0);
+    select("-threads");
+    EXPECT_EQ(value->value(), 15);
+    EXPECT_EQ(prefs.value("editor/build/stageArguments").toMap().value("CSG"), original);
+    dialog.findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
+    const auto saved = prefs.value("editor/build/stageArguments").toMap();
+    EXPECT_EQ(saved.value("CSG"), "-cliptype legacy -hullfile \"room two.hul\" -threads 15");
+    EXPECT_EQ(saved.value("RAD"), "-aocolor 16 32 48 -bounce 0 -drawsample 0 0 -1 64");
+}
+
+TEST(CompileOptions, ExpertChecksGuardInvalidAndRepeatedArguments) {
+    QTemporaryDir root;
+    QSettings prefs(root.filePath("run.ini"), QSettings::IniFormat);
+    prefs.setValue("editor/build/expertView", true);
+    CompileOptions dialog(prefs, "normal", "normal", nullptr, {}, CompileAction::SaveOptions, {}, {}, {},
+                          [] { return QMap<Stage, Family>{{Stage::CSG, Family::SDHLT}}; });
+    dialog.show();
+    auto* list = dialog.findChild<QListWidget*>("compilerParameterList");
+    auto* field = dialog.findChild<QLineEdit*>("stageArgumentsCSG");
+    auto* help = dialog.findChild<QLabel*>("compilerParameterDescription");
+    auto* wad = list->findItems("-wadinclude", Qt::MatchExactly).value(0);
+    ASSERT_TRUE(wad && field && help);
+    wad->setCheckState(Qt::Checked);
+    EXPECT_EQ(wad->checkState(), Qt::Unchecked);
+    EXPECT_TRUE(help->text().contains("填写参数值"));
+    EXPECT_TRUE(field->text().isEmpty());
+    dialog.findChild<QLineEdit*>("compilerParameterOperand")->setText("a b.wad");
+    wad->setCheckState(Qt::Checked);
+    EXPECT_EQ(field->text(), "-wadinclude \"a b.wad\"");
+    dialog.findChild<QLineEdit*>("compilerParameterOperand")->setText("other.wad");
+    EXPECT_EQ(field->text(), "-wadinclude \"a b.wad\"");
+    EXPECT_TRUE(dialog.findChild<QPushButton*>("compilerParameterAdd")->isVisible());
+    dialog.findChild<QPushButton*>("compilerParameterAdd")->click();
+    wad->setCheckState(Qt::Unchecked);
+    EXPECT_EQ(wad->checkState(), Qt::Checked);
+    EXPECT_TRUE(help->text().contains("多处"));
+    EXPECT_EQ(field->text(), "-wadinclude \"a b.wad\" -wadinclude other.wad");
+    field->setText("-label \"bad");
+    list->findItems("-verbose", Qt::MatchExactly).first()->setCheckState(Qt::Checked);
+    EXPECT_EQ(field->text(), "-label \"bad");
+    EXPECT_TRUE(help->text().contains("双引号"));
+}
+
 TEST(CompileOptions, HltoolsPickerExplainsAndSavesStageArguments) {
     QTemporaryDir root;
     QSettings prefs(root.filePath("run.ini"), QSettings::IniFormat);
@@ -5989,15 +6227,203 @@ TEST(CompileOptions, HltoolsPickerTracksBackendChangesAndExpertStageOrder) {
     auto* list = dialog.findChild<QListWidget*>("compileCommands");
     list->setCurrentRow(3);
     dialog.findChild<QPushButton*>("compileCommandUp")->click();
-    EXPECT_TRUE(option->isVisible());
+    auto* checks = dialog.findChild<QListWidget*>("compilerParameterList");
+    ASSERT_TRUE(checks && checks->isVisible());
     EXPECT_EQ(list->currentRow(), 2);
-    option->setCurrentText("-gpu");
-    dialog.findChild<QPushButton*>("compilerParameterAdd")->click();
+    checks->findItems("-gpu", Qt::MatchExactly).first()->setCheckState(Qt::Checked);
     EXPECT_EQ(dialog.findChild<QLineEdit*>("stageArgumentsRAD")->text(), "-gpu");
     list->setCurrentRow(3);
+    EXPECT_FALSE(checks->isVisible());
     EXPECT_FALSE(option->isVisible());
     dialog.reject();
     EXPECT_FALSE(prefs.contains("editor/build/stageArguments"));
+}
+
+TEST(CompileOptions, DetectsMixedStageParametersFromTheConfiguredPrograms) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const auto mock = QDir(MOCK_DIR).filePath(MockAdapter{}.candidates(Stage::CSG).first());
+    auto install = [&](const QString& name, const QByteArray& help) {
+        ASSERT_TRUE(QFile::copy(mock, root.filePath(name + ".exe")));
+        ASSERT_TRUE(writeFile(root.filePath((name == "hltools" ? QString("rad") : name) + ".mock-help"), help));
+    };
+    install("sdhlcsg", "sdHLCSG v1.2.0\nusage: mapfile\n  -brushunion # : warning\n  -onlyents : entities\n");
+    install("hlbsp", "hlbsp v3.4 VL34\n  -low | -high : priority\n  -maxnodesize # : size\n"
+                     "  -nonulltex: preserve\n  mapfile : mapfile\n");
+    install("hlvis", "hlvis v3.4 Final\nusage: hlvis [-threads #] [-full] [-fast] bspfile\n");
+    install("hltools", "usage\n  hltools rad [options] <map>\n  -gpu    lighting\n"
+                       "     reports -obsolete in prose\n  -bounce <n>    passes\n  -newflag    extra diagnostics\n"
+                       "  -ambient <r g b>    ambient light\n  -jitter <n>    different argument count\n");
+    ASSERT_TRUE(writeFile(root.filePath("reject-full.mock"), "1"));
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("family", int(Family::SDHLT));
+    prefs.setValue("toolDir", root.path());
+    prefs.setValue("editor/compiler/BSP/family", 1 + int(Family::VHLT));
+    prefs.setValue("editor/compiler/BSP/directory", root.path());
+    prefs.setValue("editor/compiler/VIS/family", 1 + int(Family::ZHLT));
+    prefs.setValue("editor/compiler/VIS/directory", root.filePath("missing"));
+    prefs.setValue("editor/compiler/programs", QVariantMap{{"VIS", root.filePath("hlvis.exe")}});
+    prefs.setValue("editor/compiler/RAD/family", 1 + int(Family::UnifiedHLTools));
+    prefs.setValue("editor/compiler/RAD/directory", root.path());
+    Window window;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { dialog->reject(); });
+        auto* stages = dialog->findChild<QComboBox*>("compilerParameterStage");
+        auto* options = dialog->findChild<QComboBox*>("compilerParameterOption");
+        auto* status = dialog->findChild<QLabel*>("compilerParameterStatus");
+        auto* add = dialog->findChild<QPushButton*>("compilerParameterAdd");
+        auto* value = dialog->findChild<QSpinBox*>("compilerParameterValue");
+        ASSERT_TRUE(stages && options && status && add && value);
+        ASSERT_EQ(stages->count(), 4);
+        auto ready = [&](int index) {
+            stages->setCurrentIndex(index);
+            return QTest::qWaitFor([&] { return status->text() != "检测中…"; }, 15000);
+        };
+        ASSERT_TRUE(ready(0));
+        ASSERT_EQ(status->text(), "v1.2.0") << status->toolTip().toStdString();
+        EXPECT_EQ(options->count(), 2);
+        EXPECT_LT(options->findText("-worldextent"), 0);
+        options->setCurrentText("-brushunion");
+        EXPECT_TRUE(dialog->findChild<QDoubleSpinBox*>("compilerParameterDecimal")->isVisible());
+        ASSERT_TRUE(ready(1));
+        ASSERT_EQ(status->text(), "v3.4 VL34") << status->toolTip().toStdString();
+        EXPECT_EQ(options->count(), 4);
+        EXPECT_GE(options->findText("-low"), 0);
+        EXPECT_GE(options->findText("-high"), 0);
+        options->setCurrentText("-maxnodesize");
+        ASSERT_TRUE(value->isVisible());
+        value->setValue(512);
+        add->click();
+        EXPECT_EQ(dialog->findChild<QLineEdit*>("stageArgumentsBSP")->text(), "-maxnodesize 512");
+        ASSERT_TRUE(ready(2));
+        ASSERT_EQ(status->text(), "v3.4") << status->toolTip().toStdString();
+        EXPECT_TRUE(status->toolTip().contains("Final"));
+        EXPECT_GE(options->findText("-threads"), 0);
+        EXPECT_LT(options->findText("-full"), 0);
+        options->setCurrentText("-fast");
+        add->click();
+        EXPECT_TRUE(dialog->findChild<QRadioButton*>("editorVisMode_fast")->isChecked());
+        ASSERT_TRUE(ready(3));
+        ASSERT_EQ(status->text(), "v1.0.0") << status->toolTip().toStdString();
+        EXPECT_EQ(options->count(), 5);
+        options->setCurrentText("-ambient");
+        EXPECT_TRUE(add->isEnabled());
+        options->setCurrentText("-jitter");
+        EXPECT_FALSE(add->isEnabled());
+        EXPECT_LT(options->findText("-obsolete"), 0);
+        EXPECT_LT(options->findText("-aorays"), 0);
+        options->setCurrentText("-newflag");
+        EXPECT_TRUE(dialog->findChild<QLabel*>("compilerParameterDescription")->text().contains("extra diagnostics"));
+        add->click();
+        dialog->findChild<QPushButton*>("compileModeSwitch")->click();
+        auto* commands = dialog->findChild<QListWidget*>("compileCommands");
+        auto* list = dialog->findChild<QListWidget*>("compilerParameterList");
+        commands->setCurrentRow(3);
+        ASSERT_EQ(list->count(), 5);
+        auto* gpu = list->findItems("-gpu", Qt::MatchExactly).value(0);
+        ASSERT_TRUE(gpu);
+        gpu->setCheckState(Qt::Checked);
+        EXPECT_EQ(dialog->findChild<QLineEdit*>("stageArgumentsRAD")->text(), "-newflag -gpu");
+        dialog->findChild<QPushButton*>("compileCommandUp")->click();
+        EXPECT_EQ(commands->currentRow(), 2);
+        EXPECT_EQ(status->text(), "v1.0.0");
+        commands->setCurrentRow(1);
+        auto* size = list->findItems("-maxnodesize", Qt::MatchExactly).value(0);
+        ASSERT_TRUE(size);
+        list->setCurrentItem(size);
+        EXPECT_EQ(value->value(), 512);
+        EXPECT_EQ(size->checkState(), Qt::Checked);
+        value->setValue(640);
+        EXPECT_EQ(dialog->findChild<QLineEdit*>("stageArgumentsBSP")->text(), "-maxnodesize 640");
+        const auto evidence = qEnvironmentVariable("GAMS_RUN_MAP_SCREENSHOTS");
+        if (!evidence.isEmpty()) {
+            QApplication::processEvents();
+            EXPECT_TRUE(dialog->grab().save(QDir(evidence).filePath("mixed-tools.png")));
+        }
+    });
+    window.findChild<QAction*>("editorBuildOptions")->trigger();
+    EXPECT_FALSE(prefs.contains("editor/build/stageArguments"));
+}
+
+TEST(CompileOptions, DetectsReplacementAndPreservesManualInputOnFailure) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const auto mock = QDir(MOCK_DIR).filePath(MockAdapter{}.candidates(Stage::CSG).first());
+    ASSERT_TRUE(QFile::copy(mock, root.filePath("hlcsg.exe")));
+    const auto transcript = root.filePath("hlcsg.mock-help");
+    ASSERT_TRUE(writeFile(transcript, "hlcsg v3.4 VL34\nusage: mapfile\n  -noclip : test\n"));
+    QSettings prefs(root.filePath("run.ini"), QSettings::IniFormat);
+    prefs.setValue("editor/build/expertView", true);
+    CompileOptions dialog(prefs, "normal", "normal", nullptr, {}, CompileAction::SaveOptions, {}, {}, [] {}, [&] {
+        return ParameterSources(Family::VHLT, ToolArchitecture::Auto, root.path(), {}, {});
+    });
+    dialog.show();
+    auto* list = dialog.findChild<QListWidget*>("compilerParameterList");
+    auto* field = dialog.findChild<QLineEdit*>("stageArgumentsCSG");
+    auto* settings = dialog.findChild<QPushButton*>("runMapConfigureTools");
+    auto* status = dialog.findChild<QLabel*>("compilerParameterStatus");
+    ASSERT_TRUE(list && field && settings && status);
+    field->setText("-noclip -custom \"room 1\"");
+    ASSERT_TRUE(QTest::qWaitFor([&] { return status->text() == "v3.4 VL34"; }, 15000));
+    ASSERT_EQ(list->count(), 1);
+    EXPECT_EQ(list->item(0)->checkState(), Qt::Checked);
+    ASSERT_TRUE(writeFile(transcript, "hlcsg v3.5 VL35\nusage: mapfile\n  [-customnum #] [-verbose]\n"
+                                     "  -verbose : test\n  -noclip <type> : changed syntax\n"));
+    settings->click();
+    settings->click();
+    EXPECT_EQ(list->count(), 0);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return status->text() == "v3.5 VL35"; }, 15000));
+    ASSERT_EQ(list->count(), 3);
+    EXPECT_EQ(list->item(2)->text(), "-verbose");
+    EXPECT_FALSE(list->item(1)->flags().testFlag(Qt::ItemIsUserCheckable));
+    EXPECT_EQ(field->text(), "-noclip -custom \"room 1\"");
+    auto* operand = dialog.findChild<QLineEdit*>("compilerParameterOperand");
+    ASSERT_TRUE(operand && operand->isVisible());
+    operand->setText("3");
+    list->item(0)->setCheckState(Qt::Checked);
+    operand->setText("4.5");
+    EXPECT_EQ(field->text(), "-noclip -custom \"room 1\" -customnum 4.5");
+    list->item(0)->setCheckState(Qt::Unchecked);
+    ASSERT_TRUE(writeFile(transcript, "hlcsg v3.4 Final\nusage: mapfile\n -threads # : mismatched family\n"));
+    settings->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return status->text() == "手动输入"; }, 15000));
+    EXPECT_EQ(list->count(), 0);
+    EXPECT_TRUE(field->isVisible() && field->isEnabled());
+    EXPECT_EQ(field->text(), "-noclip -custom \"room 1\"");
+    field->setText("-verbose");
+    EXPECT_TRUE(dialog.findChild<QListWidget*>("compileCommands")->currentItem()->text().contains("-verbose"));
+}
+
+TEST(CompileOptions, DetectsWhetherTheInstalledVisImplementsDistance) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const auto mock = QDir(MOCK_DIR).filePath(MockAdapter{}.candidates(Stage::CSG).first());
+    ASSERT_TRUE(QFile::copy(mock, root.filePath("hltools.exe")));
+    const auto transcript = root.filePath("vis.mock-help");
+    const QByteArray usage = "usage\n  hltools vis [options] <map>\n  -maxdistance <n>    ";
+    ASSERT_TRUE(writeFile(transcript, usage + "recognized but unavailable (explicit error)\n"));
+    QSettings prefs(root.filePath("run.ini"), QSettings::IniFormat);
+    CompileOptions dialog(prefs, "normal", "normal", nullptr, {}, CompileAction::SaveOptions, {}, {}, [] {}, [&] {
+        return ParameterSources(Family::Mock, ToolArchitecture::Auto, {},
+                                {{Stage::VIS, {Family::UnifiedHLTools, root.path()}}}, {});
+    });
+    dialog.show();
+    auto* options = dialog.findChild<QComboBox*>("compilerParameterOption");
+    auto* add = dialog.findChild<QPushButton*>("compilerParameterAdd");
+    auto* value = dialog.findChild<QSpinBox*>("compilerParameterValue");
+    auto* settings = dialog.findChild<QPushButton*>("runMapConfigureTools");
+    ASSERT_TRUE(options && add && value && settings);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return options->currentText() == "-maxdistance"; }, 15000));
+    EXPECT_FALSE(add->isEnabled());
+    EXPECT_FALSE(value->isVisible());
+    ASSERT_TRUE(writeFile(transcript, usage + "limit visibility distance\n"));
+    settings->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return value->isVisible(); }, 15000));
+    value->setValue(1024);
+    add->click();
+    EXPECT_EQ(dialog.findChild<QLineEdit*>("stageArgumentsVIS")->text(), "-maxdistance 1024");
 }
 
 TEST(CompileOptions, WindowUsesEffectiveStageFamilyForHltoolsPicker) {
@@ -6093,7 +6519,10 @@ TEST(CompileOptions, SdhltPickerUsesEffectiveBackendAndSavesNumericAndColorArgum
         auto* commands = dialog->findChild<QListWidget*>("compileCommands");
         commands->setCurrentRow(3);
         EXPECT_TRUE(rad->isVisible());
-        EXPECT_GE(option->findText("-aomode"), 0);
+        auto* checks = dialog->findChild<QListWidget*>("compilerParameterList");
+        ASSERT_TRUE(checks && checks->isVisible());
+        EXPECT_FALSE(checks->findItems("-aomode", Qt::MatchExactly).isEmpty());
+        EXPECT_EQ(checks->findItems("-ao", Qt::MatchExactly).first()->checkState(), Qt::Checked);
         dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Save)->click();
     });
     auto* configure = window.findChild<QAction*>("editorBuildOptions");
@@ -6163,6 +6592,7 @@ TEST(CompileOptions, StageOutputChecksFollowCommandsProfilesAndCancel) {
     EXPECT_TRUE(bsp->isVisible());
     bsp->setText("../invalid");
     EXPECT_FALSE(save->isEnabled());
+    EXPECT_TRUE(dialog.findChild<QLabel*>("editorBuildPlan")->isVisible());
     bsp->setText("level.prt");
     stages->setCurrentRow(3);
     EXPECT_TRUE(check->isVisible());
@@ -6178,9 +6608,23 @@ TEST(CompileOptions, StageOutputChecksFollowCommandsProfilesAndCancel) {
     EXPECT_EQ(light->text(), "$file.bsp");
     dialog.findChild<QPushButton*>("compileCommandUp")->click();
     EXPECT_TRUE(light->isVisible());
-    dialog.findChild<QLineEdit*>("compileProfileName")->setText("检查输出");
-    dialog.findChild<QPushButton*>("addCompileProfile")->click();
+    auto* saveAs = dialog.findChild<QPushButton*>("saveCompileProfileAs");
+    auto* name = dialog.findChild<QLineEdit*>("compileProfileName");
+    ASSERT_TRUE(saveAs && name && saveAs->isVisible());
+    saveAs->click();
+    EXPECT_TRUE(name->isVisible());
+    name->setText("不保存");
+    saveAs->click();
+    EXPECT_TRUE(name->isHidden());
+    EXPECT_TRUE(name->text().isEmpty());
+    saveAs->click();
+    name->setText("检查输出");
+    QTest::keyClick(name, Qt::Key_Return);
+    EXPECT_TRUE(dialog.isVisible());
+    EXPECT_TRUE(name->isHidden());
     auto* profiles = dialog.findChild<QComboBox*>("compileProfiles");
+    EXPECT_EQ(profiles->currentText(), "检查输出");
+    EXPECT_LT(profiles->findText("不保存"), 0);
     profiles->setCurrentText("标准编译");
     EXPECT_TRUE(light->text().isEmpty());
     EXPECT_EQ(check->currentText(), "文件存在");

@@ -2,6 +2,9 @@
 #include "core/wad_core/archive.h"
 #include "game_resources.h"
 #include "ui_language.h"
+#include <QCache>
+#include <QMutex>
+#include <memory>
 
 namespace gams {
 bool BspTextures::accepts(const QString& name, QSize size) const {
@@ -22,6 +25,37 @@ void BspTextures::insert(const QString& name, const QImage& indexed, const QStri
     images.insert(name, std::move(image));
     if (!path.isEmpty())
         archives.insert(name, path);
+}
+
+namespace {
+// Share immutable expanded pixels between BSP tabs. Never share Vulkan
+// objects across devices. A path and timestamp alone cannot identify edits.
+struct SharedMip {
+    QByteArray source;
+    QImage image;
+};
+QImage externalImage(const wad::Archive& archive,int slot,const QString& path) {
+    const auto& entry=archive.entries().at(slot);
+    const auto bytes=QByteArrayView(archive.contents()).sliced(entry.offset,entry.diskSize);
+    const auto key=qMakePair(path,entry.name);
+    static QMutex mutex;
+    static QCache<QPair<QString,QString>,SharedMip> cache(16*1024*1024);
+    {
+        QMutexLocker lock(&mutex);
+        const auto* old=cache.object(key);
+        if (old && QByteArrayView(old->source)==bytes) return old->image;
+    }
+    const auto decoded=archive.image(slot,0);
+    if (!decoded) return {};
+    auto pixels=decoded.value().convertToFormat(QImage::Format_ARGB32);
+    const auto cost=pixels.sizeInBytes()+bytes.size()+2*(path.size()+entry.name.size())+512;
+    if (!pixels.isNull() && cost<=4*1024*1024) {
+        auto item=std::make_unique<SharedMip>(SharedMip{bytes.toByteArray(),pixels});
+        QMutexLocker lock(&mutex);
+        cache.insert(key,item.release(),cost);
+    }
+    return pixels;
+}
 }
 
 QStringList BspTextures::findWads(const QString& bspPath, const QVariantMap& resources) const {
@@ -86,10 +120,9 @@ QStringList BspTextures::loadWads(const QStringList& paths, bool manual) {
             if (loaded.contains(name) || (images.contains(name) && (!manual || !archives.contains(name))) ||
                 !entry.previewable() || !accepts(name, QSize(entry.mip.width, entry.mip.height)))
                 continue;
-            const auto decoded = wad.value().image(i, 0);
-            if (!decoded)
-                continue;
-            insert(name, decoded.value(), file.absoluteFilePath());
+            const auto image=externalImage(wad.value(),i,file.absoluteFilePath());
+            if (image.isNull()) continue;
+            insert(name,image,file.absoluteFilePath());
             loaded.insert(name);
         }
     }

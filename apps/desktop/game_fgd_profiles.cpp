@@ -28,6 +28,7 @@ CompilerResources compilerResources(Family family, const QString& directory, Too
                                     const QString& sharedDirectory) {
     CompilerResources resources;
     const auto specified = directory.trimmed();
+    if (specified.isEmpty() && architecture == ToolArchitecture::Auto) architecture = bundledToolArchitecture();
     const auto resolved = specified.isEmpty() ? bundledCompilerDirectory(family, architecture) : specified;
     auto adapter = adapterFor(family);
     adapter->architecture = architecture;
@@ -38,13 +39,39 @@ CompilerResources compilerResources(Family family, const QString& directory, Too
         if (!file.isEmpty() && !files.contains(file)) files << file;
     };
     const QString base = family == Family::SDHLT ? QStringLiteral("sdhlt") : QStringLiteral("zhlt");
-    add(resources.fgds, {base + ".fgd"});
+    if (family == Family::UnifiedHLTools)
+        resources.fgds << ":/fgd-locales/hltools.fgd";
+    else
+        add(resources.fgds, {base + ".fgd"});
     if (usesSdhltToolWad(family)) {
         const auto wad = findSdhltToolWad(resolved, program, sharedDirectory);
         if (!wad.isEmpty()) resources.wads << wad;
     } else
         add(resources.wads, {base + ".wad"});
     return resources;
+}
+
+CompilerResources configuredResources(const QSettings& settings, Family main, const QString& directory) {
+    const auto path = settings.value("editor/compiler/programs").toMap().value("CSG").toString().trimmed();
+    if (!path.isEmpty()) {
+        const int id = settings.value("editor/compiler/CSG/family").toInt() - 1;
+        const auto fallback = id >= 0 && id < familyNames.size() ? Family(id) : main;
+        const QFileInfo file(path);
+        return compilerResources(programFamily(Stage::CSG, file.fileName(), fallback), file.absolutePath());
+    }
+    return compilerResources(main, directory, ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
+}
+
+QMap<QString, QString> compilerCaptions(const QStringList& games, const QStringList& compilers) {
+    QMap<QString, QString> result;
+    if (!games.contains(csFgdChinese)) return result;
+    for (const auto& path : compilers) {
+        const QFileInfo file(path);
+        const auto name = file.fileName().toLower();
+        if (name == "zhlt.fgd" || name == "sdhlt.fgd" || name == "hltools.fgd")
+            result.insert(path, ":/fgd-locales/" + file.completeBaseName().toLower() + ".zh-CN.fgd");
+    }
+    return result;
 }
 
 QStringList bundledGameFgds(const QString& profile) {
@@ -82,13 +109,39 @@ QVariantMap gameProfiles(const QSettings& settings) {
     return profiles;
 }
 
+Family automaticCompiler(ToolArchitecture system, const QString& applicationDirectory) {
+    if (system == ToolArchitecture::Auto) system = bundledToolArchitecture(applicationDirectory);
+    if (system == ToolArchitecture::X86) return Family::SDHLT;
+    if (bundledCompilerDirectory(Family::UnifiedHLTools, system, applicationDirectory).isEmpty() &&
+        !bundledCompilerDirectory(Family::SDHLT, system, applicationDirectory).isEmpty())
+        return Family::SDHLT;
+    return Family::UnifiedHLTools;
+}
+
+Family configuredCompiler(const QSettings& settings, const QString& profile, const QVariantMap& saved) {
+    if (!settings.contains("family")) return profileCompilerFamily(profile, saved);
+    const auto selected = Family(qBound(0, settings.value("family").toInt(), int(familyNames.size() - 1)));
+    if ((selected != Family::SDHLT && selected != Family::UnifiedHLTools) ||
+        !settings.value("editor/compiler/automatic", true).toBool() ||
+        !settings.value("toolDir").toString().trimmed().isEmpty() ||
+        settings.value("editor/compiler/architecture").toInt() ||
+        !settings.value("editor/compiler/programs").toMap().isEmpty()) return selected;
+    for (const auto& name : stageNames)
+        if (settings.value("editor/compiler/" + name + "/family").toInt()) return selected;
+    return automaticCompiler();
+}
+
 Family profileCompilerFamily(const QString& profile, const QVariantMap& saved) {
+    if (saved.value("automatic").toBool()) return automaticCompiler();
     const auto key = saved.value("family").toString();
     if (key == "合成测试编译器") return Family::Mock;
     if (key == "HLTools（统一命令行）") return Family::UnifiedHLTools;
     const int index = familyNames.indexOf(key);
     if (index >= 0) return Family(index);
-    return profile == "Counter-Strike" ? Family::SDHLT : Family::ZHLT;
+    // Older non-CS profiles sometimes saved just a tool path, implicitly ZHLT.
+    if (profile != "Counter-Strike" && (!saved.value("tools").toString().trimmed().isEmpty() ||
+                                        !saved.value("programs").toMap().isEmpty())) return Family::ZHLT;
+    return automaticCompiler();
 }
 
 QString activeGameProfile(const QSettings& settings) {

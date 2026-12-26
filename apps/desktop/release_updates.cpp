@@ -14,8 +14,10 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QLabel>
+#include <QLocale>
 #include <QMainWindow>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
@@ -32,6 +34,7 @@
 #include <QVBoxLayout>
 #include <QtConcurrentRun>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -103,6 +106,47 @@ void restartForUpdate(QDialog* dialog, QPushButton* restart, QLabel* status, std
     poll->start(100);
 }
 
+QString byteSize(qint64 bytes) {
+    if (bytes < 1000) return QString::number(bytes) + " B";
+    return QLocale::c().formattedDataSize(bytes, 2, QLocale::DataSizeSIFormat);
+}
+
+QString timeLeft(qint64 seconds) {
+    const auto minutes = QString("%1:%2").arg(seconds / 60 % 60, 2, 10, QChar('0'))
+                                          .arg(seconds % 60, 2, 10, QChar('0'));
+    return seconds < 3600 ? minutes : QString::number(seconds / 3600) + ":" + minutes;
+}
+
+void trackDownload(QNetworkReply* reply, QLabel* status, const std::shared_ptr<QSaveFile>& file, qint64 total) {
+    // Sample bytes actually written. A timer also refreshes the estimate during network stalls.
+    auto* timer = new QTimer(reply);
+    QElapsedTimer clock;
+    clock.start();
+    using Sample = QPair<qint64, qint64>;
+    auto refresh = [=, samples = QList<Sample>{{0, 0}}]() mutable {
+        const auto now = clock.elapsed();
+        const auto done = file->pos();
+        while (samples.size() > 1 && samples.at(1).first <= now - 2000)
+            samples.removeFirst();
+        const auto [start, previous] = samples.constFirst();
+        const auto elapsed = now - start;
+        const auto received = done - previous;
+        QString speed = QStringLiteral("—"), remaining = speed;
+        if (elapsed > 0 && (done > 0 || elapsed >= 2000)) {
+            speed = byteSize(qRound64(received * 1000. / elapsed)) + "/s";
+            if (received > 0)
+                remaining = timeLeft(qint64(std::ceil((total - done) * double(elapsed) / (1000. * received))));
+        }
+        status->setText(uiText("已下载 %1 / %2").arg(byteSize(done), byteSize(total)) + "\n" +
+                        uiText("下载速度 %1    预计剩余 %2").arg(speed, remaining));
+        if (now > 0) samples.append({now, done});
+    };
+    refresh();
+    QObject::connect(timer, &QTimer::timeout, status, std::move(refresh));
+    QObject::connect(reply, &QNetworkReply::finished, timer, &QTimer::stop);
+    timer->start(250);
+}
+
 void downloadZip(QDialog* dialog, QPushButton* button, QPushButton* restart, QLabel* status, QProgressBar* progress,
                  QNetworkAccessManager* network, const updates::Release& app) {
     auto staging = std::make_shared<QTemporaryDir>(QDir::temp().filePath("GAMS-app-update-XXXXXX"));
@@ -111,12 +155,12 @@ void downloadZip(QDialog* dialog, QPushButton* button, QPushButton* restart, QLa
     if (!file->open(QIODevice::WriteOnly)) { status->setText(file->errorString()); return; }
     dialog->setProperty("downloadingApp", true);
     button->setEnabled(false);
-    status->setText(uiText("正在下载并校验软件包…"));
     progress->setValue(0);
     progress->show();
     auto hash = std::make_shared<QCryptographicHash>(QCryptographicHash::Sha256);
     auto* reply = network->get(request(app.url));
     reply->setReadBufferSize(256 * 1024);
+    trackDownload(reply, status, file, app.bytes);
     QObject::connect(dialog, &QDialog::finished, reply, &QNetworkReply::abort);
     QObject::connect(reply, &QNetworkReply::finished, reply, &QObject::deleteLater);
     auto writeOk = std::make_shared<bool>(true);
@@ -564,6 +608,9 @@ void addAppUpdateControls(QDialog& dialog, QVBoxLayout& layout, QNetworkAccessMa
     restart->setObjectName("restartAppUpdate");
     restart->hide();
     auto* status = new QLabel;
+    status->setObjectName("appDownloadStatus");
+    const auto example = uiText("下载速度 %1    预计剩余 %2").arg("999.99 MB/s", "99:59:59");
+    status->setMinimumWidth(status->fontMetrics().horizontalAdvance(example) + 12);
     status->setTextFormat(Qt::PlainText);
     status->setWordWrap(true);
     auto* progress = new QProgressBar;

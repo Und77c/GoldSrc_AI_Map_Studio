@@ -142,6 +142,22 @@ Result<QString> CompilerAdapter::getVersion(Stage stage, const QString& help) co
         return Error{"compiler.version", "No recognized version banner for the selected family and stage", sn};
     return match.captured().trimmed();
 }
+Family programFamily(Stage stage, const QString& filename, Family fallback) {
+    // ZHLT and VHLT share hl*.exe. The banner resolves that ambiguity at probe time.
+    for (const auto type : {Family::UnifiedHLTools, Family::SDHLT, Family::ValveSDK, Family::ZHLT, Family::VHLT}) {
+        if (!adapterFor(type)->candidates(stage).contains(filename, Qt::CaseInsensitive)) continue;
+        if (type == Family::ZHLT && fallback == Family::VHLT) return fallback;
+        return type;
+    }
+    return fallback;
+}
+
+Family confirmedProgramFamily(Stage stage, Family selected, const QString& version) {
+    if (selected != Family::ZHLT && selected != Family::VHLT) return selected;
+    const auto other = selected == Family::ZHLT ? Family::VHLT : Family::ZHLT;
+    return adapterFor(other)->getVersion(stage, version) ? other : selected;
+}
+
 QStringList CompilerAdapter::candidateFlags(Stage stage, const QString& help) const {
     QStringList flags;
     auto advertised = [&](QString flag) { return matches(help, "(?:^|[\\s\\[])" + flag + "(?=[\\s\\]:]|$)"); };
@@ -162,6 +178,10 @@ QStringList CompilerAdapter::candidateFlags(Stage stage, const QString& help) co
             if (advertised(f))
                 flags << f;
     return flags;
+}
+ToolArchitecture systemToolArchitecture(const QString& cpu) {
+    // Use the host CPU reported by Qt, including when running under WOW64.
+    return cpu.contains("64") ? ToolArchitecture::X64 : ToolArchitecture::X86;
 }
 ToolArchitecture windowsToolArchitecture(const QString& program) {
     QFile file(program);
@@ -211,8 +231,22 @@ static QString bundledDirectoryAtRoot(Family family, ToolArchitecture architectu
     return complete(original) ? QFileInfo(original).canonicalFilePath() : QString{};
 }
 
+ToolArchitecture bundledToolArchitecture(const QString& applicationDirectory) {
+    const auto host = systemToolArchitecture();
+    // The x86 portable package ships only 32-bit SDHLT, even when launched on WoW64.
+    // Prefer complete native toolsets and never alter an explicit architecture.
+    if (host == ToolArchitecture::X86 || sizeof(void*) == 8) return host;
+    const QDir app(applicationDirectory.isEmpty() ? QCoreApplication::applicationDirPath() : applicationDirectory);
+    const auto root = app.filePath("compiler-toolsets");
+    if (!bundledDirectoryAtRoot(Family::UnifiedHLTools, host, root).isEmpty() ||
+        !bundledDirectoryAtRoot(Family::SDHLT, host, root).isEmpty()) return host;
+    return bundledDirectoryAtRoot(Family::SDHLT, ToolArchitecture::X86, root).isEmpty()
+               ? host : ToolArchitecture::X86;
+}
+
 QString bundledCompilerDirectory(Family family, ToolArchitecture architecture, const QString& applicationDirectory) {
     const QDir app(applicationDirectory.isEmpty() ? QCoreApplication::applicationDirPath() : applicationDirectory);
+    if (architecture == ToolArchitecture::Auto) architecture = bundledToolArchitecture(applicationDirectory);
     return bundledDirectoryAtRoot(family, architecture, app.filePath("compiler-toolsets"));
 }
 
@@ -275,11 +309,13 @@ QString CompilerAdapter::resolveProgram(Stage stage, const QString& directory, c
         return file.isAbsolute() && file.isFile() && file.isExecutable() ? file.canonicalFilePath() : QString();
     }
     const auto specified = directory.trimmed();
-    const auto resolved = specified.isEmpty() ? bundledCompilerDirectory(family(), architecture) : specified;
+    const auto target = specified.isEmpty() && architecture == ToolArchitecture::Auto
+                            ? bundledToolArchitecture() : architecture;
+    const auto resolved = specified.isEmpty() ? bundledCompilerDirectory(family(), target) : specified;
     const QDir tools(resolved);
     if (resolved.isEmpty() || !tools.exists()) return {};
     const bool selectable = family() == Family::SDHLT || family() == Family::UnifiedHLTools;
-    const bool strict = selectable && architecture != ToolArchitecture::Auto;
+    const bool strict = selectable && target != ToolArchitecture::Auto;
     QStringList roots{tools.absolutePath()};
     if (selectable) {
         const QStringList archDirs{"Win64", "x64", "Win32", "x86"};
@@ -296,7 +332,7 @@ QString CompilerAdapter::resolveProgram(Stage stage, const QString& directory, c
     for (const auto& root : roots)
         for (const auto& file : candidates(stage)) {
             const QFileInfo info(QDir(root).filePath(file));
-            if (info.isFile() && info.isExecutable() && (!strict || windowsToolArchitecture(info.filePath()) == architecture)) {
+            if (info.isFile() && info.isExecutable() && (!strict || windowsToolArchitecture(info.filePath()) == target)) {
                 return info.canonicalFilePath();
             }
         }
@@ -340,6 +376,10 @@ Result<Probe> CompilerAdapter::detect(Stage stage, const QString& directory, con
         banner = QString::fromLocal8Bit(version);
     }
     auto v = getVersion(stage, banner);
+    if (!v && !explicitProgram.isEmpty()) {
+        const auto actual = confirmedProgramFamily(stage, family(), banner);
+        if (actual != family()) v = adapterFor(actual)->getVersion(stage, banner);
+    }
     if (!v)
         return v.error();
     if (!matches(usage,

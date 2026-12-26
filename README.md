@@ -1,8 +1,30 @@
 # GoldSrc AI Map Studio
 
-**[Beta版 26](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.26)**　在 3D 视图按 G 抓取选区，滚轮调远近，单击放下。连续移动可逐笔撤销。选中门可预览行程，实体关联图可追踪触发顺序。[验证记录](docs/qa/beta26.md)
+**[Beta版 27](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.27)**　F9 选中命令即可看参数说明，勾选后直接修改数值。编译器自动选择，也可单独更换四个步骤的程序。[编译器手册](docs/manual/compiler.md) · [验证记录](docs/qa/beta27.md)
 
-**0.1.0-beta.26** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.27** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.27/GAMS-0.1.0-beta.27-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.27/GAMS-0.1.0-beta.27-win-x86.zip) · [更新日志](CHANGELOG.md)
+
+**Vulkan 第十六至二十四轮**　32 万个固体的合成场景中，在两个区域间来回转身时，每帧绘制耗时中位数从 9.59 降至 1.22 毫秒。另一个约 30 万个固体的场景中，打开到四视图就绪从 1.08 秒降至 1.00 秒。首次启动 Vulkan 和 F5 漫游没有测到稳定提速。[每轮实测、截图与适用范围](docs/qa/vulkan-16-24.md)
+
+**Vulkan 第十五轮**　超大地图转动视角时，可复用近期可见区域的顶点。百万独立固体、前方 16,384 个的合成场景里，连续绘制中位数从 13.80 降至 1.29 毫秒。[性能与画面对照](docs/qa/vulkan-15.md)
+
+**Vulkan 第八至十四轮**　密集静态点光源可由显卡直接计算。大地图打开时并行统计材质，超出常驻容量后分层筛选可见区域。BSP 可复用相同的 WAD 贴图，背后的触发区域不再单独要求读回画面。[逐轮实测与画面对照](docs/qa/vulkan-8-14.md)
+
+**Vulkan 大地图和 BSP**　大型不透明地图的紧凑顶点由 48 字节缩至 36 字节。加载中转动镜头时按区域查找近景。BSP 在无标注等条件下可以直接显示，显存紧张时优先上传视野内的贴图。光追预览只需判断是否遮挡时，命中后即可停止追踪。[六项专项对照](docs/qa/vulkan-1226.md)
+
+**低显存与点选**　Vulkan 在显存紧张时会先检查场景实际引用的贴图，超出缓存预算就只提交可见面。离开复杂区域后，长期闲置的动态顶点缓冲区会缩小。点选实体和放置物体时可以共用已有的地图空间索引。[第六轮专项对照](docs/qa/low-1225.md)
+
+**模型与灯光预览**　成排的同款动画模型在镜头外时共享本帧的范围检查数据。灯光开关和闪烁可复用遮挡结果。大模型移除一段时间后，视口会缩小闲置的模型顶点缓冲区。[第五轮专项对照](docs/qa/model-1225.md)
+
+**持续漫游**　Vulkan 视口会跳过完全落在视野内的分区的重复判定。视点不变时可复用上帧的可见批次。纹理缓存超过预算时先释放较久未使用的图片，减少不必要的地图重建。[第四轮专项对照](docs/qa/roam-1225.md)
+
+**大地图网格与显存传输**　规则长方体直接生成角点，完整场景和编辑缓存共享网格。支持紧凑格式的 Vulkan 大地图首次上传全图几何时，每个顶点从 60 字节减少到 48 字节。[第三轮专项对照](docs/qa/mesh-1225.md)
+
+**大地图打开速度**　读取大型 MAP 时可并行解析连续固体。符合条件的 Vulkan 视图先显示镜头附近的几何体，二维视图先显示轮廓，准备好后自动补全。加载标记消失后再核对远处细节。[第二轮专项对照](docs/qa/first-view-1225.md)
+
+**多选抓取**　在 3D 视图按 G 移动多个固体时，符合条件的选区只更新移动部分的顶点。二维视图也减少了重复绘制。[测试条件与前后对照](docs/qa/grab-local-1225.md)
+
+**[Beta版 26](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.26)**　在 3D 视图按 G 抓取选区，滚轮调远近，单击放下。连续移动可逐笔撤销。选中门可预览行程，实体关联图可追踪触发顺序。[验证记录](docs/qa/beta26.md)
 
 **视口空闲降耗**　MAP、F5 和 BSP 视口约 5 秒没有操作时，自动刷新降到每秒约 10 次以内。切到其他窗口或最小化后暂停自动刷新，回来后恢复。画质和用户原有的限帧设置不变。[空闲和恢复测试](docs/qa/vk-idle-1223.md)
 
@@ -39,6 +61,8 @@
 [![英文版 GAMS 同时显示 Relay Hall 的纹理透视图、顶视图、侧视图和正视图](docs/media/overview/editor.png)](docs/media/overview/editor.png)
 
 按 **F2 → 常规 → 外观 → 语言** 切换界面。按 **F1** 打开[使用手册](docs/manual/getting-started.md)，用 **Ctrl+F** 搜索命令。用 **Ctrl+Shift+D** 测距。[快捷键速查](docs/manual/shortcuts.md)
+
+按 **F2 → 快捷键** 自定义地图命令。要从二维视图快速定位到三维视图，可为第一行「在三维视图居中所选对象」设置新键，例如 **F**。
 
 **BSP 单一 3D 视图**　按 Ctrl+O 打开 GoldSrc BSP v30。BSP 和 MAP 共用窗口和标签栏，BSP 使用 Vulkan 3D 视图。点击视图直接用 WASD 从当前镜头移动，右键拖动转向，Q 降、E 升，Shift 加速，Esc 返回环绕视角。也可用 F5 从所选实体或出生点附近出发。F11 隐藏工具栏和报告。默认显示内嵌贴图并自动查找外部 WAD。「纹理浏览器」可查看图片和来源，缺图时点「加载 WAD…」。[操作说明](docs/manual/objects.md#浏览-bsp-纹理和自由飞行)
 
@@ -94,7 +118,7 @@
 
 **互动跟练**　打开「帮助 → 互动跟练」，在顶部选课。可以从画方块开始，接着把它做成滑动门、连接按钮，也可以单独练习放灯。没找到对应操作时点「我卡住了」。想直接试门，选「按钮控制滑动门 → F5 练习场」，跟着提示连接现成的按钮和门，再按 F5。[操作说明](apps/desktop/README.md#互动跟练)
 
-**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.26 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
+**Google Gemini 接口测试版**　此功能仅在单独启用 Gemini 的测试版中提供。beta.27 便携版使用离线地图助手。测试版按 F2，打开「AI 接口」，勾选「启用 AI 助手」，输入 API Key，点「测试连接」。成功后点「应用」或「确定」，右侧会出现「AI 助手」标签页。提问先由本机处理，点「AI 补充解释…」预览并确认才会发送给 Google。密钥只在本次运行中有效。默认 P1 构建保留离线地图助手。[测试范围、关闭方法与本机模型选项](apps/desktop/README.md#可选的-ai-标签页)
 
 **M1 / M2 轻量版**　在右侧点「更多 → 选课 → 新开按钮练习场」。先点按钮，再按住 Ctrl 点门，按 Ctrl+K 连接。试试选反或按 Ctrl+Z 撤销，助手会根据草稿提示下一步。跟练由本机规则判断，不含模型和推理服务。[操作识别与测试](services/guidance/README.md)
 
@@ -191,7 +215,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 最新功能操作动图
 
-以下功能均已包含在 [beta.26 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.26) 中。
+以下功能均已包含在 [beta.27 Windows x64 和 x86 便携版](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.27) 中。
 
 ### 沿笔画续建山体
 
@@ -326,7 +350,7 @@ Windows x64 的 [3D 对照测试版](docs/qa/viewport-lab.md) 支持在同一机
 
 ## 下载
 
-**0.1.0-beta.26** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.26/GAMS-0.1.0-beta.26-win-x86.zip) · [更新日志](CHANGELOG.md)
+**0.1.0-beta.27** · [Windows x64 (ZIP)](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.27/GAMS-0.1.0-beta.27-win-x64.zip) · [Windows x86（32 位 ZIP）](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/download/v0.1.0-beta.27/GAMS-0.1.0-beta.27-win-x86.zip) · [更新日志](CHANGELOG.md)
 
 **Beta 20 及更早版本需从上方 GitHub 链接手动升级一次。** Beta 21 起，两种位数均可在「帮助 → 检查更新…」中下载后续版本，保存工作后选择「重启并安装更新」。
 
@@ -456,21 +480,25 @@ VHLT 的 BSP 报 `Ambiguous leafnode content` 时，可在 F9 勾选「生成的
 
 点左侧立方体图标「绘制方块」，在右侧「新建对象 → 基本几何」下选择「山体」「岩壁」或「岩石」。在二维视图拖出范围，调整厚度和分段数，按 Enter 生成，Esc 取消。每次拖出新范围都会得到不同造型。山体的山峰和坡面有起伏，整个山底与绘制框底边齐平。岩壁顶部有起伏，底面与绘制框底边齐平。已有岩壁可选中整组，右键点「拉平岩壁底面」，把底部各点拉到选区的最低高度。Ctrl+Z 可一次撤销。岩石从前后、左右和不同高度取点，再由这些点围成一块石头。增加分段会增加表面细节。拖动或换造型时，三维着色视图可直接查看岩面。确认前可点「换个造型」，在原位置重新预览。
 
-从 GitHub [下载 beta.26 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.26)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
+从 GitHub [下载 beta.27 便携包](https://github.com/Und77c/GoldSrc_AI_Map_Studio/releases/tag/v0.1.0-beta.27)，根据 Windows 系统类型选择 x64 或 x86。将 ZIP 完整解压到新目录，双击 `gams.exe`。[更新日志](CHANGELOG.md)
 
 在「编译 → 编译器设置… → 在线更新编译器…」或「帮助 → 检查更新…」选择 [SDHLT](https://github.com/seedee/SDHLT/releases/latest) 或 [HLTools](https://github.com/speedrun-16/hltools/releases/latest)，点「更新内置」。GAMS 从 GitHub 下载正式版 Windows ZIP。下载慢或失败时，可直接点「打开 GitHub 手动下载」。保持窗口打开，把提示的 ZIP 保存到系统“下载”目录，GAMS 会自动校验并切换。文件在别处时点「选择已下载的 ZIP…」，无需解压。
 
 更新保存在 `gams.exe` 旁的 `compiler-toolsets`。通过校验和四阶段检测后，所有使用该内置工具组的配置跟随新版，手动设置的路径保留。若希望当前配置改用另一套工具，在帮助菜单的更新窗口点「安装并使用」。切换工具家族会重置单阶段指定。启动和每隔 6 小时检查一次，首次安装后默认自动跟进新版，可在更新窗口取消勾选。x86 版只提供 SDHLT。[更新说明](services/updates/README.md)
 
-带内置工具组的 Windows 便携版可在「游戏配置 → 编译器」选择 SDHLT 或 HLTools，然后点「使用内置工具组」。留空目录时优先使用已安装的更新，找不到对应的完整工具时回到随包版本。构建便携版时，CMake 的 `GAMS_BUNDLED_SDHLT_DIR` 和 `GAMS_BUNDLED_HLTOOLS_DIR` 可分别指向本机已解压的 Windows 工具包。
+内置编译器按 Windows 系统选择。64 位优先使用 HLTools x64，缺少时使用完整的 SDHLT x64。32 位使用 SDHLT x86。「编译器设置 → 高级工具组设置…」同时列出 CSG、BSP、VIS、LIGHT 四行。直接粘贴执行文件路径或点右边的「…」浏览。点「返回主工具组」保留输入，点「恢复自动选择」清除自定义设置。点「应用」或「确定」保存。
 
-在「游戏配置 → 编译器」选择主工具组和目录。SDHLT 可选自动、x64、x86，HLTools 可选自动、x64。点「应用」后使用所选架构；高级设置中单独指定的阶段或程序优先。
+未单独指定程序的阶段跟随主工具组。留空目录时优先使用已安装的更新，找不到对应的完整工具时回到随包版本。构建便携版时，CMake 的 `GAMS_BUNDLED_SDHLT_DIR` 和 `GAMS_BUNDLED_HLTOOLS_DIR` 可分别指向本机已解压的 Windows 工具包。
 
-在「游戏配置 → 游戏」选择 Counter-Strike，在 FGD 文件列表下选择「简体中文 FGD」并点「应用」。对象属性的智能模式会显示中文名称、选项和标志，所选 SDHLT 或 ZHLT 的配套字段也随之切换。选「原版 FGD」可恢复英文。游戏代码使用的实体名、键名、数值和资源路径保持原样。
+在「游戏配置 → 编译器」查看当前配置。高级设置中手动指定的执行文件优先，清空对应行即可恢复跟随。
+
+在「游戏配置 → 游戏」选择 Counter-Strike，在 FGD 文件列表下选择「简体中文 FGD」并点「应用」。对象属性的智能模式会显示中文名称、选项和标志，所选 HLTools、SDHLT 或 ZHLT 的配套字段也随之切换。选「原版 FGD」可恢复英文。游戏代码使用的实体名、键名、数值和资源路径保持原样。
 
 在简体中文 FGD 的「对象属性」中，只有开、关两种状态的下拉选项统一显示为「是」「否」。例如「可穿过」控制碰撞，「不可见」控制显示。
 
-SDHLT 和 HLTools 共用程序旁的 `compiler-toolsets/shared/sdhlt.wad`。共享文件缺失时，先查内置 SDHLT，再查当前工具目录。SDHLT 仍使用 `sdhlt.fgd`，HLTools 仍使用 `zhlt.fgd`。其余工具组使用 `zhlt.wad` 和 `zhlt.fgd`。点「应用」后可在主工具组下方核对文件路径。[HLTools 工具纹理表](https://github.com/speedrun-16/hltools#tool-textures) · [SDHLT 官方 WAD](https://github.com/seedee/SDHLT/blob/master/tools/sdhlt.wad)
+SDHLT 和 HLTools 共用程序旁的 `compiler-toolsets/shared/sdhlt.wad`。共享文件缺失时，先查内置 SDHLT，再查当前工具目录。SDHLT 使用 `sdhlt.fgd`，HLTools 自动加载内置的 [hltools.fgd](resources/fgd-locales/hltools.fgd) 和对应的[简体中文说明](resources/fgd-locales/hltools.zh-CN.fgd)。其余工具组使用 `zhlt.wad` 和 `zhlt.fgd`。点「应用」后可在主工具组下方核对文件路径。[HLTools 工具纹理表](https://github.com/speedrun-16/hltools#tool-textures) · [SDHLT 官方 WAD](https://github.com/seedee/SDHLT/blob/master/tools/sdhlt.wad)
+
+HLTools 1.27.0 的配套定义提供 18 种实体。例如，给 `info_leaf` 起名，再把这个名字填到 `info_portal` 的「目标叶区」，即可指定单向可见关系。`info_compile_parameters` 提供 107 个分阶段参数。只填写需要覆盖的项目，命令行参数优先。旧地图中的 ZHLT 编译参数不会自动改写，切换前请核对。[使用与验证记录](docs/qa/hltools-fgd-1225.md)
 
 HLTools 的 CSG 默认带上 `-nullifytrigger`，与 SDHLT 一样把 `AAATRIGGER` 表面转成 `NULL`。专家模式已填写该开关时只传一次。[专项验证](docs/qa/shared-wad-1221.md)
 
@@ -621,7 +649,7 @@ F9 会把地图指定的六张天空贴图一起归档，启用打包后随地�
 | --- | --- |
 | 目录 | 指定游戏执行文件、游戏主目录、Mod 目录、地图源文件夹和外部模型浏览器。首次打开地图、上次打开的文件夹已移走，或首次另存未命名地图时，文件选择器优先打开配置的地图源文件夹。 |
 | 纹理 | 可选多个 WAD 或添加整个目录中的 WAD。列表显示纹理数和文件大小，上下箭头调整同名纹理的优先级。展开「当前地图已载入的 WAD」可核对当前地图成功解析的包。亮度影响编辑器预览，默认比例用于新建固体。 |
-| 编译器 | Counter-Strike 默认使用 SDHLT。新版工具已解压到本机时，点「选择本地编译器…」选择目录并检测。核对四个阶段的版本后点「使用此工具组」，再点「应用」。要单独换 VHLT，可在「高级工具组设置…」为该阶段选 VHLT 和对应目录。 |
+| 编译器 | 点「高级工具组设置…」切换到自定义页。比如只替换 VIS，直接在第三行指定 hlvis.exe。点「返回主工具组」和「检测编译器」核对各阶段的程序和版本，再点「应用」。 |
 
 「应用」保存并立即生效，「确定」保存并关闭。「取消」放弃上次应用之后的修改。切换游戏配置、调整亮度或浏览纹理时，当前 MAP 的内容保持原样。
 
@@ -743,7 +771,7 @@ F9 里可点「编译器设置…」为四个阶段各选一个本机程序。�
 | 查看一跳的成绩 | 左上角的「起跳速度」记录离地瞬间的水平速度（u/s）。「跳跃距离」显示从起跳点到当前位置的水平直线距离（u），保留一位小数。落地后保留这次成绩，下次起跳时重新计量 |
 | 蹲下过低通道 | F5 中按住 Ctrl 蹲下，地面蹲下用时 0.4 秒，空中立即收腿。完全蹲下后身体从 72 单位高降到 36 单位，宽度保持 32 单位。蹲走输入速度降到 33.3%。在低顶下松键会保持蹲姿，走到有空间的位置会自动站起。「F2 → 3D视图 → F5 行走预览 → 蹲伏」可改键 |
 | 调整空中加速 | 在「F2 → 3D视图 → F5 行走预览 → 空中加速」选择 **10AA**（默认）或 **100AA**。助跑起跳后松开前进键，按侧移键转向，100AA 能更快改变移动方向 |
-| 隐藏辅助固体 | 顶部「辅助固体」可切换 CLIP、HINT、TRIGGER 和 NODRAW/NULL 在编辑视图中的显示与拾取 |
+| 隐藏辅助固体 | 顶部的 ND、HI、CL、TR 分别控制 NODRAW/NULL、HINT、CLIP、TRIGGER 在编辑视图中的显示与拾取 |
 | 在二维视图认出和选中实体 | 紫色轮廓上方标出类别和名称，例如 `func_door (front_gate)`。「实体名」可开关文字。用箭头点固体的线框或中心小叉选中它，按住选中固体内部可移动。从未选固体的空白处拖动可框选。Shift+单击可切换重叠对象。 |
 | 一起移动固体和点实体 | 在二维视图框住固体和点实体的中心，按提示用 Enter 确认。拖动选中的固体或点实体，黄色虚线小框预览点实体的新位置。松手后整组保持选中，按一次 Ctrl+Z 撤销这次移动。 |
 | 在二维视图拖出副本 | 选中固体，按住 Shift 从固体上拖到目标位置，松开鼠标放下副本。原件留在原位，副本成为当前选区。多选时会一起复制，拖动中按 Esc 可取消。 |

@@ -2,6 +2,7 @@
 #include "core/project/result.h"
 #include "services/qa/qa.h"
 #include <QStringList>
+#include <QSysInfo>
 #include <QMap>
 #include <atomic>
 #include <functional>
@@ -14,7 +15,9 @@ enum class Family { ZHLT, VHLT, SDHLT, ValveSDK, HLTools = ValveSDK, Mock, Unifi
 inline const QStringList familyNames{
     "ZHLT", "VHLT", "SDHLT", "Valve SDK", "GAMS synthetic compiler", "HLTools (unified CLI)"};
 enum class ToolArchitecture { Auto, X64, X86 };
+ToolArchitecture systemToolArchitecture(const QString& cpu = QSysInfo::currentCpuArchitecture());
 ToolArchitecture windowsToolArchitecture(const QString& program);
+ToolArchitecture bundledToolArchitecture(const QString& applicationDirectory = {});
 QString bundledCompilerDirectory(Family family, ToolArchitecture architecture = ToolArchitecture::Auto,
                                  const QString& applicationDirectory = {});
 QString sharedCompilerResourceDirectory();
@@ -99,6 +102,8 @@ struct MockAdapter final : CompilerAdapter {
     QStringList candidates(Stage stage) const override;
 };
 std::shared_ptr<CompilerAdapter> adapterFor(Family family);
+Family programFamily(Stage stage, const QString& filename, Family fallback);
+Family confirmedProgramFamily(Stage stage, Family selected, const QString& version);
 struct StageBackend { Family family; QString directory; };
 // Borrows the main adapter and owns any per-stage replacement.
 class StageTool {

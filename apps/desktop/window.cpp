@@ -682,8 +682,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     stop.setObjectName("cancel");
     const auto profile = activeGameProfile(settings);
     const auto savedProfile = settings.value("editor/game/profiles").toMap().value(profile).toMap();
-    family.setCurrentIndex(qBound(0, settings.value("family", int(profileCompilerFamily(profile, savedProfile))).toInt(),
-                                  int(familyNames.size() - 1)));
+    family.setCurrentIndex(int(configuredCompiler(settings, profile, savedProfile)));
     toolDir.setText(settings.value("toolDir").toString());
     threads.setValue(settings.value("threads", 0).toInt());
     timeout.setValue(settings.value("timeout", 600).toInt());
@@ -692,6 +691,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     extraRad.setChecked(settings.value("extraRad", false).toBool());
     connect(&family, &QComboBox::currentIndexChanged, this, [this](int index) {
         settings.setValue("family", index);
+        settings.setValue("editor/compiler/automatic", false);
         settings.remove("editor/compiler/architecture");
         auto programs = settings.value("editor/compiler/programs").toMap();
         for (int i = 0; i < stageNames.size(); ++i)
@@ -796,8 +796,7 @@ Window::Window(MapWorkspace* workspace) : QMainWindow(workspace, workspace ? Qt:
     connect(&logTimer, &QTimer::timeout, this, &Window::flushLog);
     logTimer.start(100);
     status.setText(uiText("尚未打开工程"));
-    toolResources = compilerResources(Family(family.currentIndex()), toolDir.text(),
-                ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
+    toolResources = configuredResources(settings, Family(family.currentIndex()), toolDir.text());
     setupEditor(file);
     autosaveTimer.setParent(this);
     autosaveTimer.setObjectName("mapAutosaveTimer");
@@ -1105,6 +1104,9 @@ void Window::launchBuild(BuildRequest req, Family toolFamily, std::optional<Game
     historyRoot = req.project.root;
     adapter = adapterFor(toolFamily);
     adapter->architecture = ToolArchitecture(settings.value("editor/compiler/architecture").toInt());
+    // startBuild has already expanded a bundled directory into an absolute path.
+    if (toolDir.text().trimmed().isEmpty() && adapter->architecture == ToolArchitecture::Auto)
+        adapter->architecture = bundledToolArchitecture();
     auto a = adapter;
     ++resourceCheckGeneration;
     logArchive.clear();

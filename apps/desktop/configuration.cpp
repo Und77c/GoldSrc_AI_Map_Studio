@@ -1,4 +1,5 @@
 #include "ui_language.h"
+#include "editor_shortcuts.h"
 #include "hardware_profile.h"
 #include "release_updates.h"
 #ifdef GAMS_GEMINI_ASSISTANT
@@ -31,7 +32,6 @@
 #include <QStyleOptionButton>
 #include <QToolButton>
 #include <QWidgetAction>
-#include <QtConcurrentRun>
 
 namespace gams {
 namespace {
@@ -233,120 +233,70 @@ QLineEdit* pathField(QVBoxLayout* page, const QString& title, const QString& pat
     return field;
 }
 
-QComboBox* architectureField(QVBoxLayout* page, QComboBox* family, int initial) {
-    auto* line = row(page, uiText("主工具组架构"));
-    auto* choice = new QComboBox;
-    choice->setObjectName("compilerArchitecture");
-    line->addWidget(choice);
-    auto populate = [=] {
-        const auto selected = Family(family->currentIndex());
-        choice->clear();
-        choice->addItem(uiText("自动"), int(ToolArchitecture::Auto));
-        const bool supported = selected == Family::SDHLT || selected == Family::UnifiedHLTools;
-        if (supported) choice->addItem("x64", int(ToolArchitecture::X64));
-        if (selected == Family::SDHLT) choice->addItem("x86", int(ToolArchitecture::X86));
-        for (int i = 0; i < line->count(); ++i) line->itemAt(i)->widget()->setVisible(supported);
-    };
-    populate();
-    choice->setCurrentIndex(qMax(0, choice->findData(initial)));
-    QObject::connect(family, &QComboBox::currentIndexChanged, choice, populate);
-    return choice;
-}
-
-struct CompilerSelection {
-    Family family;
+// Preserve directory-based profiles until a user edits an individual program.
+struct CompilerPaths {
+    Family main;
     QString directory;
-    int architecture;
+    ToolArchitecture architecture;
+    QMap<Stage, StageBackend> overrides;
+    QMap<Stage, QString> programs;
+
+    CompilerResources resources() const {
+        if (!programs.contains(Stage::CSG)) return compilerResources(main, directory, architecture);
+        const QFileInfo file(programs.value(Stage::CSG));
+        const auto fallback = overrides.contains(Stage::CSG) ? overrides.value(Stage::CSG).family : main;
+        return compilerResources(programFamily(Stage::CSG, file.fileName(), fallback), file.absolutePath());
+    }
+
+    QString resolved(Stage stage) const {
+        auto adapter = adapterFor(main);
+        adapter->architecture = architecture;
+        return StageTool(*adapter, stage, directory, overrides, programs).resolve();
+    }
+
+    void setProgram(Stage stage, QString path) {
+        path = QDir::fromNativeSeparators(path.trimmed());
+        if (path.size() >= 2 && path.front() == '"' && path.back() == '"') path = path.mid(1, path.size()-2);
+        if (path.isEmpty()) {
+            programs.remove(stage);
+            overrides.remove(stage);
+            return;
+        }
+        const QFileInfo file(path);
+        const auto fallback = overrides.contains(stage) ? overrides.value(stage).family : main;
+        const auto type = programFamily(stage, file.fileName(), fallback);
+        programs.insert(stage, path);
+        if (type == main) overrides.remove(stage);
+        else overrides.insert(stage, {type, file.absolutePath()});
+    }
+
+    QVariantMap programValues() const {
+        QVariantMap result;
+        for (auto it = programs.cbegin(); it != programs.cend(); ++it)
+            result.insert(stageNames[int(it.key())], it.value());
+        return result;
+    }
+
+    void load(const QString& profile, const QVariantMap& saved) {
+        main = profileCompilerFamily(profile, saved);
+        directory = saved.value("tools").toString();
+        architecture = ToolArchitecture(saved.value("architecture").toInt());
+        overrides.clear();
+        programs.clear();
+        const auto paths = saved.value("programs").toMap();
+        for (int i = 0; i < stageNames.size(); ++i) {
+            const auto key = stageNames[i].toLower();
+            auto type = saved.value(key).toString();
+            if (type == "合成测试编译器") type = familyNames[int(Family::Mock)];
+            if (type == "HLTools（统一命令行）") type = familyNames[int(Family::UnifiedHLTools)];
+            const auto id = familyNames.indexOf(type);
+            if (id >= 0) overrides.insert(Stage(i), {Family(id), saved.value(key + "Dir").toString()});
+            const auto path = paths.value(stageNames[i]).toString();
+            if (!path.isEmpty()) programs.insert(Stage(i), path);
+        }
+    }
 };
 
-Result<QStringList> probeUpdateDirectory(const std::shared_ptr<CompilerAdapter>& adapter, const QString& path) {
-    QStringList lines;
-    const auto error = probeCompilerStages(*adapter, path, [&](Stage stage, const Result<Probe>& probe) -> std::optional<Error> {
-        const auto& name = stageNames.at(int(stage));
-        if (!probe) {
-            auto failure = probe.error();
-            failure.message = name + " · " + failure.message;
-            return failure;
-        }
-        lines << name + " · " + probe.value().version + "\n" + probe.value().program;
-        return {};
-    });
-    if (error) return *error;
-    return lines;
-}
-
-std::optional<CompilerSelection> selectCompilerUpdate(QWidget* parent, const QComboBox& currentFamily,
-                                                               const QString& currentDirectory, int currentArchitecture) {
-    QDialog dialog(parent);
-    dialog.setWindowTitle(uiText("选择本地编译器…"));
-    auto* layout = new QVBoxLayout(&dialog);
-    auto* selection = new QGroupBox(uiText("主工具组"));
-    auto* fields = new QVBoxLayout(selection);
-    auto* family = choices(currentFamily);
-    fields->addWidget(family);
-    auto* directory = pathField(fields, uiText("已解压的编译器目录"), currentDirectory, true);
-    auto* architecture = architectureField(fields, family, currentArchitecture);
-    layout->addWidget(selection);
-    auto* check = new QPushButton(uiText("检测编译器"));
-    check->setObjectName("probeCompilerUpdate");
-    layout->addWidget(check);
-    auto* report = new QPlainTextEdit;
-    report->setReadOnly(true);
-    layout->addWidget(report);
-    auto* note = new QLabel(uiText("使用后，四个阶段都将跟随所选工具组。点设置页的「应用」或「确定」保存。"));
-    note->setWordWrap(true);
-    layout->addWidget(note);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    auto* use = buttons->button(QDialogButtonBox::Ok);
-    use->setText(uiText("使用此工具组"));
-    buttons->button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
-    layout->addWidget(buttons);
-    check->setDefault(true);
-    QString verifiedDirectory;
-    auto invalidate = [&] {
-        verifiedDirectory.clear();
-        use->setEnabled(false);
-        check->setEnabled(!directory->text().trimmed().isEmpty());
-        report->clear();
-    };
-    QObject::connect(directory, &QLineEdit::textChanged, &dialog, invalidate);
-    QObject::connect(family, &QComboBox::currentIndexChanged, &dialog, invalidate);
-    QObject::connect(architecture, &QComboBox::currentIndexChanged, &dialog, invalidate);
-    invalidate();
-
-    std::shared_ptr<CompilerAdapter> adapter;
-    QObject::connect(check, &QPushButton::clicked, &dialog, [&] {
-        const QString path = QFileInfo(directory->text().trimmed()).absoluteFilePath();
-        adapter = adapterFor(Family(family->currentIndex()));
-        adapter->architecture = ToolArchitecture(architecture->currentData().toInt());
-        invalidate();
-        selection->setEnabled(false);
-        check->setEnabled(false);
-        report->setPlainText(uiText("正在检测编译器…"));
-        auto* watcher = new QFutureWatcher<Result<QStringList>>(&dialog);
-        QObject::connect(watcher, &QFutureWatcherBase::finished, &dialog, [&, watcher, path] {
-            const auto result = watcher->result();
-            watcher->deleteLater();
-            selection->setEnabled(true);
-            check->setEnabled(true);
-            if (result) {
-                verifiedDirectory = path;
-                use->setEnabled(true);
-                report->setPlainText(result.value().join("\n\n"));
-            } else {
-                report->setPlainText(result.error().message + "\n" + result.error().location);
-            }
-        });
-        watcher->setFuture(QtConcurrent::run(probeUpdateDirectory, adapter, path));
-    });
-    QObject::connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
-    QObject::connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    const int result = dialog.exec();
-    if (adapter) adapter->cancel();
-    if (result == QDialog::Accepted && !verifiedDirectory.isEmpty())
-        return CompilerSelection{Family(family->currentIndex()), verifiedDirectory, architecture->currentData().toInt()};
-    return std::nullopt;
-}
 // Edits stay in the dialog until Apply/OK, including values on hidden tabs.
 struct PreferenceEdits {
     QSettings& settings;
@@ -458,6 +408,7 @@ bool Window::activateCompilerUpdate(const QVariantMap& context, Family next, con
     const auto name = context.value("profile").toString();
     auto profile = profiles.value(name).toMap();
     profile.insert("family", familyNames[int(next)]);
+    profile.insert("automatic", false);
     profile.insert("tools", path);
     for (auto* w : windows) {
         w->family.setCurrentIndex(int(next));
@@ -481,7 +432,9 @@ bool Window::activateCompilerUpdate(const QVariantMap& context, Family next, con
     settings.setValue("editor/game/profiles", profiles);
     settings.setValue("editor/compiler/programs", programs);
     settings.setValue("family", int(next));
+    settings.setValue("editor/compiler/automatic", false);
     settings.setValue("toolDir", path);
+    for (auto* w : windows) w->refreshCompilerResources();
     return true;
 }
 
@@ -1000,120 +953,120 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     };
     auto* compiler = tab(*sections, uiText("编译器"));
     compiler->parentWidget()->setEnabled(!busy_);
-    auto* mainTools = group(compiler, uiText("主工具组"));
-    auto* mainFamily = choices(family);
-    mainFamily->setObjectName("configurationMainFamily");
-    mainTools->addWidget(mainFamily);
-    auto* mainDir = pathField(mainTools, uiText("可执行文件目录"), toolDir.text(), true);
-    mainDir->setObjectName("configurationToolDirectory");
-    auto* architecture = architectureField(mainTools, mainFamily, settings.value("editor/compiler/architecture").toInt());
-    auto* useBundledCompiler = new QPushButton(uiText("使用内置工具组"));
-    useBundledCompiler->setObjectName("useBundledCompiler");
-    mainTools->addWidget(useBundledCompiler);
+    // Only the visible page participates in layout, including on short displays.
+    auto makePage = [compiler](const QString& name) {
+        auto* panel = new QWidget;
+        panel->setObjectName(name);
+        compiler->addWidget(panel);
+        auto* layout = new QVBoxLayout(panel);
+        layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(5);
+        return layout;
+    };
+    auto* overview = makePage("compilerOverview");
+    auto* custom = makePage("compilerCustom");
+    custom->parentWidget()->hide();
+    auto* summary = group(overview, uiText("主工具组"));
+    auto* selectedTool = new QLabel;
+    selectedTool->setObjectName("compilerSelectionSummary");
+    selectedTool->setTextFormat(Qt::PlainText);
+    selectedTool->setWordWrap(true);
+    auto bold = selectedTool->font();
+    bold.setBold(true);
+    selectedTool->setFont(bold);
+    summary->addWidget(selectedTool);
+    auto* stageSummary = new QLabel;
+    stageSummary->setObjectName("compilerStageSummary");
+    stageSummary->setTextFormat(Qt::PlainText);
+    stageSummary->setWordWrap(true);
+    summary->addWidget(stageSummary);
+    auto* advanced = new QPushButton(uiText("高级工具组设置…"));
+    advanced->setObjectName("advancedCompilerSettings");
+    auto* back = new QPushButton(uiText("返回主工具组"));
+    back->setObjectName("backToMainCompiler");
+    custom->addWidget(back);
+    CompilerPaths tools{Family(family.currentIndex()), toolDir.text(),
+                        ToolArchitecture(settings.value("editor/compiler/architecture").toInt()),
+                        selectedStageBackends(), stagePaths("editor/compiler/programs")};
+    auto* restoreAutomatic = new QPushButton(uiText("恢复自动选择"));
+    restoreAutomatic->setObjectName("restoreAutomaticCompiler");
+    restoreAutomatic->setToolTip(uiText("清除主工具组和四个阶段的自定义设置，点应用或确定后保存。"));
     auto* companions = new QLabel;
     companions->setObjectName("configurationCompilerResources");
     companions->setTextFormat(Qt::PlainText);
     companions->setWordWrap(true);
-    mainTools->addWidget(companions);
-    auto showCompanions = [=] {
-        const auto selected = Family(mainFamily->currentIndex());
-        const auto targetArchitecture = ToolArchitecture(architecture->currentData().toInt());
-        const auto bundled = bundledCompilerDirectory(selected, targetArchitecture);
-        mainDir->setPlaceholderText(bundled);
-        useBundledCompiler->setEnabled(!bundled.isEmpty());
-        const auto resources = compilerResources(selected, mainDir->text(), targetArchitecture);
+    summary->addWidget(companions);
+    auto showCompanions = [&] {
+        const auto resources = tools.resources();
         const auto files = resources.fgds + resources.wads;
         companions->setText(files.isEmpty()
             ? uiText("未找到配套的 FGD 或 WAD。共享资源目录") + "\n" + sharedCompilerResourceDirectory()
             : uiText("随编译器自动加载的文件") + "\n" + files.join('\n'));
     };
-    connect(mainDir, &QLineEdit::textChanged, &dialog, showCompanions);
-    connect(mainFamily, &QComboBox::currentIndexChanged, &dialog, showCompanions);
-    connect(architecture, &QComboBox::currentIndexChanged, &dialog, showCompanions);
-    showCompanions();
     auto* online = new QPushButton(uiText("在线更新编译器…"));
     online->setObjectName("updateBundledCompilers");
-    mainTools->addWidget(online);
+    auto* actions = row(overview);
+    actions->addWidget(restoreAutomatic);
+    actions->addWidget(online);
+    overview->addWidget(advanced);
     connect(online, &QPushButton::clicked, &dialog, [&] {
         showCompilerUpdates(&dialog);
         showCompanions();
     });
-    auto* update = new QPushButton(uiText("选择本地编译器…"));
-    update->setObjectName("updateCompiler");
-    mainTools->addWidget(update);
-    auto* advanced = new QPushButton(uiText("高级工具组设置…"));
-    advanced->setObjectName("advancedCompilerSettings");
-    advanced->setCheckable(true);
-    compiler->addWidget(advanced);
-    auto* advancedPanel = new QWidget;
-    auto* advancedTools = new QVBoxLayout(advancedPanel);
-    compiler->addWidget(advancedPanel);
-    advancedPanel->hide();
-    connect(advanced, &QPushButton::toggled, advancedPanel, &QWidget::setVisible);
-    const auto activePrograms = settings.value("editor/compiler/programs").toMap();
-    QMap<QString, QLineEdit*> programFields;
-    std::array<QComboBox*, 4> familyFields;
-    std::array<QLineEdit*, 4> directoryFields;
+    std::array<QLineEdit*, 4> programFields;
     for (int i = 0; i < stageNames.size(); ++i) {
-        const auto& name = stageNames[i];
-        auto* box = group(advancedTools, name == "RAD" ? QString("LIGHT（RAD）") : name);
-        auto* choice = choices(stageFamilies[i]);
-        familyFields[i] = choice;
-        choice->setObjectName("configurationFamily" + name);
-        box->addWidget(choice);
-        auto* field = pathField(box, uiText("目录"), stageDirectories[i].text(), true, true);
-        directoryFields[i] = field;
-        field->setObjectName("configurationDirectory" + name);
-        auto* picker = box->itemAt(box->count() - 1)->layout();
-        auto enable = [picker](int index) {
-            for (int n = 0; n < picker->count(); ++n) picker->itemAt(n)->widget()->setEnabled(index > 0);
-        };
-        enable(choice->currentIndex());
-        connect(choice, &QComboBox::currentIndexChanged, &dialog, enable);
-        auto* program = pathField(box, uiText("执行文件"), activePrograms.value(name).toString(), false, true);
-        program->setObjectName("programPath" + name);
-        program->setPlaceholderText(uiText("留空时使用工具组目录"));
-        programFields.insert(name, program);
-        // A pinned executable belongs to the old family. Profile restoration fills it again below.
-        connect(choice, &QComboBox::currentIndexChanged, program, &QLineEdit::clear);
-        connect(mainFamily, &QComboBox::currentIndexChanged, program, [choice, program] {
-            if (!choice->currentIndex()) program->clear();
-        });
+        const auto name = i == int(Stage::RAD) ? QString("LIGHT") : stageNames[i];
+        const auto caption = name + "  " + uiText("执行文件");
+        custom->addSpacing(6);
+        auto* field = pathField(custom, caption, {}, false, false, uiText("可执行文件 (*.exe)"));
+        field->setObjectName("programPath" + stageNames[i]);
+        field->setAccessibleName(caption);
+        field->setClearButtonEnabled(true);
+        programFields[i] = field;
     }
+    auto loadPrograms = [&] {
+        for (int i = 0; i < stageNames.size(); ++i) {
+            auto* field = programFields[i];
+            const QSignalBlocker block(field);
+            const auto stage = Stage(i);
+            const auto resolved = tools.resolved(stage);
+            const auto path = tools.programs.value(stage, tools.overrides.contains(stage) ? resolved : QString());
+            field->setText(path);
+            field->setCursorPosition(0);
+            field->setToolTip(path.isEmpty() ? resolved : path);
+            field->setPlaceholderText(resolved.isEmpty() ? uiText("跟随主工具组") : resolved);
+        }
+    };
+    loadPrograms();
     auto* detect = new QPushButton(uiText("检测编译器"));
     detect->setObjectName("probeConfiguredCompilers");
-    compiler->addWidget(detect, 0, Qt::AlignLeft);
+    overview->addWidget(detect, 0, Qt::AlignLeft);
     auto* results = new QPlainTextEdit;
     results->setReadOnly(true);
     results->setObjectName("configurationProbeResults");
     results->setAccessibleName(uiText("检测结果"));
     results->setMinimumHeight(110);
-    results->setMaximumHeight(175);
+    results->setMaximumHeight(138);
     results->setPlainText(uiText("尚未检测，请点击「检测编译器」。"));
     detect->setEnabled(!busy_);
     const auto invalidateProbe = [results] {
         results->setPlainText(uiText("编译程序已更改，请重新检测。"));
     };
-    for (auto* choice : {mainFamily, architecture})
-        connect(choice, &QComboBox::currentIndexChanged, results, invalidateProbe);
-    connect(mainDir, &QLineEdit::textChanged, results, invalidateProbe);
-    for (auto* choice : familyFields)
-        connect(choice, &QComboBox::currentIndexChanged, results, invalidateProbe);
-    for (auto* field : directoryFields)
-        connect(field, &QLineEdit::textChanged, results, invalidateProbe);
-    for (auto* field : programFields)
-        connect(field, &QLineEdit::textChanged, results, invalidateProbe);
-    compiler->addWidget(results);
+    for (int i = 0; i < stageNames.size(); ++i) {
+        auto* field = programFields[i];
+        connect(field, &QLineEdit::textChanged, results, [&, field, i](const QString& value) {
+            tools.setProgram(Stage(i), value);
+            if (value.trimmed().isEmpty()) {
+                const auto resolved = tools.resolved(Stage(i));
+                field->setPlaceholderText(resolved.isEmpty() ? uiText("跟随主工具组") : resolved);
+            }
+            field->setToolTip(value.isEmpty() ? field->placeholderText() : value);
+            invalidateProbe();
+        });
+    }
+    overview->addWidget(results);
     connect(detect, &QPushButton::clicked, &dialog, [&] {
         if (busy_) return;
-        QMap<Stage, StageBackend> backends;
-        QMap<Stage, QString> programs;
-        for (int i = 0; i < stageNames.size(); ++i) {
-            const int index = familyFields[i]->currentIndex();
-            if (index > 0) backends.insert(Stage(i), {Family(index - 1), directoryFields[i]->text().trimmed()});
-            const auto path = programFields.value(stageNames[i])->text().trimmed();
-            if (!path.isEmpty()) programs.insert(Stage(i), path);
-        }
         detect->setEnabled(false);
         results->setPlainText(uiText("正在检测编译器…"));
         const auto revision = results->document()->revision();
@@ -1121,44 +1074,63 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             if (results->document()->revision() == revision)
                 results->setPlainText(watcher.result().details);
         }, Qt::SingleShotConnection);
-        probeCompilers(Family(mainFamily->currentIndex()), ToolArchitecture(architecture->currentData().toInt()),
-                       mainDir->text().trimmed(), backends, programs);
+        probeCompilers(tools.main, tools.architecture, tools.directory.trimmed(), tools.overrides, tools.programs);
     });
     connect(&watcher, &QFutureWatcherBase::finished, detect, [detect] { detect->setEnabled(true); });
-    connect(useBundledCompiler, &QPushButton::clicked, &dialog, [=] {
-        mainDir->clear();
-        for (int i = 0; i < stageNames.size(); ++i)
-            if (!familyFields[i]->currentIndex()) programFields.value(stageNames[i])->clear();
-    });
-    connect(update, &QPushButton::clicked, &dialog, [&] {
-        const auto selected = selectCompilerUpdate(&dialog, *mainFamily, mainDir->text(), architecture->currentData().toInt());
-        if (!selected) return;
-        mainFamily->setCurrentIndex(int(selected->family));
-        mainDir->setText(selected->directory);
-        architecture->setCurrentIndex(architecture->findData(selected->architecture));
-        for (int i = 0; i < stageNames.size(); ++i) {
-            familyFields[i]->setCurrentIndex(0);
-            directoryFields[i]->clear();
-            programFields.value(stageNames[i])->clear();
-        }
-    });
-    auto programValues = [&] {
-        QVariantMap values;
-        for (auto it = programFields.cbegin(); it != programFields.cend(); ++it) {
-            const auto path = it.value()->text().trimmed();
-            if (!path.isEmpty()) values.insert(it.key(), path);
-        }
-        return values;
+    const auto preferred = automaticCompiler();
+    auto isAutomatic = [&] {
+        return tools.main == preferred && tools.directory.trimmed().isEmpty() &&
+               tools.architecture == ToolArchitecture::Auto && tools.overrides.isEmpty() && tools.programs.isEmpty();
     };
+    auto updateSummary = [&] {
+        showCompanions();
+        const bool automatic = isAutomatic();
+        auto arch = tools.architecture;
+        if (arch == ToolArchitecture::Auto && tools.directory.trimmed().isEmpty() &&
+            (tools.main == Family::SDHLT || tools.main == Family::UnifiedHLTools)) arch = bundledToolArchitecture();
+        const auto bits = arch == ToolArchitecture::X64 ? " · x64" : arch == ToolArchitecture::X86 ? " · x86" : "";
+        const auto title = tools.main == Family::UnifiedHLTools ? QString("HLTools") : family.itemText(int(tools.main));
+        selectedTool->setText(automatic ? uiText("自动") + " · " + title + bits : uiText("自定义"));
+        QStringList rows;
+        for (int i = 0; i < stageNames.size(); ++i) {
+            const auto stage = Stage(i);
+            const auto program = tools.programs.value(stage);
+            if (!program.isEmpty()) rows << stageNames[i] + " · " + QFileInfo(program).fileName();
+            else if (tools.overrides.contains(stage)) rows << stageNames[i] + " · " + family.itemText(int(tools.overrides.value(stage).family));
+        }
+        if (!automatic && rows.size() < stageNames.size()) selectedTool->setText(uiText("自定义") + " · " + title + bits);
+        stageSummary->setText(rows.join('\n'));
+        stageSummary->setVisible(!rows.isEmpty());
+        restoreAutomatic->setEnabled(!automatic);
+    };
+    connect(advanced, &QPushButton::clicked, &dialog, [=] {
+        overview->parentWidget()->hide();
+        custom->parentWidget()->show();
+        back->setFocus();
+    });
+    connect(back, &QPushButton::clicked, &dialog, [=] {
+        updateSummary();
+        custom->parentWidget()->hide();
+        overview->parentWidget()->show();
+        advanced->setFocus();
+    });
+    connect(restoreAutomatic, &QPushButton::clicked, &dialog, [&] {
+        tools = {preferred, {}, ToolArchitecture::Auto, {}, {}};
+        loadPrograms();
+        invalidateProbe();
+        updateSummary();
+    });
+    updateSummary();
     auto profileValues = [&] {
         QVariantMap values{{"fgds", fgdList()}, {"resources", resourceValues()},
             {"point", point->currentText()}, {"solid", brush->currentText()},
-            {"enabled", active->isChecked()}, {"family", mainFamily->currentData()}, {"tools", mainDir->text()},
-            {"programs", programValues()}, {"architecture", architecture->currentData()}};
+            {"enabled", active->isChecked()}, {"automatic", isAutomatic()}, {"family", familyNames[int(tools.main)]},
+            {"tools", tools.directory}, {"programs", tools.programValues()}, {"architecture", int(tools.architecture)}};
         for (int i = 0; i < stageNames.size(); ++i) {
             const auto key = stageNames[i].toLower();
-            values.insert(key, familyFields[i]->currentData());
-            values.insert(key + "Dir", directoryFields[i]->text());
+            const auto backend = tools.overrides.constFind(Stage(i));
+            values.insert(key, backend == tools.overrides.cend() ? QString("inherit") : familyNames[int(backend->family)]);
+            values.insert(key + "Dir", backend == tools.overrides.cend() ? QString() : backend->directory);
         }
         return values;
     };
@@ -1184,26 +1156,10 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         point->setCurrentText(savedPoint);
         brush->setCurrentText(saved.value("solid").toString());
         active->setChecked(saved.value("enabled", true).toBool());
-        auto restoreStageFamily = [&](QComboBox* choice, const QString& field) {
-            auto key = saved.value(field).toString();
-            // Earlier profiles stored the Chinese display label.
-            if (key == "合成测试编译器") key = familyNames[int(Family::Mock)];
-            if (key == "HLTools（统一命令行）") key = familyNames[int(Family::UnifiedHLTools)];
-            if (key == "跟随主工具组") key = "inherit";
-            const int index = choice->findData(key);
-            choice->setCurrentIndex(qMax(0, index));
-        };
-        mainFamily->setCurrentIndex(int(profileCompilerFamily(name, saved)));
-        mainDir->setText(saved.value("tools").toString());
-        architecture->setCurrentIndex(qMax(0, architecture->findData(saved.value("architecture").toInt())));
-        for (int i = 0; i < stageNames.size(); ++i) {
-            const auto key = stageNames[i].toLower();
-            restoreStageFamily(familyFields[i], key);
-            directoryFields[i]->setText(saved.value(key + "Dir").toString());
-        }
-        const auto programs = saved.value("programs").toMap();
-        for (auto it = programFields.cbegin(); it != programFields.cend(); ++it)
-            it.value()->setText(programs.value(it.key()).toString());
+        tools.load(name, saved);
+        loadPrograms();
+        invalidateProbe();
+        updateSummary();
     });
     connect(editProfile, &QPushButton::clicked, &dialog, [&] {
         QStringList actions{uiText("复制为新配置"), uiText("重命名")};
@@ -1241,7 +1197,11 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     aiPage->addWidget(gemini);
     aiPage->addStretch();
 #endif
+    const int shortcutIndex = pages->count();
+    auto* shortcuts = new EditorShortcuts(*this);
+    tab(*pages, uiText("快捷键"))->addWidget(shortcuts);
     int initialTab = compilerPage ? 3 : userPreferences::index("editor/configuration/tab", pages->count(), 0);
+    if (toolPage == "shortcuts") initialTab = shortcutIndex;
     if (toolPage == "playtest") initialTab = 3;
     pages->setCurrentIndex(initialTab);
     sections->setCurrentIndex(compilerPage ? 3 : userPreferences::index("editor/configuration/gameTab", sections->count(), 0));
@@ -1276,6 +1236,10 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
     fitPages();
     connect(language, &QComboBox::currentIndexChanged, &dialog, fitPages, Qt::QueuedConnection);
     auto apply = [&] {
+        if (!shortcuts->valid()) {
+            pages->setCurrentIndex(shortcutIndex);
+            return false;
+        }
 #ifdef GAMS_GEMINI_ASSISTANT
         if (!gemini->ready()) {
             pages->setCurrentIndex(aiIndex);
@@ -1305,8 +1269,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
             return false;
         }
         const auto paths = fgdList();
-        auto selectedResources = compilerResources(Family(mainFamily->currentIndex()), mainDir->text(),
-                ToolArchitecture(architecture->currentData().toInt()));
+        auto selectedResources = tools.resources();
         if (paths != studio.gameFgdPaths() || selectedResources.fgds != toolResources.fgds ||
             std::any_of(selectedResources.fgds.cbegin(), selectedResources.fgds.cend(),
                         [&](const QString& path) { return !studio.fgdPaths().contains(path); })) {
@@ -1333,7 +1296,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         profilesByName.insert(currentProfile, profileValues());
         settings.setValue("editor/game/profiles", profilesByName);
         settings.setValue("editor/game/twhlProfilesAdded", true);
-        const auto programs = programValues();
+        const auto programs = tools.programValues();
         const bool gameChanged = activeGameProfile(settings) != currentProfile;
         settings.setValue("editor/game/profile", currentProfile);
         settings.setValue("editor/game/enabled", active->isChecked());
@@ -1377,17 +1340,19 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
         }
         configureAutosave();
         editor->restoreConfiguration(settings);
-        family.setCurrentIndex(mainFamily->currentIndex());
-        settings.setValue("editor/compiler/architecture", architecture->currentData());
+        family.setCurrentIndex(int(tools.main));
+        settings.setValue("editor/compiler/architecture", int(tools.architecture));
         settings.setValue("family", family.currentIndex());
-        toolDir.setText(mainDir->text());
-        refreshCompilerResources();
-        refreshLoaded();
+        settings.setValue("editor/compiler/automatic", isAutomatic());
+        toolDir.setText(tools.directory);
         for (int i = 0; i < stageNames.size(); ++i) {
-            stageFamilies[i].setCurrentIndex(familyFields[i]->currentIndex());
-            stageDirectories[i].setText(directoryFields[i]->text());
+            const auto backend = tools.overrides.constFind(Stage(i));
+            stageFamilies[i].setCurrentIndex(backend == tools.overrides.cend() ? 0 : int(backend->family) + 1);
+            stageDirectories[i].setText(backend == tools.overrides.cend() ? QString() : backend->directory);
         }
         settings.setValue("editor/compiler/programs", programs);
+        refreshCompilerResources();
+        refreshLoaded();
         if (settings.value(themeSetting).toString() != themeChoice->currentData().toString()) {
             settings.setValue(themeSetting, themeChoice->currentData());
             applyAppearance(settings);
@@ -1395,6 +1360,7 @@ void Window::showConfiguration(bool compilerPage, const QString& toolPage) {
 #ifdef GAMS_GEMINI_ASSISTANT
         gemini->apply();
 #endif
+        shortcuts->apply(settings);
         return true;
     };
     connect(buttons->button(QDialogButtonBox::Apply), &QPushButton::clicked, &dialog, apply);

@@ -17,6 +17,7 @@ struct FgdField {
     bool ambiguous{};
     bool reconciled{}; // Multiple declarations resolved by a bundled FGD rule.
     QString sourceFile; // Declaration before inheritance or caption translation.
+    QString helpText; // Optional description after the default value.
     QString hint(const QString& value) const;
     QString description(bool chinese = false) const;
 };

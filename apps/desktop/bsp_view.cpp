@@ -1,4 +1,7 @@
 #include "bsp_view.h"
+#include "user_preferences.h"
+#include <QBackingStore>
+#include <QWindow>
 #include "core/bsp_core/visibility.h"
 #include "bsp_assets.h"
 #include "view_profiler.h"
@@ -86,10 +89,26 @@ const BrushScene& BspView::visibleScene() const {
         std::swap(previousScene,filtered);
         previousMask.swap(faceMask);
     } else if (cachedLeaf != leaf) {
+        // Take before inserting: a cache hit must survive any eviction.
+        std::unique_ptr<LeafView> hit(recentLeaves.take(leaf));
+        if (previousLeaf>=0 && !previousMask.isEmpty()) {
+            const qsizetype bytes=previousMask.size()/8+1+
+                previousScene.brushes.size()*sizeof(SceneBrush)+
+                previousScene.brushes.constFirst().faces.size()*sizeof(BrushSurface);
+            if (bytes<=recentLeaves.maxCost())
+                recentLeaves.insert(previousLeaf,new LeafView{previousScene,previousMask},
+                                    std::max<qsizetype>(bytes,1<<20));
+        }
         previousLeaf = cachedLeaf;
         previousScene = filtered;
         previousMask = faceMask;
         cachedLeaf = leaf;
+        if (hit) {
+            filtered=std::move(hit->scene);
+            faceMask=std::move(hit->mask);
+            return filtered;
+        }
+        ++visBuilds;
         auto mask = visibility.world.visibility(leaf);
         const auto& faces = scene.brushes.front().faces;
         if (!mask.unavailable.isEmpty() || mask.faces.size() != faces.size() || !mask.faces.count(true)
@@ -116,6 +135,7 @@ BspView::BspView(const BspSource& source, QWidget* parent)
     setProperty("viewMode", 0);
     setFocusPolicy(Qt::StrongFocus);
     setContextMenuPolicy(Qt::PreventContextMenu); // Decide between turning and a menu on release.
+    directPresent=userPreferences::store().value("editor/render/directPresent",true).toBool();
     camera.largeCache = camera.cacheStaticBrushes = true;
     camera.filter = true;
     camera.entityOpacity = true;
@@ -145,12 +165,25 @@ BspView::BspView(const BspSource& source, QWidget* parent)
         const auto& b = scene.brushes.at(i);
         include(b.low);
         include(b.high);
+        if (b.displayGroups & TriggerGroup) {
+            if (!hasTriggers) triggerLow=triggerHigh=b.low;
+            hasTriggers=true;
+            auto extend=[&](QVector3D p) {
+                for (int k=0;k<3;++k) {
+                    triggerLow[k]=std::min(triggerLow[k],p[k]);
+                    triggerHigh[k]=std::max(triggerHigh[k],p[k]);
+                }
+            };
+            extend(b.low);
+            extend(b.high);
+            for (const auto& face : b.faces)
+                for (auto p : face.vertices) extend(p);
+        }
         if (b.entity > 0) {
             const auto classname = records.at(b.entity).toObject().value("classname").toString();
             Marker marker{(b.low + b.high) * .5f, (b.high - b.low).length(), classname};
             marker.brushIndex = i;
             marker.trigger = b.displayGroups & TriggerGroup;
-            hasTriggers |= marker.trigger;
             marker.boundsOnly = b.faces.isEmpty();
             if (marker.trigger) {
                 const auto pairs = records.at(b.entity).toObject().value("pairs").toArray();
@@ -551,6 +584,9 @@ void BspView::drawHiddenEndpoint(QPainter& painter, const Candidate& item, QColo
 }
 
 QList<BspView::Candidate> BspView::nearbyLabels() const {
+    // Hidden labels can still be requested by selection or focused links.
+    if (!showLabels && !markers.contains(current) && links.anchors.isEmpty() &&
+        links.origins.isEmpty() && links.destinations.isEmpty()) return {};
     QList<Candidate> visible;
     const auto forward = camera.forward(), right = camera.right(), up = QVector3D::crossProduct(right, forward);
     const float lens = width() * camera.focalRatio;
@@ -712,6 +748,15 @@ void BspView::drawLabels(QPainter& painter, QList<Candidate>& visible, const QIm
     }
 }
 
+void BspView::hideEvent(QHideEvent* event) {
+    gpu.configurePresentation(nullptr);
+    setProperty("vulkanPresented",false);
+    QWidget::hideEvent(event);
+}
+void BspView::moveEvent(QMoveEvent* event) {
+    QWidget::moveEvent(event);
+    if (property("vulkanPresented").toBool()) update();
+}
 void BspView::paintEvent(QPaintEvent*) {
 #ifdef GAMS_QA_TRACE
     QaPaint trace(this);
@@ -723,7 +768,36 @@ void BspView::paintEvent(QPaintEvent*) {
     const auto marker = markers.constFind(current);
     const int brush = marker != markers.cend() && marker->diameter > 0 ? 0 : -1;
     auto labels = nearbyLabels();
-    gpu.requireOverlayDepth(!labels.isEmpty() || !links.visible.isEmpty() || (showTriggers && hasTriggers));
+    // A trigger behind the eye cannot produce any lines or handles. Test
+    // the farthest corner, keeping straddlers on the original overlay path.
+    bool triggerOverlay=showTriggers && hasTriggers;
+    if (triggerOverlay) {
+        const auto forward=camera.forward();
+        QVector3D tip;
+        for (int i=0;i<3;++i) tip[i]=forward[i]<0 ? triggerLow[i] : triggerHigh[i];
+        if (QVector3D::dotProduct(tip-camera.eye,forward)<-.25f) triggerOverlay=false;
+    }
+    const bool overlays=!labels.isEmpty() || !links.visible.isEmpty() || triggerOverlay;
+    gpu.requireOverlayDepth(overlays);
+    QRegion clip;
+#ifdef Q_OS_WIN
+    // Captures and software overlays need a backing-store image. Exclude
+    // child widgets such as the floating report from the presentation mask.
+    if (directPresent && !overlays && !sharedPainter() && isVisible() && !window()->isMinimized() &&
+        QApplication::platformName()=="windows" && window()->windowHandle() &&
+        window()->windowHandle()->isExposed()) {
+        QPoint offset;
+        const auto* device=redirected(&offset);
+        if (!device || (device->devType()!=QInternal::Pixmap && backingStore() &&
+                        backingStore()->handle() && device==backingStore()->paintDevice())) {
+            clip=visibleRegion();
+            clip-=childrenRegion();
+        }
+    }
+#endif
+    const bool wasPresented=property("vulkanPresented").toBool();
+    gpu.configurePresentation(clip.isEmpty() ? nullptr : window()->windowHandle(),
+                              QRect(mapTo(window(),QPoint()),size()),clip);
     QImage pointIds;
     auto renderCamera = camera;
     renderCamera.targetLinks = links.visible;
@@ -749,9 +823,18 @@ void BspView::paintEvent(QPaintEvent*) {
             return markers.constFind(item.row)->brushIndex < 0;
         }))
         renderCamera.pointIds = &pointIds;
-    const auto frame = renderMapGpu(gpu, visibleScene(), renderCamera, size(), images(), current, brush, {}, {},
+    QElapsedTimer visClock;
+    if (traceFrame) visClock.start();
+    const auto& visible=visibleScene();
+    if (traceFrame) setProperty("bspVisNs",visClock.nsecsElapsed());
+    const auto frame = renderMapGpu(gpu, visible, renderCamera, size(), images(), current, brush, {}, {},
                                     RenderStyle::Shaded, true, showTriggers ? 0 : TriggerGroup);
-    if (renderCamera.profile && !frame.isNull()) {
+    const bool presented=!clip.isEmpty() && gpu.presented();
+    if (traceFrame) {
+        setProperty("bspReadBytes",qlonglong(gpu.lastReadbackBytes()));
+        setProperty("bspVisBuilds",visBuilds);
+    }
+    if (renderCamera.profile && (presented || !frame.isNull())) {
         auto stats = gpu.stats();
         stats.renderMs = renderClock.nsecsElapsed()/1.e6;
         stats.distance = int(camera.farClip);
@@ -779,11 +862,20 @@ void BspView::paintEvent(QPaintEvent*) {
         const auto name = scene.entityLabels.value(current);
         status(camera, name.isEmpty() ? classname : name + " - " + classname);
     }
+    setProperty("vulkanPresented",presented);
+    setProperty("vulkanFrame", (presented || !frame.isNull()) && gpu.isVulkan());
+    if (presented) {
+        fallbackHits.clear();
+        ++frames;
+        return;
+    }
+    if (!clip.isEmpty()) gpu.configurePresentation(nullptr);
+    if (wasPresented && !overlays && clip.isEmpty()) update();
     QPainter p(this);
-    setProperty("vulkanFrame", !frame.isNull() && gpu.isVulkan());
     if (!frame.isNull()) {
         p.drawImage(rect(), frame);
-        drawTriggers(p);
+        if (triggerOverlay) drawTriggers(p);
+        else fallbackHits.clear();
         drawLabels(p, labels, pointIds);
         ++frames;
     } else {

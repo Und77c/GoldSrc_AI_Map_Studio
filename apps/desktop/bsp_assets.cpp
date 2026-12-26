@@ -14,12 +14,8 @@ BspProfile BspProfile::configured() {
     profile.resources = settings.value("editor/game/resources").toMap();
     profile.invertPitch = settings.value("editor/models/invertPitch").toBool();
     const auto game = settings.value("editor/game/profiles").toMap().value(profile.game).toMap();
-    const auto family =
-        Family(qBound(0, settings.value("family", int(profileCompilerFamily(profile.game, game))).toInt(),
-                      int(familyNames.size() - 1)));
-    const auto tools =
-        compilerResources(family, settings.value("toolDir").toString(),
-                          ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
+    const auto family = configuredCompiler(settings, profile.game, game);
+    const auto tools = configuredResources(settings, family, settings.value("toolDir").toString());
     profile.compilerFgds = tools.fgds;
     profile.wads = tools.wads;
     return profile;
@@ -28,11 +24,12 @@ BspProfile BspProfile::configured() {
 std::shared_ptr<BspAssets> BspAssets::load(BspProfile profile, const QString& path, const QJsonArray& records,
                                            const QList<ScenePoint>& points) {
     auto result = std::make_shared<BspAssets>();
+    const auto captions = compilerCaptions(profile.fgds, profile.compilerFgds);
     if (profile.catalog) {
         result->catalog = *profile.catalog;
         result->paths = profile.fgds;
     } else {
-        auto definitions = FgdCatalog::readFiles(profile.fgds);
+        auto definitions = FgdCatalog::readFiles(profile.fgds, captions);
         if (definitions) {
             result->catalog = definitions.value();
             result->paths = profile.fgds;
@@ -43,7 +40,7 @@ std::shared_ptr<BspAssets> BspAssets::load(BspProfile profile, const QString& pa
         if (result->paths.contains(companion, Qt::CaseInsensitive))
             continue;
         auto files = result->paths + QStringList{companion};
-        auto merged = FgdCatalog::readFiles(files);
+        auto merged = FgdCatalog::readFiles(files, captions);
         if (merged) {
             result->catalog = merged.value();
             result->paths = files;

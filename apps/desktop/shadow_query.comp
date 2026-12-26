@@ -3,17 +3,100 @@
 layout(local_size_x = 64) in;
 layout(binding = 0) uniform accelerationStructureEXT scene;
 struct ShadowRay { vec4 originDistance; vec4 directionHit; };
-layout(std430, binding = 1) buffer Queries { ShadowRay rays[]; };
+layout(std430, binding = 1) buffer Queries { ShadowRay rays[8192]; int results[]; };
 layout(push_constant) uniform Batch { uint count; } batch;
+// Keep light order and the scaled norm used by PointTexels on the host.
+shared vec3 terms[64];
+// Vulkan permits approximate division and sqrt. Recover the rounding direction
+// from the low 32 bits of x - q*y in common significand units. High bits
+// cancel because q is already within a few ulps. All inputs here are positive.
+uint mant(uint x) { return (x & 0x7fffffu) | 0x800000u; }
+int residual(uint x,uint q,uint y) {
+    uint shift=150u+(x>>23)-(q>>23)-(y>>23);
+    return int((mant(x)<<shift)-mant(q)*mant(y));
+}
+float divide(float x,float y) {
+    precise float approx=abs(x)/y;
+    uint a=floatBitsToUint(abs(x)), b=floatBitsToUint(y), q=floatBitsToUint(approx);
+    if (q<0x800000u || a<0x800000u) return x/y;
+    for (int i=0;i<3;++i) {
+        int twice=2*residual(a,q,b);
+        int limit=int(mant(b));
+        if (mant(q)==0x800000u && twice<0) twice*=2;
+        if (abs(twice)<limit || (abs(twice)==limit && (q&1u)==0u)) break;
+        q=twice<0 ? q-1 : q+1;
+    }
+    return x<0.0 ? -uintBitsToFloat(q) : uintBitsToFloat(q);
+}
+float root(float x) {
+    precise float approx=sqrt(x);
+    uint a=floatBitsToUint(x), q=floatBitsToUint(approx);
+    if (a<0x800000u) return approx;
+    for (int i=0;i<3;++i) {
+        int diff=residual(a,q,q);
+        if (mant(q)==0x800000u && diff<0) diff*=2;
+        if (diff<=int(mant(q)) && diff> -int(mant(q))) break;
+        q=diff<0 ? q-1 : q+1;
+    }
+    return uintBitsToFloat(q);
+}
+vec3 pointGain(ShadowRay light,vec3 p,vec3 normal) {
+    precise vec3 delta=light.originDistance.xyz-p;
+    vec3 a=abs(delta);
+    float xy=max(a.x,a.y), scale=max(xy,a.z);
+    if (scale==0.0) return vec3(0);
+    precise float u=divide(min(a.x,a.y),scale);
+    precise float v=divide(min(xy,a.z),scale);
+    precise float len=scale*root(1.0+u*u+v*v);
+    if (len<=1e-5) return vec3(0);
+    float divisor=abs(len-1.0)<=1e-5 ? 1.0 : len;
+    precise vec3 d=vec3(divide(delta.x,divisor),divide(delta.y,divisor),divide(delta.z,divisor));
+    precise float cosine=d.x*normal.x+d.y*normal.y+d.z*normal.z;
+    precise float r2=delta.x*delta.x+delta.y*delta.y+delta.z*delta.z;
+    precise float gain=cosine*(divide(1.0,1.0+r2/16384.0));
+    if (gain<0.0001) return vec3(0);
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query,scene,gl_RayFlagsOpaqueEXT|gl_RayFlagsTerminateOnFirstHitEXT,
+                          255,p,0.0,d,root(r2));
+    while(rayQueryProceedEXT(query)) {}
+    if (rayQueryGetIntersectionTypeEXT(query,true)!=gl_RayQueryCommittedIntersectionNoneEXT)
+        return vec3(0);
+    precise vec3 result=light.directionHit.xyz*gain;
+    return result;
+}
+void shadePoints() {
+    uint lights=(batch.count>>16)&0x7fffu;
+    uint pixel=gl_WorkGroupID.x, lane=gl_LocalInvocationID.x;
+    ShadowRay surface=rays[lights+pixel];
+    precise vec3 rgb=vec3(0.18);
+    for (uint first=0;first<lights;first+=64) {
+        uint i=first+lane;
+        terms[lane]=i<lights ? pointGain(rays[i],surface.originDistance.xyz,surface.directionHit.xyz) : vec3(0);
+        barrier();
+        if (lane==0)
+            for (uint j=0;j<min(lights-first,64u);++j) rgb+=terms[j];
+        barrier();
+    }
+    if (lane==0)
+        for (uint j=0;j<3;++j) results[pixel*4+j]=floatBitsToInt(rgb[j]);
+}
 void main() {
+    if ((batch.count & 0x80000000u)!=0u) {
+        shadePoints();
+        return;
+    }
     uint i = gl_GlobalInvocationID.x;
     if (i >= batch.count) return;
     vec4 from = rays[i].originDistance;
     rayQueryEXT query;
-    rayQueryInitializeEXT(query, scene, gl_RayFlagsOpaqueEXT, 255, from.xyz, 0.0,
+    uint flags = gl_RayFlagsOpaqueEXT;
+    if (floatBitsToInt(rays[i].directionHit.w) == -2)
+        flags |= gl_RayFlagsTerminateOnFirstHitEXT;
+    rayQueryInitializeEXT(query, scene, flags, 255, from.xyz, 0.0,
                           rays[i].directionHit.xyz, from.w);
     while (rayQueryProceedEXT(query)) {}
     int primitive = rayQueryGetIntersectionTypeEXT(query, true) == gl_RayQueryCommittedIntersectionNoneEXT
         ? -1 : rayQueryGetIntersectionPrimitiveIndexEXT(query, true);
-    rays[i].directionHit.w = intBitsToFloat(primitive);
+    // Keep the results contiguous for host readback.
+    results[i] = primitive;
 }

@@ -563,6 +563,38 @@ TEST(BspTransfer, OpenSearchCopyAndBothPasteCommandsPreserveDraftAndSource) {
     EXPECT_EQ(readBspBytes(path).value(), points());
 }
 
+TEST(BspTransfer, RepeatedWadAcrossMaps) {
+    if (!qEnvironmentVariableIsSet("GAMS_WAD_QA")) GTEST_SKIP();
+    QTemporaryDir dir;
+    const auto path=dir.filePath("shared.wad");
+    ASSERT_TRUE(writeInput(path,tileWad(Qt::green,512)));
+    QList<BspTextures> maps;
+    for (int i=0;i<64;++i) {
+        BspTextures map;
+        map.sizes.insert("GRID",{512,512});
+        QElapsedTimer t;
+        t.start();
+        ASSERT_TRUE(map.loadWads({path},false).isEmpty());
+        const auto ns=t.nsecsElapsed();
+        const auto image=map.images.value("GRID");
+        ASSERT_FALSE(image.isNull());
+        if (i) {
+            ASSERT_EQ(image,maps.constFirst().images.value("GRID"));
+            EXPECT_EQ(image.cacheKey(),maps.constFirst().images.value("GRID").cacheKey());
+        }
+        qInfo("wad %d %lld %lld",i,ns,image.cacheKey());
+        maps.append(map);
+    }
+    const auto output=qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!output.isEmpty()) EXPECT_TRUE(maps.first().images.value("GRID").save(output+"/green.png"));
+    maps[1].images["GRID"].fill(Qt::black);
+    EXPECT_NE(maps[1].images.value("GRID"),maps[0].images.value("GRID"));
+    ASSERT_TRUE(writeInput(path,tileWad(Qt::blue,512)));
+    ASSERT_TRUE(maps.last().loadWads({path},true).isEmpty());
+    EXPECT_NE(maps.last().images.value("GRID"),maps[0].images.value("GRID"));
+    if (!output.isEmpty()) EXPECT_TRUE(maps.last().images.value("GRID").save(output+"/blue.png"));
+}
+
 TEST(BspTransfer, EmbeddedAndExternalTexturePriorityAndMissingResources) {
     QTemporaryDir dir;
     ASSERT_TRUE(QDir(dir.path()).mkdir("maps"));

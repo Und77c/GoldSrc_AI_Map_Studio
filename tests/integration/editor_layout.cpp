@@ -40,6 +40,7 @@
 #include <QScopeGuard>
 #include <QScreen>
 #include <QProcess>
+#include <QProgressBar>
 #include "apps/desktop/release_updates.h"
 #include "services/updates/feed.h"
 #include <QCryptographicHash>
@@ -110,6 +111,15 @@ class EditorLayoutTest : public testing::Test {
         QApplication::processEvents();
     }
     void inspectDialog(Window& window,const char* action,std::function<void(QDialog&)> inspect) {
+        if (QByteArray(action) == "selectionProperties") {
+            trigger(window, action);
+            auto* dialog = window.findChild<QDialog*>("objectProperties");
+            ASSERT_TRUE(dialog && dialog->isVisible() && !dialog->isModal());
+            const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+            ASSERT_TRUE(QTest::qWaitForWindowActive(dialog));
+            inspect(*dialog);
+            return;
+        }
         bool visited = false;
         QTimer::singleShot(0,&window,[&] {
             auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
@@ -4483,6 +4493,50 @@ TEST_F(EditorLayoutTest, ManualSearchJumpsToMatchingParagraphAndTableRow) {
     EXPECT_FALSE(empty->isVisible());
     EXPECT_EQ(page, chapters->currentWidget());
 }
+TEST_F(EditorLayoutTest, ViewToolbarOmitsDuplicateFiltersAndCommandBarSyncsWithDock) {
+    Window window;
+    auto* view = window.findChild<QToolBar*>("viewToolsBar");
+    auto* commands = window.findChild<QToolBar*>("mapFileBar");
+    ASSERT_TRUE(view && commands);
+    // Keep buttons out of the overflow menu even on high-DPI test desktops.
+    commands->setMinimumWidth(commands->sizeHint().width() + 40);
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    const auto actions = view->actions();
+    const auto names = std::find_if(actions.cbegin(), actions.cend(), [view](QAction* action) {
+        auto* widget = view->widgetForAction(action);
+        return widget && widget->objectName() == "showEntityNames";
+    });
+    ASSERT_NE(names, actions.cend());
+    ASSERT_NE(names + 1, actions.cend());
+    auto* fit = view->widgetForAction(*(names + 1));
+    ASSERT_TRUE(fit);
+    EXPECT_EQ(fit->objectName(), "lessonFitMap");
+    auto* dock = window.findChild<QDockWidget*>("mapFilterDock");
+    ASSERT_TRUE(dock);
+    const auto checks = dock->findChildren<QCheckBox*>();
+    for (const auto* id : {"displayGroup1", "displayGroup2", "displayGroup4", "displayGroup8"}) {
+        auto* action = window.findChild<QAction*>(id);
+        ASSERT_TRUE(action && action->isCheckable()) << id;
+        const auto check = std::find_if(checks.cbegin(), checks.cend(), [action](auto* box) {
+            return box->text() == action->text();
+        });
+        ASSERT_NE(check, checks.cend()) << id;
+        auto* button = qobject_cast<QToolButton*>(commands->widgetForAction(action));
+        ASSERT_TRUE(button && button->isVisible()) << id;
+        const bool checked = action->isChecked();
+        QTest::mouseClick(button, Qt::LeftButton);
+        EXPECT_NE(action->isChecked(), checked) << id;
+        EXPECT_EQ((*check)->isChecked(), !checked) << id;
+        (*check)->click();
+        EXPECT_EQ(button->isChecked(), checked) << id;
+    }
+    const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!dir.isEmpty()) {
+        const auto bounds = view->widgetForAction(*names)->geometry().united(fit->geometry());
+        EXPECT_TRUE(view->grab(bounds.adjusted(-100, 0, 110, 0)).save(QDir(dir).filePath("view-toolbar.png")));
+    }
+}
 TEST_F(EditorLayoutTest, MapToolPictogramsRemainDistinctAtToolbarSize) {
     prefs.setValue("appearance/theme", "dark");
     Window window;
@@ -6294,6 +6348,149 @@ TEST_F(EditorLayoutTest, ToolRailSwitchesObjectAndTextureControls) {
     EXPECT_EQ(shape->currentIndex(), 2);
     EXPECT_EQ(draft->revision(), before);
 }
+TEST_F(EditorLayoutTest, FloatingPropertiesFollowMapClicksAndUndoThePreviousEntity) {
+    Window window;
+    window.resize(1280, 800);
+    window.show();
+    ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto a = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "-80 0 32"},
+                                                           {"targetname", "before"}});
+    const auto b = draft->createPoint(draft->revision(), {{"classname", "info_target"}, {"origin", "80 0 32"},
+                                                           {"targetname", "other"}});
+    ASSERT_TRUE(a && b);
+    studio->refreshDraft();
+    QApplication::processEvents();
+    editor->frame();
+    auto* top = editor->findChild<QWidget*>("topView");
+    ASSERT_TRUE(top && top->isVisible());
+    const auto scale = std::min(2., .82 * std::min(top->width() / 256., top->height() / 128.));
+    auto click = [&](int x, int y = 0) {
+        QTest::mouseClick(top, Qt::LeftButton, {}, {qRound(top->width() / 2. + x * scale),
+                                                     qRound(top->height() / 2. - y * scale)});
+        QApplication::processEvents();
+    };
+    click(-80);
+    ASSERT_EQ(editor->selectedEntity(), a.value());
+    const auto before = draft->document().originalBytes();
+    const auto revision = draft->revision();
+    trigger(window, "selectionProperties");
+    auto* dialog = editor->findChild<QDialog*>("objectProperties");
+    ASSERT_TRUE(dialog && dialog->isVisible() && !dialog->isModal());
+    EXPECT_EQ(QApplication::activeModalWidget(), nullptr);
+    auto currentClass = [&] {
+        auto* box = dialog->findChild<QComboBox*>("objectClass");
+        return box ? box->currentText() : QString{};
+    };
+    auto field = [&](const QString& key) -> QTableWidgetItem* {
+        auto* table = dialog->findChild<QTableWidget*>("mapFields");
+        if (!table) return nullptr;
+        const auto rows = table->findItems(key, Qt::MatchExactly);
+        return rows.size() == 1 ? table->item(rows.first()->row(), 1) : nullptr;
+    };
+    ASSERT_EQ(currentClass(), "light");
+    auto* table = dialog->findChild<QTableWidget*>("mapFields");
+    ASSERT_TRUE(table && field("targetname") && field("_light"));
+    field("_light")->setText("255 170 80 200");
+    table->setCurrentItem(field("targetname"));
+    table->editItem(table->currentItem());
+    auto* input = table->findChild<QLineEdit*>();
+    ASSERT_TRUE(input);
+    input->selectAll();
+    QTest::keyClicks(input, "after");
+    click(80);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return currentClass() == "info_target"; }));
+    EXPECT_EQ(editor->selectedEntity(), b.value());
+    EXPECT_EQ(draft->firstValue(a.value(), "targetname"), "after");
+    EXPECT_EQ(draft->firstValue(a.value(), "_light"), "255 170 80 200");
+    EXPECT_EQ(draft->firstValue(b.value(), "targetname"), "other");
+    EXPECT_EQ(draft->revision(), revision + 1);
+    EXPECT_TRUE(dialog->isVisible());
+    const auto dir = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!dir.isEmpty()) {
+        ASSERT_TRUE(QDir().mkpath(dir));
+        EXPECT_TRUE(dialog->grab().save(QDir(dir).filePath("entity-b.png")));
+    }
+    dialog->activateWindow();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return dialog->isActiveWindow(); }));
+    QTest::keyClick(dialog, Qt::Key_Z, Qt::ControlModifier);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return draft->revision() == revision + 2; }));
+    EXPECT_EQ(draft->document().originalBytes(), before);
+    EXPECT_EQ(editor->selectedEntity(), b.value());
+    editor->undo(true);
+    click(-80);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return currentClass() == "light"; }));
+    ASSERT_TRUE(field("targetname"));
+    EXPECT_EQ(field("targetname")->text(), "after");
+    click(0, 48);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return currentClass().isEmpty(); }));
+    EXPECT_TRUE(dialog->isVisible());
+    EXPECT_TRUE(dialog->findChild<QLabel*>("emptyProperties")->isVisible());
+    EXPECT_EQ(draft->revision(), revision + 3);
+    click(80);
+    EXPECT_EQ(currentClass(), "info_target");
+    EXPECT_EQ(editor->findChildren<QDialog*>("objectProperties").size(), 1);
+    dialog->reject();
+}
+
+TEST_F(EditorLayoutTest, FloatingPropertiesRejectInvalidFlagsAndRefreshAfterMapUndo) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto door = draft->convertBrushes({{draft->entityIdAt(0), 0}}, "func_door");
+    ASSERT_TRUE(door && !door.value().isEmpty());
+    const auto id = door.value().cbegin()->first;
+    const auto point = draft->createPoint(draft->revision(), {{"classname", "light"}, {"origin", "16 0 32"}});
+    ASSERT_TRUE(point);
+    studio->refreshDraft();
+    editor->locateEntity(id, true);
+    const auto revision = draft->revision();
+    const auto before = draft->document().originalBytes();
+    trigger(window, "selectionProperties");
+    auto* dialog = editor->findChild<QDialog*>("objectProperties");
+    ASSERT_TRUE(dialog && dialog->isVisible());
+    auto flags = [&]() -> QTableWidgetItem* {
+        auto* table = dialog->findChild<QTableWidget*>("mapFields");
+        if (!table) return nullptr;
+        const auto keys = table->findItems("spawnflags", Qt::MatchExactly);
+        return keys.size() == 1 ? table->item(keys.first()->row(), 1) : nullptr;
+    };
+    ASSERT_TRUE(flags());
+    const auto initial = flags()->text();
+    flags()->setText("bad");
+    editor->locateEntity(point.value(), false);
+    QApplication::processEvents();
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(editor->selectedEntity(), id);
+    ASSERT_TRUE(flags());
+    EXPECT_EQ(flags()->text(), "bad");
+    flags()->setText("64");
+    editor->locateEntity(point.value(), false);
+    QApplication::processEvents();
+    EXPECT_EQ(draft->firstValue(id, "spawnflags"), "64");
+    EXPECT_EQ(editor->selectedEntity(), point.value());
+    editor->locateEntity(id, false);
+    QApplication::processEvents();
+    ASSERT_TRUE(flags());
+    EXPECT_EQ(flags()->text(), "64");
+    window.activateWindow();
+    auto* top = editor->findChild<QWidget*>("topView");
+    top->setFocus();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return window.isActiveWindow(); }));
+    QTest::keyClick(top, Qt::Key_Z, Qt::ControlModifier);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return flags() && flags()->text() == initial; }));
+    EXPECT_EQ(editor->selectedEntity(), id);
+    EXPECT_EQ(draft->document().originalBytes(), before);
+    EXPECT_EQ(draft->revision(), revision + 2);
+    dialog->reject();
+}
+
 TEST_F(EditorLayoutTest, PropertySourceFollowsClickedFieldAndClassWithoutEditingMap) {
     Window window;
     openRoom(window);
@@ -6302,7 +6499,7 @@ TEST_F(EditorLayoutTest, PropertySourceFollowsClickedFieldAndClassWithoutEditing
     QTemporaryDir dir;
     ASSERT_TRUE(dir.isValid());
     const auto game = dir.filePath("game.fgd"), common = dir.filePath("common.fgd");
-    ASSERT_TRUE(writeFile(common, "@BaseClass = Light [power(integer) : \"Power\" : 8]"));
+    ASSERT_TRUE(writeFile(common, "@BaseClass = Light [power(integer) : \"Power\" : 8 : \"Use <watts> here.\"]"));
     QByteArray schema = "@include \"common.fgd\"\n@PointClass base(Light) = light [mode(choices) : \"Mode\" : 0 = [0 : \"Off\" 1 : \"On\"]]\n"
                         "@PointClass = info_target [power(integer) : \"Power\" : 16]\n";
     for (int i = 0; i < 48; ++i)
@@ -6321,6 +6518,8 @@ TEST_F(EditorLayoutTest, PropertySourceFollowsClickedFieldAndClassWithoutEditing
         auto* classes = dialog.findChild<QComboBox*>("objectClass");
         auto* source = dialog.findChild<QLabel*>("objectFieldSource");
         ASSERT_TRUE(table && classes && source);
+        auto* details = dialog.findChild<QPlainTextEdit*>("objectFieldHelp");
+        ASSERT_TRUE(details);
         const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
         classes->showPopup();
         QApplication::processEvents();
@@ -6347,10 +6546,20 @@ TEST_F(EditorLayoutTest, PropertySourceFollowsClickedFieldAndClassWithoutEditing
         EXPECT_TRUE(source->isVisible());
         EXPECT_TRUE(source->text().contains("game.fgd"));
         click("power", 1);
+        EXPECT_TRUE(details->toPlainText().contains("Use <watts> here."));
         EXPECT_TRUE(source->text().contains("common.fgd"));
         EXPECT_TRUE(source->toolTip().contains(QFileInfo(common).canonicalFilePath()));
         if (!shots.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(shots).filePath("field-source.png")));
+        auto* help = dialog.findChild<QPushButton*>("objectHelp");
+        ASSERT_TRUE(help);
+        help->click();
+        auto* page = dialog.findChild<QTextBrowser*>("entityHelpPage");
+        ASSERT_TRUE(page && page->isVisible());
+        EXPECT_TRUE(page->toPlainText().contains("Use <watts> here."));
+        EXPECT_TRUE(page->toPlainText().contains("1 = On"));
+        page->window()->close();
         click("_tb_name", 0);
+        EXPECT_FALSE(details->toPlainText().contains("Use <watts> here."));
         EXPECT_FALSE(source->text().contains(".fgd"));
         EXPECT_TRUE(source->toolTip().isEmpty());
         click("mode", 0);
@@ -6359,11 +6568,137 @@ TEST_F(EditorLayoutTest, PropertySourceFollowsClickedFieldAndClassWithoutEditing
         dialog.findChild<QPushButton*>("objectSmart")->click();
         EXPECT_TRUE(source->text().contains("common.fgd"));
         classes->setCurrentText("info_target");
+        EXPECT_FALSE(details->toPlainText().contains("Use <watts> here."));
+        EXPECT_TRUE(details->toPlainText().contains("16"));
         EXPECT_TRUE(source->text().contains("game.fgd"));
         EXPECT_FALSE(source->text().contains("common.fgd"));
         dialog.reject();
     });
     EXPECT_EQ(draft->revision(), before);
+}
+TEST_F(EditorLayoutTest, ObjectHelpShowsWholeEntityWithoutSelectionAndFollowsStagedClass) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto player = draft->createPoint(draft->revision(), {{"classname", "info_player_start"},
+                                          {"origin", "16 0 32"}, {"_tb_layer", "166"}});
+    ASSERT_TRUE(player);
+    studio->refreshDraft();
+    editor->locateEntity(player.value(), true);
+    const auto revision = draft->revision();
+    QPointer<QDialog> reference;
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* help = dialog.findChild<QPushButton*>("objectHelp");
+        auto* classes = dialog.findChild<QComboBox*>("objectClass");
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        ASSERT_TRUE(help && classes && table);
+        table->setCurrentItem(nullptr);
+        QTest::mouseClick(help, Qt::LeftButton);
+        QApplication::processEvents();
+        reference = dialog.findChild<QDialog*>("entityHelp");
+        ASSERT_TRUE(reference && reference->isVisible() && !reference->isModal());
+        auto* page = reference->findChild<QTextBrowser*>("entityHelpPage");
+        auto* search = reference->findChild<QLineEdit*>("entityHelpSearch");
+        ASSERT_TRUE(page && page->isReadOnly() && search);
+        const auto text = page->toPlainText();
+        EXPECT_TRUE(text.contains("info_player_start"));
+        EXPECT_TRUE(text.contains("反恐精英出生点"));
+        EXPECT_TRUE(text.contains("站立空间"));
+        EXPECT_TRUE(text.contains("angles"));
+        EXPECT_TRUE(text.contains("origin"));
+        EXPECT_TRUE(text.contains("spawnflags"));
+        EXPECT_TRUE(text.contains("_tb_layer"));
+        EXPECT_FALSE(text.contains("双击属性值进行编辑"));
+        const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!shots.isEmpty()) EXPECT_TRUE(reference->grab().save(QDir(shots).filePath("player-help.png")));
+        classes->setCurrentText("cycler_sprite");
+        QApplication::processEvents();
+        EXPECT_TRUE(page->toPlainText().contains("循环精灵展示"));
+        EXPECT_TRUE(page->toPlainText().contains("framerate"));
+        EXPECT_TRUE(page->toPlainText().contains("renderfx"));
+        EXPECT_FALSE(page->toPlainText().contains("反恐精英出生点"));
+        if (!shots.isEmpty()) EXPECT_TRUE(reference->grab().save(QDir(shots).filePath("sprite-help.png")));
+        search->setText("快速脉动");
+        EXPECT_EQ(page->textCursor().selectedText(), "快速脉动");
+        QTest::keyClick(search, Qt::Key_Escape);
+        EXPECT_FALSE(reference->isVisible());
+        EXPECT_TRUE(dialog.isVisible());
+        help->click();
+        EXPECT_TRUE(reference->isVisible());
+        EXPECT_TRUE(search->text().isEmpty());
+        EXPECT_EQ(dialog.findChildren<QDialog*>("entityHelp").size(), 1);
+        dialog.reject();
+    });
+    EXPECT_TRUE(reference.isNull());
+    EXPECT_EQ(draft->revision(), revision);
+    EXPECT_EQ(draft->firstValue(player.value(), "classname"), "info_player_start");
+}
+TEST_F(EditorLayoutTest, RenderFxClickExplainsOnlyCurrentChoiceBelowTable) {
+    Window window;
+    openRoom(window);
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}));
+    auto* draft = studio->activeDraft();
+    const auto result = draft->convertBrushes({{draft->entityIdAt(0), 0}}, "func_illusionary");
+    ASSERT_TRUE(result && !result.value().isEmpty());
+    const auto id = result.value().cbegin()->first;
+    studio->refreshDraft();
+    editor->locateEntity(id, true);
+    const auto revision = draft->revision();
+    inspectDialog(window, "selectionProperties", [&](QDialog& dialog) {
+        auto* table = dialog.findChild<QTableWidget*>("mapFields");
+        auto* details = dialog.findChild<QPlainTextEdit*>("objectFieldHelp");
+        ASSERT_TRUE(table && details && details->isReadOnly() && details->isVisible());
+        const auto rows = table->findItems("renderfx", Qt::MatchExactly);
+        ASSERT_EQ(rows.size(), 1);
+        auto* key = rows.first();
+        auto* value = table->item(key->row(), 1);
+        auto* box = qobject_cast<QComboBox*>(table->cellWidget(key->row(), 1));
+        ASSERT_TRUE(box);
+        for (const auto& tip : {key->toolTip(), value->toolTip(), box->toolTip()}) {
+            EXPECT_FALSE(tip.contains("脉动"));
+            EXPECT_FALSE(tip.contains('|'));
+        }
+        table->scrollToItem(key);
+        QTest::mouseClick(table->viewport(), Qt::LeftButton, {}, table->visualItemRect(key).center());
+        QApplication::processEvents();
+        const auto summary = details->toPlainText();
+        EXPECT_TRUE(summary.contains("renderfx"));
+        EXPECT_TRUE(summary.contains("选择闪烁、脉冲等附加显示效果"));
+        EXPECT_TRUE(summary.contains("0 = 正常"));
+        EXPECT_FALSE(summary.contains("快速脉动"));
+        EXPECT_GT(details->mapTo(&dialog, QPoint()).y(), table->mapTo(&dialog, QPoint(0, table->height())).y());
+        const auto size = dialog.size();
+        const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!shots.isEmpty()) EXPECT_TRUE(dialog.grab().save(QDir(shots).filePath("renderfx.png")));
+        auto* help = dialog.findChild<QPushButton*>("objectHelp");
+        ASSERT_TRUE(help);
+        help->click();
+        QApplication::processEvents();
+        auto* page = dialog.findChild<QTextBrowser*>("entityHelpPage");
+        ASSERT_TRUE(page && page->isVisible());
+        EXPECT_TRUE(page->toPlainText().contains("2 = 快速脉动"));
+        EXPECT_GT(page->verticalScrollBar()->maximum(), 0);
+        EXPECT_GT(page->verticalScrollBar()->value(), 0);
+        EXPECT_EQ(details->toPlainText(), summary);
+        if (!shots.isEmpty()) EXPECT_TRUE(page->window()->grab().save(QDir(shots).filePath("effect-help.png")));
+        page->window()->close();
+        EXPECT_EQ(dialog.size(), size);
+        table->setCurrentCell(0, 0);
+        box->showPopup();
+        EXPECT_EQ(details->toPlainText(), summary);
+        box->hidePopup();
+        value->setText("2");
+        EXPECT_TRUE(details->toPlainText().contains("2 = 快速脉动"));
+        EXPECT_FALSE(details->toPlainText().contains("0 = 正常"));
+        EXPECT_EQ(dialog.size(), size);
+        dialog.reject();
+    });
+    EXPECT_EQ(draft->revision(), revision);
 }
 TEST_F(EditorLayoutTest, FuncGroupShowsSourceForSelectedPropertyAndCustomKeys) {
     QTemporaryDir dir;
@@ -7167,11 +7502,12 @@ TEST_F(EditorLayoutTest, ObjectPropertiesStagesYawFlagsAndVisibility) {
             yaw->setValue(90);
             EXPECT_EQ(yaw->text(), QStringLiteral("90°"));
             pages->setCurrentIndex(1);
-            auto* flagPage = pages->currentWidget();
+            QPointer<QWidget> flagPage = pages->currentWidget();
             EXPECT_TRUE(flagPage->findChildren<QLineEdit*>().isEmpty());
             auto flag = [&](quint32 bit) { return flagPage->findChild<QCheckBox*>(QString("spawnFlag%1").arg(bit)); };
             for (int i = 0; i < 24; ++i) ASSERT_TRUE(flag(1u << i));
             QApplication::processEvents();
+            ASSERT_TRUE(flagPage);
             EXPECT_EQ(flag(1)->y(), flag(256)->y());
             EXPECT_EQ(flag(1)->y(), flag(65536)->y());
             EXPECT_LT(flag(1)->x(), flag(256)->x());
@@ -10566,6 +10902,69 @@ TEST_F(EditorLayoutTest, ClosingTheWorkspaceChecksEveryDirtyMapBeforeExiting) {
     EXPECT_TRUE(original->draft()->dirty() && second->draft()->dirty());
 }
 
+TEST_F(EditorLayoutTest, AppDownloadShowsBytesSpeedAndTimeThroughStallAndRetry) {
+    QTcpServer server;
+    ASSERT_TRUE(server.listen(QHostAddress::LocalHost));
+    const QByteArray payload(4000000, 'a');
+    QPointer<QTcpSocket> peer;
+    QObject::connect(&server, &QTcpServer::newConnection, &server, [&] {
+        auto* client = server.nextPendingConnection();
+        QObject::connect(client, &QTcpSocket::readyRead, client, [&, client] {
+            client->readAll();
+            if (peer == client) return;
+            peer = client;
+            client->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 4000000\r\n\r\n");
+            client->write(payload.constData(), 1000000);
+        });
+    });
+    QNetworkAccessManager network;
+    network.setProxy(QNetworkProxy::NoProxy);
+    QDialog panel;
+    QVBoxLayout layout(&panel);
+    updates::Release release{"GAMS", "fixture", 99,
+        QUrl(QString("http://127.0.0.1:%1/app.zip").arg(server.serverPort())),
+        QCryptographicHash::hash(payload, QCryptographicHash::Sha256).toHex(), payload.size()};
+    addAppUpdateControls(panel, layout, network, release);
+    panel.show();
+    auto* download = panel.findChild<QPushButton*>("downloadAppUpdate");
+    auto* restart = panel.findChild<QPushButton*>("restartAppUpdate");
+    auto* progress = panel.findChild<QProgressBar*>();
+    auto* status = panel.findChild<QLabel*>("appDownloadStatus");
+    ASSERT_TRUE(download && restart && progress && status);
+    download->click();
+    EXPECT_TRUE(status->text().contains("0 B / 4.00 MB"));
+    EXPECT_TRUE(status->text().endsWith("预计剩余 —"));
+    ASSERT_TRUE(QTest::qWaitFor([&] {
+        return progress->value() == 25 && status->text().contains("1.00 MB / 4.00 MB") &&
+               status->text().contains("/s") && status->text().contains("预计剩余 00:");
+    }, 3500)) << status->text().toStdString();
+    const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    if (!shots.isEmpty()) EXPECT_TRUE(panel.grab().save(QDir(shots).filePath("download.png")));
+    EXPECT_GE(status->height(), status->heightForWidth(status->width()));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return status->text().contains("0 B/s") &&
+                                           status->text().endsWith("预计剩余 —"); }, 4000));
+    ASSERT_TRUE(peer);
+    peer->write(payload.constData(), 1000000);
+    ASSERT_TRUE(QTest::qWaitFor([&] { return status->text().contains("2.00 MB / 4.00 MB") &&
+                                           status->text().contains("预计剩余 00:"); }));
+    peer->disconnectFromHost();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return download->isEnabled(); }));
+    EXPECT_FALSE(progress->isVisible());
+    EXPECT_FALSE(restart->isVisible());
+    EXPECT_TRUE(status->text().contains("失败"));
+    auto* previous = peer.data();
+    download->click();
+    EXPECT_EQ(progress->value(), 0);
+    EXPECT_TRUE(status->text().contains("0 B / 4.00 MB"));
+    ASSERT_TRUE(QTest::qWaitFor([&] { return peer && peer != previous && progress->value() == 25; }));
+    peer->write(payload.constData() + 1000000, 3000000);
+    peer->disconnectFromHost();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return restart->isVisible(); }));
+    QTest::qWait(350);
+    EXPECT_TRUE(status->text().contains("更新已校验"));
+    EXPECT_FALSE(status->text().contains("预计剩余"));
+    EXPECT_FALSE(progress->isVisible());
+}
 TEST_F(EditorLayoutTest, VerifiedAppUpdateCanRetryDownloadAndCancelRestartOnDirtyMap) {
     MapWorkspace host;
     host.show();
@@ -10635,8 +11034,9 @@ TEST_F(EditorLayoutTest, ExternalClosePromptsAbovePropertiesAndRestoresStagedVal
     const auto revision = draft->revision();
     for (const auto choice : {QMessageBox::Cancel, QMessageBox::Discard}) {
         bool answered = false;
+        QObject lifetime;
         QTimer::singleShot(0, &host, [&] {
-            auto* properties = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            auto* properties = editor->findChild<QDialog*>("objectProperties");
             ASSERT_TRUE(properties);
             EXPECT_EQ(properties->objectName(), "objectProperties");
             auto* table = properties->findChild<QTableWidget*>("mapFields");
@@ -10666,7 +11066,7 @@ TEST_F(EditorLayoutTest, ExternalClosePromptsAbovePropertiesAndRestoresStagedVal
                 prompt->button(choice)->click();
                 if (choice == QMessageBox::Cancel) {
                     QTimer::singleShot(0, properties, [&, properties, value] {
-                        EXPECT_EQ(QApplication::activeModalWidget(), properties);
+                        EXPECT_TRUE(properties->isVisible() && !properties->isModal());
                         EXPECT_TRUE(host.isVisible());
                         EXPECT_EQ(value->text(), "12 24 36");
                         EXPECT_EQ(draft->revision(), revision);
@@ -10675,7 +11075,7 @@ TEST_F(EditorLayoutTest, ExternalClosePromptsAbovePropertiesAndRestoresStagedVal
                 }
             });
             reply->start(15);
-            QTimer::singleShot(3000, properties, [properties] {
+            QTimer::singleShot(3000, &lifetime, [properties] {
                 ADD_FAILURE() << "The external close did not complete";
                 if (auto* prompt = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) prompt->reject();
                 properties->reject();
@@ -10691,6 +11091,8 @@ TEST_F(EditorLayoutTest, ExternalClosePromptsAbovePropertiesAndRestoresStagedVal
             host.close();
         });
         trigger(*doc, "selectionProperties");
+        ASSERT_TRUE(QTest::qWaitFor([&] { return answered; }, 3200));
+        QApplication::processEvents();
         EXPECT_TRUE(answered);
     }
     EXPECT_TRUE(QTest::qWaitFor([&] { return !host.isVisible(); }, 2000));

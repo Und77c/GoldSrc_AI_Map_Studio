@@ -1,5 +1,23 @@
 # MAP Core
 
+## 大地图读取
+
+第十八轮在读取面坐标和 Valve 220 纹理轴时，先尝试解析用空格分隔的短整数。全部分量和结束符匹配后才移动读取位置。小数、指数、制表符、长整数及异常输入沿用原来的读取和报错逻辑。多线程分块和原文偏移规则不变。见[合成大地图与数值测试](../../docs/qa/vulkan-16-24.md)。
+
+`MapParser::readBrush` 读到第一个完整面时为常见的六面固体预留空间。空片段无需预分配，不足四面的片段在返回前释放多余容量。原始字节偏移、结构预算与损坏输入的处理不变。用 `MapDocument.LargeFileBrushRunsMatchSerialOffsetsAndDamage` 和 `MapDocument.LargeBrushFacesHaveBoundedHeadroomOnReadAndAppend` 检查。[大地图打开实测](../../docs/qa/vulkan-8-14.md)
+
+## 整数网格长方体
+
+`meshBrushPlanes` 先按原逻辑计算面法线和距离。仅在六个面分别朝向三个坐标轴的正负方向、距离为整数、范围与尺寸检查通过时，直接从包围盒取角点。每个工作线程保留一种面顺序对应的 24 个角点编号。面顺序改变时在单位盒上重新裁切，保持首顶点与绕序。斜面、分数距离、重复平面和大坐标仍用通用裁切。
+
+`MapDocument.BoxCornersMatchClippingInEveryPlaneOrder` 对两组尺寸和位置遍历 720 种面顺序，逐顶点与通用平面裁切比较，并检查缺面盒无法通过。[专项报告](../../docs/qa/mesh-1225.md)
+
+## 大文件读取
+
+64 位进程中，`MapDocument::read` 读到第一组连续固体，剩余文本至少 8 MiB 时，最多用 8 路解析。分段共享只读原文，各自保留绝对字节位置。换行后出现左花括号只是候选切点。所有前段必须恰好读到下一段开头，各段都必须包含完整固体且没有诊断。分段不可靠、局部预算不足或无法启动任务时，从原位置按顺序解析。合并后仍检查全局预算。
+
+内存解析和编辑路径保持原样。`MapDocument.LargeFileBrushRunsMatchSerialOffsetsAndDamage` 比较文件与内存解析，覆盖注释中的假切点、截断、多个实体和节点上限。[专项报告](../../docs/qa/first-view-1225.md)
+
 ## 固体变换
 
 单个与多个固体的移动、缩放和换纹理统一走桌面层的 BrushSelection。测试通过同一入口检查支点、纹理、撤销和文档重读。MapDraft 负责发布编辑结果，不再提供单独改写面坐标的 transformBrush。追加空固体块时仍校验目标实体，校验通过后保留原始字节和哈希。

@@ -1,5 +1,7 @@
 # Keyboard shortcuts
 
+Open **Tools → Keyboard Shortcuts** or press **F2** and select **Shortcuts**. Search for a command or key, select the row, click the box below the list and press a new shortcut. Select **Apply** to update all open maps. For example, assign **F** to the first command to center the 3D view on a selection made in 2D. Clear a conflicting binding first or choose another key. Reset one command or all commands to restore defaults.
+
 Click a map view before using editing shortcuts, especially after typing in a panel. Walking keys are configurable. The table shows factory defaults.
 
 ## Files, help and builds

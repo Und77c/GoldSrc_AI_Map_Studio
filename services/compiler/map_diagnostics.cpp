@@ -250,8 +250,9 @@ void checkEntityFields(const MapDocument& map, const FgdCatalog& fgd, QList<Find
             const auto fieldKey = key.toLower();
             const auto field = cls->fields.constFind(fieldKey);
             if (field == cls->fields.cend()) {
-                // A multi_manager output uses its destination's name as the key.
-                if (classKey != "multi_manager" && !implicitMapField(fieldKey, classKey == "worldspawn"))
+                // Outputs and HLTools texture tables use arbitrary target or texture names as keys.
+                if (classKey != "multi_manager" && !cls->bases.contains("hltoolstexturetable") &&
+                    !implicitMapField(fieldKey, classKey == "worldspawn"))
                     findings.append({"map.undeclared_entity_field", "WARNING",
                                      QString("实体 %1 的字段“%2”未在当前游戏的 FGD 中声明。").arg(label, key),
                                      propertyLines.location(map, pair.key.begin, i),

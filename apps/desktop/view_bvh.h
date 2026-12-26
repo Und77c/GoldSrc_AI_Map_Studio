@@ -44,6 +44,54 @@ struct ViewBounds {
 class ViewFrustum {
     std::array<QVector4D,6> planes;
   public:
+    // A parent fully inside a plane certifies all its children. Keep the
+    // original scalar test below as an independent single-box reference.
+    class Traversal {
+        const std::array<QVector4D,6>& planes;
+#if defined(_M_X64) || defined(__SSE2__)
+        __m128 x,y,z,w;
+#endif
+      public:
+        explicit Traversal(const ViewFrustum& view) : planes(view.planes) {
+#if defined(_M_X64) || defined(__SSE2__)
+            auto column=[&](int j) {
+                return _mm_setr_ps(planes[0][j],planes[1][j],planes[2][j],planes[3][j]);
+            };
+            x=column(0); y=column(1); z=column(2); w=column(3);
+#endif
+        }
+        // -1 rejects the box, zero accepts the entire subtree. Side planes
+        // share one bit since they are evaluated together on SSE2.
+        int classify(const ViewBounds& box,int pending) const {
+            int next=0;
+            int first=0;
+#if defined(_M_X64) || defined(__SSE2__)
+            first=4;
+            if (pending&15) {
+                const auto x0=_mm_mul_ps(x,_mm_set1_ps(box.lo.x())), x1=_mm_mul_ps(x,_mm_set1_ps(box.hi.x()));
+                const auto y0=_mm_mul_ps(y,_mm_set1_ps(box.lo.y())), y1=_mm_mul_ps(y,_mm_set1_ps(box.hi.y()));
+                const auto z0=_mm_mul_ps(z,_mm_set1_ps(box.lo.z())), z1=_mm_mul_ps(z,_mm_set1_ps(box.hi.z()));
+                auto outside=[&](__m128 a,__m128 b,__m128 c) {
+                    const auto d=_mm_add_ps(_mm_add_ps(_mm_add_ps(a,b),c),w);
+                    return _mm_movemask_ps(_mm_cmplt_ps(d,_mm_set1_ps(-.25f)));
+                };
+                if (outside(_mm_max_ps(x0,x1),_mm_max_ps(y0,y1),_mm_max_ps(z0,z1))) return -1;
+                next=outside(_mm_min_ps(x0,x1),_mm_min_ps(y0,y1),_mm_min_ps(z0,z1));
+            }
+#endif
+            for (int i=first;i<6;++i) {
+                if (!(pending&(1<<i))) continue;
+                const auto& p=planes[i];
+                auto distance=[&](const QVector3D& a,const QVector3D& b) {
+                    return p.x()*(p.x()<0 ? a.x() : b.x()) + p.y()*(p.y()<0 ? a.y() : b.y()) +
+                           p.z()*(p.z()<0 ? a.z() : b.z()) + p.w();
+                };
+                if (distance(box.lo,box.hi)<-.25f) return -1;
+                if (distance(box.hi,box.lo)<-.25f) next|=1<<i;
+            }
+            return next;
+        }
+    };
     // Model instances each have a different matrix and only one box. Test
     // all four side planes together without materializing a frustum per draw.
     static bool intersectsModel(const QMatrix4x4& view,float lensX,float lensY,float farClip,const ViewBounds& b) {
@@ -173,6 +221,26 @@ class ViewBvh {
     }
     template<class Test, class Visit> void query(const Test& test, const Visit& visit) const {
         if (!nodes.empty()) query(0,test,visit);
+    }
+    template<class Visit> void query(const ViewFrustum& view,const Visit& visit) const {
+        if (nodes.empty()) return;
+        const ViewFrustum::Traversal planes(view);
+        const auto traverse=[&](auto&& self,int index,int end,int pending)->void {
+            const auto& node=nodes[index];
+            const int next=planes.classify(node.bounds,pending);
+            if (next<0) return;
+            if (node.item>=0) {
+                visit(node.item);
+            } else if (!next) {
+                // Both serial and parallel builds store subtrees in preorder.
+                for (int i=index+1;i<end;++i)
+                    if (nodes[i].item>=0) visit(nodes[i].item);
+            } else {
+                self(self,node.left,node.right,next);
+                self(self,node.right,end,next);
+            }
+        };
+        traverse(traverse,0,int(nodes.size()),63);
     }
 };
 } // namespace gams

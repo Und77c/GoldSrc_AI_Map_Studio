@@ -14,7 +14,7 @@
 #endif
 
 namespace gams {
-// Only opaque, depth-writing Vulkan lighting passes use this screen mask.
+// Only opaque, depth-writing Vulkan faces can contribute to this screen mask.
 // Each cell stores the depth bin of an upper bound for *all* its samples.
 // Scan down screen columns. Tall walls then need fewer span calculations.
 // Mask x is screen y, and mask y is screen x, including for brush queries.

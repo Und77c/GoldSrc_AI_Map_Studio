@@ -246,6 +246,8 @@ class FgdReader {
                             f.label = value;
                         if (part == 1)
                             f.defaultValue = value;
+                        if (part == 2)
+                            f.helpText = value;
                     }
                     ++part;
                 }
@@ -273,6 +275,7 @@ class FgdReader {
                     const auto field = translated->fields.constFind(key);
                     if (field != translated->fields.cend() && field->type == f.type) {
                         f.label = field->label;
+                        if (!field->helpText.isEmpty()) f.helpText = field->helpText;
                         for (auto& option : f.options)
                             for (const auto& caption : field->options)
                                 if (option.value == caption.value) { option.label = caption.label; break; }
@@ -286,7 +289,14 @@ class FgdReader {
                 cls.fields.insert(key, f);
             }
             const ClassKey key{cls.name.toLower(), kind == "baseclass"};
-            if (definitions.contains(key))
+            auto existing = definitions.find(key);
+            if (existing != definitions.end() && existing->sourceFile.startsWith(":/fgd/") &&
+                isBundledHLTools(path) && (key.first == "info_compile_parameters" || key.first == "info_texlights")) {
+                // Legacy game FGDs describe ZHLT options. Keep their editor icon, not the legacy keys.
+                cls.visual = existing->visual;
+                cls.bounds = existing->bounds;
+                existing.value() = cls;
+            } else if (existing != definitions.end())
                 catalog.diagnostics_ << "Duplicate class " + cls.name + " (first definition retained)";
             else
                 definitions.insert(key, cls);
@@ -301,6 +311,7 @@ class FgdReader {
             if (it->kind != "baseclass" || !catalog.classes_.contains(name))
                 catalog.classes_.insert(name, it.value());
         }
+        addHLToolsFields(catalog.classes_);
         return catalog;
     }
 

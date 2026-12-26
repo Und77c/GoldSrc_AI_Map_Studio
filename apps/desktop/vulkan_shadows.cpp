@@ -198,7 +198,8 @@ class ShadowScene final : public VulkanShadows {
                                vk::DescriptorPoolSize(bindings[1].descriptorType, count)};
         descriptorPool = device.createDescriptorPool({vk::DescriptorPoolCreateFlagBits::eFreeDescriptorSet, count, sizes});
         for (auto& slot : slots_) {
-            constexpr auto capacity = batchCapacity * sizeof(ShadowRay);
+            static_assert(batchCapacity==8192 && sizeof(ShadowRay)==32); // shadow_query.comp
+            constexpr auto capacity = batchCapacity * (sizeof(ShadowRay)+sizeof(int));
             slot.storage = allocate(capacity, Usage::eStorageBuffer,
                                     Memory::eHostVisible | Memory::eHostCoherent, Memory::eHostCached);
             slot.mapped = slot.storage.memory.mapMemory(0,capacity);
@@ -227,9 +228,12 @@ class ShadowScene final : public VulkanShadows {
     bool enqueue(std::span<const ShadowRay> rays) override {
         if (rays.empty() || rays.size()>batchCapacity || pending==slots_.size()) return false;
         auto& slot = slots_[(head+pending)%slots_.size()];
+        std::memcpy(slot.mapped,rays.data(),rays.size_bytes());
+        return dispatch(uint32_t(rays.size()),uint32_t((rays.size()+63)/64));
+    }
+    bool dispatch(uint32_t count,uint32_t groups) {
+        auto& slot = slots_[(head+pending)%slots_.size()];
         try {
-            const auto count = uint32_t(rays.size());
-            std::memcpy(slot.mapped,rays.data(),rays.size_bytes());
             auto& cmd = slot.command;
             // Full batches reuse the same executable commands. The coherent
             // storage is rewritten only after the slot's fence is signaled.
@@ -240,7 +244,7 @@ class ShadowScene final : public VulkanShadows {
                 cmd.bindPipeline(vk::PipelineBindPoint::eCompute, *pipeline);
                 cmd.bindDescriptorSets(vk::PipelineBindPoint::eCompute, *layout, 0, *slot.descriptors, {});
                 cmd.pushConstants<uint32_t>(*layout, vk::ShaderStageFlagBits::eCompute, 0, count);
-                cmd.dispatch((count + 63) / 64, 1, 1);
+                cmd.dispatch(groups,1,1);
                 const vk::MemoryBarrier read(vk::AccessFlagBits::eShaderWrite, vk::AccessFlagBits::eHostRead);
                 cmd.pipelineBarrier(vk::PipelineStageFlagBits::eComputeShader, vk::PipelineStageFlagBits::eHost, {}, read, {}, {});
                 cmd.end();
@@ -258,12 +262,42 @@ class ShadowScene final : public VulkanShadows {
             return false;
         }
     }
+    bool shade(std::span<const Point> lights,std::span<const Point> samples,
+               std::span<QVector3D> colors) override {
+        static_assert(sizeof(Point)==sizeof(ShadowRay));
+        if (pending || lights.empty() || lights.size()>1024 || samples.size()!=colors.size()) return false;
+        while (!samples.empty()) {
+            const auto n=std::min<size_t>(samples.size(),batchCapacity/4);
+            auto& slot=slots_[head];
+            auto* ptr=static_cast<char*>(slot.mapped);
+            std::memcpy(ptr,lights.data(),lights.size_bytes());
+            std::memcpy(ptr+lights.size_bytes(),samples.data(),n*sizeof(Point));
+            const auto key=0x80000000u | (uint32_t(lights.size())<<16) | uint32_t(n);
+            if (!dispatch(key,uint32_t(n))) return false;
+            try {
+                if (device.waitForFences(*slot.done,true,UINT64_MAX)!=vk::Result::eSuccess) return false;
+            } catch (const std::exception& e) {
+                qWarning()<<"Vulkan point light readback:"<<e.what();
+                return false;
+            }
+            const auto* out=reinterpret_cast<const float*>(ptr+batchCapacity*sizeof(ShadowRay));
+            for (size_t i=0;i<n;++i) colors[i]={out[4*i],out[4*i+1],out[4*i+2]};
+            slot.pending=false;
+            head=(head+1)%slots_.size();
+            --pending;
+            samples=samples.subspan(n);
+            colors=colors.subspan(n);
+        }
+        return true;
+    }
     bool collect(std::span<ShadowRay> rays) override {
         auto& slot = slots_[head];
         if (!pending || rays.size()!=slot.recorded) return false;
         try {
             if (device.waitForFences(*slot.done,true,UINT64_MAX)!=vk::Result::eSuccess) return false;
-            std::memcpy(rays.data(),slot.mapped,rays.size_bytes());
+            const auto* hits=reinterpret_cast<const int*>(
+                static_cast<const char*>(slot.mapped)+batchCapacity*sizeof(ShadowRay));
+            for (size_t i=0;i<rays.size();++i) rays[i].hit=hits[i];
             slot.pending = false;
             head = (head+1)%slots_.size();
             --pending;

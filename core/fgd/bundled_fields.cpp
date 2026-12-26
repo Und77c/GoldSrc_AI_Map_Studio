@@ -1,5 +1,6 @@
 #include "bundled_fields.h"
 #include <algorithm>
+#include <utility>
 
 namespace gams {
 namespace {
@@ -81,6 +82,29 @@ bool selectField(const QString& game, const QString& entity, FgdField& a, const 
     return false;
 }
 } // namespace
+
+void addHLToolsFields(QMap<QString, FgdClass>& classes) {
+    // Extend only the bundled game classes. Keep explicit game fields and user FGDs intact.
+    const auto& catalog = std::as_const(classes);
+    const auto model = catalog.constFind("hltoolsmodel");
+    if (model == catalog.cend() || !isBundledHLTools(model->sourceFile)) return;
+    for (auto it = classes.begin(); it != classes.end(); ++it) {
+        if (!it->sourceFile.startsWith(":/fgd/")) continue;
+        QString base;
+        if (it.key() == "worldspawn") base = "hltoolsworld";
+        else if (it->kind == "solidclass") base = "hltoolsmodel";
+        else if (it.key() == "light_environment") base = "hltoolssky";
+        else if (it.key() == "light" || it.key() == "light_spot") base = "hltoolsemitter";
+        else continue;
+        const auto extra = catalog.constFind(base);
+        if (extra == catalog.cend() || !isBundledHLTools(extra->sourceFile)) continue;
+        for (auto f = extra->fields.cbegin(); f != extra->fields.cend(); ++f) {
+            // Old ZHLT flags offer 1/3/5 and omit the HLTools face-only combination (2 | 8).
+            if (!it->fields.contains(f.key()) || f.key() == "zhlt_lightflags")
+                it->fields.insert(f.key(), f.value());
+        }
+    }
+}
 
 bool reconcileBundledField(const FgdClass& owner, FgdField& current, const FgdField& incoming) {
     if (!owner.sourceFile.startsWith(":/fgd/") || current.ambiguous || incoming.ambiguous) return false;

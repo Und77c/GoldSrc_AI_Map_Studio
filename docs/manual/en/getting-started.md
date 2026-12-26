@@ -1,6 +1,6 @@
 # Getting started with GAMS
 
-To upgrade from Beta 21 or later to Beta 26, open Help → Check for updates. Save your maps before restarting to install the update.
+To upgrade from Beta 21 or later to Beta 27, open Help → Check for updates. Save your maps before restarting to install the update.
 
 A GoldSrc map starts as a MAP file containing geometry and entities. The compiler turns it into a BSP for the game. If you already have a BSP, press Ctrl+O and choose BSP Data in the read-only view. For checks, use Tools → Build and Inspection → QA Report → Open BSP…
 

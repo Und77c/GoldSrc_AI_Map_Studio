@@ -346,7 +346,7 @@ TEST(EntityGuide, AllBundledPropertiesHaveChineseGuidanceAndCompatibleExamples) 
             }
         }
     }
-    EXPECT_EQ(files, 16);
+    EXPECT_EQ(files, 18);  // Includes both HLTools editions.
     const auto output = qEnvironmentVariable("GAMS_GUIDE_AUDIT");
     if (!output.isEmpty()) {
         QFile report(output);
@@ -358,7 +358,7 @@ TEST(EntityGuide, AllBundledPropertiesHaveChineseGuidanceAndCompatibleExamples) 
     EXPECT_EQ(mergedFlags, 240);
     RecordProperty("resolved", resolved);
     RecordProperty("mergedFlags", mergedFlags);
-    EXPECT_EQ(fields, 28533);
+    EXPECT_EQ(fields, 28533 + 2 * 173);  // Each HLTools edition contributes 173 fields.
     RecordProperty("fields", fields);
     RecordProperty("conflicts", conflicts);
     RecordProperty("flagNames", flags.size());

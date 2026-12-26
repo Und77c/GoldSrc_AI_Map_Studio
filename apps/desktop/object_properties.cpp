@@ -1,7 +1,10 @@
 #include "ui_language.h"
 #include "assistant_questions.h"
 #include "game_fgd_profiles.h"
+#include "core/fgd/bundled_fields.h"
 #include "fgd_class_field.h"
+#include "entity_field_help.h"
+#include "entity_guide.h"
 #include "entity_kit_graph.h"
 #include "entity_library.h"
 #include "map_editor.h"
@@ -23,15 +26,19 @@
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPlainTextEdit>
 #include <QPointer>
 #include <QProxyStyle>
 #include <QScreen>
+#include <QScopedValueRollback>
+#include <QShortcut>
 #include <QScrollArea>
 #include <QSlider>
 #include <QSpinBox>
 #include <QStyledItemDelegate>
 #include <QTimer>
 #include <QToolButton>
+#include <QWindow>
 #include <QtMath>
 #include <cmath>
 #include <functional>
@@ -58,6 +65,17 @@ QString assetReference(const QFileInfo& file, const QStringList& roots, const QS
 
 constexpr int implicitDefaultRole = Qt::UserRole + 2;
 constexpr int legacyEmptyChoiceRole = Qt::UserRole + 3;
+
+QString fieldSummary(const QString& key, const QString& label, const FgdField* field, bool chinese) {
+    QStringList parts{key};
+    if (!label.isEmpty() && label != key) parts << label;
+    if (field && !field->ambiguous && field->defaultValue) {
+        const auto& value = *field->defaultValue;
+        parts << (chinese ? QStringLiteral("FGD 默认值：") : QStringLiteral("FGD default: "))
+                     + (value.isEmpty() ? QStringLiteral("\"\"") : value);
+    }
+    return parts.join("  ·  ");
+}
 
 bool isLightColor(const QString& key) {
     return key.compare("_light", Qt::CaseInsensitive) == 0 ||
@@ -429,31 +447,80 @@ struct PropertyForm {
     bool exec(int id, QWidget* parent);
 };
 
-bool PropertyForm::exec(int id, QWidget* parent) {
-    auto* draft = activeDraft();
-    if (!draft || draft->rowOfEntity(id) < 0 || (editor && editor->walkingPosition()))
-        return false;
-    const auto document = draft->documentId();
-    const auto revision = draft->revision();
-    const auto classname = draft->firstValue(id, "classname");
-    QDialog dialog(parent);
+// Each page owns the controls and connections for one entity. A floating
+// dialog swaps pages without entering a nested event loop.
+struct PropertyPage : PropertyForm {
+    QDialog& dialog;
+    const int id;
+    const QUuid document;
+    const quint64 revision;
+    const QString classname;
+    const bool world;
+    bool initiallyVisible = true;
     bool applied = false;
-    auto bindings = std::make_unique<QObject>();
-    const bool world = classname.compare("worldspawn", Qt::CaseInsensitive) == 0;
-    dialog.setWindowTitle(world ? uiText("地图属性 · worldspawn") : uiText("对象属性"));
-    dialog.setObjectName("objectProperties");
-    QVBoxLayout layout(&dialog);
+    QWidget root;
+    QVBoxLayout layout{&root};
     QTabWidget pages;
-    layout.addWidget(&pages);
     QWidget info, flags, groups;
+    QVBoxLayout fields{&info};
+    QHBoxLayout heading;
+    QLabel classLabel{uiText("类")};
+    QComboBox classes;
+    QPushButton smart{uiText("智能")}, help{uiText("帮助")};
+    QPushButton browseAsset;
+    QHBoxLayout body;
+    QVBoxLayout propertyList;
+    QHBoxLayout tools;
+    QLabel caption{uiText("属性")};
+    QPushButton clear{uiText("清除")}, copy{uiText("复制")}, paste{uiText("粘贴")};
+    QPushButton browseSound{uiText("声音浏览器")};
+    QTableWidget table;
+    PropertyDisplay labels{catalog, classes};
+    QMap<PairId, QString> original;
+    QPlainTextEdit fieldHelp;
+    QLabel message;
+    QString pickedPath, pickedReference;
+    SkyChoice pickedSky;
+    QVBoxLayout direction;
+    QDoubleSpinBox yaw;
+    QLabel yawLabel{"Yaw"};
+    YawCompass compass{yaw};
+    QHBoxLayout actions;
+    QPushButton add{uiText("添加属性")}, remove{uiText("移除所选属性")};
+    QComboBox schema;
+    QVBoxLayout flagLayout{&flags};
+    QScrollArea flagScroll;
+    QWidget options;
+    QGridLayout checks{&options};
+    QVBoxLayout groupLayout{&groups};
+    QCheckBox visible{uiText("在编辑器中显示此实体"), &groups};
+    EntityHelp* reference = nullptr;
+    QLabel fixTip;
+    QDialogButtonBox buttons{QDialogButtonBox::Ok | QDialogButtonBox::Cancel};
+    QTimer previewTimer;
+    QPointer<QLineEdit> input;
+    QPersistentModelIndex editing;
+    QSize preferred;
+    QObject bindings; // Disconnect callbacks before destroying the controls.
+
+    PropertyPage(const PropertyForm& form, QDialog& owner, MapDraft& source, int entity);
+    ~PropertyPage() { delete reference; }
+    QList<PairEdit> changes() const;
+    bool apply();
+    void finish();
+};
+
+PropertyPage::PropertyPage(const PropertyForm& form, QDialog& owner, MapDraft& source, int entity)
+    : PropertyForm(form), dialog(owner), id(entity), document(source.documentId()), revision(source.revision()),
+      classname(source.firstValue(id, "classname")), world(classname.compare("worldspawn", Qt::CaseInsensitive) == 0) {
+    auto* draft = &source;
+    dialog.layout()->addWidget(&root);
+    dialog.setWindowTitle(world ? uiText("地图属性 · worldspawn") : uiText("对象属性"));
+    layout.addWidget(&pages);
     pages.addTab(&info, uiText("类信息"));
     pages.addTab(&flags, uiText("标志"));
     pages.addTab(&groups, uiText("可见组"));
-    QVBoxLayout fields(&info);
-    QHBoxLayout heading;
     fields.addLayout(&heading);
-    QLabel classLabel(uiText("类"));
-    QComboBox classes;
     classes.setObjectName("objectClass");
     QStringList choices{classname};
     if (!world) {
@@ -469,8 +536,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
     choices.removeDuplicates();
     classes.addItems(choices);
     classes.setEnabled(!world);
-    QPushButton smart(uiText("智能")), help(uiText("帮助"));
-    QPushButton browseAsset;
+    help.setObjectName("objectHelp");
     browseAsset.setObjectName("browseEntityAsset");
     smart.setObjectName("objectSmart");
     smart.setCheckable(true);
@@ -480,21 +546,14 @@ bool PropertyForm::exec(int id, QWidget* parent) {
     heading.addWidget(&browseAsset);
     heading.addWidget(&smart);
     heading.addWidget(&help);
-    QHBoxLayout body;
     fields.addLayout(&body, 1);
-    QVBoxLayout propertyList;
     body.addLayout(&propertyList, 1);
-    QHBoxLayout tools;
     propertyList.addLayout(&tools);
-    QLabel caption(uiText("属性"));
-    QPushButton clear(uiText("清除")), copy(uiText("复制")), paste(uiText("粘贴"));
     tools.addWidget(&caption, 1);
-    QPushButton browseSound(uiText("声音浏览器"));
     browseSound.setObjectName("browseEntitySound");
     tools.addWidget(&browseSound);
     for (auto* button : {&clear, &copy, &paste})
         tools.addWidget(button);
-    QTableWidget table;
     table.setColumnCount(3);
     table.setHorizontalHeaderLabels({uiText("属性"), uiText("值"), uiText("浏览…")});
     table.horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
@@ -502,12 +561,10 @@ bool PropertyForm::exec(int id, QWidget* parent) {
     table.verticalHeader()->hide();
     table.setSelectionBehavior(QAbstractItemView::SelectRows);
     table.setSelectionMode(QAbstractItemView::SingleSelection);
-    PropertyDisplay labels(catalog, classes);
     table.setItemDelegate(&labels);
     table.setObjectName("mapFields");
     const auto& pairs = draft->document().entities()[draft->rowOfEntity(id)].pairs;
-    QMap<PairId, QString> original;
-    auto append = [&](const QString& key, const QString& value, PairId pair) {
+    auto append = [=, this](const QString& key, const QString& value, PairId pair) {
         const int row = table.rowCount();
         table.insertRow(row);
         auto* name = new QTableWidgetItem(key);
@@ -527,21 +584,51 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         append(draft->display(pairs[i].key), value, pair);
     }
     propertyList.addWidget(&table);
+    fieldHelp.setObjectName("objectFieldHelp");
+    fieldHelp.setAccessibleName(uiText("说明"));
+    fieldHelp.setPlaceholderText(uiText("点击上方的属性查看说明。"));
+    fieldHelp.setReadOnly(true);
+    fieldHelp.setTabChangesFocus(true);
+    fieldHelp.setFixedHeight(3 * fieldHelp.fontMetrics().lineSpacing() + 14);
+    fields.addWidget(&fieldHelp);
     auto* fieldSource = fgdSourceLabel("objectFieldSource");
-    const auto refreshFieldSource = [&] {
+    const auto refreshFieldInfo = [=, this] {
         const auto* item = table.item(table.currentRow(), 0);
         const QString key = item ? item->text().trimmed() : QString{};
         const auto name = classes.currentText();
-        QString path, text;
+        const auto cls = catalog.classes().constFind(name.toLower());
+        const auto* field = catalog.field(name, key);
+        const auto* cell = table.item(table.currentRow(), 1);
+        const auto value = cell ? cell->text() : QString{};
+        QString path, text, meaning;
+        auto summary = fieldSummary(key, field ? field->label : QString{}, field, chineseFgd);
         if (key.compare("classname", Qt::CaseInsensitive) == 0) {
-            const auto cls = catalog.classes().constFind(name.toLower());
-            if (cls != catalog.classes().cend()) path = cls->sourceFile;
-        } else if (const auto* field = catalog.field(name, key)) {
-            if (field->ambiguous)
+            if (cls != catalog.classes().cend()) {
+                path = cls->sourceFile;
+                meaning = cls->description;
+            }
+        } else if (field) {
+            if (field->ambiguous) {
                 text = uiText("FGD 定义冲突，仅显示原值。");
-            else
+            } else {
                 path = field->sourceFile;
+                meaning = field->helpText;
+                if (meaning.isEmpty() && uiLanguage() == "zh-CN")
+                    meaning = chineseFieldHelp(*cls, *field).meaning;
+                if (field->type == "choices") {
+                    for (const auto& option : field->options) {
+                        if (option.value != value) continue;
+                        summary += "  ·  " + uiText("当前选项") + " " +
+                                   (value.isEmpty() ? uiText("空字符串") : value) + " = " + option.label;
+                        break;
+                    }
+                }
+            }
         }
+        if (!key.isEmpty() && meaning.isEmpty() && text.isEmpty())
+            meaning = uiLanguage() == "zh-CN" ? rawFieldHelp(name, key.toLower(), value).meaning
+                                              : explainField(name.toLower(), key.toLower());
+        fieldHelp.setPlainText(meaning.isEmpty() ? summary : summary + "\n" + meaning);
         if (!path.isEmpty())
             text = "FGD · " + QFileInfo(path).fileName();
         else if (text.isEmpty() && !key.isEmpty())
@@ -549,20 +636,20 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         fieldSource->setText(text);
         fieldSource->setToolTip(path);
     };
-    QObject::connect(&table, &QTableWidget::currentCellChanged, bindings.get(), refreshFieldSource);
-    auto rowFor = [&](QString key) {
+    QObject::connect(&table, &QTableWidget::currentCellChanged, &bindings, refreshFieldInfo);
+    auto rowFor = [=, this](QString key) {
         for (int row = 0; row < table.rowCount(); ++row)
             if (table.item(row, 0)->text().compare(key, Qt::CaseInsensitive) == 0)
                 return row;
         return -1;
     };
-    auto addImplicit = [&](const QString& key, const QString& value) {
+    auto addImplicit = [=, this](const QString& key, const QString& value) {
         append(key, value, 0);
         auto* name = table.item(table.rowCount() - 1, 0);
         name->setFlags(name->flags() & ~Qt::ItemIsEditable);
         name->setData(implicitDefaultRole, value);
     };
-    auto resourceType = [&](const QString& key) -> QString {
+    auto resourceType = [=, this](const QString& key) -> QString {
         if (isLightColor(key) || key.compare("rendercolor", Qt::CaseInsensitive) == 0)
             return "color255";
         const auto* field = catalog.field(classes.currentText(), key);
@@ -576,10 +663,8 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         }
         return {};
     };
-    QLabel message;
     message.setTextFormat(Qt::PlainText);
-    QString pickedPath, pickedReference;
-    auto pickResource = [&](int row, const QString& type, bool previewSound = false) {
+    auto pickResource = [=, this](int row, const QString& type, bool previewSound = false) {
         const bool studioModel = type == "studio";
         const bool sound = type == "sound";
         const QString folder = studioModel ? "models" : sound ? "sound" : "sprites";
@@ -652,7 +737,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         }
         message.clear();
     };
-    auto pickColor = [&](const QPersistentModelIndex& target) {
+    auto pickColor = [=, this](const QPersistentModelIndex& target) {
         const auto initial = propertyColor(target.data().toString(), table.item(target.row(), 1)->text());
         const auto color = selectRenderColor(dialog, initial.rgb);
         if (!color.isValid() || !target.isValid()) return;
@@ -663,10 +748,9 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         }
         table.setCurrentCell(target.row(), 1);
     };
-    auto isSky = [&](const QString& key) { return world && key.compare("skyname", Qt::CaseInsensitive) == 0; };
-    SkyChoice pickedSky;
+    auto isSky = [=, this](const QString& key) { return world && key.compare("skyname", Qt::CaseInsensitive) == 0; };
     const auto skyFolders = world && editor ? skyDirectories(draft->sourcePath()) : QMap<QString, QString>{};
-    auto pickSky = [&](const QPersistentModelIndex& target) {
+    auto pickSky = [=, this](const QPersistentModelIndex& target) {
         const auto roots = resourceRoots(true);
         const auto name = table.item(target.row(), 1)->text();
         const auto folder = name == pickedSky.name ? pickedSky.directory : skyFolders.value(name.toLower());
@@ -677,7 +761,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         table.setCurrentCell(target.row(), 1);
         message.clear();
     };
-    auto refreshPickerButton = [&](int row) {
+    auto refreshPickerButton = [=, this](int row) {
         const auto* key = table.item(row, 0);
         const auto* value = table.item(row, 1);
         if (!key || !value) return;
@@ -695,7 +779,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
             button = new QToolButton;
             const QPersistentModelIndex target(table.model()->index(row, 0));
             table.setCellWidget(row, 2, button);
-            QObject::connect(button, &QToolButton::clicked, bindings.get(), [&, target] {
+            QObject::connect(button, &QToolButton::clicked, &bindings, [=, this] {
                 if (!target.isValid()) return;
                 const auto key = target.data().toString();
                 const auto pickerType = resourceType(key);
@@ -711,7 +795,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
             auto* action = menu->addAction(uiText("声音浏览器"));
             action->setObjectName("chooseEntitySound");
             const QPersistentModelIndex target(table.model()->index(row, 0));
-            QObject::connect(action, &QAction::triggered, bindings.get(), [&, target] {
+            QObject::connect(action, &QAction::triggered, &bindings, [=, this] {
                 if (target.isValid() && resourceType(target.data().toString()) == "sound")
                     pickResource(target.row(), "sound", true);
             });
@@ -727,7 +811,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         button->setAccessibleName(button->toolTip());
         updateColorSwatch(*button, color ? propertyColor(key->text(), value->text()).rgb : QColor{});
     };
-    auto soundRow = [&] {
+    auto soundRow = [=, this] {
         int only = -1;
         for (int row = 0; row < table.rowCount(); ++row) {
             const auto* key = table.item(row, 0);
@@ -737,9 +821,9 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         }
         return only;
     };
-    auto refreshSound = [&] { browseSound.setVisible(soundRow() >= 0); };
-    QObject::connect(&table, &QTableWidget::currentCellChanged, bindings.get(), refreshSound);
-    QObject::connect(&browseSound, &QPushButton::clicked, bindings.get(), [&] {
+    auto refreshSound = [=, this] { browseSound.setVisible(soundRow() >= 0); };
+    QObject::connect(&table, &QTableWidget::currentCellChanged, &bindings, refreshSound);
+    QObject::connect(&browseSound, &QPushButton::clicked, &bindings, [=, this] {
         const int row = soundRow();
         if (row >= 0) pickResource(row, "sound", true);
     });
@@ -754,7 +838,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         }
         box.setCurrentIndex(index);
     };
-    auto refreshChoiceEditor = [&](int row) {
+    auto refreshChoiceEditor = [=, this](int row) {
         const auto* key = table.item(row, 0);
         const auto* value = table.item(row, 1);
         const auto* field = key && smart.isChecked() ? catalog.field(classes.currentText(), key->text()) : nullptr;
@@ -785,31 +869,27 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         }
         syncChoice(*box, value->text());
         table.setCellWidget(row, 1, box);
-        QObject::connect(box, &QComboBox::activated, bindings.get(), [&, box, target](int index) {
+        QObject::connect(box, &QComboBox::activated, &bindings, [=, this](int index) {
             if (index < 0 || !target.isValid() || table.cellWidget(target.row(), 1) != box) return;
             table.item(target.row(), 1)->setText(box->itemData(index).toString());
             table.setCurrentCell(target.row(), 1);
         });
     };
-    QVBoxLayout direction;
     body.addLayout(&direction);
-    QDoubleSpinBox yaw;
     yaw.setDecimals(0);
     yaw.setRange(-36000, 36000);
     yaw.setSuffix("°");
     yaw.setObjectName("objectYaw");
-    QLabel yawLabel("Yaw");
-    YawCompass compass(yaw);
     for (auto* widget : QList<QWidget*>{&yawLabel, &compass, &yaw}) {
         direction.addWidget(widget, 0, Qt::AlignHCenter);
         widget->setVisible(!world);
     }
     direction.addStretch();
-    auto angleRow = [&] {
+    auto angleRow = [=, this] {
         const int row = rowFor("angles");
         return row >= 0 ? row : rowFor("angle");
     };
-    auto syncYaw = [&] {
+    auto syncYaw = [=, this] {
         const int row = angleRow();
         const auto parts = row < 0 ? QStringList{} : table.item(row, 1)->text().simplified().split(' ');
         const bool triple = row >= 0 && table.item(row, 0)->text().compare("angles", Qt::CaseInsensitive) == 0;
@@ -821,7 +901,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         compass.setEnabled(valid);
         yaw.setValue(valid ? value : 0);
     };
-    QObject::connect(&yaw, &QDoubleSpinBox::valueChanged, bindings.get(), [&](double value) {
+    QObject::connect(&yaw, &QDoubleSpinBox::valueChanged, &bindings, [=, this](double value) {
         const int row = angleRow();
         if (row < 0)
             return;
@@ -833,9 +913,9 @@ bool PropertyForm::exec(int id, QWidget* parent) {
             item->setText(parts.join(' '));
         }
     });
-    QObject::connect(&table, &QTableWidget::itemChanged, bindings.get(), [&](QTableWidgetItem* item) {
+    QObject::connect(&table, &QTableWidget::itemChanged, &bindings, [=, this](QTableWidgetItem* item) {
+        if (item->row() == table.currentRow()) refreshFieldInfo();
         if (item->column() == 0) {
-            if (item->row() == table.currentRow()) refreshFieldSource();
             refreshPickerButton(item->row());
             refreshChoiceEditor(item->row());
             refreshSound();
@@ -849,27 +929,24 @@ bool PropertyForm::exec(int id, QWidget* parent) {
                 refreshChoiceEditor(item->row());
         }
     });
-    auto selectedValue = [&]() { return table.item(table.currentRow(), 1); };
-    QObject::connect(&clear, &QPushButton::clicked, bindings.get(), [&] {
+    auto selectedValue = [=, this]() { return table.item(table.currentRow(), 1); };
+    QObject::connect(&clear, &QPushButton::clicked, &bindings, [=, this] {
         if (auto* value = selectedValue(); value && (value->flags() & Qt::ItemIsEditable))
             value->setText({});
     });
-    QObject::connect(&copy, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&copy, &QPushButton::clicked, &bindings, [=, this] {
         if (auto* value = selectedValue())
             QApplication::clipboard()->setText(value->text());
     });
-    QObject::connect(&paste, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&paste, &QPushButton::clicked, &bindings, [=, this] {
         if (auto* value = selectedValue(); value && (value->flags() & Qt::ItemIsEditable))
             value->setText(QApplication::clipboard()->text());
     });
-    QHBoxLayout actions;
     fields.addLayout(&actions);
     fields.addWidget(fieldSource);
-    QPushButton add(uiText("添加属性")), remove(uiText("移除所选属性"));
-    QComboBox schema;
     schema.setEditable(true);
     schema.setPlaceholderText(uiText("输入属性名或从 FGD 选择"));
-    auto completeFields = [&] {
+    auto completeFields = [=, this] {
         const QSignalBlocker block(table);
         const auto cls = catalog.classes().constFind(classes.currentText().toLower());
         if (cls != catalog.classes().cend()) {
@@ -885,7 +962,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         if (!world && rowFor("angles") < 0 && rowFor("angle") < 0)
             addImplicit("angles", "0 0 0");
     };
-    auto refreshLabels = [&] {
+    auto refreshLabels = [=, this] {
         const bool model = classes.currentText().compare("cycler", Qt::CaseInsensitive) == 0;
         const bool sprite = classes.currentText().compare("env_sprite", Qt::CaseInsensitive) == 0;
         const auto type = resourceType("model");
@@ -913,24 +990,24 @@ bool PropertyForm::exec(int id, QWidget* parent) {
                 label = "Pitch Yaw Roll (Y Z X)";
             }
             item->setData(Qt::UserRole + 1, label);
-            const auto description = field ? field->description(chineseFgd) : QString{};
-            const auto tip = description.isEmpty() ? key : key + "\n" + description;
+            const auto brief = field && !field->options.isEmpty() ? key : fieldSummary(key, label, field, chineseFgd);
+            const auto tip = table.fontMetrics().elidedText(brief.simplified(), Qt::ElideRight, 300);
             item->setToolTip(tip);
             table.item(row, 1)->setToolTip(tip);
             refreshChoiceEditor(row);
             refreshPickerButton(row);
         }
         table.viewport()->update();
-        refreshFieldSource();
+        refreshFieldInfo();
         refreshSound();
         syncYaw();
     };
-    QObject::connect(&browseAsset, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&browseAsset, &QPushButton::clicked, &bindings, [=, this] {
         const int row = rowFor("model");
         if (row >= 0) pickResource(row, resourceType("model"));
     });
-    QObject::connect(&smart, &QPushButton::toggled, bindings.get(), refreshLabels);
-    QObject::connect(&classes, &QComboBox::currentTextChanged, bindings.get(), [&](const QString& value) {
+    QObject::connect(&smart, &QPushButton::toggled, &bindings, refreshLabels);
+    QObject::connect(&classes, &QComboBox::currentTextChanged, &bindings, [=, this](const QString& value) {
         // Keep MAP keys and staged edits. Rebuild untouched defaults for the new class.
         for (int row = table.rowCount() - 1; row >= 0; --row) {
             auto* key = table.item(row, 0);
@@ -966,7 +1043,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
     actions.addWidget(&schema, 1);
     actions.addWidget(&add);
     actions.addWidget(&remove);
-    QObject::connect(&add, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&add, &QPushButton::clicked, &bindings, [=, this] {
         const auto key = schema.currentText().trimmed();
         const auto* field = catalog.field(classes.currentText(), key);
         int row = field ? rowFor(key) : -1;
@@ -983,20 +1060,16 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         else
             table.editItem(table.currentItem());
     });
-    QObject::connect(&remove, &QPushButton::clicked, bindings.get(), [&] {
+    QObject::connect(&remove, &QPushButton::clicked, &bindings, [=, this] {
         const int row = table.currentRow();
         if (row >= 0 && table.item(row, 0)->text() != "classname")
             table.removeRow(row);
         completeFields();
         refreshLabels();
     });
-    QVBoxLayout flagLayout(&flags);
-    QScrollArea flagScroll;
     flagScroll.setFrameShape(QFrame::NoFrame);
     flagScroll.setWidgetResizable(true);
     flagLayout.addWidget(&flagScroll);
-    QWidget options;
-    QGridLayout checks(&options);
     flagScroll.setWidget(&options);
     options.setAutoFillBackground(false);
     flagScroll.viewport()->setAutoFillBackground(false);
@@ -1006,7 +1079,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
     checks.setContentsMargins(2, 2, 2, 2);
     checks.setVerticalSpacing(3);
     for (int column = 0; column < 3; ++column) checks.setColumnStretch(column, 1);
-    auto flagBits = [&](bool* ok) {
+    auto flagBits = [=, this](bool* ok) {
         const int row = rowFor("spawnflags");
         const auto text = row < 0 ? QString{} : table.item(row, 1)->text().trimmed();
         if (!text.isEmpty()) {
@@ -1016,7 +1089,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         *ok = true;
         return 0u;
     };
-    auto syncChecks = [&](quint32 bits, bool ok) {
+    auto syncChecks = [=, this](quint32 bits, bool ok) {
         for (auto* check : options.findChildren<QCheckBox*>()) {
             const QSignalBlocker block(check);
             const auto bit = check->property("mask").toUInt();
@@ -1024,7 +1097,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
             check->setChecked(ok && (bits & bit) == bit);
         }
     };
-    auto refreshFlags = [&] {
+    auto refreshFlags = [=, this] {
         qDeleteAll(options.findChildren<QCheckBox*>());
         bool valid;
         const auto bits = flagBits(&valid);
@@ -1058,7 +1131,7 @@ bool PropertyForm::exec(int id, QWidget* parent) {
             const int row = i < 24 ? i % 8 : 8 + (i - 24) / 3;
             const int column = i < 24 ? i / 8 : (i - 24) % 3;
             checks.addWidget(check, row, column);
-            QObject::connect(check, &QCheckBox::toggled, bindings.get(), [&, mask](bool on) {
+            QObject::connect(check, &QCheckBox::toggled, &bindings, [=, this](bool on) {
                 bool ok;
                 const auto old = flagBits(&ok);
                 if (!ok) return;
@@ -1074,17 +1147,16 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         }
         syncChecks(bits, valid);
     };
-    QObject::connect(&pages, &QTabWidget::currentChanged, bindings.get(), [&](int index) {
+    QObject::connect(&pages, &QTabWidget::currentChanged, &bindings, [=, this](int index) {
         if (index == 1)
             refreshFlags();
         if (index == 0)
             refreshLabels();
     });
-    QVBoxLayout groupLayout(&groups);
-    QCheckBox visible(uiText("在编辑器中显示此实体"), &groups);
     if (editor) {
         groupLayout.addWidget(new QLabel(editor->visibilityGroupText(id)));
-        visible.setChecked(!editor->isEntityHidden(id));
+        initiallyVisible = !editor->isEntityHidden(id);
+        visible.setChecked(initiallyVisible);
         visible.setEnabled(!world);
         groupLayout.addWidget(&visible);
     } else {
@@ -1094,105 +1166,73 @@ bool PropertyForm::exec(int id, QWidget* parent) {
         groupLayout.addWidget(note);
     }
     groupLayout.addStretch();
-    QObject::connect(&help, &QPushButton::clicked, bindings.get(), [&] {
+    const auto showReference = [=, this] {
+        if (!reference) reference = new EntityHelp(&dialog);
+        QStringList keys;
+        for (int row = 0; row < table.rowCount(); ++row)
+            keys << table.item(row, 0)->text().trimmed();
         const auto* key = table.item(table.currentRow(), 0);
-        const auto* field = key ? catalog.field(classes.currentText(), key->text()) : nullptr;
-        message.setText(
-            field ? field->description(chineseFgd)
-                  : uiText("双击属性值进行编辑。智能按钮切换字段名称，标志页编辑 spawnflags，Yaw 调整水平方向。"));
+        reference->present(catalog, classes.currentText(), keys, key ? key->text().trimmed() : QString{});
+    };
+    QObject::connect(&help, &QPushButton::clicked, &bindings, [=, this] {
+        showReference();
+        reference->raise();
+        reference->activateWindow();
+    });
+    QObject::connect(&classes, &QComboBox::currentTextChanged, &bindings, [=, this] {
+        if (reference && reference->isVisible()) showReference();
     });
     message.setWordWrap(true);
     layout.addWidget(&message);
-    QLabel fixTip;
     fixTip.setObjectName("fixPropertyTip");
     fixTip.hide();
     layout.addWidget(&fixTip);
-    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     buttons.button(QDialogButtonBox::Ok)->setText(uiText("确定"));
     buttons.button(QDialogButtonBox::Ok)->setDefault(true);
     buttons.button(QDialogButtonBox::Cancel)->setText(uiText("取消"));
-    layout.addWidget(&buttons);
+    if (editor && !dialog.isModal() && dialog.parentWidget() == editor) {
+        auto* footer = new QHBoxLayout;
+        auto* hint = new QLabel(uiText("切换实体时自动应用，Ctrl+Z 撤销"));
+        hint->setWordWrap(true);
+        footer->addWidget(hint, 1);
+        footer->addWidget(&buttons);
+        layout.addLayout(footer);
+    } else {
+        layout.addWidget(&buttons);
+    }
     QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    QObject::connect(&buttons, &QDialogButtonBox::accepted, bindings.get(), [&] {
-        auto* current = activeDraft();
-        if (!current || current->documentId() != document || current->revision() != revision) {
-            message.setText(editor ? uiText("地图已变更，请重新打开属性。") : uiText("草稿已变化，请重新执行操作。"));
-            return;
-        }
-        QList<PairEdit> edits;
-        auto removed = original;
-        for (int row = 0; row < table.rowCount(); ++row) {
-            const auto* name = table.item(row, 0);
-            const auto pair = name->data(Qt::UserRole).value<PairId>();
-            const auto value = table.item(row, 1)->text();
-            removed.remove(pair);
-            if (!pair && name->data(implicitDefaultRole).isValid() &&
-                name->data(implicitDefaultRole).toString() == value)
-                continue;
-            if (name->text() == "spawnflags" && (!pair || original.value(pair) != value)) {
-                bool valid = false;
-                value.toUInt(&valid);
-                if (!valid) {
-                    message.setText(uiText("spawnflags 需要填写无符号十进制整数。"));
-                    return;
-                }
-            }
-            if (!pair || original.value(pair) != value)
-                edits.append({pair ? PairAction::Set : PairAction::Append, id, pair, name->text(), value});
-        }
-        for (auto pair : removed.keys())
-            edits.append({PairAction::Remove, id, pair, {}, {}});
-        if (!edits.isEmpty()) {
-            auto saved = editor ? current->apply(revision, edits) : applyKitFields(*current, revision, edits);
-            if (!saved) {
-                message.setText(saved.error().message);
-                return;
-            }
-            applied = saved.value();
-        }
-        if (editor && !pickedPath.isEmpty() && current->firstValue(id, "model") == pickedReference)
-            editor->rememberPickedAsset(id, pickedReference, pickedPath);
-        const bool skyPicked = editor && !pickedSky.name.isEmpty() &&
-            current->firstValue(id, "skyname").compare(pickedSky.name, Qt::CaseInsensitive) == 0;
-        if (skyPicked) rememberSkyDirectory(current->sourcePath(), pickedSky);
-        if ((applied || skyPicked) && studio) studio->refreshDraft();
-        if (editor && !world)
-            editor->setEntityHidden(id, !visible.isChecked());
-        dialog.accept();
+    QObject::connect(&buttons, &QDialogButtonBox::accepted, &bindings, [this] {
+        if (apply()) dialog.accept();
     });
     if (assistant)
         assistant->guideProperties(id, table, schema, add, *buttons.button(QDialogButtonBox::Ok), fixTip);
     const int extraRows = qBound(0, table.rowCount() - 5, 10);
-    const QSize preferred(560, 390 + fieldSource->fontMetrics().height() + fields.spacing()
+    preferred = QSize(560, 390 + fieldSource->fontMetrics().height() + fields.spacing()
                                   + extraRows * table.verticalHeader()->defaultSectionSize());
-    dialog.resize(preferred.boundedTo(dialog.screen()->availableGeometry().size() - QSize(24, 64)));
     // The delegate owns uncommitted text. Keep it out of the table so Esc still
     // cancels one cell and the dialog remains a single undoable edit.
     const bool previewDoor = editor && (classname.compare("func_door", Qt::CaseInsensitive) == 0 ||
                                       classname.compare("func_door_rotating", Qt::CaseInsensitive) == 0);
-    QTimer previewTimer;
-    QPointer<QLineEdit> input;
-    QPersistentModelIndex editing;
     if (previewDoor) {
         previewTimer.setSingleShot(true);
-        auto schedule = [&previewTimer] {
+        auto schedule = [this] {
             if (!previewTimer.isActive()) previewTimer.start(16);
         };
-        labels.watchValue = [&, schedule](QLineEdit* line, const QModelIndex& index) {
+        labels.watchValue = [=, this](QLineEdit* line, const QModelIndex& index) {
             input = line;
             editing = index;
-            QObject::connect(line, &QLineEdit::textEdited, bindings.get(), schedule);
+            QObject::connect(line, &QLineEdit::textEdited, &bindings, schedule);
         };
-        QObject::connect(&labels, &QAbstractItemDelegate::closeEditor, bindings.get(), [&, schedule](QWidget* widget) {
+        QObject::connect(&labels, &QAbstractItemDelegate::closeEditor, &bindings, [=, this](QWidget* widget) {
             if (widget == input) {
                 input.clear();
                 schedule();
             }
         });
-        QObject::connect(&table, &QTableWidget::itemChanged, bindings.get(), schedule);
-        QObject::connect(table.model(), &QAbstractItemModel::rowsRemoved, bindings.get(), schedule);
-        QObject::connect(&classes, &QComboBox::currentTextChanged, bindings.get(), schedule);
-        QObject::connect(&previewTimer, &QTimer::timeout, bindings.get(), [&] {
+        QObject::connect(&table, &QTableWidget::itemChanged, &bindings, schedule);
+        QObject::connect(table.model(), &QAbstractItemModel::rowsRemoved, &bindings, schedule);
+        QObject::connect(&classes, &QComboBox::currentTextChanged, &bindings, schedule);
+        QObject::connect(&previewTimer, &QTimer::timeout, &bindings, [=, this] {
             const auto* current = activeDraft();
             if (!current || current->documentId() != document || current->revision() != revision ||
                 classes.currentText().compare(classname, Qt::CaseInsensitive) != 0) {
@@ -1228,19 +1268,259 @@ bool PropertyForm::exec(int id, QWidget* parent) {
             if (complete) editor->previewDoorMotion(id, &fields);
         });
     }
-    dialog.exec();
+}
+
+QList<PairEdit> PropertyPage::changes() const {
+    QList<PairEdit> edits;
+    auto removed = original;
+    // A click in a viewport may change selection before the delegate receives FocusOut.
+    const auto* inputCell = table.currentItem();
+    const auto* line = inputCell ? qobject_cast<QLineEdit*>(table.cellWidget(inputCell->row(), inputCell->column()))
+                                 : nullptr;
+    for (int row = 0; row < table.rowCount(); ++row) {
+        const auto* name = table.item(row, 0);
+        const auto pair = name->data(Qt::UserRole).value<PairId>();
+        const auto* cell = table.item(row, 1);
+        const auto key = line && inputCell == name ? line->text() : name->text();
+        const auto value = line && inputCell == cell ? line->text() : cell->text();
+        // For HLTools, a missing option inherits, but an empty numeric value can mean zero.
+        // Leave a cleared pair in 'removed' without rewriting pre-existing empty values.
+        if (value.isEmpty() && (!pair || !original.value(pair).isEmpty()) &&
+            classes.currentText().compare("info_compile_parameters", Qt::CaseInsensitive) == 0) {
+            const auto* field = catalog.field(classes.currentText(), key);
+            if (field && isBundledHLTools(field->sourceFile)) continue;
+        }
+        removed.remove(pair);
+        if (!pair && name->data(implicitDefaultRole).isValid() &&
+            name->data(implicitDefaultRole).toString() == value)
+            continue;
+        if (!pair || original.value(pair) != value)
+            edits.append({pair ? PairAction::Set : PairAction::Append, id, pair, key, value});
+    }
+    for (auto pair : removed.keys())
+        edits.append({PairAction::Remove, id, pair, {}, {}});
+    return edits;
+}
+
+bool PropertyPage::apply() {
+    yaw.interpretText();
+    auto* current = activeDraft();
+    if (!current || current->documentId() != document || current->revision() != revision) {
+        message.setText(editor ? uiText("地图已变更，请重新打开属性。") : uiText("草稿已变化，请重新执行操作。"));
+        return false;
+    }
+    const auto edits = changes();
+    for (const auto& edit : edits) {
+        if (edit.key.compare("spawnflags", Qt::CaseInsensitive) != 0) continue;
+        bool valid = false;
+        edit.value.toUInt(&valid);
+        if (!valid) {
+            message.setText(uiText("spawnflags 需要填写无符号十进制整数。"));
+            return false;
+        }
+    }
+    if (!edits.isEmpty()) {
+        auto saved = editor ? current->apply(revision, edits) : applyKitFields(*current, revision, edits);
+        if (!saved) {
+            message.setText(saved.error().message);
+            return false;
+        }
+        applied = saved.value();
+    }
+    if (editor && !pickedPath.isEmpty() && current->firstValue(id, "model") == pickedReference)
+        editor->rememberPickedAsset(id, pickedReference, pickedPath);
+    const bool skyPicked = editor && !pickedSky.name.isEmpty() &&
+        current->firstValue(id, "skyname").compare(pickedSky.name, Qt::CaseInsensitive) == 0;
+    if (skyPicked) rememberSkyDirectory(current->sourcePath(), pickedSky);
+    if ((applied || skyPicked) && studio) studio->refreshDraft();
+    if (editor && !world && visible.isChecked() != initiallyVisible)
+        editor->setEntityHidden(id, !visible.isChecked());
+    return true;
+}
+
+void PropertyPage::finish() {
     previewTimer.stop();
-    bindings.reset();
-    if (previewDoor) editor->previewDoorMotion(id, nullptr);
+    if (editor && (classname.compare("func_door", Qt::CaseInsensitive) == 0 ||
+                   classname.compare("func_door_rotating", Qt::CaseInsensitive) == 0))
+        editor->previewDoorMotion(id, nullptr);
     if (assistant && !fixTip.isHidden()) assistant->sync();
-    return applied;
+}
+
+bool PropertyForm::exec(int id, QWidget* parent) {
+    auto* draft = activeDraft();
+    if (!draft || draft->rowOfEntity(id) < 0 || (editor && editor->walkingPosition()))
+        return false;
+    QDialog dialog(parent);
+    dialog.setObjectName("objectProperties");
+    QVBoxLayout layout(&dialog);
+    layout.setContentsMargins(0, 0, 0, 0);
+    PropertyPage page(*this, dialog, *draft, id);
+    dialog.resize(page.preferred.boundedTo(dialog.screen()->availableGeometry().size() - QSize(24, 64)));
+    dialog.exec();
+    page.finish();
+    return page.applied;
+}
+
+class SelectionProperties final : public QDialog {
+  public:
+    explicit SelectionProperties(const PropertyForm& context)
+        : QDialog(context.editor), form(context) {
+        setObjectName("objectProperties");
+        auto* layout = new QVBoxLayout(this);
+        layout->setContentsMargins(0, 0, 0, 0);
+        empty = new QLabel(uiText("在地图上选择一个实体查看属性。"));
+        empty->setObjectName("emptyProperties");
+        empty->setAlignment(Qt::AlignCenter);
+        empty->setWordWrap(true);
+        layout->addWidget(empty);
+        refresh.setSingleShot(true);
+        connect(&refresh, &QTimer::timeout, this, [this] {
+            if (isVisible()) synchronize(std::exchange(returnedToMap, false) &&
+                                          qApp->focusWindow() == form.editor->window()->windowHandle());
+        });
+        // Wait for FocusOut and the viewport's selection gesture to finish.
+        connect(qApp, &QGuiApplication::focusWindowChanged, this, [this](QWindow* window) {
+            if (!isVisible() || !window) return;
+            if (window == windowHandle()) {
+                focused = true;
+                returnedToMap = false;
+            } else if (focused && window == form.editor->window()->windowHandle()) {
+                focused = false;
+                returnedToMap = true;
+                refresh.start(0);
+            }
+        });
+        connect(this, &QDialog::finished, this, [this] {
+            refresh.stop();
+            if (page) {
+                page->finish();
+                delete std::exchange(page->reference, nullptr);
+            }
+            // A button on the page may still be emitting clicked().
+            QTimer::singleShot(0, this, [this] { if (!isVisible()) page.reset(); });
+        });
+        new QShortcut(QKeySequence::Undo, this, [this] { form.editor->undo(false); });
+        new QShortcut(QKeySequence::Redo, this, [this] { form.editor->undo(true); });
+        form.editor->installEventFilter(this);
+    }
+    void present() {
+        if (!isVisible()) {
+            page.reset();
+            focused = returnedToMap = rebuildPage = false;
+        }
+        synchronize(false);
+        if (!isVisible() && page && !testAttribute(Qt::WA_Resized)) {
+            const auto area = form.editor->screen()->availableGeometry().adjusted(12, 12, -12, -52);
+            resize(page->preferred.boundedTo(area.size()));
+            const auto owner = form.editor->window()->frameGeometry();
+            move(qBound(area.left(), owner.right() - width() - 12, area.right() - width() + 1),
+                 qBound(area.top(), owner.top() + 40, area.bottom() - height() + 1));
+        }
+        show();
+        raise();
+        activateWindow();
+    }
+    void schedule(bool rebuild) {
+        if (!isVisible() || updating) return;
+        rebuildPage |= rebuild;
+        refresh.start(0);
+    }
+    bool pending() const {
+        return page && (!page->changes().isEmpty() || page->visible.isChecked() != page->initiallyVisible);
+    }
+    bool keepSelection() const {
+        if (!isVisible()) return false;
+        const auto* draft = form.activeDraft();
+        return updating || (draft && (draft->revisionReason() == "undo" || draft->revisionReason() == "redo"));
+    }
+    bool synchronize(bool commit) {
+        if (updating) return true;
+        QScopedValueRollback guard(updating, true);
+        auto* draft = form.activeDraft();
+        auto selection = [&] {
+            const int id = form.editor->propertyEntity();
+            if (!draft || draft->rowOfEntity(id) < 0 ||
+                draft->firstValue(id, "classname").compare("worldspawn", Qt::CaseInsensitive) == 0)
+                return -1;
+            return id;
+        };
+        int id = selection();
+        const bool current = page && draft && page->document == draft->documentId() &&
+                             page->revision == draft->revision();
+        if (current) {
+            if (!commit && id == page->id && !rebuildPage) return true;
+            if (!page->apply()) {
+                if (id != page->id) form.editor->locateEntity(page->id, false);
+                return false;
+            }
+            id = selection();
+            if (!page->applied && id == page->id && !rebuildPage) return true;
+        } else if (page && draft && page->document == draft->documentId() && pending()) {
+            // Do not silently replace uncommitted text after an unrelated edit.
+            page->message.setText(uiText("地图已变更，请重新打开属性。"));
+            return false;
+        } else if (!page && id < 0) {
+            return true;
+        }
+        rebuildPage = false;
+        const bool smart = !page || page->smart.isChecked();
+        if (page) page->finish();
+        page.reset();
+        empty->setVisible(id < 0);
+        if (id >= 0) {
+            form.chineseFgd = form.studio->gameFgdPaths().contains(csFgdChinese);
+            page = std::make_unique<PropertyPage>(form, *this, *draft, id);
+            page->smart.setChecked(smart);
+            page->root.show();
+        }
+        return true;
+    }
+  private:
+    bool eventFilter(QObject* object, QEvent* event) override {
+        if (object == form.editor && !event->spontaneous()) {
+            if (event->type() == QEvent::Hide && isVisible()) {
+                resume = true;
+                hide();
+            } else if (event->type() == QEvent::Show && resume) {
+                resume = false;
+                show();
+                schedule(false);
+            }
+        }
+        return QDialog::eventFilter(object, event);
+    }
+    PropertyForm form;
+    std::unique_ptr<PropertyPage> page;
+    QLabel* empty;
+    QTimer refresh;
+    bool updating{}, focused{}, returnedToMap{}, rebuildPage{}, resume{};
+};
+
+SelectionProperties* propertyWindow(const MapEditor* editor) {
+    return dynamic_cast<SelectionProperties*>(editor->findChild<QDialog*>("objectProperties", Qt::FindDirectChildrenOnly));
 }
 } // namespace
 
+void MapEditor::syncPropertyWindow(bool rebuild) {
+    if (auto* dialog = propertyWindow(this)) dialog->schedule(rebuild);
+}
+bool MapEditor::flushPropertyWindow() {
+    auto* dialog = propertyWindow(this);
+    return !dialog || !dialog->isVisible() || dialog->synchronize(true);
+}
+bool MapEditor::keepPropertySelection() const {
+    const auto* dialog = propertyWindow(this);
+    return dialog && dialog->keepSelection();
+}
+QDialog* MapEditor::pendingPropertyWindow() const {
+    auto* dialog = propertyWindow(this);
+    return dialog && dialog->isVisible() && dialog->pending() ? dialog : nullptr;
+}
+
 bool Window::showMapProperties(int id, QWidget* parent) {
     PropertyForm form{studio.catalog(), studio.gameFgdPaths().contains(csFgdChinese),
-        [&] { return studio.activeDraft(); },
-        [&](bool sky) {
+        [this] { return studio.activeDraft(); },
+        [this](bool sky) {
             auto roots = editorAssetRoots;
             if (roots.isEmpty()) roots << editorAssetProject().root;
             const auto directory = QFileInfo(studio.openedPath()).absolutePath();
@@ -1248,6 +1528,14 @@ bool Window::showMapProperties(int id, QWidget* parent) {
             else if (editorAssetRoots.isEmpty()) roots.append(directory);
             return roots;
         }, editor, &studio, static_cast<AssistantQuestions*>(findChild<QDockWidget*>("assistantQuestions"))};
+    auto* draft = studio.activeDraft();
+    if (!parent && draft && draft->rowOfEntity(id) >= 0 && !editor->walkingPosition() &&
+        draft->firstValue(id, "classname").compare("worldspawn", Qt::CaseInsensitive) != 0) {
+        auto* dialog = propertyWindow(editor);
+        if (!dialog) dialog = new SelectionProperties(form);
+        dialog->present();
+        return true;
+    }
     return form.exec(id, parent ? parent : this);
 }
 

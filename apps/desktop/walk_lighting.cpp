@@ -749,7 +749,8 @@ QVector3D WalkLighting::contribution(const Source& s, QVector3D p, QVector3D nor
 WalkLighting::Surface* WalkLighting::cachedSurface(const SceneBrush& brush, int index) {
     auto* tile = cache.object(qMakePair(qMakePair(brush.entity, brush.index), index));
     const auto& face = brush.faces[index];
-    return tile && tile->anchor == face.vertices.first() && tile->normal == face.inward ? tile : nullptr;
+    return tile && tile->normal == face.inward && tile->distance == face.distance &&
+           tile->vertices == face.vertices && tile->texture == face.texture ? tile : nullptr;
 }
 
 bool WalkLighting::knownAmbient(const SceneBrush& brush, int face, int axis) const {
@@ -870,8 +871,8 @@ bool WalkLighting::fillPreview(const BrushScene& scene, WalkLightmap& atlas, std
     size_t next=job ? job->next : 0;
     auto flush = [&] {
         if (requests.empty()) return true;
-        // The finished atlas is itself the cache. Skip hundreds of thousands
-        // of LRU insertions and evictions for a single static upload.
+        // Static tiles only need the atlas. Dynamic layers may reuse the
+        // existing surface budget on the next change of light intensity.
         sampleSurfaces(requests,true,false);
         if (hardwareFailed()) return false;
         for (const auto& request : requests) {
@@ -1423,7 +1424,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
                             if (gain.isNull()) continue;
                             if constexpr (shadows) {
                                 rays.push_back({positions[pixel],result.distance[lane],
-                                                {result.dx[lane],result.dy[lane],result.dz[lane]}});
+                                                {result.dx[lane],result.dy[lane],result.dz[lane]},ShadowRay::anyBlocker});
                                 samples.push_back({int(&item-pending.data()),pixel,gain,0,false});
                                 if (rays.size()==VulkanShadows::batchCapacity) trace(false);
                             } else {
@@ -1517,6 +1518,7 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
                 ShadowRay ray;
                 const auto gain = contribution(source, positions[pixel], -item.tile->normal, ray);
                 if (gain.isNull()) continue;
+                if (hardware && !sunlight) ray.hit=ShadowRay::anyBlocker;
                 if (item.unobstructed) {
                     item.add(source.channel,pixel,gain);
                 } else if (work.batch) {
@@ -1551,8 +1553,57 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
             if (node.high[k] < low[k] || node.low[k] > high[k]) return true;
         return node.left>=0 && self(self,node.left,low,high) && self(self,node.right,low,high);
     };
+    std::vector<VulkanShadows::Point> lamps,points;
+    std::vector<QVector3D> shaded;
+    // Baking an immutable preview needs only the final RGB. Dynamic layers,
+    // emissive panels and cached surfaces still need individual contributions.
+    if (hardware && !retain && shadowMode==Shadows::HardwareOnly && sources.size()>=128 &&
+        sources.size()<=1024 && panels.isEmpty() && emission.isEmpty() && emissionChannels.isEmpty() &&
+        std::all_of(sources.cbegin(),sources.cend(),[](const Source& s) {
+            return s.kind==Kind::Point && s.channel==0;
+        })) {
+        for (const auto& s : std::as_const(sources)) lamps.push_back({s.origin,0,s.rgb});
+    }
     auto publish = [&] {
         if (pending.empty()) return;
+        if (hardware && !lamps.empty()) {
+            points.clear();
+            points.reserve(pendingPixels);
+            for (const auto& item : pending)
+                for (auto p : item.positions) points.push_back({p,0,-item.tile->normal});
+            shaded.resize(points.size());
+            if (!hardware->shade(lamps,points,shaded)) {
+                hardware.reset();
+                return;
+            }
+            size_t cursor=0;
+            for (auto& item : pending) {
+                auto& map=item.tile->map;
+                std::copy_n(shaded.data()+cursor,map.colors.size(),map.colors.data());
+                map.ambientOnly=std::all_of(map.colors.cbegin(),map.colors.cend(),[](QVector3D v) {
+                    return v==QVector3D(.18f,.18f,.18f);
+                });
+                if (map.ambientOnly) map.colors=ambientSamples(int(map.colors.size()));
+                // Repeated previews on this immutable lighting snapshot may
+                // reuse steady RGB tiles. Leave most of the cache for layers.
+                item.request->result=map;
+                cursor+=item.positions.size();
+                if (!map.ambientOnly && cache.totalCost()<cache.maxCost()/4) {
+                    auto& tile=*item.tile;
+                    tile.layers.append({0,map.colors});
+                    tile.generation=generation;
+                    const auto cost=tile.costBytes();
+                    if (cache.totalCost()+cost<=cache.maxCost()/4) {
+                        const auto& brush=*item.request->brush;
+                        cache.insert({{brush.entity,brush.index},item.request->faceIndex},
+                                     item.tile.release(),cost);
+                    }
+                }
+            }
+            pending.clear();
+            pendingPixels=splitPixels=0;
+            return;
+        }
         const std::span<const Source> lights(sources.constData(), sources.size());
         auto& pool = lightingPools().sampling;
         if (shadowMode != Shadows::Software && !panels.isEmpty() && !bounds.isEmpty() &&
@@ -1751,8 +1802,11 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
                 continue;
             }
             const auto cost = tile->costBytes();
-            if (!retain || cache.insert(key, item.tile.release(), cost))
-                request.result = resolve(*tile);
+            // Resolve before handing ownership to QCache, which deletes
+            // oversized entries. Never evict a visible tile for an atlas.
+            request.result = resolve(*tile);
+            if (retain || (tile->layers.size()>1 && cache.totalCost()+cost<=cache.maxCost()/2))
+                cache.insert(key,item.tile.release(),cost);
         }
         pending.clear();
         pendingPixels = 0;
@@ -1776,8 +1830,8 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
             map.ambientOnly = true;
             continue;
         }
-        if (const auto* map = cachedLightmap(*request.brush, request.faceIndex)) {
-            request.result = *map;
+        if (auto* tile=cachedSurface(*request.brush,request.faceIndex); tile && tile->axis==request.axis) {
+            request.result=resolve(*tile);
             continue;
         }
         const auto& face = request.brush->faces[request.faceIndex];
@@ -1822,7 +1876,10 @@ void WalkLighting::sampleSurfaces(std::span<SurfaceRequest> requests, bool share
         }
         auto& item = pending.emplace_back(PendingTile{&request, std::make_unique<Surface>(), {}, {}});
         auto& tile = *item.tile;
-        tile.anchor = face.vertices.first();
+        tile.axis=request.axis;
+        tile.vertices = face.vertices;
+        tile.texture = face.texture;
+        tile.distance = face.distance;
         tile.normal = face.inward;
         tile.map = layout;
         const int pixels = tile.map.width * tile.map.height;

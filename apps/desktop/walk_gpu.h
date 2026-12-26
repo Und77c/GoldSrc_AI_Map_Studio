@@ -88,7 +88,8 @@ class WalkGpu {
                                    RenderStyle, int hiddenGroups, int selectedBspEntity = -1,
                                    bool denseSelection = false);
     bool packLargeOpaqueWorld(std::stop_token stop);
-    bool prepareLiveTerrain(const BrushScene&, const EditorCamera&, const QHash<QString,QImage>&);
+    bool prepareLiveTerrain(const BrushScene&, const EditorCamera&, const QHash<QString,QImage>&,
+                            bool grouped = false);
     bool submitTerrain(qsizetype index, const SceneBrush&, QVector3D eye);
     void wireBrush(const SceneBrush&, int hiddenGroups);
     void wireMask(std::span<const QVector3D> triangles, int alpha);
@@ -98,12 +99,16 @@ class WalkGpu {
     qsizetype staticBufferBytes() const;
     struct StreamGroup { QVector3D low, high; qsizetype end; };
     std::span<const StreamGroup> streamGroups(const BrushScene& scene);
+    // Parent ends index the group array, leaf ends index scene brushes.
+    std::span<const StreamGroup> streamBlocks() const;
     std::span<const SceneBrush> changedWorldBrushes() const;
     const QList<qsizetype>& compositedBrushes() const;
     struct ToolFace { QVector3D inward, center; float distance; int index; };
     std::span<const ToolFace> toolFaces(qsizetype brush) const;
     void preloadLightmaps(WalkLighting&);
     void reserveWalkVertices(bool last);
+    void beginIndexedStream();
+    void noteStreamGroup(qsizetype group);
     void groupLightmaps(const WalkQueue&, size_t first, size_t count);
     WalkBatch& walkBatch();
     void face(const QList<WalkViewVertex>& polygon, FaceKey key, const QImage* texture, QRgb flat, float shade,

@@ -3,18 +3,25 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QLocale>
 #include <QMenu>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QStackedWidget>
+#include <QStyle>
+#include <QTemporaryDir>
 #include <QVBoxLayout>
+#include <QtConcurrentRun>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
@@ -22,12 +29,20 @@ namespace gams {
 namespace {
 enum class Input { Switch, Integer, Decimal, Color, Text, Numbers, Choice, StageMode, Reference };
 struct Option {
-    const char* flag;
+    QString flag;
     const char* help;
     double initial = 0, minimum = 0, maximum = 0;
     Input input = Input::Switch;
     const char* syntax = "";
     bool repeatable = false;
+    QString nativeHelp;
+    QString description() const { return nativeHelp.isEmpty() ? uiText(help) : nativeHelp; }
+    int valueCount() const {
+        if (input == Input::Switch || input == Input::StageMode) return 0;
+        if (input == Input::Color) return 3;
+        if (input == Input::Numbers) return int(QString::fromLatin1(syntax).count(' ')) + 1;
+        return 1;
+    }
 };
 constexpr int intMax = std::numeric_limits<int>::max();
 constexpr double numberLimit = std::numeric_limits<float>::max();
@@ -221,7 +236,7 @@ const QList<Option>& optionsFor(Family family, int stage) {
                 if (sdhlt || Stage(i) == Stage::RAD) options << memoryOptions;
                 options << threads;
                 std::sort(options.begin(), options.end(), [](const Option& first, const Option& second) {
-                    return qstrcmp(first.flag, second.flag) < 0;
+                    return first.flag < second.flag;
                 });
                 result[type] << options;
             }
@@ -230,15 +245,169 @@ const QList<Option>& optionsFor(Family family, int stage) {
     }();
     return catalogs.constFind(family).value().at(stage);
 }
+
+// Only option rows and bracketed usage arguments are declarations. In particular,
+// a switch mentioned in a description may be an example or an obsolete alias.
+QList<Option> detectedOptions(Family family, const Probe& probe) {
+    const auto stage = int(probe.stage);
+    const bool unified = family == Family::UnifiedHLTools;
+    QMap<QString, Option> known, result;
+    const auto templates = unified ? Family::UnifiedHLTools : Family::SDHLT;
+    for (const auto& entry : optionsFor(templates, stage)) known.insert(entry.flag, entry);
+    static const QRegularExpression row(R"(^(-{1,2}[a-zA-Z][\w-]*(?:\s*\|\s*-[a-zA-Z][\w-]*)*)(?=\s|:|$)(.*)$)");
+    static const QRegularExpression divider(R"(\s*:\s*|\s{2,}|\t)");
+    static const QRegularExpression bracket(R"(\[(-[a-zA-Z][\w-]*[^\]\r\n]*)\])");
+    static const QRegularExpression unavailable(R"(\b(?:unavailable|not implemented|unsupported|explicit error)\b)",
+                                               QRegularExpression::CaseInsensitiveOption);
+    auto collect = [&](const QString& declaration, bool fromUsage = false) {
+        const auto match = row.match(declaration);
+        if (!match.hasMatch()) return;
+        const auto tail = match.captured(2);
+        const auto split = divider.match(tail);
+        const auto syntax = tail.left(split.hasMatch() ? split.capturedStart() : tail.size()).simplified();
+        const auto detail = split.hasMatch() ? tail.mid(split.capturedEnd()).trimmed() : QString();
+        for (const auto& name : match.captured(1).split('|')) {
+            const auto flag = name.trimmed().toLower();
+            if (flag == "-h" || flag == "-help" || flag == "--help" || flag == "--version" ||
+                probe.rejected.contains(flag, Qt::CaseInsensitive)) continue;
+            if (fromUsage && result.contains(flag)) continue;
+            const bool disabled = unavailable.match(detail).hasMatch();
+            const bool numeric = syntax == "#" || syntax == "<n>" || syntax == "<number>";
+            Option option = known.value(flag, Option{flag, ""});
+            if (disabled) {
+                if (option.input != Input::Reference) option.nativeHelp = declaration.left(512);
+                option.input = Input::Reference;
+            } else if (unified && probe.stage == Stage::VIS && flag == "-maxdistance" && numeric) {
+                option = integer("-maxdistance", "限制可见性计算距离。", 0);
+            } else if (known.contains(flag)) {
+                // Never remove a different number of words than this release declares.
+                const auto count = syntax.isEmpty() ? 0 : syntax.count(' ') + 1;
+                if (option.input != Input::Reference && option.valueCount() != count) {
+                    option.input = Input::Reference;
+                    option.nativeHelp = declaration.left(512);
+                }
+            } else {
+                // New vendor flags retain their actual help. Never guess the number
+                // of tokens to remove for an unfamiliar compound argument.
+                option.nativeHelp = declaration.left(512);
+                if (numeric) {
+                    option.input = Input::Numbers;
+                    option.syntax = "N";
+                } else if (!syntax.isEmpty()) {
+                    option.input = syntax.contains(' ') || syntax.contains('[') ? Input::Reference : Input::Text;
+                    option.syntax = "参数值";
+                }
+            }
+            result.insert(flag, option);
+        }
+    };
+    for (const auto& raw : probe.help.split('\n')) {
+        const auto line = raw.trimmed();
+        if (line.startsWith('-')) collect(line);
+        else if (line.startsWith("usage", Qt::CaseInsensitive) || line.startsWith("syntax", Qt::CaseInsensitive) ||
+                 line.startsWith("hltools ", Qt::CaseInsensitive) || line.startsWith("[-")) {
+            auto args = bracket.globalMatch(line);
+            while (args.hasNext()) collect(args.next().captured(1), true);
+        }
+    }
+    return result.values();
 }
 
-CompilerParameters::CompilerParameters(QStackedWidget* fields, std::function<void(Stage, const QString&)> modeSetter)
-    : arguments(fields), setMode(std::move(modeSetter)) {
+// Keep source offsets. parseStageArguments expands variables and discards quotes,
+// so joining its result would rewrite unrelated user input.
+struct ArgumentSpan {
+    qsizetype start, end;
+    QString value;
+};
+using ArgumentSpans = QMap<QString, QList<ArgumentSpan>>;
+ArgumentSpans optionSpans(const QString& text, const QList<Option>& entries) {
+    static const QRegularExpression token(R"re((?:[^\s"]|"[^"]*")+)re");
+    QList<QRegularExpressionMatch> words;
+    auto matches = token.globalMatch(text);
+    while (matches.hasNext()) words << matches.next();
+    ArgumentSpans spans;
+    for (qsizetype i = 0; i < words.size(); ++i) {
+        const auto flag = words[i].captured().toLower();
+        if (!flag.startsWith('-')) continue;
+        auto it = std::find_if(entries.cbegin(), entries.cend(), [&](const Option& o) { return flag == o.flag; });
+        if (it == entries.cend() || it->input == Input::Reference || it->input == Input::StageMode) continue;
+        const int count = it->valueCount();
+        const auto start = words[i].capturedStart();
+        QStringList values;
+        while (values.size() < count && i + 1 < words.size()) {
+            auto next = words[i + 1].captured();
+            bool number = false;
+            next.toDouble(&number);
+            if (next.startsWith('-') && !number) break;
+            values << next.remove('"');
+            ++i;
+        }
+        spans[flag].append(ArgumentSpan{start, words[i].capturedEnd(), values.join(' ')});
+    }
+    return spans;
+}
+}
+
+ParameterSources::ParameterSources(Family type, ToolArchitecture arch, QString root,
+                                   QMap<Stage, StageBackend> custom, QMap<Stage, QString> paths)
+    : main(type), architecture(arch), directory(std::move(root)), overrides(std::move(custom)), programs(std::move(paths)) {
+    for (int i = 0; i < stageNames.size(); ++i) {
+        const auto stage = Stage(i);
+        const auto family = overrides.contains(stage) ? overrides.value(stage).family : type;
+        if (family == Family::SDHLT || family == Family::UnifiedHLTools || family == Family::VHLT || family == Family::ZHLT)
+            families.insert(stage, family);
+    }
+}
+
+struct CompilerParameters::Catalogs {
+    struct StageList {
+        QList<Option> options;
+        QString status, detail;
+        std::shared_ptr<CompilerAdapter> job;
+    };
+    std::array<StageList, 4> stages;
+    ~Catalogs() {
+        for (auto& list : stages) if (list.job) list.job->cancel();
+    }
+};
+
+CompilerParameters::~CompilerParameters() = default;
+
+CompilerParameters::CompilerParameters(QStackedWidget* fields, const QList<QComboBox*>& stageModes)
+    : catalogs(std::make_unique<Catalogs>()), arguments(fields), modes(stageModes) {
     auto* layout = new QFormLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     picker = new QWidget;
-    auto* body = new QVBoxLayout(picker);
+    auto* panel = new QHBoxLayout(picker);
+    panel->setContentsMargins(0, 0, 0, 0);
+    checklist = new QListWidget;
+    checklist->setObjectName("compilerParameterList");
+    checklist->setFlow(QListView::LeftToRight);
+    checklist->setWrapping(true);
+    checklist->setResizeMode(QListView::Adjust);
+    checklist->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
+    checklist->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    const auto metrics = checklist->fontMetrics();
+    const int width = metrics.horizontalAdvance("-customshadowwithbounce") +
+                      checklist->style()->pixelMetric(QStyle::PM_IndicatorWidth) + 10;
+    const int height = metrics.height() + 6;
+    checklist->setGridSize({width, height});
+    const int frame = 2 * checklist->frameWidth();
+    const int scroll = checklist->style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+    checklist->setFixedSize(2 * width + frame + scroll + 4, 4 * height + frame);
+    panel->addWidget(checklist);
+    body = new QVBoxLayout;
+    panel->addLayout(body, 1);
     body->setContentsMargins(0, 0, 0, 0);
+    body->setAlignment(Qt::AlignTop);
+    heading = new QLabel;
+    heading->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    heading->setMinimumWidth(metrics.horizontalAdvance("M") * 21);
+    heading->setTextFormat(Qt::PlainText);
+    auto font = heading->font();
+    font.setBold(true);
+    heading->setFont(font);
+    body->addWidget(heading);
     auto* row = new QHBoxLayout;
     title = new QLabel;
     row->addWidget(title);
@@ -277,16 +446,22 @@ CompilerParameters::CompilerParameters(QStackedWidget* fields, std::function<voi
     add = new QPushButton(uiText("添加参数"));
     add->setObjectName("compilerParameterAdd");
     add->setAutoDefault(false);
-    row->addWidget(add);
+    row->addWidget(add, 0, Qt::AlignRight);
     body->addLayout(row);
     help = new QLabel;
     help->setObjectName("compilerParameterDescription");
+    help->setTextFormat(Qt::PlainText);
     help->setWordWrap(true);
+    help->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     body->addWidget(help);
     layout->addRow(picker);
     auto* parameterRow = new QHBoxLayout;
     parameterRow->addWidget(arguments, 1);
-    variables = new QPushButton(uiText("参数"));
+    status = new QLabel;
+    status->setObjectName("compilerParameterStatus");
+    status->setTextFormat(Qt::PlainText);
+    parameterRow->addWidget(status);
+    variables = new QPushButton(uiText("插入变量"));
     variables->setObjectName("compileParameterMenu");
     variables->setAutoDefault(false);
     auto* menu = new QMenu(variables);
@@ -315,15 +490,84 @@ CompilerParameters::CompilerParameters(QStackedWidget* fields, std::function<voi
     layout->addRow(uiText("附加参数"), parameterRow);
     connect(stages, &QComboBox::currentIndexChanged, this, &CompilerParameters::selectStage);
     connect(options, &QComboBox::currentIndexChanged, this, &CompilerParameters::selectOption);
-    connect(add, &QPushButton::clicked, this, &CompilerParameters::appendOption);
+    connect(add, &QPushButton::clicked, this, [this] { applyOption(true); });
+    connect(value, &QSpinBox::valueChanged, this, &CompilerParameters::updateCheckedValue);
+    connect(decimal, &QDoubleSpinBox::valueChanged, this, &CompilerParameters::updateCheckedValue);
+    connect(choices, &QComboBox::currentIndexChanged, this, &CompilerParameters::updateCheckedValue);
+    for (auto* field : {color, operand})
+        connect(field, &QLineEdit::textChanged, this, &CompilerParameters::updateCheckedValue);
+    connect(checklist, &QListWidget::currentRowChanged, this, &CompilerParameters::selectOption);
+    connect(checklist, &QListWidget::itemChanged, this, [this](QListWidgetItem* item) {
+        checklist->setCurrentItem(item);
+        applyOption(item->checkState() == Qt::Checked);
+        syncChecks(false);
+    });
 }
 
-void CompilerParameters::setContext(const QMap<Stage, Family>& available, std::optional<Stage> expertStage) {
-    families = available;
+void CompilerParameters::setSources(const ParameterSources& sources) {
+    catalogs = std::make_unique<Catalogs>();
+    families = sources.families;
+    for (const auto stage : families.keys()) {
+        auto& list = catalogs->stages[int(stage)];
+        const auto family = families.value(stage);
+        const bool hasReference = family == Family::SDHLT || family == Family::UnifiedHLTools;
+        const auto directory = sources.overrides.contains(stage) ? sources.overrides.value(stage).directory : sources.directory;
+        if (!sources.main || (directory.trimmed().isEmpty() && !sources.programs.contains(stage) &&
+            bundledCompilerDirectory(family, sources.overrides.contains(stage) ? ToolArchitecture::Auto : sources.architecture).isEmpty())) {
+            if (hasReference) list.options = optionsFor(family, int(stage));
+            list.status = hasReference ? uiText("内置参考") : uiText("手动输入");
+            continue;
+        }
+        auto job = adapterFor(*sources.main);
+        job->architecture = sources.architecture;
+        list.job = job;
+        list.status = uiText("检测中…");
+        auto* watcher = new QFutureWatcher<Result<Probe>>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, stage, family, job] {
+            watcher->deleteLater();
+            auto& current = catalogs->stages[int(stage)];
+            if (current.job != job) return; // Settings have changed since this request.
+            current.job.reset();
+            const auto probe = watcher->result();
+            if (probe) {
+                const auto& info = probe.value();
+                const auto actual = confirmedProgramFamily(stage, family, info.version);
+                families[stage] = actual;
+                current.options = detectedOptions(actual, info);
+                current.detail = info.version + '\n' + info.program;
+                static const QRegularExpression version(R"(\b(?:v\s*)?\d+(?:\.\d+)+(?:\s+VL\d+)?)",
+                                                        QRegularExpression::CaseInsensitiveOption);
+                current.status = version.match(info.version).captured().simplified().left(24);
+            } else {
+                current.detail = probe.error().message + '\n' + probe.error().location;
+            }
+            if (current.options.isEmpty()) current.status = uiText("手动输入");
+            if (!picker->isHidden() && stages->currentData().toInt() == int(stage)) selectStage();
+        });
+        watcher->setFuture(QtConcurrent::run([job, stage, sources]() -> Result<Probe> {
+            QTemporaryDir scratch;
+            if (!scratch.isValid()) return Error{"compiler.probe", scratch.errorString(), {}};
+            StageTool tool(*job, stage, sources.directory, sources.overrides, sources.programs);
+            return tool.detect(scratch.path());
+        }));
+    }
+}
+
+void CompilerParameters::setContext(std::optional<Stage> expertStage) {
     variables->setVisible(expertStage.has_value());
-    const bool offer = expertStage ? available.contains(*expertStage) : !available.isEmpty();
+    const bool offer = expertStage ? families.contains(*expertStage) : !families.isEmpty();
+    status->setVisible(offer);
     setVisible(offer || expertStage.has_value());
     picker->setVisible(offer);
+    checklist->setVisible(offer && expertStage.has_value());
+    heading->setVisible(!checklist->isHidden());
+    const int helpRow = expertStage ? 1 : 2;
+    if (body->indexOf(help) != helpRow) {
+        body->removeWidget(help);
+        body->insertWidget(helpRow, help);
+    }
+    title->setVisible(!expertStage);
+    options->setVisible(!expertStage);
     if (!offer) {
         if (expertStage) arguments->setCurrentIndex(int(*expertStage));
         return;
@@ -342,20 +586,92 @@ void CompilerParameters::setContext(const QMap<Stage, Family>& available, std::o
 void CompilerParameters::selectStage() {
     const int stage = stages->currentData().toInt();
     const auto family = families.value(Stage(stage));
-    title->setText(family == Family::SDHLT ? uiText("SDHLT 参数") : uiText("HLTools 参数"));
+    const auto& list = catalogs->stages[stage];
+    title->setText(family == Family::UnifiedHLTools ? uiText("HLTools 参数") :
+                   family == Family::SDHLT ? uiText("SDHLT 参数") : familyNames[int(family)] + " " + uiText("参数"));
+    status->setText(list.status);
+    status->setToolTip(list.detail.isEmpty() ? QString() : "<qt>" + list.detail.toHtmlEscaped().replace('\n', "<br>") + "</qt>");
     options->setAccessibleName(title->text());
+    checklist->setAccessibleName(title->text());
     arguments->setCurrentIndex(stage);
     const QSignalBlocker block(options);
+    const QSignalBlocker blockList(checklist);
     options->clear();
-    for (const auto& option : optionsFor(family, stage)) options->addItem(option.flag, uiText(option.help));
+    checklist->clear();
+    for (const auto& option : list.options) {
+        if (checklist->isHidden()) {
+            options->addItem(option.flag, option.description());
+        } else {
+            auto* item = new QListWidgetItem(option.flag, checklist);
+            item->setToolTip(option.description().toHtmlEscaped());
+            if (option.input != Input::Reference) item->setCheckState(Qt::Unchecked);
+            else item->setFlags(item->flags() & ~Qt::ItemIsUserCheckable);
+        }
+    }
+    options->setEnabled(!list.options.isEmpty());
+    if (list.options.isEmpty()) {
+        heading->setText(title->text());
+        help->setText(list.job ? uiText("检测中…") : uiText("无法确认参数列表，可在附加参数中手动输入。"));
+        for (QWidget* widget : QList<QWidget*>{value, decimal, color, operand, choices, add}) widget->hide();
+        return;
+    }
+    checklist->setCurrentRow(0);
+    checklist->scrollToTop();
+    syncChecks(false);
     selectOption();
 }
 
+int CompilerParameters::selectedIndex() const {
+    return checklist->isHidden() ? options->currentIndex() : checklist->currentRow();
+}
+
+void CompilerParameters::syncChecks(bool refreshEditor) {
+    if (checklist->isHidden() || !checklist->currentItem()) return;
+    const int stage = arguments->currentIndex();
+    const auto& entries = catalogs->stages[stage].options;
+    const auto text = qobject_cast<QLineEdit*>(arguments->currentWidget())->text();
+    const auto spans = optionSpans(stageOptionText(text), entries);
+    auto* selected = checklist->currentItem();
+    const auto previous = selected->data(Qt::UserRole);
+    const QSignalBlocker block(checklist);
+    for (int i = 0; i < entries.size(); ++i) {
+        const auto& option = entries[i];
+        if (option.input == Input::Reference) continue;
+        const auto found = spans.constFind(option.flag);
+        const bool checked = option.input == Input::StageMode ? modes[stage]->currentData() == option.syntax
+                                                             : found != spans.cend();
+        auto* item = checklist->item(i);
+        item->setCheckState(checked ? Qt::Checked : Qt::Unchecked);
+        item->setData(Qt::UserRole, found != spans.cend() ? QVariant(found->first().value) : QVariant());
+    }
+    if (refreshEditor && !syncingValue && previous != selected->data(Qt::UserRole)) selectOption();
+}
+
+void CompilerParameters::updateCheckedValue() {
+    if (syncingValue || checklist->isHidden() || !checklist->currentItem() ||
+        checklist->currentItem()->checkState() != Qt::Checked) return;
+    const int stage = arguments->currentIndex();
+    const auto& option = catalogs->stages[stage].options.at(selectedIndex());
+    // For repeatable paths the editor holds the next entry, not an existing one.
+    if (option.repeatable) return;
+    // Keep the preview and check states in sync without resetting the caret mid-edit.
+    const QScopedValueRollback guard(syncingValue, true);
+    applyOption(true);
+}
+
 void CompilerParameters::selectOption() {
+    if (selectedIndex() < 0) return;
+    const QScopedValueRollback guard(syncingValue, true);
     const int stage = stages->currentData().toInt();
-    const auto& entries = optionsFor(families.value(Stage(stage)), stage);
-    const auto& option = entries.at(options->currentIndex());
-    help->setText(options->currentData().toString());
+    const auto& entries = catalogs->stages[stage].options;
+    const auto& option = entries.at(selectedIndex());
+    const bool expert = !checklist->isHidden();
+    const QString flag = option.flag;
+    heading->setText(title->text() + "   " + flag);
+    help->setText(option.description());
+    const QVariant stored = expert ? checklist->currentItem()->data(Qt::UserRole) : QVariant();
+    add->setVisible(!expert || (option.repeatable && stored.isValid()));
+    const QString saved = option.repeatable ? QString() : stored.toString();
     value->setVisible(option.input == Input::Integer);
     decimal->setVisible(option.input == Input::Decimal);
     color->setVisible(option.input == Input::Color);
@@ -364,44 +680,69 @@ void CompilerParameters::selectOption() {
     add->setEnabled(option.input != Input::Reference);
     if (option.input == Input::Integer) {
         value->setRange(int(option.minimum), int(option.maximum));
-        value->setValue(int(option.initial));
+        value->setValue(saved.isEmpty() ? int(option.initial) : saved.toInt());
     } else if (option.input == Input::Decimal) {
         decimal->setRange(option.minimum, option.maximum);
-        decimal->setValue(option.initial);
+        decimal->setValue(saved.isEmpty() ? option.initial : saved.toDouble());
     } else if (option.input == Input::Color) {
-        color->setText("0 0 0");
+        color->setText(saved.isEmpty() ? "0 0 0" : saved);
     } else if (option.input == Input::Text || option.input == Input::Numbers) {
-        operand->clear();
+        operand->setText(saved);
         operand->setPlaceholderText(uiText(option.syntax));
     } else if (option.input == Input::Choice) {
         choices->clear();
         choices->addItems(QString::fromLatin1(option.syntax).split('|'));
-        if (options->currentText() == "-vismatrix") choices->setCurrentText("sparse");
-        if (options->currentText() == "-aofalloff") choices->setCurrentText("linear");
+        if (flag == "-vismatrix") choices->setCurrentText("sparse");
+        if (flag == "-aofalloff") choices->setCurrentText("linear");
+        if (!saved.isEmpty()) choices->setCurrentText(saved);
     }
 }
 
-void CompilerParameters::appendOption() {
+void CompilerParameters::applyOption(bool enabled) {
+    if (selectedIndex() < 0) return;
     const auto stage = Stage(stages->currentData().toInt());
-    const auto& option = optionsFor(families.value(stage), int(stage)).at(options->currentIndex());
+    const auto& entries = catalogs->stages[int(stage)].options;
+    const auto& option = entries.at(selectedIndex());
     if (option.input == Input::Reference) return;
+    help->setText(option.description());
     if (option.input == Input::StageMode) {
-        setMode(stage, option.syntax);
-        help->setText(options->currentData().toString());
+        auto* mode = modes[int(stage)];
+        mode->setCurrentIndex(mode->findData(enabled ? option.syntax : "normal"));
         return;
     }
     auto* field = qobject_cast<QLineEdit*>(arguments->currentWidget());
     const auto original = field->text().trimmed();
     const auto current = stageOptionText(original);
-    const auto parsed = parseStageArguments(current, stage);
+    const auto parsed = parseStageArguments(original, stage);
     if (!parsed) {
-        help->setText(options->currentData().toString() + "\n" + parsed.error().message);
+        help->setText(parsed.error().message);
         field->setFocus();
         return;
     }
-    QString flag = options->currentText();
-    if (!option.repeatable && parsed.value().contains(flag, Qt::CaseInsensitive)) {
-        help->setText(options->currentData().toString() + "\n" + uiText("此参数已添加，可在下方修改或删除。"));
+    QString flag = option.flag;
+    const auto spans = optionSpans(current, entries).value(flag);
+    if ((!enabled || !option.repeatable) && spans.size() > 1) {
+        help->setText(uiText("此参数有多处设置，请在附加参数中逐项修改。"));
+        field->setFocus();
+        return;
+    }
+    if (!enabled) {
+        if (spans.isEmpty()) return;
+        auto updated = original;
+        const auto& span = spans.first();
+        auto end = span.end;
+        while (end < updated.size() && updated[end].isSpace()) ++end;
+        updated.remove(span.start, end - span.start);
+        if (const auto valid = parseStageArguments(updated, stage); !valid) {
+            help->setText(valid.error().message);
+            field->setFocus();
+            return;
+        }
+        field->setText(updated.trimmed());
+        return;
+    }
+    if (checklist->isHidden() && !option.repeatable && !spans.isEmpty()) {
+        help->setText(option.description() + "\n" + uiText("此参数已添加，可在下方修改或删除。"));
         field->setFocus();
         return;
     }
@@ -429,7 +770,7 @@ void CompilerParameters::appendOption() {
             const auto number = text.toFloat(&ok);
             return ok && std::isfinite(number);
         };
-        const auto expected = QString::fromLatin1(option.syntax).split(' ').size();
+        const auto expected = option.valueCount();
         if (values.size() != expected || !std::all_of(values.cbegin(), values.cend(), validNumber)) {
             help->setText(uiText("请输入 %1 个用空格分隔的数字。").arg(expected));
             operand->setFocus();
@@ -448,14 +789,19 @@ void CompilerParameters::appendOption() {
         flag += " ";
         flag += text.contains(QRegularExpression("\\s")) ? '"' + text + '"' : text;
     }
-    auto updated = current.isEmpty() ? flag : current + " " + flag;
-    if (current != original) updated += ' ' + stageMapOperand;
+    auto updated = original;
+    if (!spans.isEmpty() && !option.repeatable) {
+        const auto& span = spans.first();
+        updated.replace(span.start, span.end - span.start, flag);
+    } else {
+        updated.insert(current.size(), (current.isEmpty() ? flag : " " + flag) +
+                       (current.isEmpty() && !original.isEmpty() ? " " : ""));
+    }
     const auto valid = parseStageArguments(updated, stage);
     if (!valid) {
-        help->setText(options->currentData().toString() + "\n" + valid.error().message);
+        help->setText(valid.error().message);
         return;
     }
     field->setText(updated);
-    help->setText(options->currentData().toString());
 }
 } // namespace gams

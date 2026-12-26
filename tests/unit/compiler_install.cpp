@@ -123,10 +123,17 @@ TEST_F(CompilerInstall, ManualZipSwitchesBundledDefaultOnlyAfterVerification) {
     file.close();
     auto prepared = importCompiler(file.fileName(), release, base, adapter);
     ASSERT_TRUE(prepared) << prepared.error().message.toStdString();
-    const auto bundled = [&] { return bundledCompilerDirectory(adapter->family(), ToolArchitecture::Auto, root.path()); };
-    EXPECT_EQ(bundled(), original);
+    // MOCK_PROGRAM has the test executable's bitness. On WoW64 the automatic
+    // selection must reject a 32-bit HLTools mock when looking for x64.
+    constexpr auto fixtureArch = sizeof(void*) == 8 ? ToolArchitecture::X64 : ToolArchitecture::X86;
+    const auto checkSelection = [&](const QString& expected) {
+        EXPECT_EQ(bundledCompilerDirectory(adapter->family(), fixtureArch, root.path()), expected);
+        EXPECT_EQ(bundledCompilerDirectory(adapter->family(), ToolArchitecture::Auto, root.path()),
+                  fixtureArch == systemToolArchitecture() ? expected : QString{});
+    };
+    checkSelection(original);
     ASSERT_TRUE(publishCompiler(prepared.value(), release, base, *adapter));
-    EXPECT_EQ(bundled(), prepared.value().directory);
+    checkSelection(prepared.value().directory);
     EXPECT_EQ(activeToolset(adapter->family(), base).version, release.version);
     EXPECT_TRUE(QFile::exists(original + "/hltools.exe"));
     EXPECT_EQ(adapter->resolveProgram(Stage::CSG, original), original + "/hltools.exe");
@@ -137,9 +144,9 @@ TEST_F(CompilerInstall, ManualZipSwitchesBundledDefaultOnlyAfterVerification) {
     ASSERT_EQ(file.write("X"), 1);
     file.close();
     EXPECT_FALSE(importCompiler(file.fileName(), release, base, adapter));
-    EXPECT_EQ(bundled(), prepared.value().directory);
-    ASSERT_TRUE(QFile::remove(bundled() + "/hltools.exe"));
-    EXPECT_EQ(bundled(), original);
+    checkSelection(prepared.value().directory);
+    ASSERT_TRUE(QFile::remove(prepared.value().directory + "/hltools.exe"));
+    checkSelection(original);
 }
 
 TEST_F(CompilerInstall, SdhltDefaultUsesNewResourcesAndRejectsEscapingMarker) {

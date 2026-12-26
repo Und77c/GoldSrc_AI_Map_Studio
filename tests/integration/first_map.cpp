@@ -1496,8 +1496,8 @@ TEST(BeginnerGuide, RealControlsAdvanceFromTheWelcomeCardToBuildSettings) {
     snapshot("properties");
     auto* properties = w->findChild<QPushButton*>("lessonEntityProperties");
     ASSERT_TRUE(marked(properties)) << lesson->currentHint().toStdString();
-    QTimer::singleShot(0, w, [] {
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+    QTimer::singleShot(0, w, [w] {
+        auto* dialog = w->findChild<QDialog*>("objectProperties");
         ASSERT_TRUE(dialog);
         auto* table = dialog->findChild<QTableWidget*>("mapFields");
         if (!table || !table->currentItem() || table->item(table->currentRow(),0)->text() != "_light") {
@@ -1508,6 +1508,7 @@ TEST(BeginnerGuide, RealControlsAdvanceFromTheWelcomeCardToBuildSettings) {
         dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     });
     QTest::mouseClick(properties, Qt::LeftButton);
+    QApplication::processEvents();
     snapshot("compile");
     EXPECT_EQ(lesson->completedSteps(), 5) << lesson->currentHint().toStdString();
     auto* build = w->findChild<QToolButton*>("beginnerBuild");

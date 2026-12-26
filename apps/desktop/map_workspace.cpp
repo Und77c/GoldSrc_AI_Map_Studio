@@ -737,7 +737,7 @@ void MapWorkspace::closePage(QMainWindow* document) {
     activatePage(document);
     if (draft) {
         draft->closePending_ = false;
-        if (!draft->studio.allowDiscard()) return;
+        if (!draft->editor->flushPropertyWindow() || !draft->studio.allowDiscard()) return;
     }
     QScopedValueRollback guard(switching, true);
     auto* sub = views(document)->mapWindow();
@@ -800,6 +800,8 @@ void MapWorkspace::closeEvent(QCloseEvent* event) {
         return;
     }
     auto* modal = activeDialog();
+    auto* promptOwner = modal;
+    if (!promptOwner && activeDocument()) promptOwner = activeDocument()->editor->pendingPropertyWindow();
     if (!exitApproved) {
         if (confirmingExit) {
             event->ignore();
@@ -811,15 +813,15 @@ void MapWorkspace::closeEvent(QCloseEvent* event) {
         if (isMinimized()) setWindowState(windowState() & ~Qt::WindowMinimized);
         for (auto* page : documents()) {
             if (!page->studio.draft() || !page->studio.draft()->dirty()) continue;
-            if (!modal) activate(page);
+            if (!promptOwner) activate(page);
             asked = true;
-            if (!page->studio.allowDiscard(modal)) {
+            if (!page->studio.allowDiscard(promptOwner)) {
                 approved = false;
                 break;
             }
         }
-        if (modal && !asked) {
-            approved = QMessageBox::question(modal, uiText("关闭编辑器？"), uiText("关闭编辑器并放弃对话框中尚未应用的更改？"),
+        if (promptOwner && !asked) {
+            approved = QMessageBox::question(promptOwner, uiText("关闭编辑器？"), uiText("关闭编辑器并放弃对话框中尚未应用的更改？"),
                                              QMessageBox::Close | QMessageBox::Cancel, QMessageBox::Cancel)
                        == QMessageBox::Close;
         }

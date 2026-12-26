@@ -329,7 +329,7 @@ TEST(BrushOwnership, ContextMenuBindsSelectionAndDetachesItWithOneUndo) {
     ASSERT_TRUE(properties);
     bool opened = false;
     QTimer::singleShot(0, &w, [&] {
-        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+        if (auto* dialog = editor->findChild<QDialog*>("objectProperties")) {
             opened = dialog->objectName() == "objectProperties";
             EXPECT_EQ(dialog->findChild<QComboBox*>("objectClass")->currentText(), "func_door");
             dialog->reject();
@@ -337,6 +337,7 @@ TEST(BrushOwnership, ContextMenuBindsSelectionAndDetachesItWithOneUndo) {
     });
     menu->setActiveAction(properties);
     QTest::keyClick(menu, Qt::Key_Return);
+    QApplication::processEvents();
     EXPECT_TRUE(opened);
     EXPECT_EQ(w.centralWidget(), editor);
 }
@@ -389,7 +390,7 @@ TEST(SelectionMenu, CutAndPastePointFromMenuThenOpenItsProperties) {
     ASSERT_TRUE(props);
     bool opened = false;
     QTimer::singleShot(0, &w, [&] {
-        if (auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget())) {
+        if (auto* dialog = editor->findChild<QDialog*>("objectProperties")) {
             opened = dialog->objectName() == "objectProperties";
             EXPECT_EQ(dialog->findChild<QComboBox*>("objectClass")->currentText(), "light");
             dialog->reject();
@@ -397,6 +398,7 @@ TEST(SelectionMenu, CutAndPastePointFromMenuThenOpenItsProperties) {
     });
     menu->setActiveAction(props);
     QTest::keyClick(menu, Qt::Key_Return);
+    QApplication::processEvents();
     EXPECT_TRUE(opened);
     EXPECT_EQ(w.centralWidget(), editor);
     editor->undo(false);

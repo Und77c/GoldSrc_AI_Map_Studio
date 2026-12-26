@@ -471,15 +471,7 @@ bool EntityStudio::importFgds(const QStringList& paths) {
 }
 bool EntityStudio::importFgds(const QStringList& paths, const QStringList& compilerFgds) {
     QStringList files = paths;
-    QMap<QString, QString> captionFiles;
-    if (paths.contains(csFgdChinese)) {
-        for (const auto& path : compilerFgds) {
-            const auto file = QFileInfo(path);
-            const auto name = file.fileName().toLower();
-            if (name == "zhlt.fgd" || name == "sdhlt.fgd")
-                captionFiles.insert(path, ":/fgd-locales/" + file.completeBaseName().toLower() + ".zh-CN.fgd");
-        }
-    }
+    const auto captionFiles = compilerCaptions(paths, compilerFgds);
     auto result = FgdCatalog::readFiles(files, captionFiles);
     if (!result) {
         feedback(result.error());

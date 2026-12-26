@@ -9,6 +9,23 @@ namespace gams {
 struct BrushGpuVertex {
     float x, y, z, u, v, s, t, r, g, b, tint, planeX, planeY, texelU, texelV;
 };
+// Position, UV, shade and texel coordinates remain floats. A grid plane
+// is a pair of position components. The opaque palette has just two colors.
+struct CompactWorldVertex {
+    float x,y,z,u,v,t;
+    quint8 slot,axis,textured,padding;
+    float texelU,texelV;
+    static CompactWorldVertex opaque(const BrushGpuVertex& v,quint8 axis) {
+        return {v.x,v.y,v.z,v.u,v.v,v.t,quint8(v.s),axis,quint8(v.r==1.f),0,v.texelU,v.texelV};
+    }
+    static CompactWorldVertex patch(const BrushGpuVertex& v) {
+        // Patches arrive in expanded form. Equal component pairs are interchangeable.
+        const quint8 axis=v.planeX==v.y && v.planeY==v.z ? 0 :
+                          v.planeX==v.z && v.planeY==v.x ? 1 : 2;
+        return opaque(v,axis);
+    }
+};
+static_assert(sizeof(CompactWorldVertex)==36);
 struct BrushGpuBatch {
     unsigned diffuse, light;
     int first, count;
@@ -44,8 +61,9 @@ struct ModelGpuFrame {
     bool shadeWorld{}; // Apply the static face shade to Vulkan world draws only.
     bool liveTerrain{};
     QMatrix4x4 terrainView;
-    std::vector<BrushGpuVertex> terrainUpload;
+    std::vector<CompactWorldVertex> terrainUpload;
     std::vector<quint32> wallIndices, actorIndices;
+    bool trimActors{}, trimStream{};
     std::vector<BrushGpuVertex> vertices;
     std::vector<BrushGpuBatch> batches;
     std::vector<ModelGpuDraw> draws;

@@ -1,0 +1,576 @@
+// GoldSrc AI Map Studio | HLTools 1.27.0 (20f45f8)
+// https://github.com/speedrun-16/hltools/tree/v1.27.0
+// 与游戏 FGD 配合使用。编译参数留空时沿用编译器设置。
+
+@PointClass color(255 128 64) = info_portal : "单向可见区域入口"
+[
+    target(target_destination) : "目标叶区（info_leaf）"
+    neighbor(integer) : "源端扩展层数（0–16）" : "0"
+]
+
+@PointClass color(80 205 170) = info_leaf : "可见区域目标（供 info_portal 指向）"
+[
+    targetname(target_source) : "叶区名称"
+]
+
+@PointClass color(240 96 96) = info_overview_point : "全图可见性控制"
+[
+    reverse(choices) : "可见方向" : "0" =
+    [
+        0 : "从这里看见全图"
+        1 : "从全图看见这里"
+    ]
+]
+
+@BaseClass = HLToolsGeometry
+[
+    zhlt_detaillevel(integer) : "细节级别（0 为结构笔刷）" : "0"
+    zhlt_clipnodedetaillevel(integer) : "碰撞外壳细节级别" : "0"
+    zhlt_chopdown(integer) : "可切分的较低级别数" : "0"
+    zhlt_chopup(integer) : "可被较高级别切分的级数" : "0"
+    zhlt_coplanarpriority(integer) : "共面优先级（数值高者优先）" : "0"
+    zhlt_noclip(choices) : "不生成碰撞外壳" : "0" =
+    [
+        0 : "否"
+        1 : "是"
+    ]
+    zhlt_invisible(choices) : "将可见面转为 NULL" : "0" =
+    [
+        0 : "否"
+        1 : "是"
+    ]
+    zhlt_hull1(target_destination) : "外壳 1 的自定义形状"
+    zhlt_hull2(target_destination) : "外壳 2 的自定义形状"
+    zhlt_hull3(target_destination) : "外壳 3 的自定义形状"
+    zhlt_transform(string) : "变换（缩放、位移 x y z 或缩放后跟位移）"
+]
+
+@SolidClass base(HLToolsGeometry) = func_group : "将笔刷并入世界几何"
+[
+]
+
+@SolidClass base(HLToolsGeometry) = func_detail : "细节笔刷（细节级别需大于 0）"
+[
+]
+
+@SolidClass = info_hullshape : "自定义碰撞形状（一个笔刷，可附加 ORIGIN）"
+[
+    targetname(target_source) : "形状名称"
+    defaulthulls(flags) : "默认外壳（2、4、8 可相加）" =
+    [
+        2 : "外壳 1" : 0
+        4 : "外壳 2" : 0
+        8 : "外壳 3" : 0
+    ]
+    disabled(choices) : "改用标准外壳扩展" : "0" =
+    [
+        0 : "否"
+        1 : "是"
+    ]
+]
+
+@BaseClass = HLToolsWorld
+[
+    wadcfgfile(string) : "WAD 配置文件"
+    wadconfig(string) : "WAD 配置名称"
+]
+
+@BaseClass base(HLToolsGeometry) = HLToolsModel
+[
+    zhlt_usemodel(string) : "复用指定名称的笔刷模型（null 清除模型）"
+    zhlt_minsmaxs(string) : "覆盖边界（最小 XYZ 后接最大 XYZ）"
+    _minlight(string) : "最低亮度（0–1）"
+    style(integer) : "发光样式（0–63，-1 开关，-2 反向，-3 联动）"
+    light_origin(target_destination) : "光照参考点"
+    zhlt_lightflags(choices) : "模型阴影" : "0" =
+    [
+        0 : "不投影"
+        2 : "实心体积投影"
+        10 : "仅表面投影"
+    ]
+    zhlt_customshadow(string) : "阴影透光率（单值或 RGB）"
+    zhlt_striprad(choices) : "移除光照贴图" : "0" =
+    [
+        0 : "否"
+        1 : "是"
+    ]
+    zhlt_copylight(target_destination) : "从目标点复制光照"
+    zhlt_embedlightmap(choices) : "将光照烘焙到纹理中" : "0" =
+    [
+        0 : "否"
+        1 : "是"
+    ]
+    zhlt_embedlightmapresolution(choices) : "内嵌光照贴图分辨率" : "1" =
+    [
+        1 : "1 单位"
+        2 : "2 单位"
+        4 : "4 单位"
+        8 : "8 单位"
+        16 : "16 单位"
+    ]
+]
+
+@BaseClass = HLToolsDirection
+[
+    target(target_destination) : "瞄准目标"
+    angles(string) : "俯仰角、偏航角、翻滚角"
+    pitch(integer) : "覆盖俯仰角"
+    _light(color255) : "光色和亮度"
+]
+
+@PointClass base(HLToolsDirection) color(255 222 88) = info_sunlight : "游戏中模型专用的太阳光"
+[
+]
+
+@BaseClass base(HLToolsDirection) = HLToolsLight
+[
+    angle(integer) : "覆盖偏航角"
+    style(integer) : "灯光样式（0–63）" : "0"
+    zhlt_stylecoring(string) : "非零灯光样式的亮度截断阈值"
+    _fade(string) : "距离衰减（0 跟随全局）" : "0"
+    _fast(choices) : "通过面片快速采集直射光" : "0" =
+    [
+        0 : "否"
+        1 : "是"
+    ]
+    _cone(string) : "内锥角（度）"
+    _cone2(string) : "外锥角（默认与内锥角相同）"
+    zhlt_usestyle(string) : "灯光样式来源（null 禁用）"
+]
+
+@BaseClass base(HLToolsLight) = HLToolsEmitter
+[
+    _radius(string) : "柔和阴影半径（0 跟随全局）"
+    _sky(choices) : "将定向光用作日光" : "0" =
+    [
+        0 : "否"
+        1 : "是"
+    ]
+]
+
+@BaseClass base(HLToolsLight) = HLToolsSky
+[
+    _diffuse_light(color255) : "太阳附近的天空漫射光"
+    _diffuse_light2(color255) : "太阳对面的天空漫射光"
+    _spread(string) : "太阳光扩散角（0–180 度）" : "0"
+]
+
+@BaseClass = HLToolsSwitch
+[
+    targetname(target_source) : "开关名称"
+    style(integer) : "灯光样式（0–63）" : "0"
+    zhlt_usestyle(string) : "灯光样式来源（null 禁用）"
+    convertto(choices) : "游戏中的光源类名" : "light" =
+    [
+        "light" : "点光源"
+        "light_spot" : "聚光灯"
+    ]
+    pattern(string) : "游戏中的灯光变化序列"
+    spawnflags(flags) =
+    [
+        1 : "初始熄灭" : 0
+        2048 : "死亡竞赛中禁用" : 0
+    ]
+]
+
+@PointClass base(HLToolsSwitch) color(230 191 67) = light_shadow : "可切换的笔刷模型阴影"
+[
+    target(target_destination) : "投影笔刷实体（zhlt_lightflags 需包含 2）"
+]
+
+@PointClass base(HLToolsSwitch) color(230 191 67) = light_bounce : "可切换的反射光"
+[
+    target(target_destination) : "反射光的笔刷实体"
+]
+
+@PointClass base(HLToolsSwitch) color(255 220 70) = light_surface : "按表面筛选的纹理光源"
+[
+    _tex(string) : "纹理名（必填）"
+    _light(color255) : "发光颜色和亮度"
+    _frange(string) : "到面中心的最大距离"
+    _fdist(string) : "到面所在平面的最大距离"
+    _fclass(string) : "限定实体类名"
+    _fname(target_destination) : "限定实体名称"
+    _texcolor(color255) : "覆盖反射颜色 RGB"
+    _scale(string) : "发光倍率（0 禁用）" : "1"
+    _cone(string) : "内锥角（度）" : "90"
+    _cone2(string) : "外锥角（度）" : "90"
+    _chop(string) : "面片尺寸（最小 1）"
+    _texlightgap(string) : "允许光线跨越的最大间隙"
+    _fast(choices) : "光照采样" : "0" =
+    [
+        0 : "自动"
+        1 : "快速（按面片）"
+        2 : "精确（按光照纹素）"
+    ]
+]
+
+@BaseClass = HLToolsTextureTable
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_texlights : "纹理名 → 亮度或 RGB 加亮度"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_minlights : "纹理名 → 最低亮度（0–1）"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_unlittextures : "纹理名 → 1 表示表面全亮"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_chopscale : "纹理名 → 面片尺寸倍率（正数）"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_smoothvalue : "纹理名 → 平滑角（度）"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_translucent : "纹理名 → 透光率（0–1 或 RGB）"
+[
+]
+
+@PointClass base(HLToolsTextureTable) color(255 160 64) = info_angularfade : "纹理名 → 角度衰减指数和可选倍率"
+[
+]
+
+@PointClass color(106 180 255) = info_compile_parameters : "HLTools 编译参数（命令行优先）"
+[
+    // CSG
+    csg_wadtextures(choices) : "CSG · 引用外部 WAD 纹理" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    csg_wadinclude(string) : "CSG · 嵌入匹配指定 WAD 名的纹理"
+    csg_nowadautodetect(choices) : "CSG · 保留未使用的 WAD 路径" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    csg_wadcfgfile(string) : "CSG · WAD 配置文件"
+    csg_wadconfig(string) : "CSG · WAD 配置名称"
+    csg_cliptype(choices) : "CSG · 碰撞扩展方式" : "" =
+    [
+        "" : "沿用编译器设置"
+        "smallest" : "最小"
+        "normalized" : "归一化"
+        "simple" : "简单"
+        "precise" : "精确"
+        "legacy" : "旧版"
+    ]
+    csg_noclip(choices) : "CSG · 跳过碰撞外壳生成" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    csg_noskyclip(choices) : "CSG · 跳过天空碰撞副本" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    csg_scale(string) : "CSG · 以原点为中心缩放地图"
+    csg_worldextent(integer) : "CSG · 各轴世界范围"
+    csg_brushunion(string) : "CSG · 笔刷重叠警告阈值"
+    csg_hullfile(string) : "CSG · 碰撞外壳文件"
+    csg_nullfile(string) : "CSG · 需隐藏表面的实体清单"
+    csg_nullifytrigger(choices) : "CSG · 将触发器表面转为 NULL" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    csg_nolightopt(choices) : "CSG · 保留重复的光源名称" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    csg_threads(integer) : "CSG · 工作线程数"
+    // BSP
+    bsp_maxnodesize(integer) : "BSP · 最大节点尺寸"
+    bsp_subdivide(integer) : "BSP · 面细分尺寸上限"
+    bsp_noopt(choices) : "BSP · 保留未使用的平面和纹理信息" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_noclipnodemerge(choices) : "BSP · 保留重复的碰撞节点" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_notjunc(choices) : "BSP · 跳过 T 形接缝修复" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_nobrink(choices) : "BSP · 跳过碰撞边缘修复" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_noclip(choices) : "BSP · 跳过碰撞外壳构建" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_nohull2(choices) : "BSP · 跳过外壳 2" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_nofill(choices) : "BSP · 跳过外部填充和泄漏检查" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_noinsidefill(choices) : "BSP · 保留无实体的封闭空间" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_leakonly(choices) : "BSP · 报告泄漏后停止" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_allleaks(choices) : "BSP · 将所有泄漏路径写入同一点文件" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_nonulltex(choices) : "BSP · 显示 NULL 表面" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    bsp_threads(integer) : "BSP · 工作线程数"
+    // VIS
+    vis_nofull(choices) : "VIS · 使用普通可见性计算" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    vis_fast(choices) : "VIS · 快速估算可见性" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    vis_nofixprt(choices) : "VIS · 跳过门户文件改写" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    vis_threads(integer) : "VIS · 工作线程数"
+    // RAD
+    rad_extra(choices) : "RAD · 增强采样" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_fast(choices) : "RAD · 快速光照（无反弹）" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_gpu(choices) : "RAD · 使用 Vulkan 采集直射光" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_bounce(integer) : "RAD · 光线反弹次数"
+    rad_chop(string) : "RAD · 面片尺寸"
+    rad_texchop(string) : "RAD · 纹理光源面片尺寸"
+    rad_vismatrix(choices) : "RAD · 可见性矩阵" : "" =
+    [
+        "" : "沿用编译器设置"
+        "normal" : "稠密"
+        "sparse" : "稀疏"
+        "off" : "按需计算"
+    ]
+    rad_compress(integer) : "RAD · 标量压缩等级（0–2）"
+    rad_rgbcompress(integer) : "RAD · RGB 压缩等级（0–3）"
+    rad_incremental(choices) : "RAD · 缓存光照传递数据" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_scale(string) : "RAD · 光强倍率"
+    rad_colourscale(string) : "RAD · 各通道光强倍率（RGB）"
+    rad_gamma(string) : "RAD · 光照贴图伽马值"
+    rad_colourgamma(string) : "RAD · 各通道伽马值（RGB）"
+    rad_ambient(string) : "RAD · 环境光 RGB（0–1）"
+    rad_minlight(string) : "RAD · 最低亮度（0–255）"
+    rad_limiter(string) : "RAD · 亮度上限"
+    rad_pre25(choices) : "RAD · 使用旧版亮度上限（188）" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_sky(string) : "RAD · 天空漫射光倍率"
+    rad_dlight(string) : "RAD · 直射光阈值"
+    rad_dscale(string) : "RAD · 直射光倍率"
+    rad_fade(string) : "RAD · 距离衰减"
+    rad_coring(string) : "RAD · 弱光截断阈值"
+    rad_smooth(string) : "RAD · 平滑角"
+    rad_smooth2(string) : "RAD · 跨纹理接缝平滑角"
+    rad_blur(string) : "RAD · 光照贴图模糊度"
+    rad_nolerp(choices) : "RAD · 禁用采样插值" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_softsky(choices) : "RAD · 柔和天空光" : "" =
+    [
+        "" : "沿用编译器设置"
+        0 : "关闭"
+        1 : "开启"
+    ]
+    rad_noskyfix(choices) : "RAD · 禁用天空光修复" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_texlightgap(string) : "RAD · 纹理光源允许的最大间隙"
+    rad_notexscale(choices) : "RAD · 面片尺寸忽略纹理缩放" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_nosubdivide(choices) : "RAD · 禁用面片细分" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_noemitterrange(choices) : "RAD · 禁用光源范围裁剪" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_nobleedfix(choices) : "RAD · 禁用漏光修复" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_notextures(choices) : "RAD · 反弹光忽略纹理颜色" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_texreflectgamma(string) : "RAD · 反射率伽马值"
+    rad_texreflectscale(string) : "RAD · 反射率倍率"
+    rad_depth(string) : "RAD · 透光深度"
+    rad_lightradius(string) : "RAD · 柔和阴影的默认光源半径"
+    rad_softsamples(integer) : "RAD · 每个光源每次采样的阴影射线数"
+    rad_ao(choices) : "RAD · 环境光遮蔽" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_aodist(string) : "RAD · 环境光遮蔽射线长度"
+    rad_aorays(integer) : "RAD · 每次采样的遮蔽射线数"
+    rad_aostrength(string) : "RAD · 遮蔽强度（0–1）"
+    rad_aofalloff(choices) : "RAD · 遮蔽距离衰减" : "" =
+    [
+        "" : "沿用编译器设置"
+        "binary" : "二值"
+        "linear" : "线性"
+        "quadratic" : "二次"
+        "smooth" : "平滑"
+    ]
+    rad_aoambient(string) : "RAD · 环境光遮蔽比例（0–1）"
+    rad_aobounce(string) : "RAD · 反弹光遮蔽比例（0–1）"
+    rad_aodirect(string) : "RAD · 直射光遮蔽比例（0–1）"
+    rad_aobias(string) : "RAD · 遮蔽射线起点偏移"
+    rad_aoflat(choices) : "RAD · 禁用遮蔽颜色校正" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_aodebug(choices) : "RAD · 烘焙遮蔽预览" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_noopaque(choices) : "RAD · 禁用笔刷模型阴影" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_blockopaque(choices) : "RAD · 不透明体积挡光" : "" =
+    [
+        "" : "沿用编译器设置"
+        0 : "关闭"
+        1 : "开启"
+    ]
+    rad_nostudioshadow(choices) : "RAD · 忽略 MDL 模型阴影" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_customshadowwithbounce(choices) : "RAD · 反弹光使用自定义透光率" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_rgbtransfers(choices) : "RAD · 保留彩色阴影传递" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_nospread(choices) : "RAD · 禁用日光扩散" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_lights(string) : "RAD · 附加纹理光源文件"
+    rad_waddir(string) : "RAD · WAD 搜索目录"
+    rad_lightdata(integer) : "RAD · 光照数据上限（KB）"
+    rad_texdata(integer) : "RAD · 纹理数据上限（KB）"
+    rad_dump(choices) : "RAD · 输出面片调试文件" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_dumpgather(choices) : "RAD · 输出各面的采光数据" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_drawsample(string) : "RAD · 采样球（x y z 半径）"
+    rad_drawpatch(choices) : "RAD · 输出面片调试点" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_drawedge(choices) : "RAD · 输出边缘调试点" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_drawlerp(choices) : "RAD · 输出插值调试点" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_drawnudge(choices) : "RAD · 输出采样偏移调试点" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_drawoverload(choices) : "RAD · 输出过载调试点" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_circus(choices) : "RAD · 高亮未受光的采样点" : "" =
+    [
+        "" : "沿用编译器设置"
+        1 : "是"
+    ]
+    rad_jitter(string) : "RAD · 位置扰动（x y z）"
+    rad_colourjitter(string) : "RAD · 颜色扰动（RGB）"
+    rad_threads(integer) : "RAD · 工作线程数"
+]

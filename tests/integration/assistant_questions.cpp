@@ -1819,7 +1819,7 @@ TEST(MapAssistant, EditorRepairWaitsForSelectionAndCorrectSavedValueAndTracksUnd
         bool opened = false;
         QObject lifetime;
         QTimer::singleShot(30, &lifetime, [&] {
-            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            auto* dialog = w->findChild<QDialog*>("objectProperties");
             ASSERT_TRUE(dialog);
             auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
             auto* table = dialog->findChild<QTableWidget*>("mapFields");
@@ -1851,6 +1851,7 @@ TEST(MapAssistant, EditorRepairWaitsForSelectionAndCorrectSavedValueAndTracksUnd
                               Qt::LeftButton);
         });
         next->click();
+        ASSERT_TRUE(QTest::qWaitFor([&] { return opened; }));
         EXPECT_TRUE(opened);
     };
     edit("0.5",false,true);
@@ -1914,7 +1915,7 @@ TEST(MapAssistant, EditorRepairRequiresUniqueTargetAndDoesNotApproveUnrelatedEdi
     bool tested = false;
     QObject lifetime;
     QTimer::singleShot(30, &lifetime, [&] {
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        auto* dialog = w->findChild<QDialog*>("objectProperties");
         ASSERT_TRUE(dialog);
         auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
         auto* table = dialog->findChild<QTableWidget*>("mapFields");
@@ -1939,6 +1940,7 @@ TEST(MapAssistant, EditorRepairRequiresUniqueTargetAndDoesNotApproveUnrelatedEdi
         ok->click();
     });
     next->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return tested; }));
     ASSERT_TRUE(tested);
     EXPECT_EQ(d.firstValue(id,"target"),"gate");
     EXPECT_TRUE(page->toPlainText().contains("3 / 3"));
@@ -1968,7 +1970,7 @@ TEST(MapAssistant, EditorRepairAddsMissingOriginBeforeEstimatingClearance) {
     ASSERT_EQ(next->text(),uiText("对象属性…"));
     QObject lifetime;
     QTimer::singleShot(50, &lifetime, [&] {
-        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        auto* dialog = w->findChild<QDialog*>("objectProperties");
         ASSERT_TRUE(dialog);
         auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
         auto* input = dialog->findChild<QWidget*>("fixSchemaHighlight");
@@ -1999,6 +2001,7 @@ TEST(MapAssistant, EditorRepairAddsMissingOriginBeforeEstimatingClearance) {
         QTest::mouseClick(ok->parentWidget(), Qt::LeftButton);
     });
     next->click();
+    ASSERT_TRUE(QTest::qWaitFor([&] { return d.firstValue(id, "origin") == "32 48 64"; }));
     EXPECT_EQ(d.firstValue(id,"origin"),"32 48 64");
     EXPECT_TRUE(page->toPlainText().contains("3 / 3"));
     EXPECT_TRUE(page->toPlainText().contains("站立空间估算"));

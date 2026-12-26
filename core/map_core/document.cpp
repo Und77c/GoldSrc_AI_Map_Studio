@@ -5,6 +5,7 @@
 #include "brush_mesh.h"
 #include <charconv>
 #include <future>
+#include <thread>
 #include "source.h"
 #include <QCryptographicHash>
 #include <QVarLengthArray>
@@ -525,7 +526,8 @@ class MapParser {
         return result;
     }
 
-    bool run() {
+    bool run(bool openingFile = false) {
+        tryBrushRun = openingFile && sizeof(void*)>=8 && text.size()>=(8<<20);
         trivia();
         while (!done() && !exhausted) {
             const auto start = pos;
@@ -556,6 +558,8 @@ class MapParser {
     QHash<qsizetype,const MapBrush*> unchanged;
     QByteArrayView text;
     qsizetype pos{}, nodes{}, denseBrushes{}, faces{};
+    qsizetype budget{maxMapNodes};
+    bool tryBrushRun{};
     bool exhausted{};
     bool done() const { return pos >= text.size(); }
     char peek() const { return done() ? '\0' : text[pos]; }
@@ -579,8 +583,8 @@ class MapParser {
     bool overBudget() const {
         // Additional structural capacity is reserved for populated brushes.
         // Empty braces, entities, diagnostics and fields retain the old cap.
-        return nodes > maxMapNodes || nodes + denseBrushes > maxMapNodes * 5 ||
-               nodes + denseBrushes + faces > 32 * maxMapNodes;
+        return nodes > budget || nodes + denseBrushes > budget * 5 ||
+               nodes + denseBrushes + faces > 32 * budget;
     }
     bool reserveNode(bool face = false) {
         if (face) ++faces;
@@ -685,11 +689,82 @@ class MapParser {
         return note(state, start, pos, state == MapRegion::Opaque ? "map.opaque" : "map.face_syntax");
     }
 
+    // Only speculate once, at a real brush boundary. Newline + '{' is
+    // merely a candidate split: every preceding slice must independently
+    // consume exactly up to it, including comments, with no diagnostics.
+    bool readBrushRun(MapEntity& entity) {
+        const auto lanes=std::min(8u,std::thread::hardware_concurrency());
+        if (lanes<2 || text.size()-pos<(8<<20)) return false;
+        std::array<qsizetype,9> starts{};
+        starts[0]=pos;
+        for (unsigned i=1;i<lanes;++i) {
+            const auto at=text.indexOf("\n{",pos+(text.size()-pos)*i/lanes);
+            if (at<0 || at+1<=starts[i-1]) return false;
+            starts[i]=at+1;
+        }
+        starts[lanes]=text.size();
+        struct Slice {
+            QList<MapBrush> brushes;
+            qsizetype end{},faces{},nodes{},dense{};
+        };
+        std::array<Slice,8> slices;
+        auto parseSlice=[&](unsigned i) {
+            MapDocument scratch;
+            MapParser part(scratch);
+            part.text=text.first(starts[i+1]); // Keep absolute byte offsets.
+            part.pos=starts[i];
+            part.budget=maxMapNodes/lanes;
+            auto& out=slices[i];
+            while (part.take('{')) {
+                auto brush=part.readBrush(part.pos-1);
+                part.chargeBrush(brush);
+                if (part.exhausted || part.overBudget() || brush.region!=MapRegion::Known) return;
+                out.brushes.append(std::move(brush));
+                part.trivia();
+                if (!scratch.diagnostics_.isEmpty()) return;
+            }
+            if (out.brushes.isEmpty() || (i+1<lanes && !part.done())) return;
+            out.end=part.pos;
+            out.faces=part.faces;
+            out.nodes=part.nodes;
+            out.dense=part.denseBrushes;
+        };
+        std::array<std::future<void>,7> jobs;
+        try {
+            for (unsigned i=1;i<lanes;++i)
+                jobs[i-1]=std::async(std::launch::async,parseSlice,i);
+        } catch (const std::system_error&) {
+            return false; // The futures join before the captured snapshots expire.
+        }
+        parseSlice(0);
+        for (unsigned i=1;i<lanes;++i) jobs[i-1].get();
+        qsizetype count=0;
+        for (unsigned i=0;i<lanes;++i) {
+            if (!slices[i].end) return false;
+            count+=slices[i].brushes.size();
+        }
+        entity.brushes.reserve(count);
+        for (unsigned i=0;i<lanes;++i) {
+            auto& part=slices[i];
+            faces+=part.faces;
+            nodes+=part.nodes;
+            denseBrushes+=part.dense;
+            entity.brushes.append(std::move(part.brushes));
+        }
+        pos=slices[lanes-1].end;
+        exhausted=overBudget();
+        return true;
+    }
+
     MapEntity readEntity(qsizetype start) {
         MapEntity entity;
         trivia();
         while (!done() && peek() != '}' && !exhausted) {
             const auto begin = pos;
+            if (tryBrushRun && peek()=='{') {
+                tryBrushRun=false;
+                if (readBrushRun(entity)) continue;
+            }
             if (take('{')) {
                 auto brush = readBrush(begin);
                 chargeBrush(brush);
@@ -773,6 +848,34 @@ class MapParser {
         spaces();
         if (!take(open))
             return false;
+        // Common grid coordinates and Valve axes consist entirely of short
+        // integers. Commit the cursor only after the closing delimiter.
+        auto integers=[&] {
+            const auto* p=text.data()+pos;
+            const auto* end=text.data()+text.size();
+            auto skip=[&] { while (p!=end && *p==' ') ++p; };
+            auto component=[&](double& out) {
+                skip();
+                const bool negative=p!=end && *p=='-';
+                if (negative) ++p;
+                if (p==end || unsigned(*p-'0')>9) return false;
+                unsigned value=0;
+                do {
+                    value=value*10+unsigned(*p++-'0');
+                    if (value>=100000000) return false;
+                } while (p!=end && unsigned(*p-'0')<=9);
+                if (p==end || (*p!=' ' && *p!=close)) return false;
+                out=negative ? -double(value) : double(value);
+                return true;
+            };
+            for (auto& v : xyz) if (!component(v)) return false;
+            if (fourth && !component(*fourth)) return false;
+            skip();
+            if (p==end || *p!=close) return false;
+            pos=p-text.data()+1;
+            return true;
+        };
+        if (integers()) return true;
         for (auto& component : xyz)
             if (!number(component))
                 return false;
@@ -856,7 +959,7 @@ class MapParser {
                     } else if (reserveNode(true)) {
                         // A typical solid has six planes. Avoid growing past six
                         // for every box, without reserving for empty fragments.
-                        if (brush.faces.size()==3) brush.faces.reserve(6);
+                        if (brush.faces.isEmpty()) brush.faces.reserve(6);
                         brush.faces.append(parsed);
                     }
                 }
@@ -867,6 +970,8 @@ class MapParser {
         }
         if (!take('}'))
             brush.region = note(MapRegion::Damaged, start, pos, "map.unclosed_brush");
+        // Do not retain six slots per fragment in a damaged or sparse file.
+        if (brush.faces.size()<4) brush.faces.squeeze();
         brush.span = {start, pos};
         return brush;
     }
@@ -940,6 +1045,11 @@ Result<MapDocument> MapDocument::read(const QString& path) {
     auto bytes = readMapBytes(path);
     if (!bytes)
         return bytes.error();
-    return parseOwned(bytes.value());
+    MapDocument doc;
+    doc.bytes_ = std::move(bytes.value());
+    if (!MapParser(doc).run(true))
+        return Error{"map.budget", "MAP syntax node budget exceeded", "MAP"};
+    doc.sha256_ = mapDigest(doc.bytes_);
+    return doc;
 }
 } // namespace gams

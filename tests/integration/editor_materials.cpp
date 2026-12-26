@@ -541,9 +541,74 @@ TEST(EditorMaterials, ZhltHelpCoversTheV34TextureNames) {
         "HINT","NOCLIP","NULL","ORIGIN","SKIP","sky","SOLIDHINT"};
     for (const auto& name : names) {
         EXPECT_FALSE(zhltTextureHelp("folder/ZhLt.WaD", name.toLower()).isEmpty()) << name.toStdString();
+        EXPECT_EQ(zhltTextureHelp("wads/SdHLT.WaD", name), zhltTextureHelp("folder/zhlt.wad", name));
         EXPECT_TRUE(zhltTextureHelp("folder/another.wad", name).isEmpty());
     }
     EXPECT_TRUE(zhltTextureHelp("zhlt.wad", "ordinary").isEmpty());
+}
+TEST(EditorMaterials, SdhltHelpExplainsWaterDirectionsAndExtraTools) {
+    const QString pack = "wads/sdhlt.wad";
+    const QMap<QString, QString> directions{{"!cur_0", "+X"}, {"!cur_90", "+Y"}, {"!cur_180", "-X"},
+                                            {"!cur_270", "-Y"}, {"!cur_up", "+Z"}, {"!cur_dwn", "-Z"}};
+    for (auto it = directions.cbegin(); it != directions.cend(); ++it) {
+        EXPECT_TRUE(zhltTextureHelp(pack, it.key()).contains(it.value())) << it.key().toStdString();
+    }
+    EXPECT_TRUE(zhltTextureHelp(pack, "bevelhint").contains("碰撞"));
+    EXPECT_TRUE(zhltTextureHelp(pack, "splitface").contains("切分"));
+    EXPECT_TRUE(zhltTextureHelp(pack, "!cur_45").isEmpty());
+    EXPECT_TRUE(zhltTextureHelp(pack, "STONE").isEmpty());
+    EXPECT_TRUE(zhltTextureHelp("wads/my-sdhlt.wad", "SPLITFACE").isEmpty());
+}
+TEST(EditorMaterials, SdhltClickShowsPurposeInFooterAndClearsItForOrdinaryTextures) {
+    QTemporaryDir dir;
+    ASSERT_TRUE(dir.isValid());
+    const auto path = dir.filePath("sdhlt.wad");
+    wad::ImagePack pack;
+    QImage image(32, 32, QImage::Format_RGB32);
+    const QMap<QString, QColor> colors{{"HINT", Qt::blue}, {"SPLITFACE", Qt::darkRed}, {"STONE", Qt::gray}};
+    for (const auto& [name, color] : colors.asKeyValueRange()) {
+        image.fill(color);
+        const auto entry = wad::fromImage(image, name);
+        ASSERT_TRUE(entry);
+        ASSERT_TRUE(pack.append(entry.value()));
+    }
+    ASSERT_TRUE(writeFile(path, pack.finish()));
+    EditorMaterials model;
+    ASSERT_TRUE(model.load({path}).isEmpty());
+    QWidget owner;
+    QTimer::singleShot(0, &owner, [&] {
+        auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { dialog->reject(); });
+        auto* details = dialog->findChild<QLabel*>("materialDetails");
+        auto* list = dialog->findChild<QListView*>("materialTiles");
+        ASSERT_TRUE(details && list);
+        auto click = [&](const QString& name) {
+            auto* tiles = list->model();
+            const auto matches = tiles->match(tiles->index(0, 0), Qt::DisplayRole, name, 1, Qt::MatchFixedString);
+            ASSERT_EQ(matches.size(), 1);
+            list->scrollTo(matches.front());
+            QTest::mouseClick(list->viewport(), Qt::LeftButton, {}, list->visualRect(matches.front()).center());
+            QApplication::processEvents();
+            EXPECT_EQ(list->currentIndex(), matches.front());
+        };
+        click("SPLITFACE");
+        const auto help = zhltTextureHelp(path, "SPLITFACE");
+        ASSERT_FALSE(help.isEmpty());
+        EXPECT_TRUE(details->isVisible() && details->text().contains(help));
+        EXPECT_TRUE(details->text().contains("sdhlt.wad"));
+        EXPECT_TRUE(details->text().contains("32 × 32"));
+        EXPECT_GE(details->height(), details->heightForWidth(details->width()));
+        const auto shots = qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+        if (!shots.isEmpty()) EXPECT_TRUE(dialog->grab().save(QDir(shots).filePath("splitface.png")));
+        click("HINT");
+        EXPECT_TRUE(details->text().contains("SKIP"));
+        EXPECT_FALSE(details->text().contains(help));
+        click("STONE");
+        EXPECT_FALSE(details->text().contains("SKIP"));
+        EXPECT_FALSE(details->text().contains(help));
+    });
+    EXPECT_FALSE(model.pick(&owner, "HINT", false, 0));
 }
 TEST(EditorMaterials, SelectedZhltHelpFollowsTheEntryAcrossTextureViews) {
     QTemporaryDir dir;

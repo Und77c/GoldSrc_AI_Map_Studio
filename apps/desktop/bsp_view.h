@@ -50,6 +50,9 @@ class BspView final : public QWidget {
 
   private:
     void paintEvent(QPaintEvent*) override;
+    void hideEvent(QHideEvent*) override;
+    void moveEvent(QMoveEvent*) override;
+    bool directPresent{};
     void mousePressEvent(QMouseEvent*) override;
     void mouseReleaseEvent(QMouseEvent*) override;
     void mouseDoubleClickEvent(QMouseEvent*) override;
@@ -99,12 +102,17 @@ class BspView final : public QWidget {
     QList<Candidate> nearbyLabels() const;
     void drawLabels(QPainter& painter, QList<Candidate>& visible, const QImage& pointIds);
     bool hasTriggers{};
+    QVector3D triggerLow,triggerHigh;
     int hitEntity(QPoint pixel) const;
     BspCells cells;
     BrushScene scene;
     BspViewVisibility visibility;
     bool usePvs{};
     ViewProfiler* profiler{};
+    struct LeafView { BrushScene scene; QBitArray mask; };
+    // Retain the hot portal pair, plus a bounded LRU of older VIS results.
+    mutable QCache<int,LeafView> recentLeaves{8*1024*1024};
+    mutable int visBuilds{};
     mutable int cachedLeaf{-2}, previousLeaf{-2};
     mutable BrushScene previousScene;
     mutable QBitArray previousMask;

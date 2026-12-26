@@ -16,6 +16,7 @@
 #include <QPushButton>
 #include <QUrlQuery>
 #include <QShortcut>
+#include "editor_shortcuts.h"
 #include "compile_options.h"
 #include "texture_light_dialog.h"
 #include "texture_light_file.h"
@@ -735,8 +736,7 @@ QStringList Window::configuredWads() const {
     return settings.value("editor/game/resources").toMap().value("wads").toStringList() + toolResources.wads;
 }
 void Window::refreshCompilerResources() {
-    auto next = compilerResources(Family(family.currentIndex()), toolDir.text(),
-                ToolArchitecture(settings.value("editor/compiler/architecture").toInt()));
+    auto next = configuredResources(settings, Family(family.currentIndex()), toolDir.text());
     const bool changeFgd = next.fgds != toolResources.fgds;
     const bool changeWads = next.wads != toolResources.wads;
     toolResources = next;
@@ -1099,10 +1099,13 @@ void Window::setupEditor(QMenu* file) {
     });
     auto* view = menuBar()->addMenu(uiText("视图(&V)"));
     auto* fit = view->addAction(uiText("显示全图"));
+    fit->setObjectName("frameWholeMap");
     connect(fit, &QAction::triggered, editor, &MapEditor::frame);
     auto* center2d = view->addAction(uiText("在二维视图居中所选对象"));
+    center2d->setObjectName("centerSelection2D");
     center2d->setShortcut(QKeySequence("Ctrl+E"));
     auto* center3d = view->addAction(uiText("在三维视图居中所选对象"));
+    center3d->setObjectName("centerSelection3D");
     center3d->setShortcut(QKeySequence("Ctrl+3"));
     connect(center2d, &QAction::triggered, editor, [this] { editor->centerSelection(false); });
     connect(center3d, &QAction::triggered, editor, [this] { editor->centerSelection(true); });
@@ -1225,6 +1228,9 @@ void Window::setupEditor(QMenu* file) {
     preferences->setObjectName("configureStudio");
     connect(preferences, &QAction::triggered, this, [this] { showConfiguration(false); });
     preferences->setShortcut(Qt::Key_F2);
+    auto* shortcuts = advanced->addAction(uiText("快捷键设置…"));
+    shortcuts->setObjectName("configureShortcuts");
+    connect(shortcuts, &QAction::triggered, this, [this] { showConfiguration(false, "shortcuts"); });
     auto addToolWindowAction = [this, build](QMenu* menu, const QString& id) {
         auto* content = findChild<QWidget*>(id);
         auto* dialog = content->window();
@@ -1533,6 +1539,7 @@ void Window::setupEditor(QMenu* file) {
     const auto paths = activeGameFgds(settings);
     if (!paths.isEmpty() || !toolResources.fgds.isEmpty()) studio.importFgds(paths, toolResources.fgds);
     editor->restoreConfiguration(settings);
+    installEditorShortcuts(*this, settings);
     editor->previewChanged = [this, undo, redo, erase, clearance] {
         if (refreshEntityReport) refreshEntityReport();
         const bool editing = !editor->walkingPosition();
@@ -1568,6 +1575,7 @@ void Window::finishMapSave(const PendingMapCopy& saved, MapSaveMode saveMode, co
 }
 
 bool Window::saveEditorCopy(bool repeat, bool shortcut, bool saveAs) {
+    if (!editor->flushPropertyWindow()) return false;
 #ifdef GAMS_QA_TRACE
     QaOperation trace(this,saveAs ? "save_as" : repeat ? "save_copy" : "save_map");
     trace.result = "not_saved";
@@ -1751,16 +1759,10 @@ bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, con
         }
         return true;
     };
-    auto parameterFamilies = [this] {
-        QMap<Stage, Family> stages;
-        const auto overrides = selectedStageBackends();
-        for (int i = 0; i < stageNames.size(); ++i) {
-            const auto stage = Stage(i);
-            const auto backend = overrides.constFind(stage);
-            const auto selected = backend == overrides.cend() ? Family(family.currentIndex()) : backend->family;
-            if (selected == Family::UnifiedHLTools || selected == Family::SDHLT) stages.insert(stage, selected);
-        }
-        return stages;
+    auto parameterSources = [this] {
+        return ParameterSources(Family(family.currentIndex()),
+                                ToolArchitecture(settings.value("editor/compiler/architecture").toInt()),
+                                toolDir.text().trimmed(), selectedStageBackends(), stagePaths("editor/compiler/programs"));
     };
     auto terrainLayersSupported = [this] {
         const auto overrides = selectedStageBackends();
@@ -1775,7 +1777,7 @@ bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, con
     const bool offerTerrainLayers = terrainLayers && draft && terrainLayersSupported() &&
         isGeneratedTerrainBrush(draft->document().originalBytes());
     CompileOptions dialog(settings, visMode, radMode, this, historicalProfile, action, seedDir.text(), prepare,
-                          [this] { showConfiguration(true); }, parameterFamilies, offerTerrainLayers,
+                          [this] { showConfiguration(true); }, parameterSources, offerTerrainLayers,
                           [this] { editTextureLight({}); }, [this] { return editorRadPath(); });
     const auto previousOutput = mode.currentIndex();
     dialog.addBuildLimits(mode, threads, timeout);
@@ -1800,7 +1802,7 @@ bool Window::reviewEditorBuild(CompileAction action, const QString& visMode, con
     return true;
 }
 void Window::buildEditor() {
-    if (busy_ || !studio.activeDraft())
+    if (busy_ || !studio.activeDraft() || !editor->flushPropertyWindow())
         return;
     const auto [currentVis, currentRad] = editorBuildModes();
     std::optional<GamePlaytest> playtest;

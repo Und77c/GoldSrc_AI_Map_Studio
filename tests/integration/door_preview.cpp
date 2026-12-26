@@ -455,7 +455,7 @@ TEST(DoorPreview, LiveTypingChangesGridAndCameraBeforeCommitAndCancelsCleanly) {
     for (bool apply : {false,true}) {
         bool opened = false;
         QTimer::singleShot(0,&window,[&] {
-            auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            auto* dialog = editor->findChild<QDialog*>("objectProperties");
             ASSERT_TRUE(dialog);
             auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
             auto* table = dialog->findChild<QTableWidget*>("mapFields");
@@ -524,6 +524,7 @@ TEST(DoorPreview, LiveTypingChangesGridAndCameraBeforeCommitAndCancelsCleanly) {
             QTest::mouseClick(buttons->button(apply ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel),Qt::LeftButton);
         });
         editor->properties();
+        QApplication::processEvents();
         ASSERT_TRUE(opened);
         QTest::qWait(60);
         if (apply) {
@@ -1219,6 +1220,140 @@ TEST(Grab3D, RegrabBeforePublicationUsesCommittedPivotAndKeepsUndoSteps) {
     EXPECT_FLOAT_EQ(e->brushScene().brushes.last().low.y(),8.f);
     e->undo(false);
     EXPECT_TRUE(studio->activeDraft()->document().originalBytes()==bytes);
+}
+
+TEST(Grab3D, MeasureGroupTranslation) {
+    if (!qEnvironmentVariableIsSet("GAMS_GROUP_TIMINGS")) GTEST_SKIP();
+    QSettings(QSettings::IniFormat,QSettings::UserScope,"GAMS","CompilerStudio")
+        .setValue("editor/navigation/mouse",false);
+    QTemporaryDir tmp;
+    QByteArray bytes="{\n\"classname\" \"worldspawn\"\n";
+    for (int i=0;i<8192;++i) {
+        const double x=(i%128-64)*24, y=(i/128)*32+240;
+        bytes+=panel({x,y,-48},{x+16,y+16,double(i%7)*8});
+    }
+    bytes+="}\n{\n\"classname\" \"func_wall\"\n";
+    for (int i=0;i<256;++i) {
+        const double x=(i%16-8)*8, z=(i/16-8)*8;
+        bytes+=panel({x,-8,z},{x+6,8,z+6});
+    }
+    bytes+="}\n";
+    QFile map(tmp.filePath("group.map"));
+    ASSERT_TRUE(map.open(QIODevice::WriteOnly));
+    ASSERT_EQ(map.write(bytes),bytes.size());
+    map.close();
+    QString renderer;
+    Window w;
+    w.resize(1480,920);
+    auto* e=static_cast<MapEditor*>(w.centralWidget());
+    auto* studio=static_cast<EntityStudio*>(w.findChild<QWidget*>("mapStudio"));
+    e->reportWalkRenderer=[&](const QString& name){renderer=name;};
+    w.show();
+    QApplication::processEvents();
+    ASSERT_TRUE(studio->openMap(map.fileName()));
+    e->frame();
+    auto* view=e->findChild<QWidget*>("cameraView");
+    ASSERT_TRUE(view);
+    auto* modes=view->findChild<QComboBox*>("viewportModePicker");
+    ASSERT_TRUE(modes);
+    modes->activated(modes->findData(6));
+    e->findChild<QComboBox*>("editorGrid")->setCurrentText("16");
+    auto flush=[] {
+        QCoreApplication::sendPostedEvents(nullptr,QEvent::UpdateRequest);
+        QApplication::processEvents();
+    };
+    const auto out=qEnvironmentVariable("GAMS_LAYOUT_SCREENSHOTS");
+    QFile csv(out+"/group.csv");
+    ASSERT_TRUE(csv.open(QIODevice::WriteOnly));
+    csv.write("round,step,phase,ms,direct\n");
+    struct PaintClock final : QObject {
+        QElapsedTimer elapsed;
+        QList<qint64> starts;
+        bool eventFilter(QObject*,QEvent* event) override {
+            if (event->type()==QEvent::Paint) starts.append(elapsed.nsecsElapsed());
+            return false;
+        }
+    } paints;
+    paints.elapsed.start();
+    view->installEventFilter(&paints);
+    QElapsedTimer clock;
+    for (int round=-1;round<6;++round) {
+        auto record=[&](const char* phase,int step,double ms) {
+            if (round>=0) csv.write(QByteArray::number(round)+","+QByteArray::number(step)+","+phase+","+
+                QByteArray::number(ms,'f',5)+","+QByteArray::number(int(view->property("vulkanPresented").toBool()))+"\n");
+        };
+        view->setFocus();
+        QTest::keyClick(view,Qt::Key_Escape);
+        e->setPerspectivePose({3,-321,3},90,0,90);
+        QTest::qWait(60);
+        ASSERT_TRUE(e->selectedBrushes().empty());
+        clock.start();
+        QTest::mouseClick(view,Qt::LeftButton,{},view->rect().center());
+        record("pick",0,clock.nsecsElapsed()/1.e6);
+        ASSERT_FALSE(e->selectedBrushes().empty());
+        e->locateEntity(1,false);
+        e->setPerspectivePose({-1,-321,-1},90,0,90);
+        view->setFocus();
+        QTest::qWait(60);
+        ASSERT_EQ(e->selectedBrushes().size(),256);
+        ASSERT_EQ(view->property("viewMode").toInt(),6);
+        clock.start();
+        QTest::keyClick(view,Qt::Key_G);
+        flush();
+        record("start",0,clock.nsecsElapsed()/1.e6);
+        paints.starts.clear();
+        for (int step=0;step<24;++step) {
+            clock.start();
+            grabWheel(view,step%8<4 ? -1 : 1);
+            flush();
+            record("move",step,clock.nsecsElapsed()/1.e6);
+        }
+        ASSERT_GE(paints.starts.size(),24);
+        for (int i=1;i<paints.starts.size();++i)
+            record("interval",i,(paints.starts.at(i)-paints.starts.at(i-1))/1.e6);
+        grabWheel(view,-2);
+        flush();
+        if (!round) {
+            ASSERT_TRUE(view->grab().save(out+"/held.png"));
+            if (qEnvironmentVariableIsSet("GAMS_GROUP_GRIDS")) for (const auto name : {"topView","frontView","sideView"}) {
+                auto* grid=e->findChild<QWidget*>(name);
+                ASSERT_TRUE(grid);
+                ASSERT_TRUE(grid->grab().save(out+"/"+name+".png"));
+            }
+        }
+        const auto rev=studio->activeDraft()->revision();
+        QTimer pulse;
+        pulse.setTimerType(Qt::PreciseTimer);
+        qint64 last=0,stall=0;
+        auto sample=[&] {
+            const auto now=clock.nsecsElapsed();
+            stall=std::max(stall,now-last);
+            last=now;
+        };
+        QObject::connect(&pulse,&QTimer::timeout,&pulse,sample);
+        clock.start();
+        pulse.start(1);
+        QTest::keyClick(view,Qt::Key_Return);
+        while (e->hasPendingEdit() && clock.elapsed()<5000) {
+            QApplication::processEvents();
+            QTest::qSleep(1);
+        }
+        flush();
+        sample();
+        pulse.stop();
+        record("drop",0,last/1.e6);
+        record("stall",0,stall/1.e6);
+        ASSERT_EQ(studio->activeDraft()->revision(),rev+1);
+        for (int i=8192;i<8448;++i) ASSERT_EQ(e->brushScene().brushes.at(i).low.y(),24.f);
+        if (!round) ASSERT_TRUE(view->grab().save(out+"/dropped.png"));
+        e->undo(false);
+        flush();
+        ASSERT_TRUE(studio->activeDraft()->document().originalBytes()==bytes);
+    }
+    ASSERT_TRUE(renderer.contains("Vulkan")) << renderer.toStdString();
+    RecordProperty("renderer",renderer.toStdString());
+    RecordProperty("width",view->width());
+    RecordProperty("height",view->height());
 }
 
 TEST(Grab3D, StressLiveMovement) {

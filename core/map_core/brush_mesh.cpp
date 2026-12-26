@@ -148,6 +148,54 @@ bool meshBspCell(QList<BrushPolygon>& planes, QVector3D& low, QVector3D& high) {
     return true;
 }
 
+// For an integer box the face winding and first vertex depend only on
+// the order of the six clipping planes. Learn that order on a unit box.
+// Keep one pattern per worker, never vertices from the previous document.
+static bool meshGridBox(QList<BrushPolygon>& faces,QVector3D& low,QVector3D& high) {
+    unsigned mask=0,order=0;
+    QVector3D lo,hi;
+    for (const auto& f : std::as_const(faces)) {
+        if (std::trunc(f.distance)!=f.distance) return false;
+        int side=-1;
+        for (int axis=0;axis<3;++axis) {
+            const auto n=f.inward[axis];
+            if (!n) continue;
+            if (side!=-1 || std::abs(n)!=1.f) return false;
+            side=2*axis+(n<0);
+            if (n>0) lo[axis]=f.distance;
+            else hi[axis]=-f.distance;
+        }
+        if (side<0) return false;
+        mask|=1u<<side;
+        order=(order<<3)|unsigned(side);
+    }
+    if (mask!=63 || lo.x()>=hi.x() || lo.y()>=hi.y() || lo.z()>=hi.z()) return false;
+    struct Pattern { unsigned order{}; int corner[6][4]{}; };
+    thread_local Pattern pattern;
+    if (order!=pattern.order) {
+        auto unit=faces;
+        for (auto& face : unit) face.distance=-1.f;
+        for (int i=0;i<6;++i) {
+            const auto points=faceVertices(unit.at(i),unit,4.,.00001);
+            if (points.size()!=4) return false;
+            for (int j=0;j<4;++j) {
+                const auto& p=points[j];
+                pattern.corner[i][j]=(p[0]>0) | ((p[1]>0)<<1) | ((p[2]>0)<<2);
+            }
+        }
+        pattern.order=order;
+    }
+    low=lo;
+    high=hi;
+    for (int i=0;i<6;++i) {
+        auto& vertices=faces[i].vertices;
+        vertices.reserve(4);
+        for (auto bits : pattern.corner[i])
+            vertices.append(QVector3D(bits&1 ? hi.x() : lo.x(),bits&2 ? hi.y() : lo.y(),bits&4 ? hi.z() : lo.z()));
+    }
+    return true;
+}
+
 bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3D& low, QVector3D& high) {
     if (brush.region != MapRegion::Known || brush.faces.size() < 4 || brush.faces.size() > 128)
         return false;
@@ -169,6 +217,7 @@ bool meshBrushPlanes(const MapBrush& brush, QList<BrushPolygon>& faces, QVector3
         if (!std::isfinite(distance)) return false;
         faces.append({normal, distance, {}});
     }
+    if (faces.size()==6 && radius==131072. && meshGridBox(faces,low,high)) return true;
     constexpr auto limit = std::numeric_limits<float>::max();
     low = QVector3D(limit, limit, limit);
     high = -low;

@@ -195,6 +195,8 @@ class BrushVulkan final : public BrushBackend {
     std::vector<QByteArray> wallPages;
     Resource<QRhiBuffer> otherWalls, otherIndices;
     std::vector<QByteArray> otherPages;
+    Resource<QRhiBuffer> olderBspWalls;
+    std::vector<QByteArray> olderBspPages;
     std::vector<Instance> instances;
     std::vector<quint32> runLengths;
     std::vector<QRhiShaderResourceBindings*> modelBindings;
@@ -221,7 +223,7 @@ class BrushVulkan final : public BrushBackend {
     Resource<QRhiBuffer> guideBuffer;
     Resource<QRhiRenderPassDescriptor> pass;
     Resource<QRhiTextureRenderTarget> target;
-    Resource<QRhiGraphicsPipeline> twoSided, frontOnly, wire, instanced;
+    Resource<QRhiGraphicsPipeline> twoSided, frontOnly, wire, instanced, compactFront, compactTerrain;
     Resource<QRhiTexture> previousColor;
     Resource<QRhiRenderPassDescriptor> overlayPass;
     Resource<QRhiTextureRenderTarget> overlayTarget;
@@ -233,10 +235,10 @@ class BrushVulkan final : public BrushBackend {
     struct DisplayPass {
         Resource<QRhiRenderPassDescriptor> pass;
         Resource<QRhiTextureRenderTarget> target;
-        Resource<QRhiGraphicsPipeline> twoSided, frontOnly, blend, sprites, wire, wireMask, instanced;
+        Resource<QRhiGraphicsPipeline> twoSided, frontOnly, blend, sprites, wire, wireMask, instanced, compactFront, compactTerrain;
         Resource<QRhiGraphicsPipeline> wireFill;
     } display;
-    QShader vertexShader, fragmentShader, displayShader, instanceShader, wireVertex, wireFragment;
+    QShader vertexShader, compactShader, fragmentShader, displayShader, instanceShader, wireVertex, wireFragment;
     QShader presentVertex, presentFragment, guideFragment;
     VulkanPresenter presenter;
     bool onScreen{};
@@ -343,6 +345,8 @@ class BrushVulkan final : public BrushBackend {
     VkBuffer staging{};
     VkDeviceMemory stagingMemory{};
     void* mappedWorld{};
+    size_t compactBytes{};
+    bool compactResident{};
     VkFence stagingFence{};
     // Keep a single transfer in flight. The worker owns these handles until
     // completion. On a failed wait the normal poll / shutdown path takes over.
@@ -413,13 +417,14 @@ class BrushVulkan final : public BrushBackend {
         stagingFence = complete;
         return true;
     }
-    BrushGpuVertex* mapInitialWorld(size_t bytes) override {
+    bool compactWorld() const override { return compactResident; }
+    void* mapInitialWorld(size_t bytes,bool compact) override {
 #if QT_VERSION == QT_VERSION_CHECK(6, 8, 1)
         // The visibility pass also reads these vertices. Avoid reads from
         // write-combined memory on devices without a cached coherent type.
         collectStaging();
         if (!vk || staging || !largeHeap() || !wallPages.empty() || !walls || walls->type()!=QRhiBuffer::Static ||
-            bytes>largeWorldLimit || bytes<=denseBufferLimit || bytes>walls->size() ||
+            bytes>largeWorldLimit || (!compact && bytes<=denseBufferLimit) || bytes>walls->size() ||
             !allocateStaging(bytes,true)) return nullptr;
         void* data{};
         if (vk->vkMapMemory(device,stagingMemory,0,bytes,0,&data)!=VK_SUCCESS) {
@@ -427,7 +432,8 @@ class BrushVulkan final : public BrushBackend {
             return nullptr;
         }
         mappedWorld=data;
-        return static_cast<BrushGpuVertex*>(data);
+        compactBytes=compact ? bytes : 0;
+        return data;
 #else
         Q_UNUSED(bytes);
         return nullptr;
@@ -435,11 +441,11 @@ class BrushVulkan final : public BrushBackend {
     }
     // QRhi retains staging for editable Static buffers. For a giant initial
     // upload use the same fence-retired transfer as bulk texture uploads.
-    bool stageWorld(QRhiCommandBuffer* cb, std::span<const BrushGpuVertex> geometry) {
+    bool stageWorld(QRhiCommandBuffer* cb, std::span<const std::byte> geometry) {
 #if QT_VERSION == QT_VERSION_CHECK(6, 8, 1)
         const bool packed=mappedWorld && mappedWorld==geometry.data();
         if (!vk || (staging && !packed) || !largeHeap() || !walls || walls->type()!=QRhiBuffer::Static ||
-            geometry.size_bytes()<=denseBufferLimit || geometry.size_bytes()>largeWorldLimit) return false;
+            (!packed && geometry.size_bytes()<=denseBufferLimit) || geometry.size_bytes()>largeWorldLimit) return false;
         auto* buffer = static_cast<QVkBuffer*>(walls.get());
         const auto size = geometry.size_bytes();
         if (!buffer->buffers[0] || size>buffer->size()) return false;
@@ -730,7 +736,7 @@ class BrushVulkan final : public BrushBackend {
             binding.reset();
         return binding.get();
     }
-    enum class Input { Vertices, Models, Sprites, WireMask, WorldFill };
+    enum class Input { Vertices, Models, Sprites, WireMask, WorldFill, Compact };
     bool pipeline(Resource<QRhiGraphicsPipeline>& result, bool cull, QRhiRenderPassDescriptor* descriptor,
                   bool singleColor = false, bool blend = false, bool lines = false, Input input = Input::Vertices) {
         if (!layoutBinding) {
@@ -750,6 +756,14 @@ class BrushVulkan final : public BrushBackend {
                               {0, 2, A::Float2, offsetof(BrushGpuVertex, s)},
                               {0, 3, A::Float4, offsetof(BrushGpuVertex, r)},
                               {0, 4, A::Float4, offsetof(BrushGpuVertex, planeX)}};
+        if (input==Input::Compact) {
+            layout.setBindings({{sizeof(CompactWorldVertex)}});
+            if (!compactShader.isValid()) compactShader=loadShader(":/shaders/brush_compact.vert.qsb");
+            if (!compactShader.isValid()) return false;
+            attributes[2]=A(0,2,A::Float,offsetof(CompactWorldVertex,t));
+            attributes[3]=A(0,3,A::UNormByte4,offsetof(CompactWorldVertex,slot));
+            attributes[4]=A(0,4,A::Float2,offsetof(CompactWorldVertex,texelU));
+        }
         if (perInstance) {
             layout.setBindings({{sizeof(BrushGpuVertex)},{sizeof(Instance),QRhiVertexInputBinding::PerInstance}});
             for (int i=0; i<6; ++i) attributes.emplace_back(1,5+i,A::Float4,16*i);
@@ -765,7 +779,8 @@ class BrushVulkan final : public BrushBackend {
         }
         layout.setAttributes(attributes.begin(),attributes.end());
         result->setVertexInputLayout(layout);
-        const auto& vertex = colorLines ? wireVertex : (perInstance ? instanceShader : vertexShader);
+        const auto& vertex = input==Input::Compact ? compactShader :
+                             colorLines ? wireVertex : (perInstance ? instanceShader : vertexShader);
         result->setShaderStages({{QRhiShaderStage::Vertex, vertex},
                                  {QRhiShaderStage::Fragment, colorLines ? wireFragment : (singleColor ? displayShader : fragmentShader)}});
         if (lines) result->setTopology(QRhiGraphicsPipeline::Lines);
@@ -891,7 +906,7 @@ class BrushVulkan final : public BrushBackend {
         return true;
     }
     bool resize(QSize size) {
-        if (target && twoSided && frontOnly && target->pixelSize() == size)
+        if (target && twoSided && target->pixelSize() == size)
             return true;
         releaseTransfer();
         presenter.resize();
@@ -899,14 +914,12 @@ class BrushVulkan final : public BrushBackend {
         display.blend.reset();
         display.sprites.reset();
         display.instanced.reset();
-        instanced.reset();
         display.wire.reset();
         display.wireMask.reset();
         display.wireFill.reset();
-        flatBlend.reset();
-        flatSprites.reset();
-        wire.reset();
         display.frontOnly.reset();
+        display.compactFront.reset();
+        display.compactTerrain.reset();
         display.twoSided.reset();
         display.target.reset();
         display.pass.reset();
@@ -919,10 +932,9 @@ class BrushVulkan final : public BrushBackend {
             overlayPass.reset();
             previousColor.reset();
         }
-        twoSided.reset();
-        frontOnly.reset();
+        // Offscreen attachment formats, samples and subpass layout never
+        // depend on size. Retain this device's pass and its pipelines.
         target.reset();
-        pass.reset();
         auto attachment = [&](Resource<QRhiTexture>& tex, QRhiTexture::Format format) {
             tex.reset(rhi->newTexture(format, size, 1,
                                       QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
@@ -935,9 +947,13 @@ class BrushVulkan final : public BrushBackend {
         desc.setColorAttachments({color.get(), ids.get(), reciprocalDepth.get()});
         desc.setDepthTexture(depth.get());
         target.reset(rhi->newTextureRenderTarget(desc));
-        pass.reset(target->newCompatibleRenderPassDescriptor());
+        if (!pass) pass.reset(target->newCompatibleRenderPassDescriptor());
         target->setRenderPassDescriptor(pass.get());
-        return createDepthTarget(target.get()) && pipeline(twoSided, false, pass.get()) && pipeline(frontOnly, true, pass.get());
+        if (!createDepthTarget(target.get())) {
+            target.reset();
+            return false;
+        }
+        return twoSided || pipeline(twoSided,false,pass.get());
     }
     bool vertexBuffer(Resource<QRhiBuffer>& buf, size_t bytes, QRhiBuffer::Type type = QRhiBuffer::Dynamic,
                       size_t extra = 0) {
@@ -993,7 +1009,16 @@ class BrushVulkan final : public BrushBackend {
         if (!reuse || !walls) wallPages.clear();
         return vertexBuffer(walls,bytes,QRhiBuffer::Static);
     }
+    bool rotateBspWorld() override {
+        // Only small non-indexed BSP worlds on a roomy device qualify.
+        // Check capacity, not just the live range of an oversized buffer.
+        if (!largeHeap() || !otherWalls || otherIndices || otherWalls->size()>(8u<<20)) return false;
+        otherWalls.swap(olderBspWalls);
+        otherPages.swap(olderBspPages);
+        return true;
+    }
     bool exchangeWorld(bool outgoingWire) override {
+        if (compactResident) return false;
         if (!largeHeap() || !walls || walls->type()!=QRhiBuffer::Static) return false;
         if (outgoingWire && (!wallIndices || wallIndices->type()!=QRhiBuffer::Static)) return false;
         const qint64 bytes = qint64(walls->size()) + (wallIndices ? wallIndices->size() : 0);
@@ -1004,11 +1029,14 @@ class BrushVulkan final : public BrushBackend {
         return true;
     }
     void dropOtherWorld() override {
+        olderBspWalls.reset();
+        olderBspPages.clear();
         otherWalls.reset();
         otherIndices.reset();
         otherPages.clear();
     }
     void discardGeometry() override {
+        compactResident=false;
         if (mappedWorld) releaseStaging();
         guideBuffer.reset();
         wireFill.reset();
@@ -1253,7 +1281,7 @@ class BrushVulkan final : public BrushBackend {
             !wallIndices || !walls || models.worldPatchFirst<0 ||
             size_t(models.indexPatchFirst)*sizeof(quint32)+wallBytes>size_t(wallIndices->size()) ||
             size_t(models.worldPatchFirst)*sizeof(BrushGpuVertex)+geometry.size_bytes()>size_t(walls->size()))) return false;
-        const auto terrainBytes = quint32(models.terrainUpload.size()*sizeof(BrushGpuVertex));
+        const auto terrainBytes = quint32(models.terrainUpload.size()*sizeof(CompactWorldVertex));
         if (models.liveTerrain && (!vertexBuffer(terrain,terrainBytes,QRhiBuffer::Static) || !terrain))
             return false;
         if (!models.wire && mode == WalkGpu::BrushPass::Upload) wallIndices.reset();
@@ -1325,7 +1353,34 @@ class BrushVulkan final : public BrushBackend {
         }
         const size_t modelBytes = spriteBase * sizeof(BrushGpuVertex);
         size_t retained = actors && modelBytes <= size_t(actors->size()) ? models.uploadedVertices : 0;
+        if (models.trimActors && actors && actors->size()>=(8u<<20) && modelBytes<=actors->size()/4) {
+            // Install a smaller buffer only if allocation succeeds. The new
+            // buffer needs a full upload, even for an unchanged resident pose.
+            Resource<QRhiBuffer> smaller;
+            if (vertexBuffer(smaller,modelBytes,QRhiBuffer::Dynamic,64*1024)) {
+                actors=std::move(smaller);
+                markersSubmitted=false;
+                retained=0;
+            }
+        }
         auto& brushBuffer = mode == WalkGpu::BrushPass::StreamSelection ? selectionWalls : walls;
+        auto worldData=std::as_bytes(geometry);
+        if (mode==WalkGpu::BrushPass::Upload) {
+            compactResident=mappedWorld && compactBytes;
+            if (compactResident) {
+                if (!geometry.empty() || models.wire) return false;
+                worldData={static_cast<const std::byte*>(mappedWorld),compactBytes};
+            }
+        } else if (mode==WalkGpu::BrushPass::Stream) compactResident=false;
+        const bool compact=compactResident && mode!=WalkGpu::BrushPass::StreamSelection;
+        std::vector<CompactWorldVertex> patch;
+        if (compact && mode==WalkGpu::BrushPass::Reuse && models.worldPatchFirst>=0 && !geometry.empty()) {
+            if (!walls || (size_t(models.worldPatchFirst)+geometry.size())*sizeof(CompactWorldVertex)>walls->size())
+                return false;
+            patch.reserve(geometry.size());
+            for (const auto& vertex : geometry) patch.push_back(CompactWorldVertex::patch(vertex));
+            worldData=std::as_bytes(std::span(patch));
+        }
         const bool stationary = mode == WalkGpu::BrushPass::Upload || mode == WalkGpu::BrushPass::Reuse;
         if (mode == WalkGpu::BrushPass::Stream || models.wire) wallPages.clear();
         // Visible markers follow the resident poses in every view, including F5.
@@ -1335,7 +1390,15 @@ class BrushVulkan final : public BrushBackend {
         // headroom for streamed walls only. Upload just the visible vertices.
         const size_t wallSpace = mode == WalkGpu::BrushPass::Stream
             ? std::min<size_t>(geometry.size_bytes()/4,1024*1024) : 0;
-        const auto wallCapacity = geometry.size_bytes()+(reserveWire ? ModelGpuFrame::wireSpareVertices*sizeof(BrushGpuVertex) : 0);
+        const auto wallCapacity = worldData.size_bytes()+(reserveWire ? ModelGpuFrame::wireSpareVertices*sizeof(BrushGpuVertex) : 0);
+        if (models.trimStream && mode==WalkGpu::BrushPass::Stream && walls &&
+            walls->type()==QRhiBuffer::Dynamic && walls->size()>=(8u<<20) && wallCapacity<=walls->size()/4) {
+            // A stream rewrites every visible vertex. Keep the old allocation
+            // if the driver cannot reserve a smaller replacement.
+            Resource<QRhiBuffer> smaller;
+            if (vertexBuffer(smaller,wallCapacity,QRhiBuffer::Dynamic,wallSpace))
+                walls=std::move(smaller);
+        }
         if (!vertexBuffer(brushBuffer, wallCapacity, stationary ? QRhiBuffer::Static : QRhiBuffer::Dynamic, wallSpace) ||
             !vertexBuffer(actors, modelBytes, QRhiBuffer::Dynamic, markerSpace))
             return false;
@@ -1344,9 +1407,26 @@ class BrushVulkan final : public BrushBackend {
             !ensureUniformPages(firstModelSlot + quint32(modelSlots)))
             return false;
         static const bool tracePresent = qEnvironmentVariableIsSet("GAMS_PRESENT_TRACE");
+        const bool tryDisplay=colorOnly && !pointIds && presenter.available() &&
+            (models.wire ? displayReadback : ensureDisplayTarget());
+        if (camera.worldSpace && !models.wire && !compact && !frontOnly &&
+            !pipeline(frontOnly,true,pass.get())) return false;
+        if (models.liveTerrain) {
+            // The eye-facing test is already done in submitTerrain. Preserve
+            // double-sided rasterization even for unusual face winding.
+            if (!compactTerrain && !pipeline(compactTerrain,false,pass.get(),false,false,false,Input::Compact))
+                return false;
+            if ((tryDisplay || displayReadback) && !display.compactTerrain &&
+                !pipeline(display.compactTerrain,false,display.pass.get(),true,false,false,Input::Compact))
+                return false;
+        }
+        if (compact) {
+            if (!compactFront && !pipeline(compactFront,true,pass.get(),false,false,false,Input::Compact)) return false;
+            if ((tryDisplay || displayReadback) && !display.compactFront &&
+                !pipeline(display.compactFront,true,display.pass.get(),true,false,false,Input::Compact)) return false;
+        }
         const auto beforeAcquire = tracePresent ? clock.nsecsElapsed() : 0;
-        QRhiCommandBuffer* cb = colorOnly && !pointIds && presenter.available() &&
-            (models.wire ? displayReadback : ensureDisplayTarget())
+        QRhiCommandBuffer* cb = tryDisplay
             ? presenter.begin(rhi.get(), instance.get(), color.get(), clamped.get(), presentVertex,
                               presenter.hasGuides() ? guideFragment : presentFragment)
             : nullptr;
@@ -1400,7 +1480,7 @@ class BrushVulkan final : public BrushBackend {
             }
             cb->endExternal();
         }
-        frame.geometryBytes = mode == WalkGpu::BrushPass::Reuse ? 0 : geometry.size_bytes();
+        frame.geometryBytes = mode == WalkGpu::BrushPass::Reuse ? 0 : worldData.size_bytes();
         frame.modelBytes = modelBytes + spriteBytes - retained * sizeof(BrushGpuVertex);
         frame.bufferBytes = (brushBuffer ? brushBuffer->size() : 0) + (actors ? actors->size() : 0);
         if (spriteStream) frame.bufferBytes += spriteStream->size();
@@ -1413,7 +1493,7 @@ class BrushVulkan final : public BrushBackend {
 #endif
         const auto prepared = measureTransfers ? clock.nsecsElapsed() : 0;
         const bool worldStaged = mode==WalkGpu::BrushPass::Upload && !models.wire &&
-                                 wallPages.empty() && stageWorld(cb,geometry);
+                                 wallPages.empty() && stageWorld(cb,worldData);
         const bool staged = worldStaged || stageImages(cb,!present);
         auto* upload = rhi->nextResourceUpdateBatch();
         for (auto* tex : pendingTextureUploads) {
@@ -1507,15 +1587,19 @@ class BrushVulkan final : public BrushBackend {
         }
         constexpr quint32 pageBytes = 256*1024;
         if (mode == WalkGpu::BrushPass::Reuse && models.worldPatchFirst >= 0 && !geometry.empty()) {
-            const auto start = quint32(models.worldPatchFirst*sizeof(BrushGpuVertex));
-            const auto bytes = quint32(geometry.size_bytes());
-            upload->uploadStaticBuffer(brushBuffer.get(),start,bytes,geometry.data());
+            const auto start = quint32(models.worldPatchFirst*(compact ? sizeof(CompactWorldVertex) : sizeof(BrushGpuVertex)));
+            const auto bytes = quint32(worldData.size_bytes());
+            upload->uploadStaticBuffer(brushBuffer.get(),start,bytes,worldData.data());
             frame.geometryBytes = bytes+(models.indexPatchFirst>=0 ? wallBytes : 0);
             // The next full upload must not compare against a pre-edit digest.
             for (auto i=start/pageBytes; i<wallPages.size() && i<=(start+bytes-1)/pageBytes; ++i)
                 wallPages[i].clear();
         } else if (worldStaged) {
-            if (tracePresent) qInfo("world transient transfer bytes=%zu",geometry.size_bytes());
+            if (tracePresent) qInfo("world transient transfer bytes=%zu",worldData.size_bytes());
+        } else if (compact && mode==WalkGpu::BrushPass::Upload) {
+            // Native command buffer unavailable. The compact source remains
+            // mapped until QRhi has copied it into the resource update batch.
+            upload->uploadStaticBuffer(brushBuffer.get(),0,quint32(worldData.size_bytes()),worldData.data());
         } else if (mode == WalkGpu::BrushPass::Upload && !geometry.empty()) {
             const auto bytes = quint32(geometry.size_bytes());
             if (models.wire || bytes <= pageBytes) {
@@ -1738,8 +1822,12 @@ class BrushVulkan final : public BrushBackend {
                 if (current != buffer) {
                     current = buffer;
                     if (models.wire) bind(buffer,lines,wallIndices.get());
+                    else if (batch.terrain)
+                        bind(buffer,single ? display.compactTerrain.get() : compactTerrain.get(),wallIndices.get());
+                    else if (compact && buffer==brushBuffer.get())
+                        bind(buffer,single ? display.compactFront.get() : compactFront.get());
                     else bind(buffer, camera.worldSpace ? front : both,
-                              walkFans && !batch.streamed && (!models.liveTerrain || batch.terrain) ? wallIndices.get() : nullptr);
+                              walkFans && !batch.streamed && !models.liveTerrain ? wallIndices.get() : nullptr);
                 }
                 if (batch.streamed) {
                     frame.geometryBytes += batch.count * sizeof(BrushGpuVertex);

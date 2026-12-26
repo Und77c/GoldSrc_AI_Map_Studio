@@ -10,6 +10,7 @@
 #include <QThreadPool>
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 
@@ -201,6 +202,17 @@ bool SceneBrush::mesh(const MapDocument& doc, const MapBrush& brush, SceneBrush&
 BrushScene BrushScene::build(const MapDraft& draft, const FgdCatalog* catalog) {
     return build(draft,catalog,nullptr);
 }
+std::optional<BrushMeshCache::View> BrushMeshCache::lookup(int entity,int index) const {
+    if (!geometry.isEmpty()) {
+        const auto owner=owners.constFind(entity);
+        if (owner==owners.cend() || index<0 || index>=owner->count) return {};
+        const auto at=owner->first+index;
+        return View{geometry.at(at),spans.at(at),owner->trigger};
+    }
+    const auto entry=entries.constFind({entity,index});
+    if (entry==entries.cend()) return {};
+    return View{entry->brush,entry->source,entry->trigger};
+}
 static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, BrushMeshCache* cache,
                              QList<SceneBrush> world, const MapDocument* before = nullptr) {
     BrushScene scene;
@@ -278,13 +290,13 @@ static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, B
                 brush.entity = owner.id;
                 brush.index = int(i);
                 if (cache && source.region==MapRegion::Known) {
-                    const auto entry = cache->entries.constFind({owner.id,int(i)});
-                    if (entry!=cache->entries.cend() && entry->trigger==owner.trigger &&
+                    const auto entry = cache->lookup(owner.id,int(i));
+                    if (entry && entry->trigger==owner.trigger &&
                         QByteArrayView(cache->bytes).sliced(entry->source.begin,entry->source.end-entry->source.begin)
                             == draft.document().view(source.span)) {
                         brush = entry->brush;
                         brush.sourceDigest = draft.document().sha256();
-                    } else if (previous && i<previous->size() && entry!=cache->entries.cend()) {
+                    } else if (previous && i<previous->size() && entry && entry->trigger==owner.trigger) {
                         const auto& old = previous->at(i);
                         const auto& faces = source.faces;
                         if (old.span.begin==entry->source.begin && old.span.end==entry->source.end &&
@@ -322,28 +334,50 @@ static BrushScene buildScene(const MapDraft& draft, const FgdCatalog* catalog, B
     const auto remaining = total-prepared;
     if (remaining>=512 && !QThreadPool::globalInstance()->contains(QThread::currentThread())) {
         constexpr std::array<int,8> slices{0,1,2,3,4,5,6,7};
+        // A terrain bank followed by thousands of cheap boxes leaves most
+        // fixed slices idle. Keep writing by original index, but let each
+        // worker take more work. Bound repeated owner scans for entity maps.
+        std::atomic<qsizetype> cursor{prepared};
         QtConcurrent::blockingMap(slices.begin(),slices.end(),[&](int i) {
-            build(prepared+remaining*i/8,prepared+remaining*(i+1)/8);
+            if (remaining<16384 || owners.size()>128) {
+                build(prepared+remaining*i/8,prepared+remaining*(i+1)/8);
+                return;
+            }
+            constexpr qsizetype batch=1024;
+            for (;;) {
+                const auto begin=cursor.fetch_add(batch,std::memory_order_relaxed);
+                if (begin>=total) break;
+                build(begin,std::min(begin+batch,total));
+            }
         });
     } else build(prepared,total);
     if (cache) {
         next.bytes = draft.document().originalBytes();
-        next.entries.reserve(total);
+        const bool dense=total>=1024 && !prepared &&
+            std::none_of(scene.brushes.cbegin(),scene.brushes.cend(),[](const auto& b){return b.index<0;});
+        if (dense) next.spans.reserve(total);
+        else next.entries.reserve(total);
+        const bool cold=cache->geometry.isEmpty() && cache->entries.isEmpty();
         for (const auto& owner : std::as_const(owners)) {
             const auto& sources = owner.entity->brushes;
+            if (dense) next.owners.insert(owner.id,{owner.first,sources.size(),owner.trigger});
             for (qsizetype i=0; i<sources.size(); ++i) {
                 const auto& brush = scene.brushes.at(owner.first+i);
                 if (brush.index<0) continue;
-                const auto key = qMakePair(owner.id,brush.index);
-                const auto existing = cache->entries.constFind(key);
-                if (existing!=cache->entries.cend() && brush.faces.isSharedWith(existing->brush.faces)) ++next.reused;
-                next.entries.insert(key,{brush,sources.at(i).span,owner.trigger});
+                if (!cold) {
+                    const auto existing = cache->lookup(owner.id,brush.index);
+                    if (existing && brush.faces.isSharedWith(existing->brush.faces)) ++next.reused;
+                }
+                if (dense) next.spans.append(sources.at(i).span);
+                else next.entries.insert({owner.id,brush.index},{brush,sources.at(i).span,owner.trigger});
             }
         }
+        if (dense) next.geometry=scene.brushes;
         *cache = std::move(next);
     }
     // Compact only after the cache has recorded each original owner/index.
-    scene.omitted = int(scene.brushes.removeIf([](const SceneBrush& b) { return b.index<0; }));
+    if (!cache || cache->geometry.isEmpty())
+        scene.omitted = int(scene.brushes.removeIf([](const SceneBrush& b) { return b.index<0; }));
     if (catalog) scene.refreshTeleportDirections(draft, *catalog);
     return scene;
 }

@@ -68,6 +68,7 @@ struct EditorCamera {
     // One opaque world-space primitive, valid only for the current GPU draw.
     const SceneBrush* previewBrush{};
     bool cacheDenseWorld{}; // Preload large MAP geometry before the first marquee.
+    bool patchOnly{}; // Live group move: reuse compatible resident geometry or stream this frame.
     QVector3D forward() const;
     QVector3D right() const;
 };
@@ -82,7 +83,7 @@ struct MapSurfaceHit {
 };
 std::optional<MapSurfaceHit> pickMapSurface(const BrushScene& scene, EditorCamera camera, QSize viewport,
                                         QPoint pixel, const QHash<QString, QImage>& textures,
-                                        int hiddenGroups, RenderStyle style);
+                                        int hiddenGroups, RenderStyle style, const BrushPickIndex* index = nullptr);
 int pickMapPoint(const BrushScene&, EditorCamera, QSize viewport, QPoint pixel, const QHash<QString, QImage>&,
                  int hiddenGroups, RenderStyle, const BrushKeys& moved = {}, QVector3D offset = {},
                  const BrushPickIndex* index = nullptr);

@@ -6,11 +6,15 @@
 
 Counter-Strike 提供可选的简体中文版，和原版共用素材目录。选择记录在游戏配置的 FGD 路径中。SDHLT、ZHLT 按类名、字段名、类型和选项值匹配中文版说明，实际工具包决定字段、默认值、位掩码和可选项。工具包独有的扩展使用其原文。
 
+HLTools 的[英文定义](../../resources/fgd-locales/hltools.fgd)和[简体中文定义](../../resources/fgd-locales/hltools.zh-CN.fgd)随程序嵌入。内置游戏的 `info_compile_parameters` 与 `info_texlights` 使用 HLTools 语义，保留原图标和尺寸。继承展开后补充世界、笔刷模型及灯光字段。保留游戏已有字段，只有旧版工具专用的 `zhlt_lightflags` 改用 0、2、10 三种选择。用户自定义类仍按原顺序优先取首个定义。重新加载其他工具组后这些扩展自动退出。
+
 `FgdCatalog::read(path)` 读取用户选择的 FGD 和同目录树中的相对 `@include`。`FgdCatalog::parse(text)` 接受独立的内存文本。导入成功后，使用 `classes()` 枚举类，使用 `field(classname, key)` 查询继承后的字段。两项查找的类名与字段名均按大小写归一化。
 
 `FgdClass::sourceFile` 记录声明该类的文件规范路径。内置资源保留 `:/fgd/` 路径，通过 `@include` 读取的类指向被包含的文件，继承字段不改变子类的来源。直接解析内存文本时此值为空。实体百科据此区分不同模组中的同名类。用 `Fgd.RelativeIncludeCycleAndMalformedInput` 核对。
 
-`FgdField::sourceFile` 在解析字段时记录声明路径，继承时随字段保留。基类和实体类同名时也能分别定位。翻译文件只提供标题和选项文字，不改变来源。内存文本没有文件路径。见 [字段来源专项测试](../../docs/qa/fgd-row-1221.md)。
+`FgdField::sourceFile` 在解析字段时记录声明路径，继承时随字段保留。基类和实体类同名时也能分别定位。翻译文件可提供标题、字段说明和选项文字，不改变来源。内存文本没有文件路径。见 [字段来源专项测试](../../docs/qa/fgd-row-1221.md)。
+
+`FgdField::helpText` 保留字段默认值后的可选说明，例如 `power(integer) : "Power" : 8 : "Use watts."`。省略默认值时，两个冒号之间可以留空。继承保留说明，匹配的翻译没有说明时沿用原文。见 [对象属性参数说明测试](../../docs/qa/field-help-1225.md)。
 
 支持 PointClass、SolidClass、BaseClass、多基类、字段标签/默认值、choices 的值和标签，以及 flags 的位值、标签和默认勾选状态。类头的 `size(宽 深 高)` 表示居中的尺寸，`size(最小坐标, 最大坐标)` 表示相对于实体原点的边界。类头的 `color(R G B)` 接受 0 到 255 的整数。尺寸和颜色都能从基类继承或由子类覆盖。视口方块按对应原点偏移绘制，缺省边界为 −8 到 8，缺省颜色为 RGB(220, 0, 220)。见[实体显示专项](../../docs/qa/entity-visibility.md)。3D 放置工具用这些边界贴合表面。字段类型原样记录，界面提供整数、浮点、坐标、选项和位掩码的提示。未收录的类型可按文本编辑。
 

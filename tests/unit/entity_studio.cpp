@@ -253,13 +253,33 @@ TEST(Fgd, ConcatenationRequiresAnotherValueAndKeepsExplicitEmptyDefaults) {
     EXPECT_TRUE(x->defaultValue && x->defaultValue->isEmpty());
     EXPECT_FALSE(y->defaultValue);
 }
+TEST(Fgd, InheritedFieldKeepsAuthorHelpSeparateFromDefaultsAndOptions) {
+    const auto result = FgdCatalog::parse(R"(
+        @BaseClass = Base [
+            mode(choices) : "Mode" : 0 : "Select " + "a mode." = [0 : "Off" 1 : "On"]
+            note(string) : "Note" : : "Plain <text>"
+        ]
+        @PointClass base(Base) = probe []
+    )");
+    ASSERT_TRUE(result);
+    const auto* mode = result.value().field("probe", "mode");
+    const auto* note = result.value().field("probe", "note");
+    ASSERT_TRUE(mode && note);
+    EXPECT_EQ(mode->helpText, "Select a mode.");
+    EXPECT_EQ(mode->defaultValue, QString("0"));
+    EXPECT_EQ(mode->options.size(), 2);
+    EXPECT_EQ(note->helpText, "Plain <text>");
+    EXPECT_FALSE(note->defaultValue);
+}
 TEST(Fgd, FieldSourceSurvivesSameNamedBaseAndCaptionTranslation) {
     QTemporaryDir dir;
     const auto base = dir.filePath("base.fgd"), game = dir.filePath("game.fgd");
     const auto captions = dir.filePath("captions.fgd");
     ASSERT_TRUE(put(base, "@BaseClass = Light [shared(string)]"));
-    ASSERT_TRUE(put(game, "@include \"base.fgd\"\n@PointClass base(Light) = light [local(string) : \"Original\"]"));
-    ASSERT_TRUE(put(captions, "@PointClass = light [local(string) : \"Caption\"]"));
+    ASSERT_TRUE(put(game, "@include \"base.fgd\"\n@PointClass base(Light) = light ["
+                          "local(string) : \"Original\" : : \"Original help\" extra(integer) : \"Extra\" : 4 : \"Keep me\"]"));
+    ASSERT_TRUE(put(captions, "@PointClass = light [local(string) : \"Caption\" : : \"Translated help\" "
+                              "extra(integer) : \"Other\"]"));
     const auto result = FgdCatalog::readFiles({game}, {{game, captions}});
     ASSERT_TRUE(result);
     const auto* inherited = result.value().field("light", "shared");
@@ -268,6 +288,10 @@ TEST(Fgd, FieldSourceSurvivesSameNamedBaseAndCaptionTranslation) {
     EXPECT_EQ(inherited->sourceFile, QFileInfo(base).canonicalFilePath());
     EXPECT_EQ(local->sourceFile, QFileInfo(game).canonicalFilePath());
     EXPECT_EQ(local->label, "Caption");
+    EXPECT_EQ(local->helpText, "Translated help");
+    const auto* extra = result.value().field("light", "extra");
+    ASSERT_TRUE(extra);
+    EXPECT_EQ(extra->helpText, "Keep me");
     const auto memory = FgdCatalog::parse("@PointClass = test [key(string)]");
     ASSERT_TRUE(memory && memory.value().field("test", "key"));
     EXPECT_TRUE(memory.value().field("test", "key")->sourceFile.isEmpty());

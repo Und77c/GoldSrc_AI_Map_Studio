@@ -33,6 +33,15 @@ int main(int argc, char** argv) {
     const bool unified = executableName == "hltools";
     const auto stage = unified ? app.arguments().value(1) : executableName.startsWith("sdhl")
         ? executableName.mid(4,3) : executableName.section('_', -1);
+    // Optional help transcripts for mixed-tool picker tests. Never read project inputs.
+    if (argc == 1 || (unified && app.arguments().last() == "--help")) {
+        QFile help(QCoreApplication::applicationDirPath() + "/" + (unified ? stage : executableName) + ".mock-help");
+        if (help.open(QIODevice::ReadOnly)) {
+            const auto bytes = help.readAll();
+            fwrite(bytes.constData(), 1, size_t(bytes.size()), stdout);
+            return unified ? 0 : 1;
+        }
+    }
     const bool sdkVis = executableName == "vis";
     if (sdkVis && argc == 1) {
         puts("vis.exe v1.3 (Dec 30 1998)\nusage: vis [-threads #] [-level 0-4] bspfile");
@@ -105,7 +114,8 @@ int main(int argc, char** argv) {
             puts("Invalid argument -threads");
             return 1;
         }
-        if (app.arguments().contains("-full") && QFileInfo::exists("../reject-full")) {
+        if (app.arguments().contains("-full") && (QFileInfo::exists("../reject-full") ||
+            QFileInfo::exists(QCoreApplication::applicationDirPath() + "/reject-full.mock"))) {
             puts("Unknown option -full");
             return 1;
         }

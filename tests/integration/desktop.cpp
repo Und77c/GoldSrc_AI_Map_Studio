@@ -9,9 +9,11 @@
 #include "apps/desktop/history_log.h"
 #include "apps/desktop/compile_options.h"
 #include "apps/desktop/game_fgd_profiles.h"
+#include "apps/desktop/bsp_assets.h"
 #include "apps/desktop/map_editor.h"
 #include "core/map_core/source.h"
 #include "services/compiler/snapshot.h"
+#include "services/compiler/map_diagnostics.h"
 #include "tests/fixtures/synthetic.h"
 #include "tests/fixtures/leaf_ranking.h"
 #include "tests/fixtures/light_styles.h"
@@ -62,7 +64,7 @@ void probeConfiguredTools(Window& window, QString& report) {
         ASSERT_TRUE(d);
         const auto dismiss = qScopeGuard([&] { d->reject(); });
         EXPECT_EQ(d->findChild<QPushButton*>("updateBundledCompilers")->text(), "在线更新编译器…");
-        EXPECT_EQ(d->findChild<QPushButton*>("updateCompiler")->text(), "选择本地编译器…");
+        EXPECT_FALSE(d->findChild<QPushButton*>("updateCompiler"));
         auto* probe = d->findChild<QPushButton*>("probeConfiguredCompilers");
         auto* results = d->findChild<QPlainTextEdit*>("configurationProbeResults");
         ASSERT_TRUE(probe && probe->isVisible() && results);
@@ -144,6 +146,8 @@ TEST(Desktop, ToolsMenuOpensIndependentReusableWindows) {
 }
 TEST(Desktop, CompilerConfigurationProbesPendingSelectionWithoutSaving) {
     Window window;
+    // Old test profiles still resolve their selected family without listing it for new users.
+    window.findChild<QComboBox*>("family")->setCurrentIndex(int(Family::Mock));
     window.show();
     auto* original = window.findChild<QLineEdit*>("toolDir");
     const auto before = original->text();
@@ -153,8 +157,10 @@ TEST(Desktop, CompilerConfigurationProbesPendingSelectionWithoutSaving) {
         ASSERT_TRUE(d);
         const auto dismiss = qScopeGuard([&] { d->reject(); });
         visited = true;
-        d->findChild<QComboBox*>("configurationMainFamily")->setCurrentIndex(int(Family::Mock));
-        d->findChild<QLineEdit*>("configurationToolDirectory")->setText(MOCK_DIR);
+        d->findChild<QPushButton*>("advancedCompilerSettings")->click();
+        for (int i = 0; i < 4; ++i)
+            d->findChild<QLineEdit*>("programPath" + stageNames[i])->setText(MockAdapter().resolveProgram(Stage(i), MOCK_DIR));
+        d->findChild<QPushButton*>("backToMainCompiler")->click();
         auto* probe = d->findChild<QPushButton*>("probeConfiguredCompilers");
         auto* results = d->findChild<QPlainTextEdit*>("configurationProbeResults");
         ASSERT_TRUE(probe && probe->isVisible() && results);
@@ -164,7 +170,7 @@ TEST(Desktop, CompilerConfigurationProbesPendingSelectionWithoutSaving) {
         for (auto name : {"gams_mock_csg", "gams_mock_bsp", "gams_mock_vis", "gams_mock_rad"})
             EXPECT_TRUE(results->toPlainText().contains(name)) << results->toPlainText().toStdString();
         probe->click();
-        d->findChild<QLineEdit*>("configurationToolDirectory")->clear();
+        d->findChild<QLineEdit*>("programPathCSG")->clear();
         ASSERT_TRUE(wait(window));
         EXPECT_FALSE(results->toPlainText().contains("gams_mock_csg"));
         EXPECT_TRUE(results->toPlainText().contains("重新检测"));
@@ -382,7 +388,7 @@ TEST(Desktop, BundledGameDefinitionsLoadOnStartupAndSwitch) {
     auto* restored = static_cast<EntityStudio*>(reopened.findChild<QWidget*>("mapStudio"));
     const auto gameFgds = bundledGameFgds("Half-Life");
     EXPECT_EQ(restored->gameFgdPaths(), gameFgds);
-    EXPECT_EQ(restored->fgdPaths(), gameFgds + compilerResources(Family::ZHLT, {}).fgds);
+    EXPECT_EQ(restored->fgdPaths(), gameFgds + compilerResources(automaticCompiler(), {}).fgds);
 }
 
 TEST(Desktop, RetiredBuiltInProfileDoesNotHideLocalFilesOrReturnAfterSeeding) {
@@ -583,16 +589,14 @@ TEST(Desktop, SwitchProfileLoadsItsToolsAndOnlyCommitsOnApply) {
             ASSERT_TRUE(dialog);
             const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
             auto* profile = dialog->findChild<QComboBox*>("gameProfiles");
-            auto* path = dialog->findChild<QLineEdit*>("configurationToolDirectory");
             auto* buttons = dialog->findChild<QDialogButtonBox*>();
-            ASSERT_TRUE(profile && path && buttons);
+            ASSERT_TRUE(profile && buttons);
             profile->setCurrentText("Secondary");
-            EXPECT_EQ(path->text(),"secondary-tools");
             EXPECT_EQ(dialog->findChild<QLineEdit*>("programPathCSG")->text(), "secondary-csg.exe");
             EXPECT_EQ(w.findChild<QLineEdit*>("toolDir")->text(),originalDir);
-            EXPECT_EQ(dialog->findChild<QComboBox*>("configurationMainFamily")->currentData(), "ZHLT");
-            for (const auto& stage : stageNames)
-                EXPECT_EQ(dialog->findChild<QComboBox*>("configurationFamily" + stage)->currentData(), "inherit");
+            EXPECT_TRUE(dialog->findChild<QLabel*>("compilerSelectionSummary")->text().contains("ZHLT"));
+            for (const auto& stage : {"BSP","VIS","RAD"})
+                EXPECT_TRUE(dialog->findChild<QLineEdit*>("programPath" + QString(stage))->text().isEmpty());
             buttons->button(apply ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
         });
         w.findChild<QAction*>("configureStudio")->trigger();
@@ -603,14 +607,22 @@ TEST(Desktop, SwitchProfileLoadsItsToolsAndOnlyCommitsOnApply) {
     EXPECT_EQ(prefs.value("editor/game/profile").toString(),"Secondary");
     EXPECT_FALSE(prefs.value("editor/game/enabled").toBool());
     EXPECT_EQ(w.findChild<QLineEdit*>("toolDir")->text(),"secondary-tools");
+    EXPECT_EQ(w.findChild<QComboBox*>("family")->currentData(), "ZHLT");
+    for (const auto& stage : stageNames)
+        EXPECT_EQ(w.findChild<QComboBox*>(stage + "Family")->currentData(), "inherit");
 }
 TEST(Desktop, LocalCompilerUpdateValidatesAllStagesAndCommitsOnApply) {
-    QTemporaryDir incomplete;
-    ASSERT_TRUE(incomplete.isValid());
+    QTemporaryDir complete, incomplete;
+    ASSERT_TRUE(complete.isValid() && incomplete.isValid());
     MockAdapter mock;
-    for (auto stage : {Stage::CSG, Stage::BSP, Stage::VIS}) {
-        const auto filename = mock.candidates(stage).first();
-        ASSERT_TRUE(QFile::copy(QDir(MOCK_DIR).filePath(filename), incomplete.filePath(filename)));
+    for (auto* dir : {&complete, &incomplete}) {
+        for (const auto& stage : stageNames) {
+            if (dir == &incomplete && stage == "RAD") continue;
+            const auto name = "hl" + stage.toLower();
+            ASSERT_TRUE(QFile::copy(QDir(MOCK_DIR).filePath(mock.candidates(Stage::CSG).first()),
+                                    dir->filePath(name + ".exe")));
+            ASSERT_TRUE(writeFile(dir->filePath(name + ".mock-help"), name.toUtf8() + " v3.4 Final\nusage: mapfile\n"));
+        }
     }
     QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
     prefs.setValue("toolDir", "previous-tools");
@@ -624,53 +636,28 @@ TEST(Desktop, LocalCompilerUpdateValidatesAllStagesAndCommitsOnApply) {
             auto* settings = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             ASSERT_TRUE(settings);
             const auto close = qScopeGuard([&] { settings->reject(); });
-            auto* update = settings->findChild<QPushButton*>("updateCompiler");
-            ASSERT_TRUE(update);
-            auto probe = [&](bool accept) {
-                QTimer::singleShot(0, settings, [&, accept] {
-                    auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
-                    ASSERT_TRUE(dialog && dialog != settings);
-                    const auto dismiss = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
-                    auto* directory = dialog->findChild<QLineEdit*>();
-                    auto* family = dialog->findChild<QComboBox*>();
-                    auto* check = dialog->findChild<QPushButton*>("probeCompilerUpdate");
-                    auto* buttons = dialog->findChild<QDialogButtonBox*>();
-                    auto* report = dialog->findChild<QPlainTextEdit*>();
-                    ASSERT_TRUE(directory && family && check && buttons && report);
-                    auto* use = buttons->button(QDialogButtonBox::Ok);
-                    EXPECT_FALSE(use->isEnabled());
-                    family->setCurrentIndex(int(Family::Mock));
-                    directory->setText(MOCK_DIR);
-                    check->click();
-                    ASSERT_TRUE(QTest::qWaitFor([&] { return check->isEnabled(); }, 15000));
-                    ASSERT_TRUE(use->isEnabled()) << report->toPlainText().toStdString();
-                    for (const auto& stage : stageNames)
-                        EXPECT_TRUE(report->toPlainText().contains("GAMS-MOCK " + stage.toLower() + " v1.0"));
-                    if (accept) {
-                        use->click();
-                    } else {
-                        directory->setText(incomplete.path());
-                        EXPECT_FALSE(use->isEnabled());
-                        check->click();
-                        ASSERT_TRUE(QTest::qWaitFor([&] { return check->isEnabled(); }, 15000));
-                        EXPECT_TRUE(report->toPlainText().contains("RAD"));
-                        EXPECT_FALSE(use->isEnabled());
-                    }
-                });
-                update->click();
+            EXPECT_FALSE(settings->findChild<QPushButton*>("updateCompiler"));
+            settings->findChild<QPushButton*>("advancedCompilerSettings")->click();
+            auto* check = settings->findChild<QPushButton*>("probeConfiguredCompilers");
+            auto* report = settings->findChild<QPlainTextEdit*>("configurationProbeResults");
+            ASSERT_TRUE(check && report);
+            EXPECT_EQ(settings->findChild<QLineEdit*>("programPathCSG")->text(), "previous-csg.exe");
+            auto fill = [&](const QTemporaryDir& path) {
+                for (const auto& stage : stageNames)
+                    settings->findChild<QLineEdit*>("programPath" + stage)->setText(path.filePath("hl" + stage.toLower() + ".exe"));
+                settings->findChild<QPushButton*>("backToMainCompiler")->click();
+                check->click();
+                ASSERT_TRUE(wait(window));
             };
             if (!save) {
-                probe(false);
-                EXPECT_EQ(settings->findChild<QLineEdit*>("configurationToolDirectory")->text(), "previous-tools");
-                EXPECT_EQ(settings->findChild<QLineEdit*>("programPathCSG")->text(), "previous-csg.exe");
+                fill(incomplete);
+                EXPECT_TRUE(report->toPlainText().contains("RAD"));
+                EXPECT_FALSE(report->toPlainText().contains("hlrad v3.4 Final"));
+                settings->findChild<QPushButton*>("advancedCompilerSettings")->click();
             }
-            probe(true);
-            EXPECT_EQ(settings->findChild<QComboBox*>("configurationMainFamily")->currentIndex(), int(Family::Mock));
-            for (const auto& stage : stageNames) {
-                EXPECT_EQ(settings->findChild<QComboBox*>("configurationFamily" + stage)->currentIndex(), 0);
-                EXPECT_TRUE(settings->findChild<QLineEdit*>("configurationDirectory" + stage)->text().isEmpty());
-                EXPECT_TRUE(settings->findChild<QLineEdit*>("programPath" + stage)->text().isEmpty());
-            }
+            fill(complete);
+            for (const auto& stage : stageNames)
+                EXPECT_TRUE(report->toPlainText().contains("hl" + stage.toLower() + " v3.4 Final"));
             settings->findChild<QDialogButtonBox*>()->button(save ? QDialogButtonBox::Apply : QDialogButtonBox::Cancel)->click();
         });
         window.findChild<QAction*>("configureCompiler")->trigger();
@@ -681,10 +668,12 @@ TEST(Desktop, LocalCompilerUpdateValidatesAllStagesAndCommitsOnApply) {
     EXPECT_EQ(prefs.value("editor/compiler/programs").toMap().value("CSG").toString(), "previous-csg.exe");
     visit(true);
     Window reopened;
-    EXPECT_EQ(reopened.findChild<QLineEdit*>("toolDir")->text(), QFileInfo(MOCK_DIR).absoluteFilePath());
-    EXPECT_EQ(reopened.findChild<QComboBox*>("family")->currentIndex(), int(Family::Mock));
-    EXPECT_EQ(reopened.findChild<QComboBox*>("VISFamily")->currentIndex(), 0);
-    EXPECT_TRUE(prefs.value("editor/compiler/programs").toMap().isEmpty());
+    EXPECT_EQ(reopened.findChild<QLineEdit*>("toolDir")->text(), "previous-tools");
+    EXPECT_FALSE(prefs.value("editor/compiler/automatic").toBool());
+    const auto programs = prefs.value("editor/compiler/programs").toMap();
+    ASSERT_EQ(programs.size(), 4);
+    for (const auto& stage : stageNames)
+        EXPECT_EQ(programs.value(stage).toString(), complete.filePath("hl" + stage.toLower() + ".exe"));
 }
 TEST(Desktop, CompilerBrowserFallbackAcceptsOnlyNewCompleteZip) {
     QTemporaryDir temp;
@@ -740,7 +729,13 @@ TEST(Desktop, CompilerBrowserFallbackAcceptsOnlyNewCompleteZip) {
     ASSERT_EQ(incoming.write(data.mid(64)), data.size() - 64);
     incoming.close();
     ASSERT_TRUE(QTest::qWaitFor([&] { return open->isHidden(); }, 20000));
-    EXPECT_FALSE(bundledCompilerDirectory(Family::UnifiedHLTools, ToolArchitecture::Auto, temp.path()).isEmpty());
+    // The archive contains our native mock. Auto follows Windows, which can be
+    // 64-bit even when the fixture and the editor under test are both 32-bit.
+    constexpr auto fixtureArch = sizeof(void*) == 8 ? ToolArchitecture::X64 : ToolArchitecture::X86;
+    const auto installed = bundledCompilerDirectory(Family::UnifiedHLTools, fixtureArch, temp.path());
+    ASSERT_FALSE(installed.isEmpty());
+    EXPECT_EQ(bundledCompilerDirectory(Family::UnifiedHLTools, ToolArchitecture::Auto, temp.path()),
+              systemToolArchitecture() == fixtureArch ? installed : QString{});
     EXPECT_TRUE(incoming.exists());
     EXPECT_FALSE(dialog.property("installingCompiler").toBool());
 }
@@ -768,14 +763,17 @@ TEST(Desktop, PublishedCompilerInstallActions) {
     EXPECT_TRUE(updates->findChild<QCheckBox*>()->isChecked());
     updates->close();
 }
-TEST(Desktop, HltoolsX64SelectionSurvivesRestartAndProbesAllStages) {
+TEST(Desktop, HltoolsSelectionSurvivesRestartAndProbesAllStages) {
 #ifndef Q_OS_WIN
-    GTEST_SKIP() << "This test runs a Windows x64 fixture.";
+    GTEST_SKIP() << "This test runs a Windows fixture.";
 #endif
+    // MOCK_DIR contains a program built for the test process, including under WoW64.
+    constexpr auto arch = sizeof(void*) == 8 ? ToolArchitecture::X64 : ToolArchitecture::X86;
+    const QString folder = arch == ToolArchitecture::X64 ? "Win64" : "Win32";
     QTemporaryDir package;
-    ASSERT_TRUE(QDir(package.path()).mkpath("Win64"));
+    ASSERT_TRUE(QDir(package.path()).mkpath(folder));
     const auto name = UnifiedHLToolsAdapter().candidates(Stage::CSG).first();
-    const auto program = package.filePath("Win64/" + name);
+    const auto program = package.filePath(folder + "/" + name);
     ASSERT_TRUE(writeFile(package.filePath(name), "wrong machine"));
     ASSERT_TRUE(QFile::copy(QDir(MOCK_DIR).filePath(MockAdapter().candidates(Stage::CSG).first()), program));
     Window window;
@@ -783,12 +781,11 @@ TEST(Desktop, HltoolsX64SelectionSurvivesRestartAndProbesAllStages) {
         auto* dialog = qobject_cast<QDialog*>(QApplication::activeModalWidget());
         ASSERT_TRUE(dialog);
         const auto dismiss = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
-        dialog->findChild<QComboBox*>("configurationMainFamily")->setCurrentIndex(int(Family::UnifiedHLTools));
-        dialog->findChild<QLineEdit*>("configurationToolDirectory")->setText(package.path());
-        auto* architecture = dialog->findChild<QComboBox*>("compilerArchitecture");
-        ASSERT_TRUE(architecture && !architecture->isHidden());
-        EXPECT_EQ(architecture->findText("x86"), -1);
-        architecture->setCurrentText("x64");
+        dialog->findChild<QPushButton*>("advancedCompilerSettings")->click();
+        EXPECT_FALSE(dialog->findChild<QComboBox*>("compilerArchitecture"));
+        EXPECT_EQ(windowsToolArchitecture(program), arch);
+        for (const auto& stage : stageNames)
+            dialog->findChild<QLineEdit*>("programPath" + stage)->setText(program);
         dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
     });
     window.findChild<QAction*>("configureCompiler")->trigger();
@@ -937,7 +934,7 @@ TEST(Desktop, CompilerResourcesSelectOnlyTheMatchingPair) {
         EXPECT_EQ(files.wads, QStringList{wad});
     }
     EXPECT_EQ(resolve(Family::UnifiedHLTools).wads, QStringList{sdWad});
-    EXPECT_EQ(resolve(Family::UnifiedHLTools).fgds, QStringList{zhlt});
+    EXPECT_EQ(resolve(Family::UnifiedHLTools).fgds, QStringList{":/fgd-locales/hltools.fgd"});
     file("tools/zhlt.wad");
     file("tools/hltools.wad");
     const auto local = file("tools/sdhlt.wad");
@@ -949,6 +946,171 @@ TEST(Desktop, CompilerResourcesSelectOnlyTheMatchingPair) {
     ASSERT_TRUE(QFile::remove(local));
     EXPECT_TRUE(resolve(Family::UnifiedHLTools).wads.isEmpty());
 }
+TEST(Desktop, HLToolsBilingualDefinitionsMatch) {
+    const auto en = FgdCatalog::read(":/fgd-locales/hltools.fgd");
+    const auto zh = FgdCatalog::read(":/fgd-locales/hltools.zh-CN.fgd");
+    ASSERT_TRUE(en && zh);
+    EXPECT_TRUE(en.value().diagnostics().isEmpty());
+    EXPECT_TRUE(zh.value().diagnostics().isEmpty());
+    const auto& classes = en.value().classes();
+    const auto& translated = zh.value().classes();
+    ASSERT_EQ(classes.keys(), translated.keys());
+    int placeable = 0;
+    for (const auto& cls : classes) {
+        SCOPED_TRACE(cls.name.toStdString());
+        const auto& other = translated.constFind(cls.name.toLower()).value();
+        EXPECT_EQ(cls.kind, other.kind);
+        EXPECT_EQ(cls.bases, other.bases);
+        EXPECT_EQ(cls.color, other.color);
+        if (cls.kind != "baseclass") {
+            ++placeable;
+            EXPECT_NE(cls.description, other.description);
+        }
+        ASSERT_EQ(cls.fields.keys(), other.fields.keys());
+        for (const auto& f : cls.fields) {
+            SCOPED_TRACE(f.key.toStdString());
+            const auto& g = other.fields.constFind(f.key.toLower()).value();
+            EXPECT_EQ(f.type, g.type);
+            EXPECT_EQ(f.defaultValue, g.defaultValue);
+            if (!f.label.isEmpty()) EXPECT_NE(f.label, g.label);
+            ASSERT_EQ(f.options.size(), g.options.size());
+            for (int i = 0; i < f.options.size(); ++i) {
+                EXPECT_EQ(f.options[i].value, g.options[i].value);
+                EXPECT_EQ(f.options[i].checked, g.options[i].checked);
+                EXPECT_NE(f.options[i].label, g.options[i].label);
+            }
+        }
+    }
+    EXPECT_EQ(placeable, 18);
+    EXPECT_EQ(classes.value("info_compile_parameters").fields.size(), 107);
+}
+
+TEST(Desktop, HLToolsChineseBspProfileAndMapShareCompilerCaptions) {
+    BspProfile profile;
+    profile.fgds = {csFgdChinese};
+    profile.compilerFgds = compilerResources(Family::UnifiedHLTools, {}).fgds;
+    QTemporaryDir dir;
+    auto assets = BspAssets::load(profile, dir.filePath("synthetic.bsp"), {}, {});
+    const auto* field = assets->catalog.field("info_portal", "neighbor");
+    ASSERT_TRUE(field);
+    EXPECT_EQ(field->label, "源端扩展层数（0–16）");
+}
+
+TEST(Desktop, HLToolsClearedRecipeValueInheritsWhileExplicitZeroSurvives) {
+    Window window;
+    ASSERT_TRUE(window.openProject(QStringLiteral(GAMS_SOURCE_DIR "/tests/fixtures/room/project.gams")));
+    QApplication::processEvents();
+    auto* studio = static_cast<EntityStudio*>(window.findChild<QWidget*>("mapStudio"));
+    auto* editor = static_cast<MapEditor*>(window.findChild<QWidget*>("mapEditor"));
+    ASSERT_TRUE(studio && editor && studio->activeDraft());
+    ASSERT_TRUE(studio->importFgds({csFgdChinese}, compilerResources(Family::UnifiedHLTools, {}).fgds));
+    auto* draft = studio->activeDraft();
+    const auto e = draft->createPoint(draft->revision(), {{"classname", "info_compile_parameters"},
+        {"origin", "0 0 32"}, {"rad_bounce", "3"}, {"rad_minlight", "0"}, {"rad_blur", ""}});
+    ASSERT_TRUE(e);
+    studio->refreshDraft();
+    editor->locateEntity(e.value(), true);
+    ASSERT_EQ(editor->selectedEntity(), e.value());
+    const auto before = draft->document().originalBytes();
+    bool opened = false;
+    QTimer::singleShot(0, &window, [&] {
+        auto* dialog = editor->findChild<QDialog*>("objectProperties");
+        ASSERT_TRUE(dialog);
+        const auto close = qScopeGuard([&] { if (dialog->isVisible()) dialog->reject(); });
+        auto* table = dialog->findChild<QTableWidget*>("mapFields");
+        ASSERT_TRUE(table);
+        auto rows = table->findItems("rad_bounce", Qt::MatchExactly);
+        ASSERT_EQ(rows.size(), 1);
+        table->item(rows.first()->row(), 1)->setText({});
+        opened = true;
+        dialog->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    editor->properties();
+    QApplication::processEvents();
+    ASSERT_TRUE(opened);
+    auto after = draft->document().originalBytes();
+    EXPECT_FALSE(after.contains("\"rad_bounce\""));
+    EXPECT_TRUE(after.contains("\"rad_minlight\" \"0\""));
+    EXPECT_TRUE(after.contains("\"rad_blur\" \"\""));
+    EXPECT_FALSE(after.contains("\"vis_fast\""));
+    EXPECT_NE(after, before);
+}
+
+TEST(Desktop, HLToolsAddsCompilerFieldsWithoutChangingGameOrCustomDefinitions) {
+    const auto files = compilerResources(Family::UnifiedHLTools, {}).fgds;
+    EntityStudio studio;
+    for (const auto& game : {csFgdOriginal, csFgdChinese}) {
+        ASSERT_TRUE(studio.importFgds({game}, files));
+        const auto& c = studio.catalog();
+        const auto* neighbor = c.field("info_portal", "neighbor");
+        ASSERT_TRUE(neighbor);
+        EXPECT_EQ(neighbor->defaultValue, QString("0"));
+        EXPECT_EQ(neighbor->label, game == csFgdChinese ? "源端扩展层数（0–16）" : "Source leaf hops (0–16)");
+        ASSERT_TRUE(c.field("info_portal", "target") && c.field("info_leaf", "targetname"));
+        EXPECT_EQ(c.field("info_portal", "target")->type, "target_destination");
+        EXPECT_EQ(c.field("info_leaf", "targetname")->type, "target_source");
+        EXPECT_FALSE(c.field("info_portal", "reverse"));
+        EXPECT_FALSE(c.field("info_portal", "targetneighbor"));
+        for (auto key : {"csg_cliptype", "bsp_maxnodesize", "bsp_allleaks", "vis_fast", "rad_bounce",
+                         "rad_ao", "rad_lightradius", "rad_softsamples"}) {
+            auto* f = c.field("info_compile_parameters", key);
+            ASSERT_TRUE(f) << key;
+            EXPECT_TRUE(f->defaultValue.value_or(QString{}).isEmpty());
+        }
+        for (auto key : {"csg_onlyents", "vis_maxdistance", "estimate", "verbose"})
+            EXPECT_FALSE(c.field("info_compile_parameters", key));
+        EXPECT_TRUE(c.classes().value("info_compile_parameters").visual);
+        EXPECT_TRUE(c.field("func_door", "zhlt_embedlightmapresolution"));
+        EXPECT_TRUE(c.field("func_door", "speed"));
+        EXPECT_TRUE(c.field("worldspawn", "wadcfgfile"));
+        EXPECT_TRUE(c.field("light_environment", "_diffuse_light2"));
+        EXPECT_TRUE(c.field("light_spot", "_fast"));
+        EXPECT_TRUE(c.field("light_spot", "_radius"));
+        EXPECT_TRUE(c.field("light", "zhlt_stylecoring"));
+        EXPECT_FALSE(c.field("light_environment", "_radius"));
+        ASSERT_TRUE(c.field("func_door", "zhlt_lightflags"));
+        EXPECT_TRUE(c.field("func_door", "zhlt_lightflags")->hint("10").isEmpty());
+        EXPECT_FALSE(c.field("info_leaf", "zhlt_striprad"));
+        EXPECT_FALSE(c.field("light", "zhlt_studioshadow"));
+        ASSERT_TRUE(c.field("light_surface", "_scale"));
+        EXPECT_EQ(c.field("light_surface", "_scale")->defaultValue, QString("1"));
+        ASSERT_TRUE(c.field("info_hullshape", "defaulthulls"));
+        EXPECT_EQ(c.field("info_hullshape", "defaulthulls")->type, "flags");
+        ASSERT_TRUE(studio.importFgds({game}, {}));
+        EXPECT_TRUE(studio.catalog().field("info_compile_parameters", "estimate"));
+        EXPECT_FALSE(studio.catalog().field("func_door", "zhlt_embedlightmapresolution"));
+        EXPECT_FALSE(studio.catalog().classes().contains("info_portal"));
+    }
+    QTemporaryDir dir;
+    const auto custom = dir.filePath("custom.fgd");
+    ASSERT_TRUE(writeFile(custom, "@PointClass = info_compile_parameters [mine(string)]"));
+    ASSERT_TRUE(studio.importFgds({custom, csFgdChinese}, files));
+    EXPECT_TRUE(studio.catalog().field("info_compile_parameters", "mine"));
+    EXPECT_FALSE(studio.catalog().field("info_compile_parameters", "vis_fast"));
+}
+
+TEST(Desktop, HLToolsTextureTablesAcceptTextureNamesButPortalTyposStillWarn) {
+    EntityStudio studio;
+    ASSERT_TRUE(studio.importFgds({csFgdChinese}, compilerResources(Family::UnifiedHLTools, {}).fgds));
+    QByteArray data = R"({"classname" "worldspawn"}
+        {"classname" "info_portal" "target" "to" "neigbor" "1"}
+        {"classname" "info_leaf" "targetname" "to"})";
+    for (auto name : {"info_texlights", "info_minlights", "info_unlittextures", "info_chopscale",
+                      "info_smoothvalue", "info_translucent", "info_angularfade"}) {
+        ASSERT_TRUE(studio.catalog().classes().contains(name)) << name;
+        data += QByteArray("\n{\"classname\" \"") + name + "\" \"GRID\" \"1\"}";
+    }
+    auto map = MapDocument::parse(data);
+    ASSERT_TRUE(map);
+    int warnings = 0;
+    for (const auto& finding : checkMapInput(map.value(), false, studio.catalog())) {
+        if (finding.rule_id != "map.undeclared_entity_field") continue;
+        ++warnings;
+        EXPECT_TRUE(finding.description.contains("neigbor"));
+    }
+    EXPECT_EQ(warnings, 1);
+}
+
 TEST(Desktop, CompilerResourcesFollowApplyActivationAndRestart) {
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
@@ -988,13 +1150,10 @@ TEST(Desktop, CompilerResourcesFollowApplyActivationAndRestart) {
             auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
             ASSERT_TRUE(d);
             const auto close = qScopeGuard([&] { d->reject(); });
-            d->findChild<QComboBox*>("configurationMainFamily")->setCurrentIndex(int(Family::SDHLT));
-            d->findChild<QLineEdit*>("configurationToolDirectory")->setText(fixture.filePath("sd/Win64"));
+            d->findChild<QPushButton*>("advancedCompilerSettings")->click();
+            d->findChild<QLineEdit*>("programPathCSG")->setText(fixture.filePath("sd/Win64/sdHLCSG_x64.exe"));
+            d->findChild<QPushButton*>("backToMainCompiler")->click();
             const auto summary = d->findChild<QLabel*>("configurationCompilerResources")->text();
-            auto* architecture = d->findChild<QComboBox*>("compilerArchitecture");
-            ASSERT_TRUE(architecture);
-            EXPECT_GE(architecture->findText("x64"), 0);
-            architecture->setCurrentText("x64");
             EXPECT_FALSE(summary.contains("zhlt.fgd"));
             EXPECT_TRUE(summary.contains("SDHLT.FGD"));
             EXPECT_FALSE(summary.contains("Zhlt.wad"));
@@ -1005,7 +1164,8 @@ TEST(Desktop, CompilerResourcesFollowApplyActivationAndRestart) {
                 auto* wads = d->findChild<QListWidget*>("loadedMapWads");
                 ASSERT_EQ(wads->count(), 1);
                 EXPECT_EQ(QFileInfo(wads->item(0)->text()), QFileInfo(sdWad));
-                EXPECT_EQ(prefs.value("editor/compiler/architecture").toInt(), int(ToolArchitecture::X64));
+                EXPECT_EQ(prefs.value("editor/compiler/programs").toMap().value("CSG").toString(),
+                          fixture.filePath("sd/Win64/sdHLCSG_x64.exe"));
                 EXPECT_FALSE(studio->catalog().classes().contains("sd_zhlt_shared"));
                 EXPECT_TRUE(studio->catalog().classes().contains("sd_fixture"));
             }
@@ -1127,13 +1287,216 @@ TEST(Desktop, ManagedCompilerActivationPersistsAndPreservesLaterOverrides) {
     EXPECT_EQ(saved.value("tools").toString(), "managed-next");
     EXPECT_EQ(saved.value("visDir").toString(), "my-vis");
 }
+TEST(Desktop, AutomaticCompilerUsesSystemBitnessAndCompleteTools) {
+    EXPECT_EQ(systemToolArchitecture("i386"), ToolArchitecture::X86);
+    EXPECT_EQ(systemToolArchitecture("x86_64"), ToolArchitecture::X64);
+    EXPECT_EQ(systemToolArchitecture("arm64"), ToolArchitecture::X64);
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const auto sd = root.filePath("compiler-toolsets/sdhlt");
+    const auto hl = root.filePath("compiler-toolsets/hltools");
+    ASSERT_TRUE(QDir().mkpath(sd) && QDir().mkpath(hl));
+    // Only a PE header is needed for selection. These fixtures never execute.
+    auto header = [](quint16 machine) {
+        QByteArray bytes(70, 0);
+        bytes.replace(0, 2, "MZ");
+        qToLittleEndian<quint32>(64, bytes.data() + 60);
+        bytes.replace(64, 2, "PE");
+        qToLittleEndian<quint16>(machine, bytes.data() + 68);
+        return bytes;
+    };
+    for (const auto& name : stageNames) {
+        const auto prefix = sd + "/sdhl" + name.toLower();
+        ASSERT_TRUE(writeFile(prefix + ".exe", header(0x14c)));
+        ASSERT_TRUE(writeFile(prefix + "_x64.exe", header(0x8664)));
+    }
+    EXPECT_EQ(automaticCompiler(ToolArchitecture::X64, root.path()), Family::SDHLT);
+    ASSERT_TRUE(writeFile(hl + "/hltools.exe", header(0x8664)));
+    EXPECT_EQ(automaticCompiler(ToolArchitecture::X64, root.path()), Family::UnifiedHLTools);
+    EXPECT_EQ(automaticCompiler(ToolArchitecture::X86, root.path()), Family::SDHLT);
+    for (auto arch : {ToolArchitecture::X64, ToolArchitecture::X86}) {
+        auto tools = adapterFor(automaticCompiler(arch, root.path()));
+        tools->architecture = arch;
+        auto folder = bundledCompilerDirectory(tools->family(), arch, root.path());
+        ASSERT_FALSE(folder.isEmpty());
+        for (int i = 0; i < 4; ++i)
+            EXPECT_EQ(windowsToolArchitecture(tools->resolveProgram(Stage(i), folder)), arch);
+    }
+    ASSERT_TRUE(writeFile(hl + "/hltools.exe", header(0x14c)));
+    EXPECT_EQ(automaticCompiler(ToolArchitecture::X64, root.path()), Family::SDHLT);
+    EXPECT_EQ(bundledToolArchitecture(root.path()), systemToolArchitecture());
+    // Simulate the x86 ZIP without launching any tool.
+    for (const auto& name : stageNames)
+        ASSERT_TRUE(QFile::remove(sd + "/sdhl" + name.toLower() + "_x64.exe"));
+    if (sizeof(void*) == 4) {
+        EXPECT_EQ(bundledToolArchitecture(root.path()), ToolArchitecture::X86);
+        EXPECT_EQ(automaticCompiler(ToolArchitecture::Auto, root.path()), Family::SDHLT);
+        EXPECT_FALSE(bundledCompilerDirectory(Family::SDHLT, ToolArchitecture::Auto, root.path()).isEmpty());
+    }
+    EXPECT_TRUE(bundledCompilerDirectory(Family::SDHLT, ToolArchitecture::X64, root.path()).isEmpty());
+}
+
+TEST(Desktop, BundledProgramsMatchPortableArchitecture) {
+    if (!qEnvironmentVariableIsSet("GAMS_VERIFY_PORTABLE_TOOLS")) GTEST_SKIP();
+    const auto expected = sizeof(void*) == 8 ? ToolArchitecture::X64 : ToolArchitecture::X86;
+    const auto family = automaticCompiler();
+    ASSERT_EQ(family, sizeof(void*) == 8 ? Family::UnifiedHLTools : Family::SDHLT);
+    EXPECT_EQ(bundledToolArchitecture(), expected);
+    const auto adapter = adapterFor(family);
+    for (int i = 0; i < stageNames.size(); ++i)
+        EXPECT_EQ(windowsToolArchitecture(adapter->resolveProgram(Stage(i), {})), expected);
+}
+
+TEST(Desktop, AutomaticCompilerPagesPreserveSettingsUntilExplicitReset) {
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    const auto preferred = automaticCompiler();
+    EXPECT_EQ(profileCompilerFamily("Half-Life", {}), preferred);
+    EXPECT_EQ(profileCompilerFamily("Half-Life", {{"family", "ZHLT"}}), Family::ZHLT);
+    prefs.setValue("family", int(Family::SDHLT)); // Previous default with no custom paths.
+    auto visit = [&](bool customize, bool save) {
+        Window window;
+        QTimer::singleShot(0, &window, [&] {
+            auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+            ASSERT_TRUE(d);
+            const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
+            auto* overview = d->findChild<QWidget*>("compilerOverview");
+            auto* custom = d->findChild<QWidget*>("compilerCustom");
+            auto* summary = d->findChild<QLabel*>("compilerSelectionSummary");
+            EXPECT_FALSE(d->findChild<QTabWidget*>("customCompilerStages"));
+            EXPECT_FALSE(d->findChild<QComboBox*>("configurationMainFamily"));
+            EXPECT_FALSE(d->findChild<QLineEdit*>("configurationToolDirectory"));
+            auto* path = d->findChild<QLineEdit*>("programPathVIS");
+            auto* advanced = d->findChild<QPushButton*>("advancedCompilerSettings");
+            auto* back = d->findChild<QPushButton*>("backToMainCompiler");
+            auto* reset = d->findChild<QPushButton*>("restoreAutomaticCompiler");
+            ASSERT_TRUE(overview && custom && summary && path && advanced && back && reset);
+            EXPECT_FALSE(d->findChild<QPushButton*>("updateCompiler"));
+            EXPECT_TRUE(summary->isVisible() && !path->isVisible());
+            EXPECT_TRUE(overview->isVisible() && !custom->isVisible());
+            const auto size = d->size();
+            auto capture = [&](const QString& file) {
+                const auto evidence = qEnvironmentVariable("GAMS_RUN_MAP_SCREENSHOTS");
+                QApplication::processEvents();
+                if (!evidence.isEmpty() && customize && save)
+                    EXPECT_TRUE(d->grab().save(QDir(evidence).filePath(file)));
+            };
+            capture("automatic.png");
+            if (customize) {
+                EXPECT_EQ(window.findChild<QComboBox*>("family")->currentData(), familyNames[int(preferred)]);
+                EXPECT_TRUE(summary->text().contains("自动"));
+                EXPECT_TRUE(summary->text().contains(systemToolArchitecture() == ToolArchitecture::X64 ? "x64" : "x86"));
+                EXPECT_FALSE(reset->isEnabled());
+            } else {
+                EXPECT_EQ(window.findChild<QComboBox*>("VISFamily")->currentData(), "VHLT");
+                EXPECT_EQ(path->text(), "D:/VHLT/tools/hlvis_x64.exe");
+                ASSERT_TRUE(reset->isEnabled());
+                reset->click();
+                EXPECT_TRUE(path->text().isEmpty());
+                EXPECT_FALSE(reset->isEnabled());
+            }
+            advanced->click();
+            EXPECT_TRUE(!overview->isVisible() && custom->isVisible());
+            EXPECT_TRUE(!summary->isVisible() && !advanced->isVisible() && back->isVisible());
+            EXPECT_FALSE(d->findChild<QPushButton*>("probeConfiguredCompilers")->isVisible());
+            EXPECT_TRUE(custom->findChildren<QComboBox*>().isEmpty());
+            ASSERT_EQ(custom->findChildren<QLineEdit*>().size(), 4);
+            int lastBottom = -1;
+            for (const auto& stage : stageNames) {
+                auto* field = custom->findChild<QLineEdit*>("programPath" + stage);
+                ASSERT_TRUE(field && field->isVisible());
+                EXPECT_TRUE(field->accessibleName().startsWith(stage == "RAD" ? QString("LIGHT") : stage));
+                EXPECT_GT(field->geometry().top(), lastBottom);
+                lastBottom = field->geometry().bottom();
+                if (customize) field->setText("D:/VHLT/tools/hl" + stage.toLower() + "_x64.exe");
+            }
+            ASSERT_EQ(custom->findChildren<QPushButton*>().size(), 5);
+            capture("advanced.png");
+            EXPECT_EQ(size, d->size());
+            back->click();
+            EXPECT_TRUE(summary->isVisible() && !custom->isVisible());
+            if (customize) {
+                EXPECT_TRUE(reset->isEnabled());
+                EXPECT_TRUE(d->findChild<QLabel*>("compilerStageSummary")->text().contains("hlvis_x64.exe"));
+                advanced->click();
+                EXPECT_EQ(path->text(), "D:/VHLT/tools/hlvis_x64.exe");
+                back->click();
+            }
+            d->findChild<QDialogButtonBox*>()->button(save ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+        });
+        window.findChild<QAction*>("configureCompiler")->trigger();
+    };
+    visit(true, false);
+    EXPECT_TRUE(prefs.value("editor/compiler/programs").toMap().isEmpty());
+    visit(true, true);
+    EXPECT_EQ(prefs.value("editor/compiler/VIS/family").toInt(), 1 + int(Family::VHLT));
+    visit(false, false);
+    EXPECT_EQ(prefs.value("editor/compiler/programs").toMap().value("VIS").toString(), "D:/VHLT/tools/hlvis_x64.exe");
+    visit(false, true);
+    EXPECT_TRUE(prefs.value("editor/compiler/automatic").toBool());
+    EXPECT_TRUE(prefs.value("editor/compiler/programs").toMap().isEmpty());
+    EXPECT_EQ(prefs.value("editor/compiler/VIS/family").toInt(), 0);
+}
+
+TEST(Desktop, FourProgramPathsSelectMixedToolsAndReadClassicBanners) {
+    QTemporaryDir root;
+    ASSERT_TRUE(root.isValid());
+    const auto dir = root.filePath("mixed tools");
+    ASSERT_TRUE(QDir().mkpath(dir));
+    const auto mock = MockAdapter().resolveProgram(Stage::CSG, MOCK_DIR);
+    const QStringList names{"sdhlcsg", "hlbsp", "hlvis", "hltools"};
+    const QList<QByteArray> help{
+        "sdHLCSG v1.2.0\nusage: mapfile\n  -brushunion # : overlap\n",
+        "hlbsp v3.4 VL34\nusage: mapfile\n  -maxnodesize # : size\n",
+        "hlvis v3.4 Final\nusage: bspfile\n  -fast : quick\n",
+        "usage\n  hltools rad [options] <map>\n  -gpu    lighting\n"};
+    for (int i = 0; i < names.size(); ++i) {
+        ASSERT_TRUE(QFile::copy(mock, dir + "/" + names[i] + ".exe"));
+        ASSERT_TRUE(writeFile(dir + "/" + (i == 3 ? QString("rad") : names[i]) + ".mock-help", help[i]));
+    }
+    Window w;
+    QTimer::singleShot(0, &w, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
+        d->findChild<QPushButton*>("advancedCompilerSettings")->click();
+        for (int i = 0; i < names.size(); ++i) {
+            auto* field = d->findChild<QLineEdit*>("programPath" + stageNames[i]);
+            ASSERT_TRUE(field && field->isVisible());
+            field->setText('"' + QDir::toNativeSeparators(dir + "/" + names[i] + ".exe") + '"');
+        }
+        d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    w.findChild<QAction*>("configureCompiler")->trigger();
+    Window reopened;
+    const auto programs = reopened.compilerUpdateContext().value("programs").toMap();
+    for (int i = 0; i < names.size(); ++i)
+        EXPECT_EQ(programs.value(stageNames[i]).toString(), dir + "/" + names[i] + ".exe");
+    QTimer::singleShot(0, &reopened, [&] {
+        auto* d = qobject_cast<QDialog*>(QApplication::activeModalWidget());
+        ASSERT_TRUE(d);
+        const auto close = qScopeGuard([&] { d->reject(); });
+        auto* stages = d->findChild<QComboBox*>("compilerParameterStage");
+        auto* options = d->findChild<QComboBox*>("compilerParameterOption");
+        ASSERT_TRUE(stages && options);
+        const QStringList expected{"SDHLT", "VHLT", "ZHLT", "HLTools"};
+        const QStringList flags{"-brushunion", "-maxnodesize", "-fast", "-gpu"};
+        for (int i = 0; i < names.size(); ++i) {
+            stages->setCurrentText(stageNames[i]);
+            ASSERT_TRUE(QTest::qWaitFor([&] { return options->findText(flags[i]) >= 0; }, 15000));
+            EXPECT_TRUE(options->accessibleName().startsWith(expected[i]));
+        }
+    });
+    reopened.findChild<QAction*>("editorBuildOptions")->trigger();
+}
+
 TEST(Desktop, CounterStrikeDefaultsAndAdvancedSingleStageOverrides) {
     QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("editor/compiler/localDirectories", QVariantMap{{"VHLT", "vhlt-tools"}});
     Window w;
     w.show();
     auto* main = w.findChild<QComboBox*>("family");
     ASSERT_TRUE(main);
-    EXPECT_EQ(main->currentData(), "SDHLT");
+    EXPECT_EQ(main->currentData(), familyNames[int(automaticCompiler())]);
     for (const auto& name : stageNames)
         EXPECT_EQ(w.findChild<QComboBox*>(name + "Family")->currentData(), "inherit");
     for (const auto& name : stageNames) {
@@ -1142,26 +1505,20 @@ TEST(Desktop, CounterStrikeDefaultsAndAdvancedSingleStageOverrides) {
             ASSERT_TRUE(d);
             const auto close = qScopeGuard([&] { if (d->isVisible()) d->reject(); });
             auto* toggle = d->findChild<QPushButton*>("advancedCompilerSettings");
-            auto* choice = d->findChild<QComboBox*>("configurationFamily" + name);
-            auto* directory = d->findChild<QLineEdit*>("configurationDirectory" + name);
-            ASSERT_TRUE(toggle && choice && directory);
-            EXPECT_TRUE(d->findChild<QComboBox*>("configurationMainFamily")->isVisible());
-            EXPECT_FALSE(choice->isVisible());
-            EXPECT_FALSE(d->findChild<QLineEdit*>("programPath" + name)->isVisible());
+            auto* program = d->findChild<QLineEdit*>("programPath" + name);
+            ASSERT_TRUE(toggle && program);
+            EXPECT_FALSE(program->isVisible());
             toggle->click();
-            EXPECT_TRUE(choice->isVisible());
-            EXPECT_FALSE(directory->isEnabled());
-            choice->setCurrentIndex(choice->findData("VHLT"));
-            directory->setText("vhlt-tools");
-            EXPECT_TRUE(directory->isEnabled());
+            EXPECT_TRUE(program->isVisible());
+            program->setText("D:/VHLT/tools/hl" + name.toLower() + "_x64.exe");
             d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Apply)->click();
             for (const auto& stage : stageNames)
                 EXPECT_EQ(w.findChild<QComboBox*>(stage + "Family")->currentData(), stage == name ? "VHLT" : "inherit");
-            choice->setCurrentIndex(0);
+            program->clear();
             d->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
         });
         w.findChild<QAction*>("configureCompiler")->trigger();
-        EXPECT_EQ(main->currentData(), "SDHLT");
+        EXPECT_EQ(main->currentData(), familyNames[int(automaticCompiler())]);
         EXPECT_EQ(w.findChild<QComboBox*>(name + "Family")->currentData(), "inherit");
     }
     // An old profile could have saved the former default without writing a global family index.
@@ -1171,6 +1528,9 @@ TEST(Desktop, CounterStrikeDefaultsAndAdvancedSingleStageOverrides) {
     EXPECT_EQ(reopened.findChild<QComboBox*>("family")->currentData(), "ZHLT");
 }
 TEST(Desktop, ConfigurationPagesAndApplyCancel) {
+    // Isolate the two FGD fixtures from the built-in HLTools entity classes.
+    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
+    prefs.setValue("family", int(Family::Mock));
     QTemporaryDir fixture;
     ASSERT_TRUE(fixture.isValid());
     const auto fgd = fixture.filePath("layout.fgd");
@@ -1192,6 +1552,8 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
     names << "AI 接口";
     groups.append(QStringList{"Google Gemini"});
 #endif
+    names << "快捷键";
+    groups.append(QStringList{});
     auto visit = [&](const char* action, auto inspect) {
         bool visited = false;
         QTimer timer;
@@ -1278,10 +1640,10 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
         }
         d->resize(normalSize);
         auto* edit = d->findChild<QComboBox*>("configGridSize");
-        auto* path = d->findChild<QLineEdit*>("configurationToolDirectory");
+        auto* path = d->findChild<QLineEdit*>("programPathBSP");
         ASSERT_TRUE(edit && path);
         edit->setCurrentText(newGrid);
-        path->setText(MOCK_DIR);
+        path->setText(MockAdapter().resolveProgram(Stage::BSP, MOCK_DIR));
         EXPECT_EQ(grid->currentText(), oldGrid);
         EXPECT_EQ(tools->text(), oldPath);
         buttons->button(QDialogButtonBox::Apply)->click();
@@ -1292,13 +1654,13 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
         buttons->button(QDialogButtonBox::Cancel)->click();
     });
     EXPECT_EQ(grid->currentText(), newGrid);
-    EXPECT_EQ(tools->text(), MOCK_DIR);
+    EXPECT_EQ(tools->text(), oldPath);
     visit("configureCompiler", [&](QDialog* d) {
         EXPECT_EQ(d->findChild<QTabWidget*>("configurationTabs")->currentIndex(), 3);
         EXPECT_EQ(d->findChild<QTabWidget*>("gameConfigurationTabs")->currentIndex(), 3);
-        auto* path = d->findChild<QLineEdit*>("configurationToolDirectory");
-        EXPECT_EQ(path->text(), MOCK_DIR);
-        path->setText(oldPath);
+        auto* path = d->findChild<QLineEdit*>("programPathBSP");
+        EXPECT_EQ(path->text(), MockAdapter().resolveProgram(Stage::BSP, MOCK_DIR));
+        path->clear();
         d->findChild<QComboBox*>("configGridSize")->setCurrentText(oldGrid);
         auto* files = d->findChild<QListWidget*>("configurationFgdFiles");
         files->clear();
@@ -1323,7 +1685,6 @@ TEST(Desktop, ConfigurationPagesAndApplyCancel) {
     EXPECT_EQ(reopened.findChild<QLineEdit*>("toolDir")->text(), oldPath);
     auto* studio = static_cast<EntityStudio*>(reopened.findChild<QWidget*>("mapStudio"));
     EXPECT_TRUE(studio->catalog().classes().contains("layout_fixture"));
-    QSettings prefs(QSettings::defaultFormat(), QSettings::UserScope, "GAMS", "CompilerStudio");
     EXPECT_TRUE(studio->catalog().classes().contains("extra_fixture"));
     EXPECT_EQ(reopened.findChild<QComboBox*>("editorPointClass")->currentText(), "layout_fixture");
     prefs.remove("editor/game/fgds");

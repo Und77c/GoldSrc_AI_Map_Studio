@@ -238,7 +238,8 @@ Result<bool> seed(const BuildRequest& req, const QDir& dest, const BuildSnapshot
             const StageTool tool(adapter, Stage(stage), req.toolDirectory, req.stageBackends, req.programs);
             if (row["extra_arguments"].toArray() != QJsonArray::fromStringList(requested.value()))
                 return Error{"build.seed", stageNames[stage] + " 附加参数与上次编译不一致，请重新运行该阶段。", from.path()};
-            const auto expectedFamily = tool.backend.family();
+            const auto expectedFamily = req.programs.value(Stage(stage)).isEmpty() ? tool.backend.family() :
+                confirmedProgramFamily(Stage(stage), tool.backend.family(), row["version"].toString());
             const auto recordedFamily = row["family"].toString();
             if (recordedFamily != familyNames[int(expectedFamily)] &&
                 !(expectedFamily == Family::ValveSDK && recordedFamily == "HLTools"))
@@ -833,7 +834,7 @@ BuildResult build(const BuildRequest& req, CompilerAdapter& adapter, const LogSi
                 plannedCopies.append(QJsonObject{{"source", stageOutputPath(copy.source)}, {"destination", path}});
             }
             stages.append(QJsonObject{{"stage", stageNames.at(int(s))},
-                                      {"family", familyNames.at(int(backend.family()))},
+                                      {"family", familyNames.at(int(confirmedProgramFamily(s, backend.family(), probe.value().version)))},
                                       {"program", cmd.value().program},
                                       {"program_sha256", programHash.value()},
                                       {"version", probe.value().version},

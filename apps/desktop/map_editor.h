@@ -23,6 +23,7 @@
 #include <functional>
 
 class QMenu;
+class QDialog;
 class QMimeData;
 class QToolBar;
 class QActionGroup;
@@ -145,6 +146,9 @@ class MapEditor final : public QWidget {
     std::function<void()> previewChanged;
     void interruptHeldGestures();
     void undo(bool forward);
+    bool flushPropertyWindow();
+    QDialog* pendingPropertyWindow() const;
+    int propertyEntity() const;
     void erase();
     std::function<void()> properties;
 
@@ -364,6 +368,9 @@ class MapEditor final : public QWidget {
     void finishPath();
     void convertSelection(bool world);
     EditorMaterials* materials;
+    QUuid usageDocument;
+    QString usageDigest;
+    QHash<QString,int> textureCounts;
     QPushButton* materialButton;
     QPushButton* surfacePropertiesButton{};
     QPushButton* materialPreview{};
@@ -418,6 +425,8 @@ class MapEditor final : public QWidget {
                             const QString& error = {}, FaceKey face = {-1,-1,-1});
     void hideEvent(QHideEvent* event) override;
     void refreshEntityGuide(bool rebuild = false);
+    void syncPropertyWindow(bool rebuild = false);
+    bool keepPropertySelection() const;
     struct CurvePreview {
         QMap<QPair<int,int>, QByteArray> sources;
         SelectionCurve geometry;

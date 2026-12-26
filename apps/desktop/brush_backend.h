@@ -75,7 +75,9 @@ class BrushBackend {
     virtual bool reserveWorld(size_t) { return true; }
     // Optional writable transfer storage until render(), the next begin(),
     // or document discard. Only used for the first contiguous upload.
-    virtual BrushGpuVertex* mapInitialWorld(size_t) { return nullptr; }
+    // A compact mapping is submitted by render() with an empty regular span.
+    virtual void* mapInitialWorld(size_t, bool) { return nullptr; }
+    virtual bool compactWorld() const { return false; }
     virtual void discardGeometry() {}
     virtual void profile(bool) {}
     virtual ViewFrameStats stats() const { return {}; }
@@ -96,7 +98,8 @@ class BrushBackend {
     virtual qsizetype lastReadbackBytes() const { return 0; }
     virtual bool updateLightTexture(unsigned, const WalkLightmap&) { return false; }
     virtual unsigned uploadSpriteCell(unsigned, int, const QImage&) { return 0; }
-    // Swap only the two static MAP layouts, never the streamed actor buffers.
+    // Pair each saved CPU layout with its static buffers and page digests.
+    virtual bool rotateBspWorld() { return false; }
     virtual bool exchangeWorld(bool /*outgoingWire*/) { return false; }
     virtual void dropOtherWorld() {}
 };

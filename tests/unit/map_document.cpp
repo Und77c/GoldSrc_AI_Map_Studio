@@ -22,6 +22,102 @@ void expectRoundtrip(const MapDocument& doc, const QByteArray& input) {
 }
 } // namespace
 
+TEST(MapDocument, BoxCornersMatchClippingInEveryPlaneOrder) {
+    auto empty=MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}\n");
+    ASSERT_TRUE(empty);
+    MapDraft draft(empty.value());
+    ASSERT_TRUE(draft.addBox({-21,8,0},{-1,1024,72},"A"));
+    ASSERT_TRUE(draft.addBox({0,-7,-200},{128,0,11},"B"));
+    std::array<int,6> order{0,1,2,3,4,5};
+    do {
+        for (const auto& original : draft.document().entities().first().brushes) {
+            MapBrush brush;
+            for (int i : order) brush.faces.append(original.faces.at(i));
+            QList<BrushPolygon> actual;
+            QVector3D low,high,refLow,refHigh;
+            ASSERT_TRUE(meshBrushPlanes(brush,actual,low,high));
+            // The BSP clipper runs the full plane intersection and snaps
+            // integer grid corners. It never uses the MAP box shortcut.
+            auto reference=actual;
+            ASSERT_TRUE(meshBspCell(reference,refLow,refHigh));
+            ASSERT_EQ(actual.size(),reference.size());
+            EXPECT_EQ(low,refLow);
+            EXPECT_EQ(high,refHigh);
+            for (int i=0;i<6;++i)
+                EXPECT_EQ(actual.at(i).vertices,reference.at(i).vertices);
+        }
+    } while (std::next_permutation(order.begin(),order.end()));
+    auto broken=draft.document().entities().first().brushes.first();
+    broken.faces[0]=broken.faces.at(1);
+    QList<BrushPolygon> faces;
+    QVector3D low,high;
+    EXPECT_FALSE(meshBrushPlanes(broken,faces,low,high));
+}
+
+TEST(MapDocument, LargeFileBrushRunsMatchSerialOffsetsAndDamage) {
+    QTemporaryDir tmp;
+    QFile file(tmp.filePath("run.map"));
+    const QByteArray header="\xef\xbb\xbf{\r\n\"classname\" \"worldspawn\"\r\n";
+    const QByteArray face="( -0 2 3 ) ( 4 5 6 ) ( 7 8 9 ) \"{GRATE\" [ 1 0 0 2.5 ] [ 0 -1 0 0 ] 0 .5 1\r\n";
+    const auto group=QByteArray("{\r\n")+face.repeated(6)+"}\r\n// { comment }\r\n";
+    const auto half=group.repeated(10000);
+    auto check=[&](const QByteArray& bytes) {
+        ASSERT_TRUE(file.open(QIODevice::WriteOnly|QIODevice::Truncate));
+        ASSERT_EQ(file.write(bytes),bytes.size());
+        file.close();
+        const auto read=MapDocument::read(file.fileName());
+        const auto parsed=MapDocument::parse(bytes);
+        ASSERT_EQ(bool(read),bool(parsed));
+        if (!read) {
+            EXPECT_EQ(read.error().code,parsed.error().code);
+            return;
+        }
+        const auto& a=read.value();
+        const auto& b=parsed.value();
+        expectRoundtrip(a,bytes);
+        EXPECT_EQ(a.region(),b.region());
+        ASSERT_EQ(a.diagnostics().size(),b.diagnostics().size());
+        for (int i=0;i<a.diagnostics().size();++i) {
+            const auto& x=a.diagnostics()[i];
+            const auto& y=b.diagnostics()[i];
+            EXPECT_EQ(x.code,y.code);
+            EXPECT_EQ(x.span.begin,y.span.begin);
+            EXPECT_EQ(x.span.end,y.span.end);
+        }
+        ASSERT_EQ(a.entities().size(),b.entities().size());
+        for (int i=0;i<a.entities().size();++i) {
+            const auto& x=a.entities()[i];
+            const auto& y=b.entities()[i];
+            ASSERT_EQ(x.span.end,y.span.end);
+            ASSERT_EQ(x.brushes.size(),y.brushes.size());
+            ASSERT_EQ(x.pairs.size(),y.pairs.size());
+            for (int j=0;j<x.brushes.size();++j) {
+                const auto& u=x.brushes[j];
+                const auto& v=y.brushes[j];
+                ASSERT_EQ(u.span.begin,v.span.begin);
+                ASSERT_EQ(u.span.end,v.span.end);
+                ASSERT_EQ(u.faces.size(),v.faces.size());
+                for (int k=0;k<u.faces.size();++k) {
+                    const auto& f=u.faces[k];
+                    const auto& g=v.faces[k];
+                    ASSERT_EQ(f.span.begin,g.span.begin);
+                    ASSERT_EQ(f.span.end,g.span.end);
+                    ASSERT_EQ(f.texture.begin,g.texture.begin);
+                    ASSERT_EQ(f.texture.end,g.texture.end);
+                    ASSERT_EQ(f.points,g.points);
+                    ASSERT_EQ(f.axes,g.axes);
+                    ASSERT_EQ(f.shift,g.shift);
+                }
+            }
+        }
+    };
+    check(header+half+half+"}\n{\n\"classname\" \"info_target\"\n}\n");
+    check(header+half+"/*\n"+group.repeated(100)+"*/\n"+half+"}\n");
+    check(header+half+half+"{\n( 1 2");
+    check(header+half+"}\n{\n"+half+"}\n");
+    check(header+half+half+QByteArray("{}\n").repeated(maxMapNodes)+"}\n");
+}
+
 TEST(MapDocument, CreateLargeAndDistantPrimitivesWithoutClippingOpenPlanes) {
     MapDraft draft(MapDocument::parse("{\n\"classname\" \"worldspawn\"\n}").value());
     ASSERT_TRUE(draft.addBox({-47851,-37196,-9135},{70082,73614,29675},"GRID"));

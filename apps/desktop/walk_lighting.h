@@ -91,15 +91,20 @@ class WalkLighting {
         QVector<QVector3D> samples;
     };
     struct Surface {
+        int axis{-1};
         WalkLightmap map;
         QList<Layer> layers;
-        QVector3D anchor, normal;
+        QVector3D normal;
+        QList<QVector3D> vertices;
+        QString texture;
+        float distance{};
         quint64 generation{};
         qsizetype costBytes() const {
             // Static tiles share the steady layer with the resolved image.
             // Include an allowance for cache nodes and allocation headers.
             const auto arrays = layers.size() + (layers.size()>1);
             return sizeof(Surface) + 128 + layers.size()*sizeof(Layer) +
+                   vertices.size()*sizeof(QVector3D) + texture.size()*sizeof(QChar) +
                    arrays*(32 + map.colors.size()*sizeof(QVector3D));
         }
     };

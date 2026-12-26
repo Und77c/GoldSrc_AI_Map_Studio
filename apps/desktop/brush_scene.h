@@ -91,6 +91,14 @@ struct BrushMeshCache {
     };
     QByteArray bytes;
     QHash<QPair<int,int>,Entry> entries;
+    // A complete large scene is already in owner/index order. Share it
+    // instead of copying each SceneBrush into a separate hash table.
+    struct Owner { qsizetype first, count; bool trigger; };
+    QHash<int,Owner> owners;
+    QList<SceneBrush> geometry;
+    QList<MapSpan> spans;
+    struct View { const SceneBrush& brush; MapSpan source; bool trigger; };
+    std::optional<View> lookup(int entity,int index) const;
     int reused{};
 };
 struct BrushScene {

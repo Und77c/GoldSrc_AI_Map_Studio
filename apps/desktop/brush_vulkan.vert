@@ -1,9 +1,15 @@
 #version 440
 layout(location=0) in vec3 position;
 layout(location=1) in vec2 uv;
+#ifdef GAMS_COMPACT
+layout(location=2) in float shade;
+layout(location=3) in vec4 packedFlags;
+layout(location=4) in vec2 texels;
+#else
 layout(location=2) in vec2 lightUv;
 layout(location=3) in vec4 base;
 layout(location=4) in vec4 grid;
+#endif
 layout(std140,binding=0) uniform Camera {
     mat4 viewMatrix;
     vec4 lensFarWorld;
@@ -19,6 +25,12 @@ layout(location=3) out vec4 gridCoord;
 layout(location=4) flat out int diffuseIndex;
 layout(location=5) flat out vec4 pickingId;
 void main() {
+#ifdef GAMS_COMPACT
+    ivec3 flags = ivec3(round(packedFlags.xyz * 255.0));
+    vec2 lightUv = vec2(float(flags.x),shade);
+    vec4 base = vec4(flags.z != 0 ? vec3(1.0) : vec3(151,171,179)/255.0,0.0);
+    vec4 grid = vec4(flags.y == 0 ? position.yz : flags.y == 1 ? position.zx : position.xy,texels);
+#endif
     pickingId = camera.picking;
     diffuseIndex = camera.tint.z > 0.0 ? int(lightUv.x) : 0;
     vec3 p = camera.lensFarWorld.w != 0.0 ? (camera.viewMatrix * vec4(position,1)).xyz : position;
